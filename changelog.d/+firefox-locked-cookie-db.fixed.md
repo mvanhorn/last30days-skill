@@ -1,0 +1,1 @@
+Firefox cookies are read again while Firefox is running. Firefox keeps cookies.sqlite in WAL mode under an exclusive lock, so the SQLite backup snapshot timed out and every consented read (X cookies, the logged-in Reddit session) was reported as not logged in. A locked WAL database is now snapshotted from verified copies of the database and its WAL, as the WSL path already did.

@@ -15,6 +15,9 @@ _WAL_SHM_ERRORS = {
     sqlite3.SQLITE_IOERR_SHMLOCK,
     sqlite3.SQLITE_IOERR_SHMMAP,
 }
+_LOCK_ERRORS = {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}
+_DATABASE_HEADER_SIZE = 100
+_WAL_FILE_FORMAT = 2
 _WAL_HEADER_SIZE = 32
 _WAL_FRAME_HEADER_SIZE = 24
 
@@ -58,7 +61,7 @@ def _validate_wal(wal: Path) -> None:
     with wal.open("rb") as reader:
         header = reader.read(_WAL_HEADER_SIZE)
     if len(header) != _WAL_HEADER_SIZE:
-        raise sqlite3.OperationalError("Windows Firefox WAL has an incomplete header")
+        raise sqlite3.OperationalError("Browser WAL has an incomplete header")
     magic, version, page_size = struct.unpack_from(">III", header)
     if (
         magic not in (0x377F0682, 0x377F0683)
@@ -66,35 +69,51 @@ def _validate_wal(wal: Path) -> None:
         or not 512 <= page_size <= 65536
         or page_size & (page_size - 1)
     ):
-        raise sqlite3.OperationalError("Windows Firefox WAL has an invalid header")
+        raise sqlite3.OperationalError("Browser WAL has an invalid header")
     # SQLite silently ignores a torn first frame. Leave recovery of any
     # committed prefix ahead of a torn trailing frame to SQLite.
     if wal.stat().st_size < _WAL_HEADER_SIZE + _WAL_FRAME_HEADER_SIZE + page_size:
-        raise sqlite3.OperationalError("Windows Firefox WAL has no complete frame")
+        raise sqlite3.OperationalError("Browser WAL has no complete frame")
 
 
-def _backup_wsl_wal(source: Path, destination: str, deadline: float) -> None:
+def _is_wal_database(source: Path) -> bool:
+    with source.open("rb") as reader:
+        header = reader.read(_DATABASE_HEADER_SIZE)
+    return len(header) == _DATABASE_HEADER_SIZE and header[18] == header[19] == _WAL_FILE_FORMAT
+
+
+def _refuses_readers(source_uri: str) -> bool:
+    try:
+        with closing(sqlite3.connect(source_uri, uri=True, timeout=0)) as probe:
+            probe.execute("PRAGMA schema_version").fetchone()
+    except sqlite3.OperationalError as exc:
+        return getattr(exc, "sqlite_errorcode", None) in _LOCK_ERRORS
+    return False
+
+
+def _backup_file_copies(source: Path, destination: str, deadline: float, *, require_wal: bool) -> None:
     wal = source.with_name(source.name + "-wal")
-    state = _file_state(source), _file_state(wal)
-    if not state[1][2]:
-        raise sqlite3.OperationalError("Windows Firefox WAL is empty")
+    has_wal = wal.exists() and wal.stat().st_size > 0
+    if require_wal and not has_wal:
+        raise sqlite3.OperationalError("Browser WAL is empty")
+    files = [source, wal] if has_wal else [source]
+    states = [_file_state(path) for path in files]
 
-    with tempfile.TemporaryDirectory(prefix="last30days-firefox-") as scratch:
-        local_db = Path(scratch) / source.name
-        local_wal = local_db.with_name(wal.name)
-        db_hash = _fingerprint(source, deadline, copy_to=local_db)
-        wal_hash = _fingerprint(wal, deadline, copy_to=local_wal)
+    with tempfile.TemporaryDirectory(prefix="last30days-browser-db-") as scratch:
+        copies = [Path(scratch) / path.name for path in files]
+        hashes = [_fingerprint(path, deadline, copy_to=copy) for path, copy in zip(files, copies)]
 
-        # A checkpoint or WAL reset can race the copy. Re-read both files
-        # and reject changes before letting SQLite replay the private pair
+        # A checkpoint or WAL reset can race the copy. Re-read every file
+        # and reject changes before letting SQLite replay the private copies
         # using its own local shared-memory index.
         if (
-            (db_hash, wal_hash) != (_fingerprint(source, deadline), _fingerprint(wal, deadline))
-            or state != (_file_state(source), _file_state(wal))
+            hashes != [_fingerprint(path, deadline) for path in files]
+            or states != [_file_state(path) for path in files]
         ):
-            raise sqlite3.OperationalError("Windows Firefox database changed during snapshot")
-        _validate_wal(local_wal)
-        _backup(local_db.as_uri() + "?mode=ro", destination, deadline)
+            raise sqlite3.OperationalError("Browser database changed during snapshot")
+        if has_wal:
+            _validate_wal(copies[1])
+        _backup(copies[0].as_uri() + "?mode=ro", destination, deadline)
 
 
 def copy_snapshot(
@@ -109,9 +128,13 @@ def copy_snapshot(
 
     deadline = time.monotonic() + timeout
     source = source.resolve()
+    source_uri = source.as_uri() + "?mode=ro"
+    if _is_wal_database(source) and _refuses_readers(source_uri):
+        _backup_file_copies(source, destination, deadline, require_wal=False)
+        return
     try:
-        _backup(source.as_uri() + "?mode=ro", destination, deadline)
+        _backup(source_uri, destination, deadline)
     except sqlite3.OperationalError as exc:
         if not wsl_wal_fallback or getattr(exc, "sqlite_errorcode", None) not in _WAL_SHM_ERRORS:
             raise
-        _backup_wsl_wal(source, destination, deadline)
+        _backup_file_copies(source, destination, deadline, require_wal=True)
