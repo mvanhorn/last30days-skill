@@ -113,7 +113,13 @@ def run_auto_setup(config: Dict[str, Any], *, allow_browser_cookies: bool = Fals
           digg_stderr: present when digg_action is install_failed
           digg_path: present when digg_action is installed_off_path (binary on disk, not on PATH)
     """
-    from .env import COOKIE_DOMAINS, cookie_extraction_browsers, x_policy
+    from .env import (
+        COOKIE_DOMAINS,
+        FIREFOX_FORMAT_BROWSERS,
+        SETUP_SCAN_BROWSERS,
+        cookie_extraction_browsers,
+        x_policy,
+    )
 
     cookies_found: Dict[str, str] = {}
     access_denied: dict[str, set[str]] = {}
@@ -135,13 +141,11 @@ def run_auto_setup(config: Dict[str, Any], *, allow_browser_cookies: bool = Fals
         cookie_config = dict(config)
         cookie_config["BROWSER_CONSENT"] = "true"
         if not (cookie_config.get("FROM_BROWSER") or "").strip():
-            # Chromium-first avoids Safari's usual Full Disk Access prompt.
-            # Browser-data permissions can still deny Chromium DB reads before
+            # Browser-data permissions can deny Chromium DB reads before
             # the Keychain step, so a failed scan must report that separately.
-            # firefox/safari stay as the silent fallbacks. Note: an explicit
-            # comma list preserves this order (cookie_extraction_browsers);
+            # An explicit comma list preserves this order (cookie_extraction_browsers);
             # "auto" would put the silent browsers first, so do not use it here.
-            cookie_config["FROM_BROWSER"] = "chrome,brave,edge,vivaldi,opera,arc,dia,chromium,firefox,safari"
+            cookie_config["FROM_BROWSER"] = ",".join(SETUP_SCAN_BROWSERS)
         browsers = cookie_extraction_browsers(cookie_config)
 
         for source_name, spec in COOKIE_DOMAINS.items():
@@ -211,7 +215,9 @@ def run_auto_setup(config: Dict[str, Any], *, allow_browser_cookies: bool = Fals
             if scan_attempted and "x" not in cookies_found else []
         ),
         "browser_cookie_scan_attempted": scan_attempted,
-        "firefox_scanned": scan_attempted and "firefox" in browsers,
+        "firefox_format_scanned": scan_attempted and any(
+            browser in FIREFOX_FORMAT_BROWSERS for browser in browsers
+        ),
         "ytdlp_installed": ytdlp_installed,
         "ytdlp_action": ytdlp_action,
         "digg_installed": digg_installed,
@@ -919,9 +925,9 @@ def get_setup_status_text(results: Dict[str, Any]) -> str:
     if (results.get("browser_cookie_scan_attempted")
             and "x" not in cookies_found and not denied_browsers):
         lines.append("  - No complete X login was found in the scanned browser profiles.")
-        if results.get("firefox_scanned"):
+        if results.get("firefox_format_scanned"):
             lines.append(
-                "    Firefox permanent private browsing or clearing cookies on exit can "
+                "    Firefox or Zen permanent private browsing or clearing cookies on exit can "
                 "prevent saved cookies from being found."
             )
         lines.append(
@@ -2159,7 +2165,7 @@ def _reddit_scan_order(config: Dict[str, Any]) -> list[str]:
 
     recorded = str(config.get(_env.REDDIT_FROM_BROWSER_VAR) or "").strip().lower()
     order = [recorded] if recorded in _env.COOKIE_BROWSER_NAMES else []
-    return order + [b for b in _env.REDDIT_SETUP_BROWSERS if b not in order]
+    return order + [b for b in _env.SETUP_SCAN_BROWSERS if b not in order]
 
 
 def run_reddit_session_setup(
