@@ -1082,13 +1082,6 @@ def record_discovery_surfacing(
     status = "covered" if inherit_covered_at else "surfaced"
     conn = _connect()
     try:
-        if run_ref:
-            existing = conn.execute(
-                "SELECT * FROM discovery_topics WHERE normalized_name = ?",
-                (normalized,),
-            ).fetchone()
-            if existing is not None and existing["last_run_ref"] == run_ref:
-                return dict(existing)
         conn.execute(
             """INSERT INTO discovery_topics
                (name, normalized_name, entity_key, domain, first_surfaced,
@@ -1098,7 +1091,11 @@ def record_discovery_surfacing(
                    surface_count = surface_count + 1,
                    last_surfaced = excluded.last_surfaced,
                    last_run_ref = excluded.last_run_ref,
-                   domain = CASE WHEN excluded.domain <> '' THEN excluded.domain ELSE domain END""",
+                   domain = CASE WHEN excluded.domain <> '' THEN excluded.domain ELSE domain END
+               WHERE excluded.last_run_ref IS NULL
+                  OR excluded.last_run_ref = ''
+                  OR discovery_topics.last_run_ref IS NULL
+                  OR discovery_topics.last_run_ref <> excluded.last_run_ref""",
             (name, normalized, entity_key, domain, as_of, as_of, run_ref, status, inherit_covered_at),
         )
         conn.commit()
