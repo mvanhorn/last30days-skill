@@ -226,6 +226,12 @@ def _run_cli(cmd: List[str], timeout: int) -> Dict[str, Any]:
         _log(f"JSON decode failed: {msg}")
         return {"results": [], "error": f"json decode: {msg}"}
 
+    if not isinstance(data, list) and not (
+        isinstance(data, dict) and isinstance(data.get("results"), list)
+    ):
+        msg = "unexpected Techmeme response shape"
+        _log(msg)
+        return {"results": [], "error": msg}
     return {"results": _coerce_list(data)}
 
 
