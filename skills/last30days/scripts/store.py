@@ -614,21 +614,19 @@ def store_findings(
             _merge_finding_scores(existing_in_batch, f)
     with_urls: List[tuple[str, Dict[str, Any]]] = list(by_url.items())
 
-    if not with_urls:
-        conn = _connect()
-        try:
+    conn = _connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        run = conn.execute("SELECT topic_id FROM research_runs WHERE id = ?", (run_id,)).fetchone()
+        if run is not None and run["topic_id"] != topic_id:
+            raise ValueError(f"Run {run_id} does not belong to topic {topic_id}")
+        if not with_urls:
             conn.execute(
                 "UPDATE research_runs SET findings_new = 0, findings_updated = 0 WHERE id = ?",
                 (run_id,),
             )
             conn.commit()
-        finally:
-            conn.close()
-        return {"new": 0, "updated": 0}
-
-    conn = _connect()
-    try:
-        conn.execute("BEGIN IMMEDIATE")
+            return {"new": 0, "updated": 0}
         topic_updated_count = None
         if count_by_topic:
             # Check the same membership sources as _FINDING_TOPICS_SQL for
