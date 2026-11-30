@@ -626,6 +626,29 @@ class TestHigh105FusionMultiItemIntegrity:
             assert cand.source_items[0].snippet == spoken_text, order
             assert cand.source_items[0].metadata.get("spoken_caption") is True, order
 
+    def test_cross_source_primary_promotion_replaces_stale_spoken_evidence(self):
+        url = "https://www.instagram.com/reel/abc123/"
+        spoken_text = "An older Instagram spoken caption."
+        grounded_text = "The higher-scoring grounding submission evidence."
+        spoken = self._item(
+            "ig-s", "instagram", url, "Reel", rel=0.4, fresh=80, qual=0.58,
+            snippet=spoken_text, metadata={"spoken_caption": True},
+        )
+        grounded = self._item(
+            "ground-1", "grounding", url, "Grounded reel analysis", rel=0.9, fresh=90, qual=0.8,
+            snippet=grounded_text,
+        )
+        plan = _plan("topic", ["instagram", "grounding"])
+        streams = {
+            ("primary", "instagram"): [spoken],
+            ("secondary", "grounding"): [grounded],
+        }
+        [cand] = fusion.weighted_rrf(streams, plan, pool_limit=10)
+        assert cand.source == "grounding"
+        assert cand.title == "Grounded reel analysis"
+        assert cand.snippet == grounded_text
+        assert schema.candidate_primary_item(cand).snippet == grounded_text
+
     def test_same_key_reddit_promotion_syncs_primary_item_and_preserves_enrichment(self):
         comment_url = "https://www.reddit.com/r/ghostty/comments/abc123/release/c999/"
         thread_url = "https://www.reddit.com/r/ghostty/comments/abc123/release/"
