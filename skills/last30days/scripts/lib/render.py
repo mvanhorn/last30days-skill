@@ -4706,31 +4706,22 @@ def _render_stats(report: schema.Report) -> list[str]:
 def _assess_data_freshness(report: schema.Report) -> str | None:
     # Job postings are roles on a board, not dated evidence of what people
     # said: a board can hold thousands, most posted long before the window.
-    dated_items = [
-        item
+    ages = [
+        age
         for source, items in report.items_by_source.items()
         if source != "jobs"
         for item in items
-        if item.published_at
+        if isinstance(item.published_at, str)
+        and (age := dates.days_ago(item.published_at, reference_date=report.range_to)) is not None
+        and age >= 0
     ]
-    if not dated_items:
+    if not ages:
         return "Limited recent data: no usable dated evidence made it into the retrieved pool."
-    recent_items = [
-        item
-        for item in dated_items
-        if (
-            _days_ago := dates.days_ago(
-                item.published_at,
-                reference_date=report.range_to,
-            )
-        )
-        is not None
-        and _days_ago <= 7
-    ]
-    if len(recent_items) < 3:
-        return f"Limited recent data: only {len(recent_items)} of {len(dated_items)} dated items are from the last 7 days."
-    if len(recent_items) * 2 < len(dated_items):
-        return f"Recent evidence is thin: only {len(recent_items)} of {len(dated_items)} dated items are from the last 7 days."
+    recent = sum(age <= 7 for age in ages)
+    if recent < 3:
+        return f"Limited recent data: only {recent} of {len(ages)} dated items are from the last 7 days."
+    if recent * 2 < len(ages):
+        return f"Recent evidence is thin: only {recent} of {len(ages)} dated items are from the last 7 days."
     return None
 
 
