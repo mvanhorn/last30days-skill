@@ -1469,6 +1469,19 @@ def findings_from_report(
 # --- CLI interface ---
 
 
+def _since_cutoff(value: str) -> str:
+    if re.fullmatch(r"[0-9]+d", value) is None:
+        raise argparse.ArgumentTypeError(
+            "must be a non-negative integer duration like 7d"
+        )
+    try:
+        days = int(value[:-1])
+        # Use UTC to match SQLite's datetime('now') timestamps.
+        return (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    except (ValueError, OverflowError) as exc:
+        raise argparse.ArgumentTypeError("duration is out of range") from exc
+
+
 def _cli_query(args):
     """Handle CLI query command."""
     topic = get_topic(args.topic)
@@ -1476,14 +1489,7 @@ def _cli_query(args):
         print(json.dumps({"error": f"Topic not found: {args.topic}"}))
         return
 
-    since = None
-    if args.since:
-        # Parse duration like "7d", "30d". Use UTC to match SQLite's
-        # datetime('now') which writes first_seen in UTC.
-        days = int(args.since.rstrip("d"))
-        since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
-
-    findings = get_new_findings(topic["id"], since)
+    findings = get_new_findings(topic["id"], args.since)
     print(json.dumps({"topic": topic["name"], "findings": findings, "count": len(findings)}, default=str))
 
 
@@ -1512,7 +1518,12 @@ def main():
     # query
     q = sub.add_parser("query", help="Query findings for a topic")
     q.add_argument("topic", help="Topic name")
-    q.add_argument("--since", help="Duration like '7d' or '30d'")
+    q.add_argument(
+        "--since",
+        type=_since_cutoff,
+        metavar="DURATION",
+        help="Non-negative day duration like '7d' or '30d'",
+    )
     q.set_defaults(func=_cli_query)
 
     # search
