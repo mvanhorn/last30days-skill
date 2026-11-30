@@ -150,3 +150,17 @@ class TestExpandInstagramQueries(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestInstagramTakenAtDate(unittest.TestCase):
+    def _date(self, taken_at):
+        items = _parse_items([{"id": "1", "caption": "Acme", "taken_at": taken_at}], "Acme")
+        return items[0]["date"]
+
+    def test_unix_timestamp_string_is_converted(self):
+        # 1794744000 is 2026-11-15 12:00 UTC
+        self.assertEqual("2026-11-15", self._date("1794744000"))
+
+    def test_unix_timestamp_int_and_iso_string_still_work(self):
+        self.assertEqual("2026-11-15", self._date(1794744000))
+        self.assertEqual("2026-11-15", self._date("2026-11-15T12:00:00.000Z"))

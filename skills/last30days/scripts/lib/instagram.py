@@ -229,8 +229,8 @@ def _parse_date(item: Dict[str, Any]) -> Optional[str]:
             return dt.strftime("%Y-%m-%d")
         except (ValueError, TypeError):
             pass
-        # Try just the date portion
-        if len(ts) >= 10:
+        # Try just the date portion (a numeric string is a unix timestamp)
+        if len(ts) >= 10 and not ts.strip().isdigit():
             return ts[:10]
 
     # Fall back to unix timestamp
