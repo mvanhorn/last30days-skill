@@ -731,6 +731,8 @@ def _format_polymarket_pct(price: object) -> str | None:
         return None
     try:
         numeric = float(price)
+        if not 0.0 <= numeric <= 1.0:
+            return None
         scaled = numeric * 100.0
     except OverflowError:
         return None
@@ -3451,7 +3453,7 @@ def _polymarket_headline(item: schema.SourceItem) -> tuple[str, float, str] | No
         return None
     question = str(headline.get("question") or "").strip()
     price = headline.get("price")
-    if not question or not _is_finite_number(price):
+    if not question or _format_polymarket_pct(price) is None:
         return None
     return question, float(price), " ".join(str(headline.get("label") or "").split())
 

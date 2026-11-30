@@ -100,6 +100,26 @@ def test_footer_omits_errored_zero_item_source_but_keeps_evidence():
     assert "A failed source is not evidence of no discussion" in text
 
 
+def test_market_probability_display_requires_unit_interval():
+    assert render._format_polymarket_pct(-0.1) is None
+    assert render._format_polymarket_pct(1.25) is None
+    assert render._format_polymarket_pct(0.0) == "0.0%"
+    assert render._format_polymarket_pct(0.095) == "9.5%"
+    assert render._format_polymarket_pct(1.0) == "100%"
+
+
+def test_invalid_saved_headline_can_fall_back_to_valid_market_odds():
+    item = schema.SourceItem(
+        item_id="market", source="polymarket", title="Will an event happen?",
+        body="", url="https://example.test/market",
+        metadata={"headline": {"question": "Will an event happen?", "price": 1.25},
+                  "outcome_prices": [["Yes", 0.45], ["No", 0.55]]},
+    )
+    entry = render._polymarket_footer_entry(item)
+    assert entry is not None
+    assert entry[1] == "45%"
+
+
 def test_footer_preserves_save_path_when_all_sources_empty():
     # Every source returned zero items -> no source lines, but the durable
     # raw-file citation must still render (regression guard for the U1 loop
