@@ -9152,6 +9152,10 @@ def _retrieve_stream_impl(
         items = juejin.parse_juejin_response(result, query=relevance_topic)
         # Comment enrichment is deferred to _finalize_items_by_source so it
         # lands on the articles that survive relevance pruning.
+        if detail := result.get("partial_error"):
+            if items:
+                return items, _outcome_artifact(schema.PARTIAL, detail)
+            return items, _result_outcome_artifact(source, {"error": detail})
         return items, _result_outcome_artifact(source, result)
     if source == "stocktwits":
         # Pass raw_topic so symbol detection sees the full topic, not the
