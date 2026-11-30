@@ -55,6 +55,8 @@ def get_date_range(days: int = 30, as_of_date: Optional[str] = None) -> Tuple[st
     Returns:
         Tuple of (from_date, to_date) as YYYY-MM-DD strings.
     """
+    if days < 0:
+        raise ValueError("Lookback days must be non-negative.")
     normalized_as_of = parse_as_of_date(as_of_date)
 
     if normalized_as_of:
@@ -62,6 +64,8 @@ def get_date_range(days: int = 30, as_of_date: Optional[str] = None) -> Tuple[st
     else:
         to_date = datetime.now(timezone.utc).date()
 
+    if days > (to_date - date.min).days:
+        raise ValueError("The lookback window starts before 0001-01-01. Use fewer days or a later --as-of date.")
     from_date = to_date - timedelta(days=days)
     return from_date.isoformat(), to_date.isoformat()
 
