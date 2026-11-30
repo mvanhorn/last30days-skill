@@ -391,8 +391,25 @@ def _research_topic(
     topic_id = topic["id"]
 
     try:
-        search_queries = json.loads(topic["search_queries"]) if topic.get("search_queries") else None
+        search_queries = json.loads(topic["search_queries"]) if topic.get("search_queries") else []
+        if not isinstance(search_queries, list) or any(
+            not isinstance(query, str) or not query.strip() or "\0" in query
+            for query in search_queries
+        ):
+            raise ValueError("expected a list of non-empty query strings")
         search_term = search_queries[0] if search_queries else topic["name"]
+        search_term.encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        error = f"Invalid saved search queries: {exc}"
+        store.update_run(
+            run_id,
+            status="failed",
+            error_message=error,
+            duration_seconds=time.time() - start_time,
+        )
+        return {"topic": topic["name"], "status": "failed", "error": error}
+
+    try:
         result = subprocess.run(
             [
                 sys.executable,
@@ -428,14 +445,6 @@ def _research_topic(
             duration_seconds=duration,
         )
         return {"topic": topic["name"], "status": "failed", "error": "timeout"}
-    except json.JSONDecodeError as exc:
-        store.update_run(
-            run_id,
-            status="failed",
-            error_message=f"Invalid saved search queries: {exc}",
-            duration_seconds=time.time() - start_time,
-        )
-        return {"topic": topic["name"], "status": "failed", "error": f"parse error: {exc}"}
 
     if unknown_cost_flag is not None and _has_unknown_cost_marker(result.stderr, usage_nonce):
         unknown_cost_flag[0] = True
