@@ -19,7 +19,7 @@ def _parse_iso_day(value: str | None) -> str | None:
             return date.fromisoformat(text).isoformat()
         dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
         return (dt.astimezone(timezone.utc) if dt.tzinfo else dt).date().isoformat()
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
 
 
@@ -64,11 +64,12 @@ def filter_by_date_range(
             ):
                 filtered.append(item)
             continue
-        if item.published_at < from_date or item.published_at > to_date:
+        published_day = _parse_iso_day(item.published_at)
+        if published_day is None or not from_date <= published_day <= to_date:
             # A Reddit comment-search hit stays when the comment it matched is
             # in the window, even on an older thread (the thread date is kept).
             matched = str((item.metadata or {}).get("matched_comment_date") or "")
-            if not (matched and from_date <= matched <= to_date):
+            if not _matched_date_in_window(matched, from_date, to_date):
                 continue
         filtered.append(item)
     return filtered
