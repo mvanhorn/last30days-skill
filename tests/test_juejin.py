@@ -216,6 +216,31 @@ def test_later_page_failure_keeps_the_pages_fetched(monkeypatch):
     assert "error" not in result
 
 
+def test_malformed_later_page_keeps_items_but_reports_partial(monkeypatch):
+    from lib import schema
+
+    def request(method, url, headers=None, json_data=None, **kwargs):
+        assert url == juejin.SEARCH_URL
+        if json_data["cursor"] == "0":
+            return {"err_no": 0, "data": [_row(1, "Claude Code one")],
+                    "has_more": True, "cursor": "1"}
+        return {"err_no": 0, "data": {"items": []}}
+
+    monkeypatch.setattr(juejin.http, "request", request)
+    subquery = schema.SubQuery(label="primary", search_query="claude code",
+                               ranking_query="q", sources=["juejin"], weight=1.0)
+    items, artifact = pipeline._retrieve_stream_impl(
+        topic="claude code", subquery=subquery, source="juejin", config={},
+        depth="default", date_range=("2026-10-28", "2026-11-27"),
+        runtime=None, mock=False,
+    )
+    assert [item["url"] for item in items] == ["https://juejin.cn/post/1"]
+    outcome = artifact["_source_outcome"]
+    assert outcome["state"] == schema.PARTIAL
+    assert "page 2" in outcome["detail"]
+    assert outcome["attempted"] is True
+
+
 def test_empty_query_makes_no_request(monkeypatch):
     api = _install(monkeypatch, FakeApi())
     assert juejin.search_juejin("", "2026-10-28", "2026-11-27") == {"articles": []}
