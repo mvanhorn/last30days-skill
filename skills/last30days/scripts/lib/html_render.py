@@ -826,11 +826,13 @@ def _markdown_to_html(
         if stripped.startswith("🌐 last30days"):
             flush_paragraph()
             close_list()
+            close_list()
             badge_text = _inline_markdown(stripped.removeprefix("🌐").strip())
             out.append(f'<div class="badge"><span class="accent">🌐</span> {badge_text}</div>')
             index += 1
             continue
 
+        close_list()
         paragraph.append(line)
         index += 1
 

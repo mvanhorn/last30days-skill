@@ -553,6 +553,14 @@ class InvitationStripTests(unittest.TestCase):
         self.assertIn('<div class="engine-footer">', rendered)
 
 
+def test_report_blocks_after_a_list_render_outside_the_list():
+    result = html_render._markdown_to_html(
+        "- First item\nFollow-up prose\n\n1. Ranked result\n🌐 last30days · today"
+    )
+    assert "</ul>\n<p>Follow-up prose</p>" in result
+    assert '</ol>\n<div class="badge">' in result
+
+
 class HtmlCliIntegrationTests(unittest.TestCase):
     def test_parser_accepts_html_emit(self):
         args = cli.build_parser().parse_args(["AI agents", "--emit=html"])
