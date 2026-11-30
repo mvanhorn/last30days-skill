@@ -4704,17 +4704,18 @@ def _render_stats(report: schema.Report) -> list[str]:
 
 
 def _assess_data_freshness(report: schema.Report) -> str | None:
-    # Job postings are roles on a board, not dated evidence of what people
-    # said: a board can hold thousands, most posted long before the window.
-    ages = [
-        age
-        for source, items in report.items_by_source.items()
-        if source != "jobs"
-        for item in items
-        if isinstance(item.published_at, str)
-        and (age := dates.days_ago(item.published_at, reference_date=report.range_to)) is not None
-        and age >= 0
-    ]
+    cutoff = dates.parse_date(report.range_to)
+    ages = []
+    if cutoff is not None:
+        cutoff_day = cutoff.date()
+        for source, items in report.items_by_source.items():
+            # Job listings are inventory, not dated evidence of what people said.
+            if source == "jobs":
+                continue
+            for item in items:
+                published = dates.parse_date(item.published_at)
+                if published is not None and published.date() <= cutoff_day:
+                    ages.append((cutoff_day - published.date()).days)
     if not ages:
         return "Limited recent data: no usable dated evidence made it into the retrieved pool."
     recent = sum(age <= 7 for age in ages)

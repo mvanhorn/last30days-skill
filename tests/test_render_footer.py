@@ -257,10 +257,15 @@ def test_future_and_invalid_dates_do_not_count_as_recent_evidence():
                                  url="https://example.test/", published_at=date)
 
     report = _report(items_by_source={"reddit": [
-        item("2026-07-03"), item("2026-07-11"), item("2026-07-12"), item("not a date"), item(12345),
+        item("2026-07-03"),
+        item("2026-07-11T00:30:00+02:00"),
+        item("2026-07-10T23:30:00-02:00"),
+        item("2026-07-11"),
+        item("not a date"),
+        item(12345),
     ]})
     text = render.render_compact(report)
-    assert "1 of 1 dated items are from the last 7 days" in text
+    assert "2 of 2 dated items are from the last 7 days" in text
 
 
 def test_footer_carries_freshness_verdict():
