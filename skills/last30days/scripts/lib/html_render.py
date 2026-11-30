@@ -1101,7 +1101,7 @@ def _inline_markdown(text: str) -> str:
             return f"[{label}]({url})"
         return f'<a href="{url}" rel="noopener noreferrer">{label}</a>'
 
-    escaped = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", link_replace, escaped)
+    escaped = re.sub(r"\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)", link_replace, escaped)
     if code_tokens:
         token_re = re.compile(rf"{re.escape(code_prefix)}\d+__")
         escaped = token_re.sub(

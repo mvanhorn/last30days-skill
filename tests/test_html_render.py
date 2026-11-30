@@ -488,6 +488,14 @@ REPORT_BODY = (
 )
 
 
+def test_citation_url_keeps_balanced_parentheses():
+    text = html_render._markdown_to_html(
+        "[Paper](https://example.test/wiki/Article_(journal)?lang=en&view=full)."
+    )
+    assert 'href="https://example.test/wiki/Article_(journal)?lang=en&amp;view=full"' in text
+    assert "</a>.</p>" in text
+
+
 class InvitationStripTests(unittest.TestCase):
     def test_old_reports_lose_each_expert_invitation(self):
         for name, invitation in EXPERT_INVITATIONS.items():
