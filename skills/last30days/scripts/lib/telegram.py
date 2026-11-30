@@ -268,7 +268,7 @@ def _fetch_channel_posts(
         for idx, raw_post in enumerate(posts):
             parsed = _parse_post(raw_post, channel, topic, len(items) + idx)
             items.append(parsed)
-            if parsed["date"] and parsed["date"] >= from_date:
+            if not parsed["date"] or parsed["date"] >= from_date:
                 page_all_old = False
 
         pages_fetched += 1
