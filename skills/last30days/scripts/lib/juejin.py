@@ -266,8 +266,10 @@ def _fetch_comments(article_id: str, author_id: str, deadline: float | None = No
     for row in data.get("data") or []:
         if not isinstance(row, dict):
             continue
-        info = row.get("comment_info") or {}
-        user = row.get("user_info") or {}
+        info = row.get("comment_info")
+        user = row.get("user_info")
+        if not isinstance(info, dict) or not isinstance(user, dict):
+            continue
         text = _clean(info.get("comment_content"))
         if not text or _int(info.get("bot_id")):
             continue
