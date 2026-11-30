@@ -38,6 +38,48 @@ func TestEnsureExtractsEngine(t *testing.T) {
 	mustReadFile(t, filepath.Join(cacheDir, SentinelFilename), "v1")
 }
 
+func TestEnsureRepairsDeletedOrCorruptedCache(t *testing.T) {
+	tests := []struct {
+		name   string
+		damage func(string) error
+	}{
+		{
+			name: "deleted file",
+			damage: func(path string) error {
+				return os.Remove(path)
+			},
+		},
+		{
+			name: "corrupted file",
+			damage: func(path string) error {
+				return os.WriteFile(path, []byte("corrupted\n"), 0o600)
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := newTestFS()
+			base := t.TempDir()
+			cacheDir, err := Ensure(src, base, "v1")
+			if err != nil {
+				t.Fatalf("initial Ensure: %v", err)
+			}
+			target := filepath.Join(cacheDir, "last30days.py")
+			if err := tt.damage(target); err != nil {
+				t.Fatalf("damage cache: %v", err)
+			}
+			repaired, err := Ensure(src, base, "v1")
+			if err != nil {
+				t.Fatalf("re-Ensure: %v", err)
+			}
+			if repaired != cacheDir {
+				t.Fatalf("repaired cache = %q, want %q", repaired, cacheDir)
+			}
+			mustReadFile(t, target, "# last30days entry\n")
+		})
+	}
+}
+
 func TestEnsureSkipsWhenSentinelMatches(t *testing.T) {
 	src := newTestFS()
 	base := t.TempDir()
@@ -51,11 +93,6 @@ func TestEnsureSkipsWhenSentinelMatches(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat: %v", err)
 	}
-
-	// Reset the sync.Once so a second call would re-extract if not for the
-	// sentinel short-circuit. Without the reset, sync.Once would skip the
-	// extraction regardless of sentinel state.
-	resetOnce(cacheDir)
 
 	if _, err := Ensure(src, base, "v1"); err != nil {
 		t.Fatalf("second Ensure: %v", err)
