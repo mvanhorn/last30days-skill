@@ -468,7 +468,7 @@ def list_topics() -> List[Dict[str, Any]]:
                       (SELECT COUNT(*) FROM memberships WHERE topic_id = t.id) as finding_count,
                       (SELECT MAX(run_date) FROM research_runs WHERE topic_id = t.id) as last_run,
                       (SELECT status FROM research_runs WHERE topic_id = t.id
-                       ORDER BY created_at DESC LIMIT 1) as last_status
+                       ORDER BY created_at DESC, id DESC LIMIT 1) as last_status
                FROM topics t
                ORDER BY t.name"""
         ).fetchall()
