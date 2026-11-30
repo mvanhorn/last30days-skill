@@ -148,10 +148,6 @@ class TestExpandInstagramQueries(unittest.TestCase):
         queries = expand_instagram_queries("Kanye West", "quick")
         self.assertEqual(len(queries), 1)
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestInstagramTakenAtDate(unittest.TestCase):
     def _date(self, taken_at):
         items = _parse_items([{"id": "1", "caption": "Acme", "taken_at": taken_at}], "Acme")
@@ -164,3 +160,7 @@ class TestInstagramTakenAtDate(unittest.TestCase):
     def test_unix_timestamp_int_and_iso_string_still_work(self):
         self.assertEqual("2026-11-15", self._date(1794744000))
         self.assertEqual("2026-11-15", self._date("2026-11-15T12:00:00.000Z"))
+
+
+if __name__ == "__main__":
+    unittest.main()
