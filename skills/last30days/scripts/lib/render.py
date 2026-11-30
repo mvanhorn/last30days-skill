@@ -6472,7 +6472,7 @@ def _render_top_comments(
     seen: set[str] = set()
     reddit_thread_counts: dict[str, int] = {}
     for row in priority:
-        key = row["body"][:60].lower()
+        key = row["body"].casefold()
         if key in seen:
             continue
         post_id = row.get("reddit_post_id")
