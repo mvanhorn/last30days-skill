@@ -833,7 +833,7 @@ def _sanitize_plan(
 
     intent = intent_hint
     freshness_mode = str(raw.get("freshness_mode") or _default_freshness(intent)).strip()
-    if intent == "how_to":
+    if intent == "how_to" and not honor_plan_sources:
         freshness_mode = "evergreen_ok"
     cluster_mode = str(raw.get("cluster_mode") or _default_cluster_mode(intent)).strip()
     if enablement_override:
