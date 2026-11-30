@@ -186,10 +186,30 @@ def _fetch_rows(
     return rows
 
 
+def _nonnegative_count(value: Any) -> int | None:
+    if type(value) is int:
+        return value if value >= 0 else None
+    if isinstance(value, str):
+        try:
+            count = int(value)
+        except ValueError:
+            return None
+        return count if count >= 0 else None
+    return None
+
+
+def _reaction_count(article: dict[str, Any]) -> int:
+    return (
+        _nonnegative_count(article.get("public_reactions_count"))
+        or _nonnegative_count(article.get("positive_reactions_count"))
+        or 0
+    )
+
+
 def _top_engaged(rows: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
     return sorted(
         rows,
-        key=lambda row: int(row.get("public_reactions_count") or row.get("positive_reactions_count") or 0),
+        key=_reaction_count,
         reverse=True,
     )[:limit]
 
@@ -299,8 +319,8 @@ def parse_devto_response(response: dict[str, Any], query: str = "") -> list[dict
     """Map Forem articles to engine item dicts (the HN item shape)."""
     items: list[dict[str, Any]] = []
     for article in response.get("articles") or []:
-        reactions = int(article.get("public_reactions_count") or article.get("positive_reactions_count") or 0)
-        comments = int(article.get("comments_count") or 0)
+        reactions = _reaction_count(article)
+        comments = _nonnegative_count(article.get("comments_count")) or 0
         user = article.get("user") or {}
         content_score = token_overlap_relevance(query, _article_text(article)) if query else 0.5
         relevance = min(1.0, 0.7 * content_score + min(0.3, (reactions + comments) / 100))
