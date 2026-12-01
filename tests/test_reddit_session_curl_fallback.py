@@ -8,52 +8,113 @@ COOKIE = "dummy-session-cookie-0123456789abcdef"
 URL = "https://www.reddit.com/svc/shreddit/search/?q=curl-fallback&type=posts&t=month&sort=relevance"
 
 
+class _Stream:
+    def __init__(self, data: bytes):
+        self.data = data
+
+    def read1(self, size: int) -> bytes:
+        chunk, self.data = self.data[:size], self.data[size:]
+        return chunk
+
+
+class _Stdin:
+    def __init__(self):
+        self.data = b""
+
+    def write(self, data: bytes) -> None:
+        self.data += data
+
+    def close(self) -> None:
+        return None
+
+
 class _Proc:
-    def __init__(self, stdout: bytes):
-        self.stdout = stdout
+    def __init__(self, stdout: bytes, returncode: int = 0):
+        self.stdout = _Stream(stdout)
+        self.stdin = _Stdin()
+        self.returncode = returncode
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+    def poll(self):
+        return self.returncode
+
+    def kill(self):
+        self.returncode = -9
 
 
-def test_403_falls_back_to_curl_when_enabled(monkeypatch):
-    seen = []
+class _FakeRequest:
+    def __init__(self):
+        self.calls = []
 
-    def fake_request(method, url, headers=None, **kwargs):
-        seen.append(dict(headers or {}))
+    def __call__(self, method, url, headers=None, **kwargs):
+        self.calls.append(dict(headers or {}))
         raise http.HTTPError("HTTP 403: Blocked", status_code=403, body="blocked")
 
-    def fake_run(cmd, **kwargs):
-        assert cmd[0] == "curl"
-        assert "--config" in cmd
-        assert f"Cookie: reddit_session={COOKIE}" in kwargs["input"].decode()
-        assert "--max-redirs" in cmd
-        return _Proc(("logged-in-page\n200").encode())
+
+def _install(monkeypatch, fake_request, proc):
+    popen_calls = []
+
+    def fake_popen(cmd, **kwargs):
+        popen_calls.append(cmd)
+        return proc
 
     monkeypatch.setattr(http, "request", fake_request)
     monkeypatch.setattr(http.shutil, "which", lambda name: "curl" if name == "curl" else None)
-    monkeypatch.setattr(http.subprocess, "run", fake_run)
+    monkeypatch.setattr(http.subprocess, "Popen", fake_popen)
+    return popen_calls
+
+
+def test_403_falls_back_to_curl_and_memoizes(monkeypatch):
+    fake_request = _FakeRequest()
+    proc = _Proc(("logged-in-page\n200").encode())
+    popen_calls = _install(monkeypatch, fake_request, proc)
     monkeypatch.setenv(http.REDDIT_CURL_FALLBACK_VAR, "1")
 
-    status, body, from_memo = http.reddit_session_get(URL, f"reddit_session={COOKIE}")
+    first = http.reddit_session_get(URL, f"reddit_session={COOKIE}")
+    second = http.reddit_session_get(URL, f"reddit_session={COOKIE}")
 
-    assert (status, body, from_memo) == (200, "logged-in-page", False)
-    assert seen[0]["Cookie"] == f"reddit_session={COOKIE}"
+    assert first == (200, "logged-in-page", False)
+    assert second == (200, "logged-in-page", True)
+    assert len(fake_request.calls) == 1
+    assert len(popen_calls) == 1
+    assert popen_calls[0][1] == "--disable"
+    assert f"Cookie: reddit_session={COOKIE}" in proc.stdin.data.decode()
 
 
-def test_403_without_opt_in_stays_a_403(monkeypatch):
-    def fake_request(method, url, headers=None, **kwargs):
-        raise http.HTTPError("HTTP 403: Blocked", status_code=403, body="blocked")
+def test_explicitly_disabled_value_keeps_403(monkeypatch):
+    fake_request = _FakeRequest()
+
+    def no_curl(*_args, **_kwargs):
+        raise AssertionError("curl must not run when the opt-in is not 1")
 
     monkeypatch.setattr(http, "request", fake_request)
-    monkeypatch.setattr(http.subprocess, "run", lambda *_a, **_k: pytest_fail())
-
-    def pytest_fail():
-        raise AssertionError("curl must not run without the opt-in")
-
-    monkeypatch.delenv(http.REDDIT_CURL_FALLBACK_VAR, raising=False)
+    monkeypatch.setattr(http.subprocess, "Popen", no_curl)
+    monkeypatch.setenv(http.REDDIT_CURL_FALLBACK_VAR, "0")
     status, body, from_memo = http.reddit_session_get(URL + "&case=off", f"reddit_session={COOKIE}")
     assert (status, body, from_memo) == (403, "blocked", False)
 
 
-def test_page_state_accepts_old_reddit_logged_in_class():
+def test_nonzero_curl_exit_keeps_403(monkeypatch):
+    fake_request = _FakeRequest()
+    _install(monkeypatch, fake_request, _Proc(("partial-page\n200").encode(), returncode=28))
+    monkeypatch.setenv(http.REDDIT_CURL_FALLBACK_VAR, "1")
+    result = http.reddit_session_get(URL + "&case=exit", f"reddit_session={COOKIE}")
+    assert result == (403, "blocked", False)
+
+
+def test_oversized_curl_response_is_rejected(monkeypatch):
+    fake_request = _FakeRequest()
+    _install(monkeypatch, fake_request, _Proc(("x" * 200 + "\n200").encode()))
+    monkeypatch.setenv(http.REDDIT_CURL_FALLBACK_VAR, "1")
+    monkeypatch.setattr(http, "MAX_RESPONSE_BYTES", 32)
+    result = http.reddit_session_get(URL + "&case=large", f"reddit_session={COOKIE}")
+    assert result == (403, "blocked", False)
+
+
+def test_page_state_accepts_logged_in_class_only():
     page = '<body class="combined-search-page loggedin show-controversial search-page">'
     assert reddit_session.page_state(200, page) == reddit_session.OK
     assert reddit_session.page_state(200, '<body class="theme-beta">') == reddit_session.EXPIRED
+    assert reddit_session.page_state(200, "<p>a loggedin result in ordinary text</p>") == reddit_session.EXPIRED

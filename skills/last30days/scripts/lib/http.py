@@ -2788,7 +2788,8 @@ def _reddit_session_get_curl(
 
     The cookie is sent through curl's stdin config, never as a command
     argument or log line. Redirects are not followed, so the URL guard still
-    decides which hosts this lane may contact.
+    decides which hosts this lane may contact. Curl's own config is disabled
+    so a user's .curlrc cannot trace the cookie or redirect the output.
     """
     curl = shutil.which("curl")
     if not curl:
@@ -2799,21 +2800,45 @@ def _reddit_session_get_curl(
         if remaining <= 0:
             return None, None
         max_time = min(max_time, remaining)
+    cmd = [
+        curl, "--disable", "--silent", "--compressed", "--max-redirs", "0",
+        "--connect-timeout", "10", "--max-time", f"{max_time:.1f}",
+        "--config", "-", "--write-out", "\n%{http_code}", url,
+    ]
+    config = "\n".join(
+        f'header = "{name}: {value}"' for name, value in headers.items()
+    ).encode()
+    proc = None
     try:
-        proc = subprocess.run(
-            [
-                curl, "--silent", "--compressed", "--max-redirs", "0",
-                "--connect-timeout", "10", "--max-time", f"{max_time:.1f}",
-                "--config", "-", "--write-out", "\n%{http_code}", url,
-            ],
-            input="\n".join(
-                f'header = "{name}: {value}"' for name, value in headers.items()
-            ).encode(),
-            capture_output=True, timeout=max_time + 5,
+        proc = subprocess.Popen(
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
         )
+        proc.stdin.write(config)
+        proc.stdin.close()
+        chunks: list[bytes] = []
+        total = 0
+        cap = MAX_RESPONSE_BYTES + 1
+        while total < cap:
+            reader = proc.stdout.read1 if hasattr(proc.stdout, "read1") else proc.stdout.read
+            chunk = reader(min(_READ_CHUNK_BYTES, cap - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        if total > MAX_RESPONSE_BYTES:
+            proc.kill()
+            proc.wait(timeout=5)
+            return None, None
+        proc.wait(timeout=max(5.0, max_time + 5))
+        if proc.returncode != 0:
+            return None, None
+        raw = b"".join(chunks)
     except Exception:
+        if proc is not None and proc.poll() is None:
+            proc.kill()
         return None, None
-    parts = (proc.stdout or b"").rsplit(b"\n", 1)
+    parts = raw.rsplit(b"\n", 1)
     if len(parts) != 2:
         return None, None
     try:
@@ -2858,6 +2883,7 @@ def reddit_session_get(
     bounds: Dict[str, Any] = {"redirect_guard": reddit_only_redirect}
     if deadline_monotonic is not None:
         bounds["deadline_monotonic"] = deadline_monotonic
+    status = 200
     with capture_failures():
         try:
             body = request(
@@ -2865,16 +2891,21 @@ def reddit_session_get(
                 max_429_retries=0, raw=True, **bounds,
             )
         except HTTPError as error:
-            if error.status_code == 403 and os.environ.get(REDDIT_CURL_FALLBACK_VAR):
-                status, body = _reddit_session_get_curl(
+            if error.status_code == 403 and os.environ.get(REDDIT_CURL_FALLBACK_VAR) == "1":
+                (limiter or REDDIT_SESSION_LIMITER).acquire()
+                fallback_status, fallback_body = _reddit_session_get_curl(
                     url, headers, timeout, deadline_monotonic,
                 )
-                if status is not None:
-                    return status, body, False
-            return error.status_code, error.body, False
+                if fallback_status is None:
+                    return error.status_code, error.body, False
+                status, body = fallback_status, fallback_body
+            else:
+                return error.status_code, error.body, False
         except Exception:
             return None, None, False
     text = body if isinstance(body, str) else ""
+    if status != 200:
+        return status, text, False
     with _REDDIT_SESSION_MEMO_LOCK:
         _REDDIT_SESSION_MEMO[url] = (200, text)
         _REDDIT_SESSION_MEMO.move_to_end(url)

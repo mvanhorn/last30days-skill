@@ -59,7 +59,8 @@ PATH = "session"
 BASE = "https://www.reddit.com"
 # www.reddit.com/svc/shreddit pages use "user-logged-in"; old.reddit.com
 # search pages carry "loggedin" in the body class. Accept either page.
-LOGGED_IN_MARKERS = ("user-logged-in", "loggedin")
+LOGGED_IN_MARKERS = ("user-logged-in",)
+LOGGED_IN_CLASS = re.compile(r'class="[^"]*\bloggedin\b[^"]*"')
 REQUEST_CAP = 60
 # Post-search pages per depth; comments, communities and each in-community
 # search take one page.
@@ -434,7 +435,9 @@ def relogin_hint(session: Session) -> str:
 def page_state(status: Optional[int], body: Optional[str]) -> str:
     """What one session search page says about the session."""
     if status == 200:
-        return OK if any(m in (body or "") for m in LOGGED_IN_MARKERS) else EXPIRED
+        page = body or ""
+        logged_in = any(m in page for m in LOGGED_IN_MARKERS) or bool(LOGGED_IN_CLASS.search(page))
+        return OK if logged_in else EXPIRED
     if status == 403:
         # A valid session gets this page; a refusal with the cookie attached
         # is Reddit no longer honoring it.
