@@ -70,6 +70,7 @@ from . import (
     providers,
     query,
     reddit,
+    reddit_enrich,
     reddit_envelope,
     reddit_health,
     reddit_keyless,
@@ -4111,7 +4112,7 @@ def run(
     items_by_source = _finalize_items_by_source(
         bundle.items_by_source, topic=topic, config=config, depth=depth, mock=mock,
         elapsed=time.monotonic() - run_started, out_of_time=out_of_time_sources,
-        finalization_deadline=finalization_deadline,
+        finalization_deadline=finalization_deadline, to_date=to_date,
     )
     # Fusion gates on identity too, but the footer counts and Top voices read
     # this per-source view, so a namesake left here still reaches the report.
@@ -5038,6 +5039,7 @@ def _finalize_items_by_source(
     elapsed: float = 0.0,
     out_of_time: set[str] | None = None,
     finalization_deadline: float | None = None,
+    to_date: str | None = None,
 ) -> dict[str, list[schema.SourceItem]]:
     config = config or {}
     run_started = time.monotonic() - elapsed
@@ -5150,6 +5152,8 @@ def _finalize_items_by_source(
                 http.fixture_source_record(enrichment_request, schema.to_dict(items))
             else:
                 http.fixture_source_record(enrichment_request, [])
+            for item in items:
+                item.metadata = reddit_enrich.comments_through(item.metadata, to_date)
         if source == "devto" and items and not mock:
             matched, replayed = http.fixture_source_replay(enrichment_request)
             if matched:
@@ -9135,7 +9139,7 @@ def _retrieve_stream_impl(
         items = hackernews.parse_hackernews_response(result, query=subquery.search_query)
         # Attach top-level comments to the highest-point stories (bounded by
         # hackernews.ENRICH_LIMITS per depth).
-        items = hackernews.enrich_top_stories(items, depth=depth)
+        items = hackernews.enrich_top_stories(items, depth=depth, to_date=to_date)
         return items, _result_outcome_artifact(source, result)
     if source == "devto":
         relevance_topic = raw_topic or topic or subquery.search_query

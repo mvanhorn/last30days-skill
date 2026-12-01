@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional
 
 import re
 
-from . import http, log
+from . import dates, http, log
 from .query import extract_core_subject
 from .relevance import token_overlap_relevance
 
@@ -406,7 +406,9 @@ def _order_comments_by_kids(
     return ordered
 
 
-def _fetch_item_comments(object_id: str, max_comments: int = 5) -> Dict[str, Any]:
+def _fetch_item_comments(
+    object_id: str, max_comments: int = 5, *, as_of: Optional[str] = None,
+) -> Dict[str, Any]:
     """Fetch top-level comments for a story from Algolia items endpoint.
 
     Args:
@@ -429,10 +431,15 @@ def _fetch_item_comments(object_id: str, max_comments: int = 5) -> Dict[str, Any
     # Filter to actual comments. Prefer HN's Firebase `kids` order (#1285);
     # Algolia children have null points, so a points sort is a no-op and leaves
     # earliest-posted replies first. Fall back to points only when kids is unavailable.
-    real_comments = [
-        c for c in children
-        if c.get("text") and c.get("author")
-    ]
+    real_comments = []
+    for child in children:
+        if not isinstance(child, dict) or not child.get("text") or not child.get("author"):
+            continue
+        created = dates.parse_date(child.get("created_at")) or dates.parse_date(child.get("created_at_i"))
+        day = created.date().isoformat() if created else None
+        if as_of and (not day or day > as_of):
+            continue
+        real_comments.append({**child, "date": day})
     kids = _fetch_hn_kids(object_id)
     if kids is not None:
         real_comments = _order_comments_by_kids(real_comments, kids)
@@ -453,6 +460,7 @@ def _fetch_item_comments(object_id: str, max_comments: int = 5) -> Dict[str, Any
             "text": excerpt,
             "points": c.get("points"),
             "url": _hn_item_url(comment_id) if comment_id else discussion_url,
+            **({"date": c["date"]} if c["date"] else {}),
         })
         # First sentence as insight
         first_sentence = text.split(". ")[0].split("\n")[0][:200]
@@ -465,6 +473,8 @@ def _fetch_item_comments(object_id: str, max_comments: int = 5) -> Dict[str, Any
 def enrich_top_stories(
     items: List[Dict[str, Any]],
     depth: str = "default",
+    *,
+    to_date: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Fetch comments for top N stories by points.
 
@@ -479,6 +489,7 @@ def enrich_top_stories(
         return items
 
     limit = ENRICH_LIMITS.get(depth, ENRICH_LIMITS["default"])
+    as_of = dates.historical_cutoff(to_date)
 
     # Sort by points to enrich the most popular stories
     by_points = sorted(
@@ -499,6 +510,7 @@ def enrich_top_stories(
                 executor,
                 _fetch_item_comments,
                 items[idx]["id"],
+                as_of=as_of,
             ): idx
             for idx in to_enrich
         }

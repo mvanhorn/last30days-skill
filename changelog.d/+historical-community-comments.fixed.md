@@ -1,0 +1,1 @@
+Historical Hacker News research selects replies by their own publication date. On Reddit, dated replies posted after the cutoff are excluded from quotes and derived insights, including comments fetched after ranking.

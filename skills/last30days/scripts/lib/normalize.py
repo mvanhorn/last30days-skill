@@ -7,7 +7,7 @@ from datetime import date, datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
 
-from . import dates, schema, x_envelope
+from . import dates, reddit_enrich, schema, x_envelope
 
 
 def _parse_iso_day(value: str | None) -> str | None:
@@ -369,6 +369,7 @@ def _normalize_reddit(
     from_date: str,
     to_date: str,
 ) -> schema.SourceItem:
+    item = reddit_enrich.comments_through(item, to_date)
     top_comments = item.get("top_comments") or []
     comment_text = _join_comment_excerpts(top_comments, "excerpt")
     post_author = str(item.get("author") or "").strip()

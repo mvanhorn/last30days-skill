@@ -515,7 +515,8 @@ def test_pipeline_hackernews_stream_attaches_top_comments(mock_request):
         if url.startswith(hackernews.ALGOLIA_ITEM_URL):
             return {
                 "children": [
-                    {"author": "alice", "text": "<p>Great launch.</p>", "points": 7},
+                    {"author": "alice", "text": "<p>Great launch.</p>", "points": 7,
+                     "created_at": "2026-09-23T12:00:00Z"},
                 ]
             }
         return {
@@ -554,6 +555,7 @@ def test_pipeline_hackernews_stream_attaches_top_comments(mock_request):
             "author": "alice",
             "text": "Great launch.",
             "points": 7,
+            "date": "2026-09-23",
             # No Algolia child id, so the link is the story's discussion page.
             "url": "https://news.ycombinator.com/item?id=1",
         }
