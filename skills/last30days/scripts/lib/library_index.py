@@ -8,6 +8,7 @@ import os
 import re
 import sqlite3
 import stat
+import unicodedata
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import date
@@ -670,7 +671,7 @@ def _search_store_sightings(
 
 
 def _fts_expression(query: str) -> str:
-    tokens = _TOKEN.findall(query)
+    tokens = _TOKEN.findall(unicodedata.normalize("NFC", query))
     return " AND ".join(f'"{token.replace(chr(34), chr(34) * 2)}"' for token in tokens)
 
 

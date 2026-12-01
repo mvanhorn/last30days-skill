@@ -43,6 +43,25 @@ def _write_report(
     return path
 
 
+@pytest.mark.parametrize("query", ["résumé", "re\u0301sume\u0301"])
+def test_search_matches_canonically_equivalent_queries(tmp_path, query):
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    _write_report(
+        memory,
+        name="hiring.md",
+        topic="Hiring",
+        date="2026-07-01",
+        headline="Résumé writing",
+        evidence="Applicants are updating their documents.",
+    )
+    db_path = tmp_path / "library.db"
+    library_index.sync_library(memory, tmp_path / "briefs", db_path=db_path)
+
+    matches = library_index.search(query, db_path=db_path, store_db_path=tmp_path / "store.db")
+    assert [match.topic for match in matches] == ["Hiring"]
+
+
 def test_index_search_relevance_and_incremental_edit_delete_rename(tmp_path):
     memory = tmp_path / "memory"
     memory.mkdir()
