@@ -1005,6 +1005,7 @@ def weighted_rrf(
                 candidate.source = attached.source
                 candidate.title = attached.title
                 candidate.url = attached.url
+                candidate.snippet = attached.snippet
                 if candidate.source_items and candidate.source_items[0] is not attached:
                     candidate.source_items.remove(attached)
                     candidate.source_items.insert(0, attached)
