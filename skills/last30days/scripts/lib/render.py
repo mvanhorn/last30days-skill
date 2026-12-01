@@ -3047,30 +3047,36 @@ def _jobs_digest_block(report: schema.Report) -> tuple[list[str], set[str]]:
         if not entry.get("engine"):
             break
         ranked_first += 1
-    chosen = (
-        f"the first {ranked_first:,} are the roles this run's own ranking and hiring "
-        "themes put highest, the rest are the rarest on this "
-        if ranked_first else "the rarest on this "
-    )
+    def roles_listed(displayed: int) -> str:
+        displayed_ranked = min(ranked_first, displayed)
+        chosen = (
+            f"the first {displayed_ranked:,} are the roles this run's own ranking and hiring "
+            "themes put highest, the rest are the rarest on this "
+            if displayed_ranked else "the rarest on this "
+        )
+        return (
+            f"- Roles listed: {displayed:,} of {distinct:,} distinct roles, {chosen}"
+            "board by department, location and title wording. Each carries the text "
+            "no other role on the board repeats"
+            + _story_search_status(board.get("story_search")) + "."
+            + site_summary
+        )
+
+    sites = [site for site in board.get("board_sites") or [] if isinstance(site, dict)]
+    site_summary = ""
+    if len(sites) > 1:
+        # A Workday tenant read across its career sites: each site's own count.
+        counts = [(str(site.get("site") or ""), int(site.get("roles") or 0)) for site in sites]
+        site_summary = f" Read from {len(sites)} Workday sites: " + ", ".join(
+            f"{_escape_markdown_plain_text(name)} ({roles:,} role{'' if roles == 1 else 's'})"
+            for name, roles in counts
+        ) + "."
     out = [
         "## Jobs Digest",
         "",
         "- Board: " + " | ".join(header),
-        (
-            f"- Roles listed: {len(entries):,} of {distinct:,} distinct roles, {chosen}"
-            "board by department, location and title wording. Each carries the text "
-            "no other role on the board repeats"
-            + _story_search_status(board.get("story_search")) + "."
-        ),
+        roles_listed(len(entries)),
     ]
-    sites = [site for site in board.get("board_sites") or [] if isinstance(site, dict)]
-    if len(sites) > 1:
-        # A Workday tenant read across its career sites: each site's own count.
-        counts = [(str(site.get("site") or ""), int(site.get("roles") or 0)) for site in sites]
-        out[-1] += f" Read from {len(sites)} Workday sites: " + ", ".join(
-            f"{_escape_markdown_plain_text(name)} ({roles:,} role{'' if roles == 1 else 's'})"
-            for name, roles in counts
-        ) + "."
     teams = _named_teams_line(digest.get("teams"))
     if teams:
         out.append(teams)
@@ -3078,6 +3084,7 @@ def _jobs_digest_block(report: schema.Report) -> tuple[list[str], set[str]]:
         out.append(f"- Note: {digest['note']}")
     size = sum(len(line) + 1 for line in out)
     shown: set[str] = set()
+    displayed = 0
     for entry in entries:
         # The title and URL are the board's own text. `_markdown_url_link`
         # links only a one-line http(s) URL and escapes the rest, so neither
@@ -3110,7 +3117,9 @@ def _jobs_digest_block(report: schema.Report) -> tuple[list[str], set[str]]:
             break
         size += len(line) + 1
         out.append(line)
+        displayed += 1
         shown.update(url for url in (entry.get("url"), *(entry.get("urls") or [])) if url)
+    out[3] = roles_listed(displayed)
     return out, shown
 
 

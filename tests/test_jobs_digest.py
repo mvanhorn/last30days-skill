@@ -76,6 +76,22 @@ def test_large_board_stays_under_the_role_cap_and_character_ceiling():
     assert len(block) <= jobs_digest.DIGEST_MAX_CHARS
 
 
+def test_digest_labels_only_roles_that_fit_the_character_budget():
+    roles = [
+        {"title": f"Engineer {i}", "url": f"https://example.test/jobs/{i}",
+         "text": f"Workstream {i} " * 14, "engine": True}
+        for i in range(3)
+    ]
+    report = _report({"open_roles": 3, "digest": {"roles": roles, "distinct_roles": 3}})
+
+    with patch.object(jobs_digest, "DIGEST_MAX_CHARS", 700):
+        lines, shown = render._jobs_digest_block(report)
+
+    assert len("\n".join(lines)) <= 700
+    assert shown == {roles[0]["url"]}
+    assert any("Roles listed: 1 of 3 distinct roles, the first 1 " in line for line in lines)
+
+
 def test_selection_prefers_rare_departments_locations_and_founding_titles():
     items = [role(index, location="Remote") for index in range(60)]
     items.append(role(100, title="Analyst", department="Money as a Service"))
