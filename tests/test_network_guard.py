@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.loopback_ports import ambient_receivers, bind_peer_tcp
+
 
 def _run_probe(tmp_path, body):
     probe = tmp_path / "test_probe.py"
@@ -390,15 +392,12 @@ def test_owned_port_does_not_authorize_another_loopback_address(tmp_path):
     result = _run_probe(tmp_path, f"""
         import socket
         import pytest
+        from tests.loopback_ports import ambient_receivers, bind_peer_tcp
 
-        ambient = socket.socket()
-        ambient.bind(('127.0.0.2', 0))
-        ambient.listen()
-        ambient.setblocking(False)
-
-        def test_exact_address():
-            with ambient, socket.socket() as owned:
-                owned.bind(('127.0.0.1', ambient.getsockname()[1]))
+        @pytest.mark.parametrize("ambient_receivers", [("127.0.0.2", socket.SOCK_STREAM)], indirect=True)
+        def test_exact_address(ambient_receivers):
+            with socket.socket() as owned:
+                ambient = bind_peer_tcp(owned, ambient_receivers)
                 try:
                     with socket.create_connection(ambient.getsockname()) as client:
                         client.sendall({canary.encode()!r})
@@ -422,38 +421,15 @@ def test_owned_tcp_port_does_not_authorize_udp(tmp_path, operation):
     canary = f"protocol-{uuid.uuid4().hex}"
     call = f"sender.sendto({canary.encode()!r}, address)" if operation == "sendto" else f"sender.sendmsg([{canary.encode()!r}], [], 0, address)"
     result = _run_probe(tmp_path, f"""
-        import errno
         import socket
-        from contextlib import ExitStack
-
         import pytest
+        from tests.loopback_ports import ambient_receivers, bind_peer_tcp
 
-        @pytest.fixture(scope="module")
-        def receivers():
-            # Allocate outside the function-scoped guard. An available UDP
-            # port can already be occupied in the separate TCP port space.
-            with ExitStack() as sockets:
-                candidates = []
-                for _ in range(8):
-                    udp = sockets.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
-                    udp.bind(('127.0.0.1', 0))
-                    udp.setblocking(False)
-                    candidates.append(udp)
-                yield candidates
-
-        def test_exact_transport(receivers):
+        @pytest.mark.parametrize("ambient_receivers", [("127.0.0.1", socket.SOCK_DGRAM)], indirect=True)
+        def test_exact_transport(ambient_receivers):
             with socket.socket() as owned, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
-                for ambient in receivers:
-                    address = ambient.getsockname()
-                    try:
-                        owned.bind(address)
-                    except OSError as exc:
-                        if exc.errno != errno.EADDRINUSE:
-                            raise
-                    else:
-                        break
-                else:
-                    pytest.fail("no loopback port available for both TCP and UDP")
+                ambient = bind_peer_tcp(owned, ambient_receivers)
+                address = ambient.getsockname()
                 try:
                     {call}
                 except OSError:
@@ -465,6 +441,16 @@ def test_owned_tcp_port_does_not_authorize_udp(tmp_path, operation):
     assert "1 passed, 1 error" in result.stdout
     assert "Unexpected network attempts" in result.stdout
     assert operation in result.stdout
+
+
+@pytest.mark.parametrize("ambient_receivers", [("127.0.0.1", socket.SOCK_DGRAM)], indirect=True)
+def test_paired_ports_skip_a_tcp_port_that_is_already_listening(ambient_receivers):
+    with socket.socket() as busy, socket.socket() as owned:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        selected = bind_peer_tcp(owned, [busy, *ambient_receivers])
+        assert selected in ambient_receivers
+        assert owned.getsockname()[1] == selected.getsockname()[1]
 
 
 @pytest.mark.parametrize("operation", ["sendto", "sendmsg"])
