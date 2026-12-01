@@ -169,7 +169,7 @@ _PEER_DESCRIPTION = re.compile(
 )
 
 
-def _comparison_snippet_peers(snippet: str) -> list[str]:
+def _comparison_snippet_peers(snippet: str, participants: set[str]) -> list[str]:
     """Read additional choices in an excerpt whose title already identifies the comparison."""
     # A sentence boundary ends a name, while the period in "U.S. Bank" does not.
     snippet = re.sub(r"(?<!\b[A-Z])\.(?=\s)|[\r\n]+", "|", snippet)
@@ -192,11 +192,22 @@ def _comparison_snippet_peers(snippet: str) -> list[str]:
         match.group() for match in _CAPITALIZED_PHRASE.finditer(snippet)
         if _PEER_DESCRIPTION.match(snippet, match.end())
     )
+    # Compare quoted choices to a known participant. A separate comparison of
+    # file formats or features in the same excerpt cannot nominate a product.
+    for clause in re.split(r"[|;!?]", snippet):
+        comparison = re.sub(r"\s+compared\s+(?:with|to)\s+", " vs ", clause, flags=re.IGNORECASE)
+        intro = re.search(r"\b(?:between|compare|compares|compared|comparing)\s+", comparison, re.IGNORECASE)
+        if intro:
+            comparison = re.sub(r"\s+(?:and|with|to)\s+", " vs ", comparison[intro.end():],
+                                count=1, flags=re.IGNORECASE)
+        sides = _comparison_title_names(comparison.strip(" .\t"))
+        if any(name_key(side) in participants for side in sides):
+            names.extend(sides)
     return list(dict.fromkeys(names))
 
 
 def _search_result_phrases(
-    item: dict, topic_tokens: set[str], *, corroborating: bool = False,
+    item: dict, topic_tokens: set[str], participants: set[str], *,
     title_names: list[str] | None = None,
 ) -> list[str]:
     """Mine each search field independently, preserving the only usable brand spelling."""
@@ -204,7 +215,7 @@ def _search_result_phrases(
     snippet = item.get("snippet")
     title = title if isinstance(title, str) else ""
     snippet = snippet if isinstance(snippet, str) else ""
-    if corroborating:
+    if participants:
         # "Alternatives for UI design" names a use case. Peers may follow a colon.
         title = _ALTERNATIVE_USE_CASE.sub(r"\1", title)
         # Keep the row label. A blank corner cell starts a column-header row.
@@ -212,7 +223,7 @@ def _search_result_phrases(
     if title_names is None:
         snippet_phrases = _CAPITALIZED_PHRASE.findall(snippet)
     else:
-        snippet_phrases = _comparison_snippet_peers(snippet)
+        snippet_phrases = _comparison_snippet_peers(snippet, participants)
 
     # "Gamma vs Canva | Gamma.app" on gamma.app credits the publisher.
     # Keep a domain-only brand or a domain explicitly named by another site.
@@ -362,6 +373,9 @@ def _extract_peer_entities(
     topic_tokens = _topic_tokens(topic)
     hosts = [company_resolve._site_host(item.get("url")) for item in items]
     comparisons = _corroborated_titles(items, hosts, topic, topic_tokens)
+    participants = {name_key(name) for names in comparisons.values() for name in names}
+    if participants:
+        participants.add(name_key(topic))
     compared: set[str] = set()
     mentions: dict[str, set[str]] = defaultdict(set)
     counts: Counter[str] = Counter()
@@ -378,9 +392,7 @@ def _extract_peer_entities(
             if _CAPITALIZED_PHRASE.fullmatch(standalone):
                 mentions[standalone.lower()].add(hosts[index])
         names_in_title = set(names or ())
-        phrases = _search_result_phrases(
-            item, topic_tokens, corroborating=bool(comparisons), title_names=names,
-        )
+        phrases = _search_result_phrases(item, topic_tokens, participants, title_names=names)
         for raw in phrases:
             candidate = _normalize_candidate(raw)
             in_title = raw in names_in_title
