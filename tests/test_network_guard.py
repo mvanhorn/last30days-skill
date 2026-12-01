@@ -422,17 +422,38 @@ def test_owned_tcp_port_does_not_authorize_udp(tmp_path, operation):
     canary = f"protocol-{uuid.uuid4().hex}"
     call = f"sender.sendto({canary.encode()!r}, address)" if operation == "sendto" else f"sender.sendmsg([{canary.encode()!r}], [], 0, address)"
     result = _run_probe(tmp_path, f"""
+        import errno
         import socket
+        from contextlib import ExitStack
+
         import pytest
 
-        ambient = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        ambient.bind(('127.0.0.1', 0))
-        ambient.setblocking(False)
+        @pytest.fixture(scope="module")
+        def receivers():
+            # Allocate outside the function-scoped guard. An available UDP
+            # port can already be occupied in the separate TCP port space.
+            with ExitStack() as sockets:
+                candidates = []
+                for _ in range(8):
+                    udp = sockets.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+                    udp.bind(('127.0.0.1', 0))
+                    udp.setblocking(False)
+                    candidates.append(udp)
+                yield candidates
 
-        def test_exact_transport():
-            with ambient, socket.socket() as owned, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
-                address = ambient.getsockname()
-                owned.bind(address)
+        def test_exact_transport(receivers):
+            with socket.socket() as owned, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+                for ambient in receivers:
+                    address = ambient.getsockname()
+                    try:
+                        owned.bind(address)
+                    except OSError as exc:
+                        if exc.errno != errno.EADDRINUSE:
+                            raise
+                    else:
+                        break
+                else:
+                    pytest.fail("no loopback port available for both TCP and UDP")
                 try:
                     {call}
                 except OSError:
