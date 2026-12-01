@@ -16,7 +16,7 @@ use last30days_core::markdown::{
 use last30days_core::relevance::{PreparedQuery, token_overlap_relevance, tokenize};
 use last30days_core::signals::{
     DateKind, FreshnessMode, GithubItemKind, GroundingPolicy, SignalItem, annotate_stream,
-    engagement_raw, engagement_score,
+    engagement_raw, engagement_score, parse_ymd_days, recency_score_from_days,
 };
 
 fn str_set(items: &[&str]) -> BTreeSet<String> {
@@ -364,6 +364,29 @@ fn signals_engagement_formulas() {
         engagement_score(&gh_repo),
         None,
         "repo snapshot has no engagement score"
+    );
+}
+
+#[test]
+fn signals_parse_ymd_days_rejects_noncanonical_dates() {
+    for raw in [
+        "2026-+1-01",
+        "+026-01-01",
+        "2026-01-+1",
+        "0000-01-01",
+        "2026-00-01",
+        "2026-01-00",
+        "2023-02-29",
+    ] {
+        assert!(parse_ymd_days(raw).is_err(), "accepted {raw}");
+    }
+    assert!(parse_ymd_days("2024-02-29").is_ok(), "leap day rejected");
+
+    let reference = parse_ymd_days("2026-01-10").expect("reference date");
+    assert_eq!(
+        recency_score_from_days(Some("2026-+1-03"), 30, reference),
+        0,
+        "signed month should not score as fresh"
     );
 }
 

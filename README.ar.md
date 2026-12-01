@@ -1,6 +1,6 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | العربية | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md)
+[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | العربية | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md)
 
 <p align="center">
   <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days: البحث في أحاديث الناس وتفاعلهم باستخدام وكيل ذكاء اصطناعي" />
@@ -331,6 +331,8 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 ## الإعدادات
 
 **أين تحفظ نتائج البحث؟** يستخدم `LAST30DAYS_MEMORY_DIR` المسار `~/Documents/Last30Days/` افتراضيا، وعلى Windows المسار `C:\Users\<you>\Documents\Last30Days\`، ويمكن تغييره عبر متغير البيئة أو `--save-dir <path>` في تشغيل محدد، كما يتيح `--output <file>` تحديد ملف نتيجة بعينه وفقا للصيغة التي تختارها باستخدام `--emit`، و`--save-suffix=<name>` لحفظ نسخ متعددة من الموضوع نفسه، وينتج كل تشغيل مع `--save-dir` ملفا بصيغة `<slug>-raw[-suffix].md`، ولرؤية عمليات الكتابة المخطط لها مسبقا استخدم `--preflight`
+
+**حفظ الملخص بعد كل دور.** تسجّل إضافة Claude Code خطاف `Stop` (`.claude-plugin/hooks.json`) يشغّل `scripts/capture_brief_hook.py` بعد كل دور. يعمل محليا فقط: عندما ينتهي الدور بملخص last30days مكتمل، يحفظ نسخة منه في `LAST30DAYS_MEMORY_DIR`، ولا يكتب شيئا في الأدوار الأخرى. اضبط `LAST30DAYS_AUTO_CAPTURE=off` لإيقافه. لا تحصل المضيفات الأخرى على هذا الخطاف إلا إذا شغّلت `setup --install-hooks`.
 
 **مخرجات منظمة للوكلاء والأتمتة:** اطلب من `/last30days` إخراج JSON للحصول على ملف تعريف الوكيل المستقر ذي الإصدار المحدد، وإذا كنت تستخدم السكربت مباشرة لأغراض التطوير أو الأتمتة فنفذ `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json`، وأضف `--json-profile=raw` فقط عندما تحتاج إلى بيانات `Report` الداخلية دون ترقيم إصدار، وتفاصيل الحقول في [مرجع تصدير JSON](docs/reference/json-export.md)
 

@@ -468,7 +468,7 @@ def list_topics() -> List[Dict[str, Any]]:
                       (SELECT COUNT(*) FROM memberships WHERE topic_id = t.id) as finding_count,
                       (SELECT MAX(run_date) FROM research_runs WHERE topic_id = t.id) as last_run,
                       (SELECT status FROM research_runs WHERE topic_id = t.id
-                       ORDER BY created_at DESC LIMIT 1) as last_status
+                       ORDER BY created_at DESC, id DESC LIMIT 1) as last_status
                FROM topics t
                ORDER BY t.name"""
         ).fetchall()
@@ -1331,7 +1331,12 @@ def get_stats() -> Dict[str, Any]:
             (week_ago,),
         ).fetchone()[0]
         cost_7d = conn.execute(
-            "SELECT COALESCE(SUM(token_cost), 0) FROM research_runs WHERE run_date >= ?",
+            """SELECT COALESCE(SUM(token_cost), 0)
+               FROM (
+                   SELECT token_cost FROM research_runs WHERE run_date >= ?1
+                   UNION ALL
+                   SELECT token_cost FROM removed_run_usage WHERE run_day >= ?1
+               )""",
             (week_ago,),
         ).fetchone()[0]
 

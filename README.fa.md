@@ -1,6 +1,6 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | فارسی | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md)
+[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | فارسی | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md)
 
 <p align="center">
   <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - یک موتور جستجو با هدایت ایجنت هوش مصنوعی که بر اساس مردم جستجو می‌کند، نه ویراستاران" />
@@ -320,6 +320,8 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 دو موردی که احتمالاً در روز اول می‌خواهید بدانید:
 
 **محل ذخیره فایل‌های پژوهش.** مقدار `LAST30DAYS_MEMORY_DIR` به طور پیش‌فرض مسیر `~/Documents/Last30Days/` است (ویندوز: `C:\Users\<you>\Documents\Last30Days\`). با تنظیم این متغیر محیطی در شل خود روی هر مسیری، یا با پرچم `--save-dir <path>` در هر اجرا آن را بازنویسی کنید. زمانی که نتیجه رندرشده را در یک مسیر دقیق نیاز دارید، با استفاده از قالبی که با `--emit` مشخص شده از `--output <file>` استفاده کنید. از `--save-suffix=<name>` برای تفکیک نسخه‌های متعدد از یک موضوع استفاده کنید (مثلاً برای هر کلاینت). هر اجرای `--save-dir` فایلی با نام `<slug>-raw[-suffix].md` تولید می‌کند. به صورت اختیاری `python3 skills/last30days/scripts/last30days.py --preflight` را اجرا کنید تا عملیات نوشتن برنامه‌ریزی‌شده را بدون شروع پژوهش بررسی کنید.
+
+**ذخیره خلاصه بعد از هر نوبت.** افزونه Claude Code یک هوک `Stop` (`.claude-plugin/hooks.json`) ثبت می‌کند که بعد از هر نوبت `scripts/capture_brief_hook.py` را اجرا می‌کند. این هوک فقط روی دستگاه شما کار می‌کند: وقتی نوبتی با یک خلاصه کامل last30days تمام شود، یک نسخه از آن را در `LAST30DAYS_MEMORY_DIR` ذخیره می‌کند و در نوبت‌های دیگر چیزی نمی‌نویسد. برای خاموش کردن آن `LAST30DAYS_AUTO_CAPTURE=off` را تنظیم کنید. میزبان‌های دیگر فقط با اجرای `setup --install-hooks` این هوک را می‌گیرند.
 
 **خروجی ساختاریافته برای ایجنت‌ها و جریان‌های کاری.** از `/last30days` درخواست JSON با قابلیت خوانش ماشینی کنید تا پروفایل پایدار و نسخه‌دار ایجنت را دریافت نمایید. برای استفاده مستقیم از موتور در اسکریپت‌ها یا محیط توسعه، دستور `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json` را اجرا کنید؛ پرچم `--json-profile=raw` را تنها زمانی اضافه کنید که به خروجی داخلی بدون نسخه `Report` نیاز دارید. به [مرجع فیلدهای خروجی JSON و سیاست نسخه‌بندی](docs/reference/json-export.md) مراجعه کنید.
 

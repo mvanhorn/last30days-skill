@@ -1,6 +1,6 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | Tiếng Việt | [Русский](README.ru.md)
+[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | Tiếng Việt | [Русский](README.ru.md) | [Українська](README.uk.md)
 
 <p align="center">
   <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - an AI agent-led search engine that searches people, not editors" />
@@ -324,6 +324,8 @@ Xem [CONFIGURATION.md](CONFIGURATION.md) để biết ma trận khóa đầy đ�
 Hai điều bạn có thể sẽ muốn biết ngay ngày đầu:
 
 **Nơi lưu file nghiên cứu.** `LAST30DAYS_MEMORY_DIR` mặc định là `~/Documents/Last30Days/` (Windows: `C:\Users\<you>\Documents\Last30Days\`). Ghi đè bằng cách đặt biến môi trường đó thành bất kỳ đường dẫn nào trong shell của bạn, hoặc `--save-dir <path>` mỗi lượt chạy. Dùng `--output <file>` khi bạn cần kết quả đã kết xuất tại một đường dẫn chính xác, dùng định dạng được chọn bởi `--emit`. Dùng `--save-suffix=<name>` để giữ nhiều biến thể của cùng một chủ đề riêng biệt (ví dụ theo khách hàng). Mỗi lượt chạy `--save-dir` tạo ra `<slug>-raw[-suffix].md`. Tuỳ chọn chạy `python3 skills/last30days/scripts/last30days.py --preflight` để xem lại các lần ghi dự kiến mà không bắt đầu nghiên cứu.
+
+**Lưu brief sau mỗi lượt.** Plugin Claude Code đăng ký một hook `Stop` (`.claude-plugin/hooks.json`) chạy `scripts/capture_brief_hook.py` sau mỗi lượt. Hook chỉ chạy trên máy của bạn: khi một lượt kết thúc bằng một brief last30days hoàn chỉnh, nó lưu một bản sao vào `LAST30DAYS_MEMORY_DIR`, và không ghi gì ở các lượt khác. Đặt `LAST30DAYS_AUTO_CAPTURE=off` để tắt. Các host khác chỉ có hook này nếu bạn chạy `setup --install-hooks`.
 
 **Đầu ra có cấu trúc cho agent và workflow.** Hãy yêu cầu `/last30days` cho JSON có thể đọc bằng máy để nhận hồ sơ agent ổn định, có phiên bản. Để dùng engine trực tiếp trong script hoặc phát triển, chạy `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json`; chỉ thêm `--json-profile=raw` khi bạn cần bản dump `Report` nội bộ không phiên bản. Xem [JSON export field reference and versioning policy](docs/reference/json-export.md).
 
