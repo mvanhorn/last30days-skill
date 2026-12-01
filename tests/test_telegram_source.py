@@ -295,6 +295,28 @@ def test_malformed_post_rows_do_not_abort_channel(monkeypatch):
     assert items["2"]["engagement"] == {"views": 0, "reactions": 0, "subscribers": 0}
 
 
+def test_non_list_posts_are_treated_as_empty(monkeypatch):
+    def mock_get(url, **kwargs):
+        return {
+            "success": True,
+            "channel": "unavailable",
+            "posts": "unavailable",
+            "has_more": False,
+        }
+
+    monkeypatch.setattr(telegram.http, "get", mock_get)
+
+    result = telegram.search_telegram(
+        "AI agents",
+        "2026-08-01",
+        "2026-08-21",
+        token="test-key",
+        config={"TELEGRAM_SOURCES": "testchannel"},
+    )
+
+    assert result["items"] == []
+
+
 def test_topic_relevance_scoring(monkeypatch):
     def mock_get(url, **kwargs):
         return {
