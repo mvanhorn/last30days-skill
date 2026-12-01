@@ -190,6 +190,11 @@ class TestBrowserChoice:
         monkeypatch.setattr(env.os, "name", "nt")
         assert env.read_reddit_session_cookie({}, "chrome") == (None, "unsupported-encryption")
 
+    def test_windows_zen_store_is_read_like_firefox(self, spy, monkeypatch):
+        monkeypatch.setattr(env.os, "name", "nt")
+        spy.logged_in = {"zen"}
+        assert env.read_reddit_session_cookie({}, "zen") == (COOKIE, "ok")
+
 
 class TestSetup:
     def test_yes_scans_chrome_first_records_the_browser_and_never_prints_the_cookie(self, spy, tmp_path):
@@ -203,6 +208,15 @@ class TestSetup:
         assert "REDDIT_FROM_BROWSER=firefox" in text
         assert "REDDIT_SESSION_OFFERED=true" in text
         assert COOKIE not in text and COOKIE not in json.dumps(result)
+
+    def test_yes_finds_a_zen_login_after_firefox(self, spy, tmp_path):
+        env_path = tmp_path / ".env"
+        spy.logged_in = {"zen"}
+        result = setup_wizard.run_reddit_session_setup({}, env_path, consent=True)
+        assert result["status"] == "found" and result["browser"] == "zen"
+        checked = [c["browser"] for c in result["checked"]]
+        assert checked.index("firefox") < checked.index("zen")
+        assert "REDDIT_FROM_BROWSER=zen" in env_path.read_text(encoding="utf-8")
 
     def test_no_records_the_refusal_and_the_offer(self, spy, tmp_path):
         env_path = tmp_path / ".env"

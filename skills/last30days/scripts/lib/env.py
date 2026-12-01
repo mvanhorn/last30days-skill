@@ -1390,10 +1390,13 @@ SCHEDULED_RUN_VAR = "LAST30DAYS_SCHEDULED_RUN"
 REDDIT_SESSION_SCHEDULED_VAR = "LAST30DAYS_REDDIT_SESSION_SCHEDULED"
 REDDIT_COOKIE_DOMAIN = ".reddit.com"
 REDDIT_COOKIE_NAMES = ("reddit_session",)
-# Setup's scan order for the Reddit login: Chrome first, then the rest.
-REDDIT_SETUP_BROWSERS = (
-    "chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "chromium", "firefox", "safari",
-)
+FIREFOX_FORMAT_BROWSERS = ("firefox", "zen")
+SILENT_COOKIE_BROWSERS = (*FIREFOX_FORMAT_BROWSERS, "safari")
+CHROMIUM_COOKIE_BROWSERS = ("chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "chromium")
+COOKIE_BROWSER_NAMES = (*SILENT_COOKIE_BROWSERS, *CHROMIUM_COOKIE_BROWSERS)
+# Setup's scan order for X and the Reddit login: Chromium first, so Safari's
+# usual Full Disk Access prompt is reached last.
+SETUP_SCAN_BROWSERS = (*CHROMIUM_COOKIE_BROWSERS, *SILENT_COOKIE_BROWSERS)
 
 
 # Placeholder for a provider key served by the API-key proxy (lib/proxy.py
@@ -1496,7 +1499,7 @@ def read_reddit_session_cookie(
     name = str(browser or config.get(REDDIT_FROM_BROWSER_VAR) or "").strip().lower()
     if name not in COOKIE_BROWSER_NAMES:
         return None, "error"
-    if os.name == "nt" and name != "firefox":
+    if os.name == "nt" and name not in FIREFOX_FORMAT_BROWSERS:
         return None, "unsupported-encryption"
     try:
         from . import cookie_extract
@@ -1512,9 +1515,6 @@ def read_reddit_session_cookie(
     _http.add_fixture_redactions([value])
     return value, "ok"
 
-COOKIE_BROWSER_NAMES = (
-    "firefox", "safari", "chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "chromium"
-)
 
 
 def cookie_access_denied(config: dict[str, Any]) -> bool:
@@ -1543,12 +1543,12 @@ def cookie_extraction_browsers(config: dict[str, Any]) -> list[str]:
     (Chrome, Brave, Edge, Vivaldi, Opera, Arc, Dia, Chromium) is available only when
     explicitly selected because reading their cookies on macOS requires the
     browser's Safe Storage Keychain key, which triggers a system password prompt
-    that cannot be reliably suppressed. On Windows only Firefox cookie
+    that cannot be reliably suppressed. On Windows only Firefox and Zen cookie
     extraction is supported; Chrome and Edge use DPAPI-encrypted cookie stores
     that are not yet supported.
 
-    - ``FROM_BROWSER=<name>`` - a single browser (e.g. ``firefox``, ``brave``,
-      ``edge``, ``arc``).
+    - ``FROM_BROWSER=<name>`` - a single browser (e.g. ``firefox``, ``zen``,
+      ``brave``, ``edge``, ``arc``).
     - ``FROM_BROWSER=firefox,safari`` - a comma-separated explicit browser list.
     - ``FROM_BROWSER=auto`` - also try every Chromium browser (user accepts the
       Keychain dialog when needed).
@@ -1561,8 +1561,8 @@ def cookie_extraction_browsers(config: dict[str, Any]) -> list[str]:
     """
     if not x_policy(config).cookie_discovery or cookie_access_denied(config):
         return []
-    silent_browsers = list(COOKIE_BROWSER_NAMES[:2])
-    chromium_browsers = list(COOKIE_BROWSER_NAMES[2:])
+    silent_browsers = list(SILENT_COOKIE_BROWSERS)
+    chromium_browsers = list(CHROMIUM_COOKIE_BROWSERS)
     known_browsers = list(COOKIE_BROWSER_NAMES)
     from_browser = (config.get("FROM_BROWSER") or "").strip().lower()
     if not from_browser:

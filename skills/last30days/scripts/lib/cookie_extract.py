@@ -131,6 +131,42 @@ def _get_firefox_profiles_dir() -> Optional[Path]:
     return None
 
 
+def _zen_profiles_dir_candidates() -> list[Path]:
+    system = platform.system()
+    home = Path.home()
+    if system == "Darwin":
+        return [home / "Library" / "Application Support" / "zen"]
+    if system == "Linux":
+        xdg_config = os.environ.get("XDG_CONFIG_HOME")
+        config_home = Path(xdg_config) if xdg_config and os.path.isabs(xdg_config) else home / ".config"
+        return [
+            home / ".zen",
+            config_home / "zen",
+            home / ".var" / "app" / "app.zen_browser.zen" / ".zen",
+        ]
+    return [home / "AppData" / "Roaming" / "zen"]
+
+
+def _get_zen_profiles_dir() -> Optional[Path]:
+    """Return the Zen Browser profiles directory, or None.
+
+    Zen is a Firefox fork with the same profiles.ini and cookies.sqlite
+    layout. On Linux, older and tarball builds use ~/.zen, current builds
+    use $XDG_CONFIG_HOME/zen, and the Flatpak keeps ~/.zen inside its sandbox.
+    """
+    denied = None
+    for path in _zen_profiles_dir_candidates():
+        try:
+            if path_is_dir(path):
+                return path
+        except PermissionError as exc:
+            if denied is None:
+                denied = exc
+    if denied is not None:
+        raise denied
+    return None
+
+
 def _load_profiles_ini(ini_path: Path) -> configparser.ConfigParser:
     """Parse Firefox profiles.ini, retrying UTF-16 LE used on Windows (#1067)."""
     config = configparser.ConfigParser()
@@ -533,6 +569,17 @@ def extract_firefox_cookies(
     return result[0] if result is not None else None
 
 
+def extract_zen_cookies(
+    domain: str, cookie_names: List[str]
+) -> Optional[Dict[str, str]]:
+    """Extract cookies from Zen Browser, read the same way as Firefox."""
+    profiles_dir = _get_zen_profiles_dir()
+    if profiles_dir is None:
+        logger.debug("Zen profiles directory not found")
+        return None
+    return _try_firefox_dir(profiles_dir, domain, cookie_names)
+
+
 def extract_chrome_cookies(
     domain: str, cookie_names: List[str]
 ) -> Optional[Dict[str, str]]:
@@ -665,11 +712,11 @@ def extract_cookies(
     See extract_cookies_with_source() for selection and permission-error behavior.
 
     Args:
-        browser: One of 'firefox', 'chrome', 'brave', 'edge', 'vivaldi',
+        browser: One of 'firefox', 'zen', 'chrome', 'brave', 'edge', 'vivaldi',
             'opera', 'arc', 'dia', 'chromium', 'safari', or 'auto'.
             'auto' tries browsers in platform-appropriate order:
-            - macOS: Chrome -> Brave -> Edge -> Vivaldi -> Opera -> Arc -> Dia -> Chromium -> Firefox -> Safari
-            - Linux: Firefox only
+            - macOS: Chrome -> Brave -> Edge -> Vivaldi -> Opera -> Arc -> Dia -> Chromium -> Firefox -> Zen -> Safari
+            - Linux and Windows: Firefox -> Zen
         domain: The cookie domain to match (e.g. ".x.com").
         cookie_names: List of cookie names to extract.
 
@@ -749,7 +796,7 @@ def extract_cookies_with_source(
     access or database read error does not stop later candidates from being tried.
 
     Args:
-        browser: One of 'firefox', 'chrome', 'brave', 'edge', 'vivaldi',
+        browser: One of 'firefox', 'zen', 'chrome', 'brave', 'edge', 'vivaldi',
             'opera', 'arc', 'dia', 'chromium', 'safari', or 'auto'.
         domain: Bare or dot-prefixed cookie domain (e.g. "x.com" or ".x.com").
         cookie_names: List of cookie names to extract.
@@ -766,6 +813,7 @@ def extract_cookies_with_source(
     """
     extractors = {
         "firefox": extract_firefox_cookies,
+        "zen": extract_zen_cookies,
         "chrome": extract_chrome_cookies,
         "brave": extract_brave_cookies,
         "edge": extract_edge_cookies,
@@ -789,16 +837,14 @@ def extract_cookies_with_source(
 
     # Auto mode: try browsers in platform-appropriate order.
     # Note: the skill's own entry point (env.extract_browser_credentials) builds
-    # its own list that tries the SILENT browsers (Firefox, Safari) first to
+    # its own list that tries the SILENT browsers first to
     # avoid macOS Keychain prompts. This standalone "auto" is Chromium-first; the
     # two orderings are intentional for their respective callers.
     system = platform.system()
     if system == "Darwin":
-        order = ["chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "chromium", "firefox", "safari"]
-    elif system == "Linux":
-        order = ["firefox"]
+        order = ["chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "chromium", "firefox", "zen", "safari"]
     else:
-        order = ["firefox"]
+        order = ["firefox", "zen"]
 
     fallback = None
     first_denial = None

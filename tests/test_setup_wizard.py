@@ -955,17 +955,17 @@ class TestGetSetupStatusText:
     def test_consented_scan_with_no_match_shows_manual_alternative(self):
         for firefox in (False, True):
             results = {"cookies_found": {}, "browser_cookie_scan_attempted": True,
-                       "firefox_scanned": firefox, "ytdlp_action": "already_installed"}
+                       "firefox_format_scanned": firefox, "ytdlp_action": "already_installed"}
             text = setup_wizard.get_setup_status_text(results)
             assert "No complete X login" in text
             assert "AUTH_TOKEN and CT0" in text
-            assert ("Firefox permanent private browsing" in text) == firefox
+            assert ("Firefox or Zen permanent private browsing" in text) == firefox
             for changes in ({"browser_cookie_scan_attempted": False},
                             {"cookies_found": {"x": "firefox"}}):
                 other = setup_wizard.get_setup_status_text({**results, **changes})
                 assert "No complete X login" not in other
                 assert "AUTH_TOKEN and CT0" not in other
-                assert "Firefox permanent private browsing" not in other
+                assert "Firefox or Zen permanent private browsing" not in other
 
     def test_consented_permission_denial_reports_x_and_safe_alternatives(self):
         with patch(
@@ -983,6 +983,18 @@ class TestGetSetupStatusText:
         assert "AUTH_TOKEN" in text and "CT0" in text
         assert "XAI_API_KEY" in text
         assert "/private/secret" not in text
+
+    @pytest.mark.parametrize("browser, hinted", [("firefox", True), ("zen", True), ("edge", False)])
+    def test_clear_cookies_hint_follows_firefox_format_browsers(self, browser, hinted):
+        with patch(
+            "lib.cookie_extract.extract_cookies_with_source", return_value=None
+        ), patch("shutil.which", return_value=None):
+            results = setup_wizard.run_auto_setup(
+                {"FROM_BROWSER": browser}, allow_browser_cookies=True
+            )
+        assert results["firefox_format_scanned"] is hinted
+        text = setup_wizard.get_setup_status_text(results)
+        assert ("permanent private browsing" in text) is hinted
 
     def test_missing_cookies_do_not_record_permission_denial(self):
         with patch(

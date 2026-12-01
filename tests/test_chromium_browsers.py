@@ -21,7 +21,7 @@ from lib.chrome_cookies import (
 
 # The Chromium-based browsers added on top of the original Chrome support.
 NEW_CHROMIUM_BROWSERS = ["brave", "edge", "vivaldi", "opera", "arc", "dia", "chromium"]
-ALL_AUTO_BROWSERS = ["firefox", "safari", "chrome", *NEW_CHROMIUM_BROWSERS]
+ALL_AUTO_BROWSERS = ["firefox", "zen", "safari", "chrome", *NEW_CHROMIUM_BROWSERS]
 
 
 def _base_config(**overrides):
@@ -106,7 +106,7 @@ class TestEnvBrowserSelection:
 
     @patch("lib.cookie_extract.extract_cookies")
     def test_auto_tries_every_chromium_browser(self, mock_extract):
-        """FROM_BROWSER=auto tries Firefox/Safari plus the whole Chromium family."""
+        """FROM_BROWSER=auto tries Firefox/Zen/Safari plus the whole Chromium family."""
         mock_extract.return_value = None  # force it to try them all
         config = _base_config(FROM_BROWSER="auto")
 
