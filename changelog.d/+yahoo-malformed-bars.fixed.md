@@ -1,0 +1,1 @@
+- Keep valid Yahoo Finance daily closes when individual chart bars have invalid timestamps or non-finite prices.

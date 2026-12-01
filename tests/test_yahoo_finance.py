@@ -1502,3 +1502,15 @@ def test_runbook_tells_the_host_to_find_the_ticker_through_the_isolated_search()
     names = ("runtime", "setup-wizard", "research-runbook", "synthesis")
     total = len(root) + sum(len(reference_text(name).encode("utf-8")) for name in names)
     assert total <= 191_500
+
+
+def test_malformed_chart_bars_do_not_erase_the_price_window(monkeypatch):
+    chart = _chart("NVDA", NVDA_CLOSES)
+    result = chart["results"]["chart"]["result"][0]
+    result["timestamp"][3:3] = [10**20, result["timestamp"][3]]
+    result["indicators"]["quote"][0]["close"][3:3] = [204.0, float("nan")]
+    report, _fake = _attach(
+        monkeypatch, NVIDIA, charts={"NVDA": chart, "^GSPC": NVDA_CHARTS["^GSPC"]},
+    )
+
+    assert _footer(report) == [NVDA_LINE]

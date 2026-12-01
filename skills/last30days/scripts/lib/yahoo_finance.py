@@ -62,6 +62,7 @@ raises.
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 import threading
@@ -321,9 +322,15 @@ def _fetch_window_uncached(symbol: str, range_from: str, range_to: str) -> dict[
         for stamp, close in zip(stamps, closes):
             if not isinstance(close, (int, float)) or isinstance(close, bool):
                 continue
-            day = datetime.fromtimestamp(stamp + offset, timezone.utc).date().isoformat()
-            if range_from <= day <= range_to:
-                bars.append((day, round(float(close), 4)))
+            if not isinstance(stamp, (int, float)) or isinstance(stamp, bool):
+                continue
+            try:
+                close = float(close)
+                day = datetime.fromtimestamp(stamp + offset, timezone.utc).date().isoformat()
+            except (OverflowError, OSError, ValueError):
+                continue
+            if math.isfinite(close) and range_from <= day <= range_to:
+                bars.append((day, round(close, 4)))
     except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
         return {"error": f"schema: unexpected chart response ({exc!r})"}
     return {
