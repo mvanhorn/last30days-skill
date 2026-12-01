@@ -1486,7 +1486,7 @@ def search_github_project(
     depth: str = "default",
     token: Optional[str] = None,
     *,
-    failure_out: Optional[List[str]] = None,
+    failure_out: Optional[List[tuple[str, str]]] = None,
 ) -> List[Dict[str, Any]]:
     """Project-mode GitHub search: fetch stars, README, releases, top issues for repos.
 
@@ -1496,7 +1496,7 @@ def search_github_project(
         to_date: End date (YYYY-MM-DD).
         depth: 'quick', 'default', or 'deep'.
         token: Optional GitHub token.
-        failure_out: Optional list of repository lookup failures for source coverage.
+        failure_out: Optional list of (repository, raw lookup error) pairs for source coverage.
 
     Returns:
         List of SourceItems, one per repo.
@@ -1527,11 +1527,11 @@ def search_github_project(
             except Exception as exc:
                 _log(f"Project enrichment failed for {repo}: {exc}")
                 if failure_out is not None:
-                    failure_out.append(f"{repo}: {exc}")
+                    failure_out.append((repo, str(exc)))
                 continue
 
             if failure_out is not None:
-                failure_out.extend(f"{repo}: {detail}" for detail in enrichment.get("failures", []))
+                failure_out.extend((repo, reason) for reason in enrichment.get("failures", []))
             info = enrichment.get("info")
             if not info:
                 _log(f"No repo info for {repo}, skipping")

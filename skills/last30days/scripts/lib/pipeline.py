@@ -3397,12 +3397,13 @@ def run(
                         f"Project mode found no activity for {', '.join(github_repos)} in the window",
                     )
                 if project_failures:
-                    details = sorted(set(project_failures))
+                    failures = sorted(set(project_failures))
                     state = min(
-                        (http.classify_failure(message=detail) for detail in details),
+                        (http.classify_failure(message=reason) for _, reason in failures),
                         key=lambda value: health.FAILURE_SPECIFICITY.get(value, 9),
                     )
-                    bundle.record_failure("github", state, " | ".join(details))
+                    detail = " | ".join(f"{repo}: {reason}" for repo, reason in failures)
+                    bundle.record_failure("github", state, detail)
             except Exception as exc:
                 bundle.errors_by_source["github"] = f"Project-mode failed: {exc}"
                 state, attempted = _classify_source_failure(exc)

@@ -432,6 +432,7 @@ def test_pipeline_github_reserves_return_margin_for_comment_enrichment():
 @pytest.mark.parametrize(("names", "expected", "kept"), [
     (["future"], "no-results", []),
     (["timeout"], "timeout", []),
+    (["json-schema"], "unreachable", []),
     (["usable", "timeout"], "partial", ["acme/usable"]),
     (["release-timeout"], "partial", ["acme/release-timeout"]),
 ])
@@ -444,6 +445,8 @@ def test_pinned_project_lookup_preserves_transport_failures_and_valid_siblings(m
         path = urlparse(request.full_url).path
         if path in ("/repos/acme/timeout", "/repos/acme/release-timeout/releases"):
             raise URLError(TimeoutError("TLS handshake timed out"))
+        if path == "/repos/acme/json-schema":
+            raise URLError(ConnectionRefusedError("connection refused"))
         if path.endswith("/releases"):
             result = [{"tag_name": "v1", "published_at": "2024-03-28"}]
         elif path.startswith("/repos/acme/"):
@@ -466,5 +469,7 @@ def test_pinned_project_lookup_preserves_transport_failures_and_valid_siblings(m
     outcome = report.source_status["github"]
     assert outcome.state == expected and outcome.attempted
     assert [i.container for i in report.items_by_source.get("github", [])] == kept
-    if expected != "no-results":
+    if expected == "unreachable":
+        assert "connection refused" in outcome.detail and "acme/json-schema" in outcome.detail
+    elif expected != "no-results":
         assert "timed out" in outcome.detail and "acme/" in outcome.detail
