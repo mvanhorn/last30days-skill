@@ -142,8 +142,13 @@ def _text(node: _Node) -> str:
     return " ".join(text for text, _anchor in _segments(node))
 
 
+def _ascii_fold(text: str) -> str:
+    """Strip diacritics so "José" and "Jose" compare as the same name."""
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+
+
 def _tokens(text: str) -> list[str]:
-    return linkedin._normalize_name(text).split()
+    return linkedin._normalize_name(_ascii_fold(text)).split()
 
 
 def _has_name(node: _Node, name: list[str], memo: dict[int, bool]) -> bool:
@@ -315,8 +320,7 @@ def _employer_host(
 
 
 def _slug(full_name: str) -> str:
-    ascii_name = unicodedata.normalize("NFKD", full_name).encode("ascii", "ignore").decode("ascii")
-    return re.sub(r"[^a-z0-9]+", "-", ascii_name.lower()).strip("-")
+    return re.sub(r"[^a-z0-9]+", "-", _ascii_fold(full_name).lower()).strip("-")
 
 
 def _candidates(host: str, full_name: str) -> list[str]:
