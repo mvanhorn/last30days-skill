@@ -251,6 +251,7 @@ _TITLE_BREAK = re.compile(r"[|:?,]|\s+[-–—]\s+")
 _TITLE_SUFFIX = re.compile(r"\s+(?:\((?:19|20)\d{2}\)|compared)$", re.IGNORECASE)
 _BARE_YEAR = re.compile(r"\s+(?:19|20)\d{2}$")
 _CATEGORY_ENDINGS = frozenset({"apps", "editors", "platforms", "providers", "services", "tools"})
+_ALTERNATIVE_TARGET = re.compile(rf"\b(?i:alternatives?\s+to)\s+({_CAPITALIZED_PHRASE.pattern})$")
 
 
 def _comparison_title_names(title: str) -> list[str]:
@@ -271,6 +272,100 @@ def _comparison_title_names(title: str) -> list[str]:
         if len({name.lower() for name in names}) >= 2:
             return names
     return []
+
+
+def _expand_headline_shorthand(item: dict) -> dict:
+    """Use the full alternative target when this headline restates it in a comparison."""
+    title = item.get("title")
+    if not isinstance(title, str) or ":" not in title:
+        return item
+    heading, _, rest = title.partition(":")
+    target = _ALTERNATIVE_TARGET.search(heading.strip())
+    if not target or _VERSUS.search(heading):
+        return item
+    clause = _TITLE_BREAK.split(rest, maxsplit=1)[0]
+    separators = list(_VERSUS.finditer(clause.strip()))
+    names = _comparison_title_names(clause)
+    if len(separators) != 1 or len(names) != 2:
+        return item
+    full = target.group(1)
+    full_key = name_key(full)
+    keys = [name_key(name) for name in names]
+    short = [i for i, key in enumerate(keys) if key and full_key.startswith(key + " ")]
+    if len(short) != 1 or full_key in keys:
+        return item
+    # Only qualify this occurrence. Another article may compare the company itself.
+    side = short[0]
+    pivot = len(clause) - len(clause.lstrip()) + separators[0].end() if side else 0
+    start = len(heading) + 1 + clause.index(names[side], pivot)
+    return {**item, "title": title[:start] + full + title[start + len(names[side]):]}
+
+
+_RENAME_CUE = re.compile(r"\b(?:formerly|previously|renamed|rebranded|now (?:called|known as))\b", re.I)
+_RENAME_CLAUSES = re.compile(r"(?<!\b[A-Z]\.)(?<=[.!?])\s+|[\r\n|;]+")
+_RENAMED = re.compile(
+    rf"^(?P<old>{_CAPITALIZED_PHRASE.pattern})\s+"
+    r"(?i:is now (?:called|known as)|(?:was|has been) renamed(?: to)?|(?:was |has been )?rebranded as)\s+"
+    rf"(?P<new>{_CAPITALIZED_PHRASE.pattern})(?=\s*(?:$|[.!,:])|\s+(?i:in|on|as of)\s+)",
+)
+_FORMERLY = re.compile(
+    rf"(?P<new>{_CAPITALIZED_PHRASE.pattern})\s*\(\s*(?i:formerly|previously)"
+    rf"(?:\s+(?i:known as|called))?\s+(?P<old>{_CAPITALIZED_PHRASE.pattern})\s*\)",
+)
+
+
+def _peer_renames(
+    items: list[dict], topic: str, company_names: tuple[str, ...] = (),
+    historical_window: tuple[str, str] | None = None,
+) -> dict[str, str]:
+    """Map a complete old label to an unambiguous current label in the supplied evidence."""
+    targets: dict[str, set[str]] = defaultdict(set)
+    for item in items:
+        for field in (item.get("title"), item.get("snippet")):
+            if not isinstance(field, str) or not _RENAME_CUE.search(field):
+                continue
+            if historical_window and not grounding._in_date_range(
+                grounding._normalize_date(item.get("date")), historical_window,
+            ):
+                continue
+            for clause in _RENAME_CLAUSES.split(field):
+                clause = clause.strip(" \t#*>-")
+                if "?" in clause:
+                    continue
+                for match in (*_RENAMED.finditer(clause), *_FORMERLY.finditer(clause)):
+                    old, new = match["old"].lower(), match["new"].lower()
+                    if old != new:
+                        targets[old].add(new)
+    if not targets:
+        return {}
+
+    # Both ends must already be plausible research labels. The announcement
+    # itself must not introduce a target such as "Meet New Product".
+    known = {name.lower(): name for name in (topic, *company_names)}
+    for item in items:
+        title = item.get("title")
+        if isinstance(title, str):
+            for name in _comparison_title_names(title):
+                known.setdefault(name.lower(), name)
+        for field in (title, item.get("snippet")):
+            if isinstance(field, str) and not _RENAME_CUE.search(field):
+                for name in _CAPITALIZED_PHRASE.findall(field):
+                    known.setdefault(name.lower(), name)
+
+    aliases = {}
+    for old in targets.keys() & known.keys():
+        current = old
+        path = set()
+        while current in targets and current not in path and len(targets[current]) == 1:
+            path.add(current)
+            current = next(iter(targets[current]))
+        if current not in targets and current in known:
+            aliases[old] = known[current]
+    return aliases
+
+
+def _peer_spelling(name: str, aliases: dict[str, str]) -> str:
+    return aliases.get(name.lower(), name)
 
 
 def _distinct_category_name(name: str, topic_words: list[str], topic_tokens: set[str]) -> bool:
@@ -306,7 +401,7 @@ def _connected_comparisons(comparisons: dict[int, list[str]], topic_identity: st
 
 
 def _corroborated_titles(
-    items: list[dict], hosts: list[str], topic: str, topic_tokens: set[str],
+    items: list[dict], hosts: list[str], topic: str, topic_tokens: set[str], aliases: dict[str, str],
 ) -> dict[int, list[str]]:
     """Confirm a comparison with another host's comparison or a field naming the pair."""
     comparisons: dict[int, list[str]] = {}
@@ -319,16 +414,16 @@ def _corroborated_titles(
             continue
         snippet = item.get("snippet")
         if isinstance(snippet, str):
-            fields.append((host, {phrase.lower() for phrase in _CAPITALIZED_PHRASE.findall(snippet)}))
+            fields.append((host, {_peer_spelling(p, aliases).lower() for p in _CAPITALIZED_PHRASE.findall(snippet)}))
         if not isinstance(title, str):
             continue
-        names = _comparison_title_names(title)
-        headline = {phrase.lower() for phrase in _CAPITALIZED_PHRASE.findall(title)}
+        names = list(dict.fromkeys(_peer_spelling(name, aliases) for name in _comparison_title_names(title)))
+        headline = {_peer_spelling(p, aliases).lower() for p in _CAPITALIZED_PHRASE.findall(title)}
         headline.update(name.lower() for name in names)
         fields.append((host, headline))
         for key in headline:
             headline_hosts[key].add(host)
-        if names:
+        if len({name.lower() for name in names}) >= 2:
             comparisons[index] = names
             for name in names:
                 publishers[name.lower()].add(host)
@@ -367,15 +462,20 @@ def _corroborated_titles(
 
 
 def _extract_peer_entities(
-    items: list[dict], topic: str, limit: int,
+    items: list[dict], topic: str, limit: int | None, *, aliases: dict[str, str] | None = None,
 ) -> list[str]:
     """Rank named comparison participants, with keyword frequency as fallback."""
+    items = [_expand_headline_shorthand(item) for item in items]
+    if aliases is None:
+        aliases = _peer_renames(items, topic)
+    topic = _peer_spelling(topic, aliases)
     topic_tokens = _topic_tokens(topic)
     hosts = [company_resolve._site_host(item.get("url")) for item in items]
-    comparisons = _corroborated_titles(items, hosts, topic, topic_tokens)
+    comparisons = _corroborated_titles(items, hosts, topic, topic_tokens, aliases)
     participants = {name_key(name) for names in comparisons.values() for name in names}
     if participants:
         participants.add(name_key(topic))
+        participants.update(name_key(old) for old, new in aliases.items() if name_key(new) in participants)
     compared: set[str] = set()
     mentions: dict[str, set[str]] = defaultdict(set)
     counts: Counter[str] = Counter()
@@ -390,11 +490,11 @@ def _extract_peer_entities(
             # nominate a product on its own, even when two sites repeat it.
             standalone = excerpt.strip(" \t\r\n.!?")
             if _CAPITALIZED_PHRASE.fullmatch(standalone):
-                mentions[standalone.lower()].add(hosts[index])
+                mentions[_peer_spelling(standalone, aliases).lower()].add(hosts[index])
         names_in_title = set(names or ())
         phrases = _search_result_phrases(item, topic_tokens, participants, title_names=names)
         for raw in phrases:
-            candidate = _normalize_candidate(raw)
+            candidate = _peer_spelling(_normalize_candidate(raw), aliases)
             in_title = raw in names_in_title
             if not in_title and not _candidate_ok(candidate, topic_tokens):
                 continue
@@ -449,7 +549,7 @@ def _company_name_from_title(title: str) -> str:
     return _normalize_candidate(_strip_trailing_qualifiers(title))
 
 
-def _exa_competitors(topic: str, count: int, api_key: str) -> list[str]:
+def _exa_competitor_items(topic: str, count: int, api_key: str) -> list[dict]:
     """Discover peers from Exa's company index. No publication-date filters."""
     try:
         items, _artifact = grounding.exa_company_search(
@@ -465,21 +565,7 @@ def _exa_competitors(topic: str, count: int, api_key: str) -> list[str]:
     except Exception as exc:
         _log(f"Exa company search failed: {exc}")
         return []
-    topic_tokens = _topic_tokens(topic)
-    names: list[str] = []
-    seen: set[str] = set()
-    for item in items:
-        name = _company_name_from_title(str(item.get("title") or ""))
-        if not _candidate_ok(name, topic_tokens):
-            continue
-        key = name.lower()
-        if key in seen:
-            continue
-        seen.add(key)
-        names.append(name)
-        if len(names) >= count:
-            break
-    return names
+    return items
 
 
 def _merge_peer_names(*groups: list[str], limit: int) -> list[str]:
@@ -496,6 +582,21 @@ def _merge_peer_names(*groups: list[str], limit: int) -> list[str]:
             if len(merged) >= limit:
                 return merged
     return merged
+
+
+def _discovered_names(
+    topic: str, count: int, company_items: list[dict], keyword_items: list[dict],
+    historical_window: tuple[str, str] | None = None,
+) -> list[str]:
+    company_names = tuple(
+        _company_name_from_title(item["title"]) for item in company_items if isinstance(item.get("title"), str)
+    )
+    aliases = _peer_renames(company_items + keyword_items, topic, company_names, historical_window)
+    topic_tokens = _topic_tokens(_peer_spelling(topic, aliases))
+    companies = [_peer_spelling(name, aliases) for name in company_names]
+    companies = [name for name in companies if _candidate_ok(name, topic_tokens)]
+    keywords = _extract_peer_entities(keyword_items, topic, limit=None, aliases=aliases) if keyword_items else []
+    return _merge_peer_names(companies, keywords, limit=count)
 
 
 def _topic_is_company(config: dict, is_company: bool | None) -> bool:
@@ -520,6 +621,7 @@ def discover_competitors(
     config: dict,
     *,
     lookback_days: int = 30,
+    as_of_date: str | None = None,
     is_company: bool | None = None,
 ) -> list[str]:
     """Discover `count` peer entities for `topic` via web search.
@@ -536,6 +638,8 @@ def discover_competitors(
         config: Runtime config dict — expects the same shape as the engine
             config (BRAVE_API_KEY / EXA_API_KEY / SERPER_API_KEY / etc.).
         lookback_days: Date range for freshness. Defaults to 30.
+        as_of_date: Inclusive end of the search window. A past cutoff uses
+            keyword search because the company index has no historical snapshot.
         is_company: True when company resolution (or a host company
             signal) already established this topic as a company. False
             skips the company index. None reads ``config["_company"]`` /
@@ -552,10 +656,14 @@ def discover_competitors(
         _log("No web search backend available, skipping competitor discovery")
         return []
 
+    date_range = dates.get_date_range(lookback_days, as_of_date=as_of_date)
+    historical_window = date_range if as_of_date and date_range[1] < dates.get_date_range(0)[1] else None
+    company_items: list[dict] = []
     exa_names: list[str] = []
     exa_key = grounding.exa_api_key(config)
-    if exa_key and _topic_is_company(config, is_company):
-        exa_names = _exa_competitors(topic, count, exa_key)
+    if exa_key and not historical_window and _topic_is_company(config, is_company):
+        company_items = _exa_competitor_items(topic, count, exa_key)
+        exa_names = _discovered_names(topic, count, company_items, [])
         if len(exa_names) >= count:
             _log(
                 f"Discovered {len(exa_names)} competitor(s) for {topic!r} "
@@ -563,7 +671,6 @@ def discover_competitors(
             )
             return exa_names
 
-    date_range = dates.get_date_range(lookback_days)
     queries = _queries_for(topic)
     results_by_query: dict[str, list[dict]] = {}
     with ThreadPoolExecutor(max_workers=min(len(queries), MAX_DISCOVERY_WORKERS)) as executor:
@@ -582,9 +689,14 @@ def discover_competitors(
     # First-seen breaks frequency ties. Keep declared query order and each
     # provider's result order, regardless of when the workers finish.
     collected = [item for label in queries for item in results_by_query.get(label, [])]
+    if historical_window:
+        collected = [
+            item for item in collected if not grounding._known_date_out_of_range(
+                grounding._normalize_date(item.get("date")), historical_window,
+            )
+        ]
     searches_run = len(results_by_query)
-    serp_names = _extract_peer_entities(collected, topic, limit=count) if collected else []
-    entities = _merge_peer_names(exa_names, serp_names, limit=count)
+    entities = _discovered_names(topic, count, company_items, collected, historical_window)
     if not entities:
         if not collected and not exa_names:
             _log(

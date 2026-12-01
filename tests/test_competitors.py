@@ -131,6 +131,60 @@ class CompetitorDiscoveryTests(unittest.TestCase):
         self.assertEqual(results, [])
         self.assertIn("No web search backend", err.getvalue())
 
+    def test_comparison_headline_can_expand_its_own_shorthand(self):
+        rows = [
+            {"title": "The Best Alternative to Adobe Acrobat: Foxit vs Adobe | Foxit",
+             "url": "https://foxit.example/acrobat"},
+            {"title": "UPDF vs Adobe Acrobat vs Foxit", "url": "https://editors.example/test"},
+        ]
+        sparse = self._run(rows[:1], "document editors", 6)
+        self.assertIn("Adobe Acrobat", sparse)
+        self.assertNotIn("Adobe", sparse)
+        self.assertEqual(set(self._run(rows, "document editors", 6)), {"Foxit", "Adobe Acrobat", "UPDF"})
+        # A different comparison can use the same spelling for the company itself.
+        companies = [
+            {"title": "Adobe vs Corel", "url": "https://one.example/companies"},
+            {"title": "Corel vs Serif", "url": "https://two.example/companies"},
+        ]
+        self.assertEqual(set(self._run(rows + companies, "software companies", 6)),
+                         {"Foxit", "Adobe Acrobat", "UPDF", "Adobe", "Corel", "Serif"})
+
+    def test_explicit_rename_frees_a_slot_and_preserves_similarly_named_products(self):
+        rows = [{"title": "Power BI vs " + name, "url": f"https://site{idx}.example/products"}
+                for idx, name in enumerate(("Looker Studio", "Data Studio", "Looker", "Tableau"))]
+        self.assertEqual(self._run(rows, "Power BI", 3), ["Looker Studio", "Data Studio", "Looker"])
+        notice = {"title": "Looker Studio is now called Data Studio", "url": "https://docs.example/news"}
+        self.assertEqual(self._run(rows + [notice], "Power BI", 3), ["Data Studio", "Looker", "Tableau"])
+
+    def test_rename_links_the_main_topics_old_and_new_comparisons(self):
+        rows = [
+            {"title": "Atlas vs Beacon", "url": "https://first.example/old"},
+            {"title": "Beacon vs Birch", "url": "https://third.example/old"},
+            {"title": "Nova vs Cedar", "url": "https://second.example/new"},
+            {"title": "Cedar vs Fir", "url": "https://fourth.example/new"},
+            {"title": "Nova (formerly Atlas)", "url": "https://docs.example/new"},
+        ]
+        for main in ("Atlas", "Nova"):
+            with self.subTest(main=main):
+                self.assertEqual(set(self._run(rows, main, 4)), {"Beacon", "Birch", "Cedar", "Fir"})
+
+    def test_rename_claims_require_complete_names_and_consistent_evidence(self):
+        rows = [{"title": "Acme vs " + name, "url": f"https://site{i}.example/tools"}
+                for i, name in enumerate(("Atlas", "Nova", "Birch", "Atlas Pro"))]
+        expected = {"Atlas", "Nova", "Birch", "Atlas Pro"}
+        cases = [
+            [{"title": "Atlas is now called Nova?"}],
+            [{"title": "Atlas was renamed to", "snippet": "Nova"}],
+            [{"title": "North Nova (formerly Atlas)"}],
+            [{"title": "Nova (formerly Atlas)"}, {"title": "Birch (formerly Atlas)"}],
+            [{"title": "Nova (formerly Atlas)"}, {"title": "Atlas (formerly Nova)"}],
+        ]
+        for notices in cases:
+            with self.subTest(notices=notices):
+                self.assertEqual(set(self._run(rows + notices, "Acme", 4)), expected)
+        history = [{"title": "Atlas was renamed to Nova."}, {"snippet": "Birch (formerly Nova)"}]
+        self.assertEqual(set(self._run(rows + history, "Acme", 4)), {"Birch", "Atlas Pro"})
+
     def test_comparison_titles_distinguish_peers_from_incidental_text(self):
         rows = [
             {"title": "Gamma vs. Canva: Which Tool Fits?", "snippet": "Start with a PDF.",
@@ -391,6 +445,44 @@ class CompetitorDiscoveryTests(unittest.TestCase):
         self.assertEqual(results[0], "Anthropic")
         self.assertEqual(len(results), 3)
         self.assertNotIn("OpenAI", results)
+
+    def test_company_and_keyword_results_share_rename_evidence_before_the_peer_limit(self):
+        config = {"EXA_API_KEY": "fixture"}
+        indexed = [{"title": "Atlas"}, {"title": "Nova (formerly Atlas)"}, {"title": "Beacon"}]
+        with mock.patch.object(competitors.grounding, "exa_company_search", return_value=(indexed, {})), \
+             mock.patch.object(competitors.grounding, "web_search") as web, redirect_stderr(io.StringIO()):
+            self.assertEqual(competitors.discover_competitors("Acme", 2, config, is_company=True),
+                             ["Nova", "Beacon"])
+            web.assert_not_called()
+        keyword = [
+            {"title": "Acme vs Nova", "url": "https://one.example/tools"},
+            {"title": "Acme vs Cedar", "url": "https://two.example/tools"},
+            {"title": "Atlas is now called Nova", "url": "https://docs.example/news"},
+        ]
+        with mock.patch.object(competitors.grounding, "exa_company_search", return_value=([{"title": "Atlas"}], {})), \
+             mock.patch.object(competitors.grounding, "web_search", return_value=(keyword, {})) as web, \
+             redirect_stderr(io.StringIO()):
+            self.assertEqual(competitors.discover_competitors("Acme", 2, config, is_company=True),
+                             ["Nova", "Cedar"])
+            self.assertEqual(web.call_count, 3)
+
+    def test_historical_peers_use_dated_rename_evidence_and_skip_the_current_company_index(self):
+        config = {"EXA_API_KEY": "fixture"}
+        dated = [{"title": "Acme vs " + name, "url": f"https://site{i}.example/tools", "date": "2024-01-10"}
+                 for i, name in enumerate(("Atlas", "Nova", "Birch"))]
+        for announced, expected in ((None, ["Atlas", "Nova", "Birch"]), ("2024-01-15", ["Nova", "Birch"]),
+                                    ("2024-01-16", ["Atlas", "Nova", "Birch"])):
+            rows = dated + [{"title": "Atlas is now called Nova", "url": "https://docs.example/news", "date": announced}]
+            with self.subTest(announced=announced), mock.patch.object(
+                competitors.grounding, "exa_company_search",
+            ) as index, mock.patch.object(
+                competitors.grounding, "web_search", return_value=(rows, {}),
+            ) as web, redirect_stderr(io.StringIO()):
+                result = competitors.discover_competitors("Acme", 3, config, is_company=True,
+                                                          lookback_days=7, as_of_date="2024-01-15")
+                self.assertEqual(result, expected)
+                index.assert_not_called()
+                self.assertEqual([call.args[1] for call in web.call_args_list], [("2024-01-08", "2024-01-15")] * 3)
 
     def test_exa_failure_falls_back_to_keyword_serps(self):
         config = {"BRAVE_API_KEY": "brave-key", "EXA_API_KEY": "exa-key"}
