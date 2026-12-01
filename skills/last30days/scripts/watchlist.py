@@ -417,6 +417,14 @@ def _research_topic(
             timeout=300,
             env={**child_env, envlib.ALLOW_ENGINE_PLAN_VAR: "1"},
         )
+    except (OSError, UnicodeDecodeError) as exc:
+        if unknown_cost_flag is not None and isinstance(exc, UnicodeDecodeError):
+            # The child ran, but we cannot check its stderr usage marker.
+            unknown_cost_flag[0] = True
+        error = f"Research subprocess failed ({type(exc).__name__})"
+        duration = time.time() - start_time
+        store.update_run(run_id, status="failed", error_message=error, duration_seconds=duration)
+        return {"topic": topic["name"], "status": "failed", "error": error, "duration": duration}
     except subprocess.TimeoutExpired as exc:
         if unknown_cost_flag is not None and _has_unknown_cost_marker(exc.stderr, usage_nonce):
             unknown_cost_flag[0] = True
