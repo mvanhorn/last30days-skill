@@ -331,13 +331,16 @@ def discover_competitors(
 
     date_range = dates.get_date_range(lookback_days)
     queries = _queries_for(topic)
-    collected: list[dict] = []
     searches_run = 0
 
     def _search(label: str, query: str) -> tuple[str, list[dict]]:
         items, _artifact = grounding.web_search(query, date_range, config)
         return label, items
 
+    # Collect per label and concatenate in query order: as_completed order
+    # follows network timing, and the tie-break in _extract_peer_entities
+    # (first-seen) would otherwise make identical runs return different peers.
+    collected_by_label: dict[str, list[dict]] = {}
     with ThreadPoolExecutor(max_workers=min(len(queries), MAX_DISCOVERY_WORKERS)) as executor:
         futures = {
             executor.submit(_search, label, q): label
@@ -347,10 +350,12 @@ def discover_competitors(
             label = futures[future]
             try:
                 _label, items = future.result()
-                collected.extend(items)
+                collected_by_label[label] = items
                 searches_run += 1
             except Exception as exc:
                 _log(f"Search failed for {label}: {exc}")
+
+    collected = [item for label in queries for item in collected_by_label.get(label, [])]
 
     serp_names = _extract_peer_entities(collected, topic, limit=count) if collected else []
     entities = _merge_peer_names(exa_names, serp_names, limit=count)
