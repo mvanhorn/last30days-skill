@@ -18,7 +18,7 @@ def release(tag, published):
 def test_pinned_project_reads_past_newer_releases_and_keeps_utc_boundaries(monkeypatch, older_on_first_page):
     pages = []
 
-    def fetch(url, *, token=None, timeout):
+    def fetch(url, *, token=None, timeout, failure_out=None):
         parsed = urlsplit(url)
         params = parse_qs(parsed.query)
         if parsed.path.endswith("/releases"):
@@ -61,7 +61,7 @@ def test_pinned_project_reads_past_newer_releases_and_keeps_utc_boundaries(monke
 def test_repository_creation_and_old_context_are_distinct_from_recent_activity(monkeypatch, created, expected):
     enrichment = []
 
-    def fetch(url, *, token=None, timeout):
+    def fetch(url, *, token=None, timeout, failure_out=None):
         path = urlsplit(url).path
         if path == "/repos/alice/project":
             return {"visibility": "public", "created_at": created + "T00:00:00Z"}
@@ -89,7 +89,7 @@ def test_person_counts_and_both_repository_card_types_share_the_cutoff(monkeypat
     ]
     queries = []
 
-    def fetch(url, *, token=None, timeout):
+    def fetch(url, *, token=None, timeout, failure_out=None):
         parsed = urlsplit(url)
         query = parse_qs(parsed.query).get("q", [""])[0]
         if parsed.path == "/search/issues":
@@ -127,7 +127,7 @@ def test_live_project_still_fetches_one_small_release_page(monkeypatch):
     pages = []
     _, today = github.dates.get_date_range(0)
 
-    def fetch(url, *, token=None, timeout):
+    def fetch(url, *, token=None, timeout, failure_out=None):
         parsed = urlsplit(url)
         params = parse_qs(parsed.query)
         if parsed.path.endswith("/releases"):
@@ -150,7 +150,7 @@ def test_live_project_still_fetches_one_small_release_page(monkeypatch):
 def test_live_person_selects_popular_original_projects_before_the_limit(monkeypatch):
     start, today = github.dates.get_date_range(30)
 
-    def fetch(url, *, token=None, timeout):
+    def fetch(url, *, token=None, timeout, failure_out=None):
         parsed = urlsplit(url)
         if parsed.path == "/search/issues":
             query = parse_qs(parsed.query)["q"][0]
@@ -191,7 +191,7 @@ def test_live_person_selects_popular_original_projects_before_the_limit(monkeypa
 def test_busy_repository_historical_lookup_stops_without_dating_a_future_release(monkeypatch):
     pages = []
 
-    def fetch(url, *, token=None, timeout):
+    def fetch(url, *, token=None, timeout, failure_out=None):
         parsed = urlsplit(url)
         if parsed.path.endswith("/releases"):
             params = parse_qs(parsed.query)
@@ -206,12 +206,12 @@ def test_busy_repository_historical_lookup_stops_without_dating_a_future_release
     [item] = github.search_github_project(["owner/busy"], START, END, token="token")
     assert pages == [1, 2, 3]
     assert item["metadata"]["date_is_snapshot"]
-    assert "No published release through 2024-03-31 was found in the history checked" in item["snippet"]
+    assert "No verified release evidence through 2024-03-31" in item["snippet"]
     assert "new-" not in item["snippet"]
 
 
 def test_push_card_keeps_event_date_and_omits_later_releases(monkeypatch):
-    def fetch(url, *, token=None, timeout):
+    def fetch(url, *, token=None, timeout, failure_out=None):
         path = urlsplit(url).path
         if path.endswith("/events/public"):
             return [{

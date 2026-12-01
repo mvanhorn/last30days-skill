@@ -37,7 +37,7 @@ def test_person_partition_queries_are_public_and_keep_auth(monkeypatch, username
 def test_public_project_keeps_authenticated_metadata_and_public_release(monkeypatch):
     calls = []
 
-    def fetch(url, *, token=None, timeout):
+    def fetch(url, *, token=None, timeout, failure_out=None):
         parsed = urlsplit(url)
         if parsed.path == "/repos/alice/project":
             assert token == TOKEN
@@ -75,7 +75,7 @@ def test_public_project_keeps_authenticated_metadata_and_public_release(monkeypa
 def test_project_without_confirmed_public_metadata_skips_enrichment(monkeypatch, metadata):
     urls = []
 
-    def fetch(url, *, token=None, timeout):
+    def fetch(url, *, token=None, timeout, failure_out=None):
         urls.append(url)
         return metadata
 

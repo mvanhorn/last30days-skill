@@ -821,6 +821,7 @@ _RELEASE_HISTORY_PAGES = 3
 
 def _fetch_latest_releases(
     repo: str, count: int = 3, max_body: int = 300, *, as_of: Optional[str] = None,
+    failure_out: Optional[List[str]] = None,
 ) -> List[Dict[str, str]]:
     """Fetch published releases through the cutoff. Live lookups use one small page."""
     page_size = 100 if as_of else count
@@ -831,7 +832,7 @@ def _fetch_latest_releases(
         url = f"https://api.github.com/repos/{repo}/releases?per_page={page_size}"
         if page > 1:
             url += f"&page={page}"
-        rows = _fetch_json(url, timeout=10)
+        rows = _fetch_json(url, timeout=10, failure_out=failure_out)
         if not isinstance(rows, list):
             break
         for row in rows:
@@ -869,13 +870,15 @@ def _add_repo_details(
         # Normalized snippets are truncated. Keep dated evidence ahead of a long live README.
         note = "  Repository counts, descriptions, README and issue status are current at retrieval."
         if not versions:
-            versions.append(f"  No published release through {as_of} was found in the history checked.")
+            versions.append(f"  No verified release evidence through {as_of} is available for this card.")
         lines[1:1] = [note, *versions]
     else:
         lines.extend(versions)
 
 
-def _fetch_top_issues(repo: str, token: str, as_of: Optional[str] = None) -> Dict[str, Any]:
+def _fetch_top_issues(
+    repo: str, token: str, as_of: Optional[str] = None, *, failure_out: Optional[List[str]] = None,
+) -> Dict[str, Any]:
     """Fetch top feature request (by reactions) and top complaint (by comments)."""
     result: Dict[str, Any] = {}
 
@@ -885,7 +888,7 @@ def _fetch_top_issues(repo: str, token: str, as_of: Optional[str] = None) -> Dic
         issue_query += f" created:<={as_of}"
     feat_q = urllib.parse.quote(f"{issue_query} label:enhancement")
     feat_url = f"{SEARCH_URL}?q={feat_q}&sort=reactions&order=desc&per_page=1"
-    feat_data = _fetch_json(feat_url, token=token, timeout=10)
+    feat_data = _fetch_json(feat_url, token=token, timeout=10, failure_out=failure_out)
     if feat_data and feat_data.get("items"):
         item = feat_data["items"][0]
         result["top_feature_request"] = {
@@ -898,7 +901,7 @@ def _fetch_top_issues(repo: str, token: str, as_of: Optional[str] = None) -> Dic
         # No enhancement label; fall back to top issue by reactions
         fallback_q = urllib.parse.quote(issue_query)
         fallback_url = f"{SEARCH_URL}?q={fallback_q}&sort=reactions&order=desc&per_page=1"
-        fallback_data = _fetch_json(fallback_url, token=token, timeout=10)
+        fallback_data = _fetch_json(fallback_url, token=token, timeout=10, failure_out=failure_out)
         if fallback_data and fallback_data.get("items"):
             item = fallback_data["items"][0]
             result["top_feature_request"] = {
@@ -911,7 +914,7 @@ def _fetch_top_issues(repo: str, token: str, as_of: Optional[str] = None) -> Dic
     # Top complaint: most-discussed open issue (by comments)
     bug_q = urllib.parse.quote(issue_query)
     bug_url = f"{SEARCH_URL}?q={bug_q}&sort=comments&order=desc&per_page=1"
-    bug_data = _fetch_json(bug_url, token=token, timeout=10)
+    bug_data = _fetch_json(bug_url, token=token, timeout=10, failure_out=failure_out)
     if bug_data and bug_data.get("items"):
         item = bug_data["items"][0]
         result["top_complaint"] = {
@@ -932,12 +935,12 @@ def _is_public_repo(data: Any) -> bool:
     )
 
 
-def _fetch_repo_info(repo: str, token: str) -> Optional[Dict[str, Any]]:
+def _fetch_repo_info(repo: str, token: str, *, failure_out: Optional[List[str]] = None) -> Optional[Dict[str, Any]]:
     """Fetch metadata for a public repository."""
     if not _REPO_SLUG.fullmatch(repo):
         return None
     url = f"https://api.github.com/repos/{repo}"
-    data = _fetch_json(url, token=token, timeout=10)
+    data = _fetch_json(url, token=token, timeout=10, failure_out=failure_out)
     if not _is_public_repo(data):
         return None
     return {
@@ -1439,11 +1442,13 @@ def _enrich_external_repo(repo: str, token: str, as_of: Optional[str] = None) ->
     return {"info": info, "releases": releases}
 
 
-def _enrich_own_repo(repo: str, token: str, as_of: Optional[str] = None) -> Dict[str, Any]:
+def _enrich_own_repo(
+    repo: str, token: str, as_of: Optional[str] = None, *, failure_out: Optional[List[str]] = None,
+) -> Dict[str, Any]:
     """Fetch README + releases + top issues for an own repo."""
     readme = _fetch_readme_snippet(repo, max_chars=500)
-    releases = _fetch_latest_releases(repo, as_of=as_of)
-    top_issues = _fetch_top_issues(repo, token, as_of)
+    releases = _fetch_latest_releases(repo, as_of=as_of, failure_out=failure_out)
+    top_issues = _fetch_top_issues(repo, token, as_of, failure_out=failure_out)
     return {"readme": readme, "releases": releases, "top_issues": top_issues}
 
 
@@ -1480,6 +1485,8 @@ def search_github_project(
     to_date: str,
     depth: str = "default",
     token: Optional[str] = None,
+    *,
+    failure_out: Optional[List[str]] = None,
 ) -> List[Dict[str, Any]]:
     """Project-mode GitHub search: fetch stars, README, releases, top issues for repos.
 
@@ -1489,6 +1496,7 @@ def search_github_project(
         to_date: End date (YYYY-MM-DD).
         depth: 'quick', 'default', or 'deep'.
         token: Optional GitHub token.
+        failure_out: Optional list of repository lookup failures for source coverage.
 
     Returns:
         List of SourceItems, one per repo.
@@ -1518,8 +1526,12 @@ def search_github_project(
                 enrichment = future.result(timeout=25)
             except Exception as exc:
                 _log(f"Project enrichment failed for {repo}: {exc}")
+                if failure_out is not None:
+                    failure_out.append(f"{repo}: {exc}")
                 continue
 
+            if failure_out is not None:
+                failure_out.extend(f"{repo}: {detail}" for detail in enrichment.get("failures", []))
             info = enrichment.get("info")
             if not info:
                 _log(f"No repo info for {repo}, skipping")
@@ -1577,10 +1589,12 @@ def search_github_project(
 
 def _enrich_project_repo(repo: str, token: str, as_of: Optional[str] = None) -> Dict[str, Any]:
     """Fetch all project data for a repo: info + README + releases + top issues."""
-    info = _fetch_repo_info(repo, token)
+    failures: List[str] = []
+    info = _fetch_repo_info(repo, token, failure_out=failures)
     if not info or (as_of and info.get("created_on") and info["created_on"] > as_of):
-        return {}
-    return {"info": info, **_enrich_own_repo(repo, token, as_of)}
+        return {"failures": failures}
+    details = _enrich_own_repo(repo, token, as_of, failure_out=failures)
+    return {"info": info, **details, "failures": failures}
 
 
 # ---------------------------------------------------------------------------

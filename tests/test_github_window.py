@@ -427,3 +427,44 @@ def test_pipeline_github_reserves_return_margin_for_comment_enrichment():
     assert len(items) == 1
     assert captured["deadline"] == deadline - 1.0
     assert captured["to_date"] == "2026-03-31"
+
+
+@pytest.mark.parametrize(("names", "expected", "kept"), [
+    (["future"], "no-results", []),
+    (["timeout"], "timeout", []),
+    (["usable", "timeout"], "partial", ["acme/usable"]),
+    (["release-timeout"], "partial", ["acme/release-timeout"]),
+])
+def test_pinned_project_lookup_preserves_transport_failures_and_valid_siblings(monkeypatch, names, expected, kept):
+    import io
+    import json
+    from urllib.error import URLError
+
+    def open_request(request, timeout):
+        path = urlparse(request.full_url).path
+        if path in ("/repos/acme/timeout", "/repos/acme/release-timeout/releases"):
+            raise URLError(TimeoutError("TLS handshake timed out"))
+        if path.endswith("/releases"):
+            result = [{"tag_name": "v1", "published_at": "2024-03-28"}]
+        elif path.startswith("/repos/acme/"):
+            result = {"visibility": "public", "created_at": "2024-04-01" if path.endswith("/future") else "2024-01-01"}
+        elif path == "/search/issues":
+            result = {"total_count": 0, "items": []}
+        else:
+            pytest.fail(f"Unexpected GitHub request {path}")
+        return io.BytesIO(json.dumps(result).encode())
+
+    monkeypatch.setattr(github.http, "open_request", open_request)
+    monkeypatch.setattr(github, "_fetch_readme_snippet", lambda *a, **kw: None)
+    plan = {"intent": "product", "freshness_mode": "balanced_recent", "cluster_mode": "none",
+            "subqueries": [{"label": "primary", "search_query": "acme", "ranking_query": "acme", "sources": ["github"]}]}
+    report = pipeline.run(
+        topic="acme", config={"GITHUB_TOKEN": "dummy-token"}, depth="quick",
+        requested_sources=["github"], mock=False, web_backend="none", external_plan=plan,
+        github_repos=[f"acme/{name}" for name in names], as_of_date="2024-03-31",
+    )
+    outcome = report.source_status["github"]
+    assert outcome.state == expected and outcome.attempted
+    assert [i.container for i in report.items_by_source.get("github", [])] == kept
+    if expected != "no-results":
+        assert "timed out" in outcome.detail and "acme/" in outcome.detail
