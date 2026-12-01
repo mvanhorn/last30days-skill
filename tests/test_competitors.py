@@ -104,8 +104,13 @@ class CompetitorDiscoveryTests(unittest.TestCase):
         # publisher's own site a domain can also be the only spelling supplied.
         other_site = {**row, "url": "https://independent.com/comparison"}
         domain_only = {**row, "title": "New release | Gamma.app", "snippet": None}
-        for example in (other_site, domain_only):
+        lower_only = {**domain_only, "snippet": "try gamma for slides."}
+        longer_phrase = {**domain_only, "snippet": "see Gamma Labs today."}
+        for example in (other_site, domain_only, lower_only, longer_phrase):
             self.assertIn("Gamma.app", self._run([example], "presentation tools", 6))
+        short_label = {"title": "New release | X.com", "snippet": "try X for updates.",
+                       "url": "https://x.com/blog"}
+        self.assertIn("X.com", self._run([short_label], "presentation tools", 6))
 
     def test_no_backend_returns_empty(self):
         err = io.StringIO()

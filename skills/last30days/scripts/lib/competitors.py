@@ -151,11 +151,12 @@ def _normalize_candidate(candidate: str) -> str:
     return re.sub(r"\s+", " ", candidate).strip(".,;:!?'\"()[] ")
 
 
-def _search_result_text(item: dict) -> str:
+def _search_result_phrases(item: dict, topic_tokens: set[str]) -> list[str]:
+    """Mine each search field independently, preserving the only usable brand spelling."""
     title = item.get("title")
     snippet = item.get("snippet")
     title = title if isinstance(title, str) else ""
-    snippet = snippet if isinstance(snippet, str) else ""
+    snippet_phrases = _CAPITALIZED_PHRASE.findall(snippet) if isinstance(snippet, str) else []
 
     # "Gamma vs Canva | Gamma.app" on gamma.app credits the publisher.
     # Keep a domain-only brand or a domain explicitly named by another site.
@@ -163,11 +164,13 @@ def _search_result_text(item: dict) -> str:
     credit = credit.strip().lower().removeprefix("www.")
     if separator and "." in credit and credit == company_resolve._site_host(item.get("url")):
         brand_label = credit.split(".", 1)[0]
-        if brand_label in _brand_tokens(f"{headline} {snippet}"):
-            title = headline
+        phrases = _CAPITALIZED_PHRASE.findall(headline) + snippet_phrases
+        if _candidate_ok(brand_label, topic_tokens) and any(
+            _normalize_candidate(phrase).lower() == brand_label for phrase in phrases
+        ):
+            return phrases
 
-    # Capitalized phrases cannot span the title/snippet boundary.
-    return f"{title} | {snippet}"
+    return _CAPITALIZED_PHRASE.findall(title) + snippet_phrases
 
 
 def _extract_peer_entities(
@@ -186,7 +189,7 @@ def _extract_peer_entities(
     # form so "xAI" and "xAI" count together regardless of case.
     canonical: dict[str, str] = {}
     for item in items:
-        for raw in _CAPITALIZED_PHRASE.findall(_search_result_text(item)):
+        for raw in _search_result_phrases(item, topic_tokens):
             candidate = _normalize_candidate(raw)
             if not _candidate_ok(candidate, topic_tokens):
                 continue
