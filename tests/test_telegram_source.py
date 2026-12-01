@@ -317,6 +317,41 @@ def test_non_list_posts_are_treated_as_empty(monkeypatch):
     assert result["items"] == []
 
 
+def test_malformed_only_page_does_not_stop_pagination(monkeypatch):
+    pages_fetched = []
+
+    def mock_get(url, **kwargs):
+        cursor = kwargs.get("params", {}).get("cursor")
+        pages_fetched.append(cursor)
+        if cursor is None:
+            return {
+                "success": True,
+                "channel": MOCK_CHANNEL,
+                "posts": [None, "unavailable"],
+                "cursor": "88",
+                "has_more": True,
+            }
+        return {
+            "success": True,
+            "channel": MOCK_CHANNEL,
+            "posts": MOCK_POSTS_PAGE1[:1],
+            "has_more": False,
+        }
+
+    monkeypatch.setattr(telegram.http, "get", mock_get)
+
+    result = telegram.search_telegram(
+        "AI agents",
+        "2026-08-01",
+        "2026-08-21",
+        token="test-key",
+        config={"TELEGRAM_SOURCES": "testchannel"},
+    )
+
+    assert len(pages_fetched) == 2
+    assert [item["id"] for item in result["items"]] == ["100"]
+
+
 def test_topic_relevance_scoring(monkeypatch):
     def mock_get(url, **kwargs):
         return {

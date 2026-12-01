@@ -279,9 +279,11 @@ def _fetch_channel_posts(
             break
 
         page_all_old = True
+        saw_valid_post = False
         for raw_post in posts:
             if not isinstance(raw_post, dict):
                 continue
+            saw_valid_post = True
             parsed = _parse_post(raw_post, channel, topic, len(items))
             items.append(parsed)
             if parsed["date"] and parsed["date"] >= from_date:
@@ -289,7 +291,7 @@ def _fetch_channel_posts(
 
         pages_fetched += 1
 
-        if page_all_old:
+        if saw_valid_post and page_all_old:
             _log(f"All posts on page older than {from_date}, stopping pagination")
             break
 
