@@ -709,7 +709,8 @@ def _resolve_depth_settings(depth: str, config: dict[str, Any]) -> dict[str, int
     """Depth profile with optional CLI cap overrides applied (issue #716).
 
     Returns a copy so the module-level DEPTH_SETTINGS is never mutated. Overrides
-    are set directly (not max()) so callers can also lower a cap. `--max-results`
+    are applied as given (not max()'d against the default) so callers can also
+    lower a cap; negative values are floored at 0. `--max-results`
     raises the final ranked pool (pool_limit/rerank_limit); `--max-per-source`
     raises the per-stream truncation applied before pooling, Digg's included. The per-source fetch
     cap (`--max-source-fetches`) is applied separately at the fetch site.
@@ -717,14 +718,19 @@ def _resolve_depth_settings(depth: str, config: dict[str, Any]) -> dict[str, int
     settings = dict(DEPTH_SETTINGS[depth])
     # `is not None` (not truthiness) so an explicit 0 is honored as a real lower
     # bound rather than ignored as "unset" — matches how main() stashes these.
+    # The caps are used directly as slice bounds, where a negative value keeps
+    # every item except the last |cap| instead of capping the stream, so floor
+    # them at 0 (the documented lower bound, as `_source_fetch_cap` does).
     max_per_source = config.get("_max_per_source")
     if max_per_source is not None:
-        settings["per_stream_limit"] = int(max_per_source)
-        settings["digg_stream_limit"] = int(max_per_source)
+        per_stream_limit = max(0, int(max_per_source))
+        settings["per_stream_limit"] = per_stream_limit
+        settings["digg_stream_limit"] = per_stream_limit
     max_results = config.get("_max_results")
     if max_results is not None:
-        settings["pool_limit"] = int(max_results)
-        settings["rerank_limit"] = int(max_results)
+        pool_limit = max(0, int(max_results))
+        settings["pool_limit"] = pool_limit
+        settings["rerank_limit"] = pool_limit
     return settings
 
 # Per-handle result caps for the X handle-search lanes. The FROM lane (the
