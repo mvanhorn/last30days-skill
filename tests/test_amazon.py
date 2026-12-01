@@ -1014,3 +1014,15 @@ class TestReviewsUnavailable:
         line = self._footer("review lane skipped (budget 0s)")
         assert "unavailable" not in line
         assert line.startswith("📦 Amazon: 2 products │ 4.4★ average │ 200 ratings")
+
+
+def test_review_batch_uses_product_stats_after_a_malformed_first_row():
+    response = {"records": [None, review_record(4, 5), "invalid", review_record(2, 4)]}
+
+    comments, stats = amazon.parse_reviews(response)
+
+    assert [comment["date"] for comment in comments] == [_days_ago(2), _days_ago(4)]
+    assert stats["product_rating"] == 4.4
+    assert stats["product_rating_count"] == 459
+    assert stats["star_distribution"]["five_star"] == 335
+    assert amazon.parse_reviews({"records": [None, "invalid"]}) == ([], {})

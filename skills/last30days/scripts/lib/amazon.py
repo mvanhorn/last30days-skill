@@ -501,7 +501,7 @@ def parse_reviews(response: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], Dict[
 
     Product-level fields (``product_rating``, ``product_rating_count``, the
     ``product_rating_object`` star distribution) ride on *every* review
-    record, so they are read off the first one.
+    record, so they are read off the first usable review record.
 
     Comments are built directly in the shared score/excerpt shape rather
     than routed through ``normalize._remap_comments``, which strips keys it
@@ -513,7 +513,10 @@ def parse_reviews(response: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], Dict[
     if not isinstance(records, list) or not records:
         return [], {}
 
-    first = records[0]
+    first = next((record for record in records if isinstance(record, dict)), None)
+    if first is None:
+        return [], {}
+
     distribution = first.get("product_rating_object")
     stats: Dict[str, Any] = {
         "product_rating": _as_float(first.get("product_rating")),

@@ -1,0 +1,1 @@
+- Keep Amazon reviews and product ratings when a review batch starts with a non-object record.
