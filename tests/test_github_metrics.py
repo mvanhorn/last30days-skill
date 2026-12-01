@@ -80,6 +80,27 @@ def test_collector_counters_are_not_comments(collect, key, count):
     assert normalize._normalize_github("github", item, 0, START, END).engagement[key] == count
 
 
+def test_project_description_survives_normalization_for_local_ranking():
+    [raw] = github.search_github_project(["alice/own"], START, END, token="dummy-token")
+    card = normalize._normalize_github("github", raw, 0, START, END)
+    assert card.metadata["repo_description"] == "Repo description"
+
+
+@pytest.mark.parametrize("mode", ["project", "own-repo", "recent-push"])
+def test_repo_cards_label_the_combined_open_issue_and_pr_count(mode):
+    if mode == "project":
+        [item] = github.search_github_project(["alice/own"], START, END, token="dummy-token")
+    elif mode == "recent-push":
+        [item] = github._person_recent_pushes(
+            "alice", START, END, github.PERSON_DEPTH_LIMITS["default"], "dummy-token",
+        )
+    else:
+        item = _person_item("own-repo")
+    assert "17 open issues/PRs" in item["snippet"]
+    if mode != "recent-push":
+        assert "17 open issues/PRs" in item["title"]
+
+
 def _item(item_id, engagement, url="https://github.com/alice/own"):
     return schema.SourceItem(
         item_id=item_id, source="github", title="t", body="", url=url, engagement=engagement,

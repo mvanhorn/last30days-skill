@@ -1149,7 +1149,7 @@ def search_github_person(
             releases = enrichment.get("releases", [])
             top_issues = enrichment.get("top_issues", {})
 
-            snippet_parts = [f"Own project: {repo_name} ({stars_str} stars, {open_issues} open issues)"]
+            snippet_parts = [f"Own project: {repo_name} ({stars_str} stars, {open_issues} open issues/PRs)"]
             if desc:
                 snippet_parts.append(f"  {desc}")
             if readme:
@@ -1168,7 +1168,7 @@ def search_github_person(
             idx += 1
             items.append({
                 "id": f"GH{idx}",
-                "title": f"{repo_name} ({stars_str} stars) - own project, {open_issues} open issues",
+                "title": f"{repo_name} ({stars_str} stars) - own project, {open_issues} open issues/PRs",
                 "url": f"https://github.com/{repo_name}",
                 "date": _snapshot_date(releases, from_date, to_date),
                 "author": username,
@@ -1316,7 +1316,7 @@ def _person_recent_pushes(
 
         snippet_parts = [
             f"@{repo['actor']} pushed {name} on {repo['pushed']} "
-            f"({stars_str} stars, {open_issues} open issues)"
+            f"({stars_str} stars, {open_issues} open issues/PRs)"
         ]
         if info.get("description"):
             snippet_parts.append(f"  {info['description']}")
@@ -1458,7 +1458,7 @@ def search_github_project(
             desc = info["description"]
             lang = info["language"]
 
-            snippet_parts = [f"Project: {repo} ({stars_str} stars, {open_issues} open issues, {lang})"]
+            snippet_parts = [f"Project: {repo} ({stars_str} stars, {open_issues} open issues/PRs, {lang})"]
             if desc:
                 snippet_parts.append(f"  {desc}")
             if readme:
@@ -1476,7 +1476,7 @@ def search_github_project(
 
             items.append({
                 "id": f"GH{idx + 1}",
-                "title": f"{repo} ({stars_str} stars) - {open_issues} open issues",
+                "title": f"{repo} ({stars_str} stars) - {open_issues} open issues/PRs",
                 "url": f"https://github.com/{repo}",
                 "date": _snapshot_date(releases, from_date, to_date),
                 "author": repo.split("/")[0],
@@ -1489,6 +1489,7 @@ def search_github_project(
                 "engagement": {"stars": stars, "open_issues": open_issues},
                 "metadata": {
                     "labels": ["project-mode"],
+                    "repo_description": desc or "",
                     "state": "open",
                     "comment_count": 0,
                     "reactions": stars,
