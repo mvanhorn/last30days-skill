@@ -447,6 +447,7 @@ def test_task_named_in_the_repository_can_precede_the_tool_noun():
     for topic in ("Claude Code and Codex: PPT and HTML presentation skills",
                   "Claude Code 和 Codex 有哪些 PPT 和 HTML 演示工具？"):
         selected = _repo_snapshot("selected", "one/html-ppt-skill", 5000, 2, "one")
+        selected.snippet = "Creates HTML presentations and PPT slide decks."
         unrelated = _repo_snapshot("other", "two/codex-skills", 50000, 12, "two")
         ranked = _rank(topic, {"github": [selected, unrelated]})
         assert [c.item_id for c in ranked if rerank.candidate_counts_for_topic(c, topic)] == ["selected"]
@@ -470,6 +471,27 @@ def test_coordinated_tool_tasks_can_match_either_requested_format():
         unrelated = _repo_snapshot("db", "three/migrations", 8000, 2, "three")
         ranked = _rank(query, {"github": [ppt, html, unrelated]})
         assert {c.item_id for c in ranked if rerank.candidate_counts_for_topic(c, query)} == {"ppt", "html"}
+
+
+def test_coordinated_languages_share_the_document_translation_task():
+    topic = "Claude Code: English and Chinese document translation tools"
+    descriptions = {
+        "translate": "English document translation for office files.",
+        "flashcards": "English and Chinese vocabulary flashcards.",
+        "formatting": "English document formatting and layout.",
+        "french": "French document translation for office files.",
+    }
+    cards = []
+    for key, description in descriptions.items():
+        card = _repo_snapshot(key, f"one/{key}", 3000, 2, "one")
+        card.snippet = description
+        cards.append(card)
+    for query in (
+        topic, topic.lower().replace(":", ""),
+        "Claude Code tools for English and Chinese document translation",
+    ):
+        ranked = _rank(query, {"github": cards})
+        assert [c.item_id for c in ranked if rerank.candidate_counts_for_topic(c, query)] == ["translate"]
 
 
 def test_tool_task_match_is_scoped_to_explicit_projects():

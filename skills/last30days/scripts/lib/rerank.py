@@ -1002,7 +1002,7 @@ def _project_description(item: schema.SourceItem) -> str:
 def _tool_task_phrases(topic: str, tool: re.Match) -> list[str]:
     purpose = _TOOL_PURPOSE_RE.match(topic, tool.end())
     if purpose:
-        return [purpose[1]]
+        return _TOOL_CONJUNCTION_RE.split(purpose[1])
     prefix = topic[:tool.start()].strip()
     if not prefix:
         return []
@@ -1018,7 +1018,29 @@ def _tool_task_phrases(topic: str, tool: re.Match) -> list[str]:
     # such as "visual studio" may name another host in a platform comparison.
     groups = [part.split() for part in _TOOL_CONJUNCTION_RE.split(prefix)]
     earlier_tasks = [" ".join(words[-2:]) for words in groups[:-1] if len(words) > 2]
-    return [*earlier_tasks, groups[-1][-1]]
+    last_task = " ".join(groups[-1]) if earlier_tasks else groups[-1][-1]
+    return [*earlier_tasks, last_task]
+
+
+def _ground_shared_tool_task(phrases: list[str], text: str) -> list[str]:
+    """Keep a shared capability attached to its modifiers, e.g. two languages."""
+    if len(phrases) < 2:
+        return phrases
+    last_words = phrases[-1].split()
+    if len(last_words) < 2:
+        return phrases
+    scaffolding = relevance.STOPWORDS | relevance.LOW_SIGNAL_QUERY_TOKENS
+    if not any(len(set(part.lower().split()) - scaffolding) == 1 for part in phrases[:-1]):
+        return phrases
+    # "English and Chinese document translation" needs evidence for the
+    # shared task as well as one of the languages. Match complete words.
+    head = last_words[-1].casefold().strip(".,:;!?")
+    forms = {head, head + "s", head + "es"}
+    if len(head) > 3 and head.endswith("s") and not head.endswith("ss"):
+        forms.add(head[:-1])
+    if forms.isdisjoint(relevance.tokenize(text)):
+        return []
+    return [*phrases[:-1], last_words[0]]
 
 
 def _pinned_project_matches_task(candidate: schema.Candidate, topic: str) -> bool:
@@ -1035,7 +1057,8 @@ def _pinned_project_matches_task(candidate: schema.Candidate, topic: str) -> boo
         return False
     name = (item.container or item.url).rstrip("/").rsplit("/", 1)[-1]
     text = f"{name.replace('_', '-')} {_project_description(item)}"
-    for phrase in _tool_task_phrases(topic, tool):
+    phrases = _tool_task_phrases(topic, tool)
+    for phrase in _ground_shared_tool_task(phrases, text):
         task = relevance.PreparedQuery(phrase)
         if (
             task.q_tokens - relevance.LOW_SIGNAL_QUERY_TOKENS
