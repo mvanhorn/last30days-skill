@@ -14,7 +14,8 @@ def release(tag, published):
     return {"tag_name": tag, "published_at": published}
 
 
-def test_pinned_project_reads_past_newer_releases_and_keeps_utc_boundaries(monkeypatch):
+@pytest.mark.parametrize("older_on_first_page", [False, True], ids=["all-newer", "delayed-publication"])
+def test_pinned_project_reads_past_newer_releases_and_keeps_utc_boundaries(monkeypatch, older_on_first_page):
     pages = []
 
     def fetch(url, *, token=None, timeout):
@@ -26,7 +27,10 @@ def test_pinned_project_reads_past_newer_releases_and_keeps_utc_boundaries(monke
             pages.append(page)
             if page == 1:
                 size = int(params["per_page"][0])
-                return [release(f"future-{i}", "2024-04-01T00:00:00Z") for i in range(size)]
+                rows = [release(f"future-{i}", "2024-04-01T00:00:00Z") for i in range(size)]
+                if older_on_first_page:
+                    rows[:3] = [release(f"older-{i}", "2024-02-29T00:00:00Z") for i in range(3)]
+                return rows
             return [
                 release("start", "2024-03-01T00:00:00Z"),
                 release("no-date", None),
@@ -141,6 +145,47 @@ def test_live_project_still_fetches_one_small_release_page(monkeypatch):
     assert all("created:" not in q for q in queries)
     assert "at retrieval" not in item["snippet"]
     assert item["date"] == today and not item["metadata"]["date_is_snapshot"]
+
+
+def test_live_person_selects_popular_original_projects_before_the_limit(monkeypatch):
+    start, today = github.dates.get_date_range(30)
+
+    def fetch(url, *, token=None, timeout):
+        parsed = urlsplit(url)
+        if parsed.path == "/search/issues":
+            query = parse_qs(parsed.query)["q"][0]
+            if "is:merged" in query:
+                return {"total_count": 2, "items": [
+                    {"html_url": "https://github.com/Alice/small/pull/1"},
+                    {"html_url": "https://github.com/team/external/pull/2"},
+                ]}
+            return {"total_count": 2, "items": []}
+        if parsed.path == "/users/alice/repos":
+            return [{"full_name": "alice/a-fork", "fork": True}]
+        if parsed.path == "/search/repositories":
+            params = parse_qs(parsed.query)
+            assert params["q"] == ["is:public user:alice"]
+            assert params["sort"] == ["stars"] and params["order"] == ["desc"]
+            return {"items": [
+                {"full_name": "alice/popular", "fork": False, "stargazers_count": 75000},
+                {"full_name": "alice/also-popular", "fork": False, "stargazers_count": 3000},
+            ]}
+        if parsed.path.endswith("/releases"):
+            return []
+        if parsed.path.startswith("/repos/"):
+            return {"visibility": "public"}
+        raise AssertionError(parsed.path)
+
+    monkeypatch.setattr(github, "_fetch_json", fetch)
+    monkeypatch.setattr(github, "_fetch_readme_snippet", lambda *a, **kw: None)
+    monkeypatch.setattr(github, "as_completed", lambda futures: reversed(list(futures)))
+    cards = github.search_github_person("alice", start, today, token="token")
+    assert "velocity" in cards[0]["metadata"]["labels"]
+    own = [item for item in cards if "own-repo" in item["metadata"]["labels"]]
+    assert [(x["container"], x["engagement"]["stars"]) for x in own] == [
+        ("alice/popular", 75000), ("alice/also-popular", 3000),
+    ]
+    assert [item["container"] for item in cards if "external-repo" in item["metadata"]["labels"]] == ["team/external"]
 
 
 def test_busy_repository_historical_lookup_stops_without_dating_a_future_release(monkeypatch):

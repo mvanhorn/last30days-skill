@@ -845,7 +845,8 @@ def _fetch_latest_releases(
                 "tag": tag, "name": row.get("name") or tag, "date": published.date().isoformat(),
                 "body": (row.get("body") or "")[:max_body],
             }))
-        if len(releases) >= count or len(rows) < page_size:
+        # A later page can contain an older draft published closer to the cutoff.
+        if len(rows) < page_size:
             break
     else:
         if as_of:
@@ -1073,21 +1074,15 @@ def search_github_person(
     # Sort repos by PR count (most active first)
     sorted_repos = sorted(repo_pr_counts.items(), key=lambda x: x[1], reverse=True)
 
-    # Phase 3: Fetch own repos
-    encoded_username = urllib.parse.quote(username, safe="")
+    # Repository search supports sorting by stars before the per-page limit.
+    repo_query = f"is:public user:{username}"
     if as_of:
-        # Apply the creation bound before limiting the results. New popular
-        # repositories could otherwise displace older repositories entirely.
-        params = urllib.parse.urlencode({
-            "q": f"is:public user:{username} created:<={as_of}",
-            "sort": "stars", "order": "desc", "per_page": limits["own_repos"],
-        })
-        found = _fetch_json(f"https://api.github.com/search/repositories?{params}", token=resolved_token, timeout=15)
-        own_repos_data = found.get("items") if isinstance(found, dict) else []
-    else:
-        own_repos_url = f"https://api.github.com/users/{encoded_username}/repos?sort=stars&per_page={limits['own_repos']}&direction=desc"
-        own_repos_data = _fetch_json(own_repos_url, token=resolved_token, timeout=15)
-    own_repo_names = set()
+        repo_query += f" created:<={as_of}"
+    params = urllib.parse.urlencode({
+        "q": repo_query, "sort": "stars", "order": "desc", "per_page": limits["own_repos"],
+    })
+    found = _fetch_json(f"https://api.github.com/search/repositories?{params}", token=resolved_token, timeout=15)
+    own_repos_data = found.get("items") if isinstance(found, dict) else []
     own_repos_info: List[Dict[str, Any]] = []
     if own_repos_data and isinstance(own_repos_data, list):
         for r in own_repos_data:
@@ -1096,7 +1091,6 @@ def search_github_person(
                 continue
             full_name = r.get("full_name", "")
             if _REPO_SLUG.fullmatch(full_name or "") and not r.get("fork"):
-                own_repo_names.add(full_name)
                 own_repos_info.append({
                     "full_name": full_name,
                     "stars": r.get("stargazers_count", 0),
@@ -1107,7 +1101,10 @@ def search_github_person(
                 })
 
     # Separate external repos from own repos
-    external_repos = [(repo, count) for repo, count in sorted_repos if repo not in own_repo_names]
+    external_repos = [
+        (repo, count) for repo, count in sorted_repos
+        if repo.split("/", 1)[0].casefold() != username.casefold()
+    ]
     external_repos = external_repos[:limits["external_repos"]]
 
     # Phase 4: Parallel enrichment (star counts, releases, READMEs, top issues)
@@ -1265,8 +1262,14 @@ def search_github_person(
                 },
             })
 
-    # Sort by relevance
-    items.sort(key=lambda x: x.get("relevance", 0), reverse=True)
+    # Popular projects often reach the same relevance cap. Worker completion
+    # order must not decide which project leads or displace the profile summary.
+    items.sort(key=lambda item: (
+        -item["relevance"],
+        "velocity" not in item["metadata"]["labels"],
+        -item["engagement"].get("stars", 0),
+        item["container"].casefold(),
+    ))
     _log(f"Person-mode returned {len(items)} items")
     return items
 
