@@ -522,6 +522,22 @@ def test_unclosed_citation_leaves_following_link_intact():
 
 
 class InvitationStripTests(unittest.TestCase):
+    def test_comparison_invitation_does_not_discard_synthesis_prose(self):
+        synthesis = (
+            "I've compared the changelogs across both projects.\n\n"
+            "## Compatibility details\n\n"
+            "Both retain the old API.\n\n"
+            + COMPARISON_INVITATION
+        )
+        rendered = html_render.render_html_comparison(
+            [("App A", _report("App A", ["One"])), ("App B", _report("App B", ["Two"]))],
+            synthesis_md=synthesis,
+        )
+        self.assertIn("I&#x27;ve compared the changelogs across both projects.", rendered)
+        self.assertIn("<h2>Compatibility details</h2>", rendered)
+        self.assertIn("Both retain the old API.", rendered)
+        self.assertNotIn("Some things you could ask", rendered)
+
     def test_old_reports_lose_each_expert_invitation(self):
         for name, invitation in EXPERT_INVITATIONS.items():
             with self.subTest(shape=name):
