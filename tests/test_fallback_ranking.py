@@ -493,6 +493,13 @@ def test_coordinated_languages_share_the_document_translation_task():
         ranked = _rank(query, {"github": cards})
         assert [c.item_id for c in ranked if rerank.candidate_counts_for_topic(c, query)] == ["translate"]
 
+    linting = _repo_snapshot("linting", "two/linting", 5000, 2, "two")
+    linting.snippet = "Source code linting and diagnostics."
+    cards.append(linting)
+    query = "Claude Code: linting or English and Chinese document translation tools"
+    ranked = _rank(query, {"github": cards})
+    assert {c.item_id for c in ranked if rerank.candidate_counts_for_topic(c, query)} == {"linting", "translate"}
+
 
 def test_tool_task_match_is_scoped_to_explicit_projects():
     topic = "StudioOne and StudioTwo plugins to transcribe meeting recordings"

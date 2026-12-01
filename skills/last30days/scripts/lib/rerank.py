@@ -222,7 +222,9 @@ _GENERIC_GROUNDING_MIN_TOKENS = 4
 _TOOL_NOUN_RE = re.compile(r"\b(?:skills?|tools?|plug-?ins?|extensions?)\b|技能|工具|插件|扩展", re.I)
 _TOOL_PURPOSE_RE = re.compile(r"\s+(?:for|to)\s+(.+)", re.I)
 _TOOL_TASK_SEPARATOR_RE = re.compile(r"[:：,，]|有哪些|有什么|推荐")
-_TOOL_CONJUNCTION_RE = re.compile(r"\s+(?:and|or|&)\s+", re.I)
+_TOOL_JOIN_RE = re.compile(r"\s+(and|or|&)\s+", re.I)
+_TOOL_OR_RE = re.compile(r"\s+or\s+", re.I)
+_TOOL_AND_RE = re.compile(r"\s+(?:and|&)\s+", re.I)
 _LEADING_TOOL_HOSTS_RE = re.compile(
     r"^(?:[A-Z][a-z][\w.-]*\s+)+(?:(?:and|or|&)\s+(?:[A-Z][a-z][\w.-]*\s+)+)*"
 )
@@ -999,27 +1001,37 @@ def _project_description(item: schema.SourceItem) -> str:
     return ""
 
 
-def _tool_task_phrases(topic: str, tool: re.Match) -> list[str]:
+def _tool_task_text(topic: str, tool: re.Match) -> str:
     purpose = _TOOL_PURPOSE_RE.match(topic, tool.end())
     if purpose:
-        return _TOOL_CONJUNCTION_RE.split(purpose[1])
+        return purpose[1]
     prefix = topic[:tool.start()].strip()
     if not prefix:
-        return []
+        return ""
     clauses = _TOOL_TASK_SEPARATOR_RE.split(prefix)
     if len(clauses) > 1:
-        return _TOOL_CONJUNCTION_RE.split(clauses[-1])
+        return clauses[-1]
     # Preserve the whole capability following a named host, including
     # alternatives such as "Claude Code PPT slide and HTML tools".
     task, named_hosts = _LEADING_TOOL_HOSTS_RE.subn("", prefix, count=1)
     if named_hosts:
-        return _TOOL_CONJUNCTION_RE.split(task)
+        return task
     # Without a host boundary, use adjacent modifiers. Short leading groups
     # such as "visual studio" may name another host in a platform comparison.
-    groups = [part.split() for part in _TOOL_CONJUNCTION_RE.split(prefix)]
-    earlier_tasks = [" ".join(words[-2:]) for words in groups[:-1] if len(words) > 2]
-    last_task = " ".join(groups[-1]) if earlier_tasks else groups[-1][-1]
-    return [*earlier_tasks, last_task]
+    parts = _TOOL_JOIN_RE.split(prefix)
+    modifiers = []
+    for index in range(0, len(parts), 2):
+        words = parts[index].split()
+        if index < len(parts) - 1:
+            if len(words) <= 2:
+                continue
+            words = words[-2:]
+        elif not modifiers:
+            words = words[-1:]
+        if modifiers:
+            modifiers.append(parts[index - 1])
+        modifiers.append(" ".join(words))
+    return " ".join(modifiers)
 
 
 def _ground_shared_tool_task(phrases: list[str], text: str) -> list[str]:
@@ -1057,14 +1069,16 @@ def _pinned_project_matches_task(candidate: schema.Candidate, topic: str) -> boo
         return False
     name = (item.container or item.url).rstrip("/").rsplit("/", 1)[-1]
     text = f"{name.replace('_', '-')} {_project_description(item)}"
-    phrases = _tool_task_phrases(topic, tool)
-    for phrase in _ground_shared_tool_task(phrases, text):
-        task = relevance.PreparedQuery(phrase)
-        if (
-            task.q_tokens - relevance.LOW_SIGNAL_QUERY_TOKENS
-            and relevance.token_overlap_relevance(task, text) >= FALLBACK_ENTITY_MISS_TOPIC_ESCAPE
-        ):
-            return True
+    # A shared modifier belongs to its own alternative. For example, a
+    # linting tool can satisfy "linting or English and Chinese translation".
+    for option in _TOOL_OR_RE.split(_tool_task_text(topic, tool)):
+        for phrase in _ground_shared_tool_task(_TOOL_AND_RE.split(option), text):
+            task = relevance.PreparedQuery(phrase)
+            if (
+                task.q_tokens - relevance.LOW_SIGNAL_QUERY_TOKENS
+                and relevance.token_overlap_relevance(task, text) >= FALLBACK_ENTITY_MISS_TOPIC_ESCAPE
+            ):
+                return True
     return False
 
 
