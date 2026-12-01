@@ -730,3 +730,16 @@ def test_live_record_keeps_the_current_date(monkeypatch):
     out = trustpilot.search_trustpilot("Waymo", D1, D2, explicit_domain="waymo.com")
     # get_date_range(1) is (yesterday, today); a live record is dated today.
     assert trustpilot.parse_trustpilot_response(out)[0]["date"] == dates.get_date_range(1)[1]
+
+
+def test_repeated_domain_does_not_compete_with_itself(monkeypatch):
+    hits = {"hits": [
+        {"displayName": "ThriftBooks", "domain": "www.thriftbooks.com", "numberOfReviews": 15000},
+        {"displayName": "ThriftBooks", "domain": "WWW.THRIFTBOOKS.COM", "numberOfReviews": 15000},
+        {"displayName": "ThriftBooks", "domain": "thriftbook.com", "numberOfReviews": 50},
+    ]}
+    calls = _capture_cli(monkeypatch, {"search": hits, "info": INFO_OK})
+
+    trustpilot.search_trustpilot("ThriftBooks", D1, D2)
+
+    assert _info_args(calls)[0][-2:] == ["--", "www.thriftbooks.com"]

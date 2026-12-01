@@ -1,0 +1,1 @@
+- Count repeated Trustpilot search hits for the same domain once when resolving an otherwise unambiguous company name.

@@ -271,14 +271,14 @@ def _select_search_hit(topic: str, hits: List[Any]) -> Optional[str]:
 
     Name-match is mandatory: review volume must never override a name
     mismatch, or the engine attributes another company's reviews to the topic.
-    Among name-matching hits the winner must dominate on review volume
+    Among distinct name-matching domains the winner must dominate on review volume
     (DOMAIN_DOMINANCE_FACTOR); comparable volume is genuine ambiguity and
     falls back to legacy behavior.
     """
     want = _normalize_name(topic)
     if not want:
         return None
-    matching: List[tuple[int, str]] = []
+    reviews_by_domain: Dict[str, int] = {}
     for hit in hits:
         if not isinstance(hit, dict):
             continue
@@ -290,8 +290,9 @@ def _select_search_hit(topic: str, hits: List[Any]) -> Optional[str]:
             count = int(hit.get("numberOfReviews") or 0)
         except (TypeError, ValueError):
             count = 0
-        matching.append((count, domain))
-    if not matching:
+        key = domain.lower()
+        reviews_by_domain[key] = max(count, reviews_by_domain.get(key, 0))
+    if not reviews_by_domain:
         top = next(
             (str(h.get("domain") or "").strip() for h in hits
              if isinstance(h, dict) and _is_valid_domain(str(h.get("domain") or "").strip())),
@@ -303,7 +304,9 @@ def _select_search_hit(topic: str, hits: List[Any]) -> Optional[str]:
                 f"pass --trustpilot-domain to target it"
             )
         return None
-    matching.sort(reverse=True)
+    matching = sorted(
+        ((count, domain) for domain, count in reviews_by_domain.items()), reverse=True
+    )
     if len(matching) == 1:
         return matching[0][1]
     top_count, top_domain = matching[0]
