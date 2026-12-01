@@ -187,6 +187,8 @@ class TestRunAutoSetup:
 
         assert "dia" in tried
         assert tried.index("dia") < tried.index("safari")
+        assert "ardia" in tried
+        assert tried.index("ardia") < tried.index("safari")
 
 
     @patch("lib.cookie_extract.extract_cookies_with_source")

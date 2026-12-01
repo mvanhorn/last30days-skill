@@ -1392,7 +1392,7 @@ REDDIT_COOKIE_DOMAIN = ".reddit.com"
 REDDIT_COOKIE_NAMES = ("reddit_session",)
 # Setup's scan order for the Reddit login: Chrome first, then the rest.
 REDDIT_SETUP_BROWSERS = (
-    "chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "chromium", "firefox", "safari",
+    "chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium", "firefox", "safari",
 )
 
 
@@ -1513,7 +1513,7 @@ def read_reddit_session_cookie(
     return value, "ok"
 
 COOKIE_BROWSER_NAMES = (
-    "firefox", "safari", "chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "chromium"
+    "firefox", "safari", "chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium"
 )
 
 
