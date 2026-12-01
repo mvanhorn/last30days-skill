@@ -1,0 +1,1 @@
+Ardia browser cookies are now read for X and the Reddit session. Set FROM_BROWSER=ardia, or let auto mode reach it. Before this, an Ardia user with a stale Chrome X login got "logged out" X errors, because auto mode stopped at Chrome's dead cookie pair and never looked at Ardia.
