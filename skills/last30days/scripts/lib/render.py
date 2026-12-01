@@ -4711,7 +4711,7 @@ def _assess_data_freshness(report: schema.Report) -> str | None:
         for source, items in report.items_by_source.items()
         if source != "jobs"
         for item in items
-        if item.published_at
+        if item.published_at and not (item.metadata or {}).get("date_is_snapshot")
     ]
     if not dated_items:
         return "Limited recent data: no usable dated evidence made it into the retrieved pool."

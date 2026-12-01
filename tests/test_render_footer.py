@@ -301,6 +301,27 @@ def test_footer_freshness_line_absent_when_evidence_is_recent():
     assert "🕒" not in render.render_compact(report)
 
 
+def test_github_snapshot_cards_are_visible_but_do_not_count_as_recent_events():
+    cards = [
+        schema.SourceItem(
+            item_id=f"repo-{i}", source="github", title=f"Project {i}", body="",
+            url=f"https://github.com/example/project-{i}", published_at="2026-07-10",
+            metadata={"date_is_snapshot": True},
+        )
+        for i in range(3)
+    ]
+    report = _report(items_by_source={"github": cards})
+    text = render.render_compact(report)
+    assert "GitHub: 3 items" in text
+    assert "no usable dated evidence" in text
+
+    # An actual release and a legacy item with no snapshot marker keep their dates.
+    cards[0].metadata["date_is_snapshot"] = False
+    cards[1].metadata.clear()
+    cards[1].published_at = "2026-06-15"
+    assert "1 of 2 dated items" in render.render_compact(report)
+
+
 def test_raw_results_only_footer_includes_freshness_line():
     """AE3: raw-results-only footer still includes the freshness line.
 
