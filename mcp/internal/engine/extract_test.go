@@ -65,6 +65,25 @@ func TestEnsureSkipsWhenSentinelMatches(t *testing.T) {
 	}
 }
 
+func TestEnsureRebuildsCacheWhenEntryIsRemoved(t *testing.T) {
+	src := newTestFS()
+	base := t.TempDir()
+
+	cacheDir, err := Ensure(src, base, "v1")
+	if err != nil {
+		t.Fatalf("first Ensure: %v", err)
+	}
+	target := filepath.Join(cacheDir, "last30days.py")
+	if err := os.Remove(target); err != nil {
+		t.Fatalf("remove cached entry: %v", err)
+	}
+
+	if _, err := Ensure(src, base, "v1"); err != nil {
+		t.Fatalf("Ensure after removal: %v", err)
+	}
+	mustReadFile(t, target, "# last30days entry\n")
+}
+
 func TestEnsureReExtractsOnVersionChange(t *testing.T) {
 	v1 := fstest.MapFS{
 		"last30days.py": &fstest.MapFile{Data: []byte("v1\n"), Mode: 0o644},
