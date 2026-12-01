@@ -2800,26 +2800,45 @@ def _reddit_session_get_curl(
         if remaining <= 0:
             return None, None
         max_time = min(max_time, remaining)
+    parent_deadline = time.monotonic() + max_time
+    # A rounded zero disables curl's own timeout, so the parent enforces the
+    # deadline even when the remaining budget is tiny.
+    curl_max_time = max(0.1, max_time)
     cmd = [
         curl, "--disable", "--silent", "--compressed", "--max-redirs", "0",
-        "--connect-timeout", "10", "--max-time", f"{max_time:.1f}",
+        "--connect-timeout", "10", "--max-time", f"{curl_max_time:.1f}",
         "--config", "-", "--write-out", "\n%{http_code}", url,
     ]
     config = "\n".join(
         f'header = "{name}: {value}"' for name, value in headers.items()
     ).encode()
     proc = None
+    stop_killer = threading.Event()
+
+    def kill_on_deadline() -> None:
+        if stop_killer.wait(max(0.0, parent_deadline - time.monotonic())):
+            return
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+
+    killer = None
     try:
         proc = subprocess.Popen(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         )
+        killer = threading.Thread(target=kill_on_deadline, daemon=True)
+        killer.start()
         proc.stdin.write(config)
         proc.stdin.close()
         chunks: list[bytes] = []
         total = 0
         cap = MAX_RESPONSE_BYTES + 1
         while total < cap:
+            if time.monotonic() >= parent_deadline:
+                proc.kill()
+                proc.wait(timeout=5)
+                return None, None
             reader = proc.stdout.read1 if hasattr(proc.stdout, "read1") else proc.stdout.read
             chunk = reader(min(_READ_CHUNK_BYTES, cap - total))
             if not chunk:
@@ -2830,7 +2849,7 @@ def _reddit_session_get_curl(
             proc.kill()
             proc.wait(timeout=5)
             return None, None
-        proc.wait(timeout=max(5.0, max_time + 5))
+        proc.wait(timeout=max(5.0, parent_deadline - time.monotonic() + 5))
         if proc.returncode != 0:
             return None, None
         raw = b"".join(chunks)
@@ -2838,6 +2857,10 @@ def _reddit_session_get_curl(
         if proc is not None and proc.poll() is None:
             proc.kill()
         return None, None
+    finally:
+        stop_killer.set()
+        if killer is not None:
+            killer.join(timeout=1)
     parts = raw.rsplit(b"\n", 1)
     if len(parts) != 2:
         return None, None
@@ -2894,7 +2917,9 @@ def reddit_session_get(
         except HTTPError as error:
             if error.status_code == 403 and os.environ.get(REDDIT_CURL_FALLBACK_VAR) == "1":
                 if on_extra_request is not None and not on_extra_request():
-                    return error.status_code, error.body, False
+                    # Budget exhaustion is not a dead login. A None status
+                    # keeps this page at ERROR and avoids a six-hour session block.
+                    return None, None, False
                 (limiter or REDDIT_SESSION_LIMITER).acquire()
                 fallback_status, fallback_body = _reddit_session_get_curl(
                     url, headers, timeout, deadline_monotonic,

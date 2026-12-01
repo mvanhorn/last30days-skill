@@ -118,8 +118,21 @@ def test_fallback_is_skipped_when_extra_budget_is_denied(monkeypatch):
     result = http.reddit_session_get(
         URL + "&case=denied", f"reddit_session={COOKIE}", on_extra_request=lambda: False,
     )
-    assert result == (403, "blocked", False)
+    assert result == (None, None, False)
     assert popen_calls == []
+
+
+def test_tiny_deadline_keeps_a_nonzero_curl_timeout(monkeypatch):
+    import time
+
+    fake_request = _FakeRequest()
+    popen_calls = _install(monkeypatch, fake_request, _Proc(("page\n200").encode()))
+    monkeypatch.setenv(http.REDDIT_CURL_FALLBACK_VAR, "1")
+    http.reddit_session_get(
+        URL + "&case=tiny", f"reddit_session={COOKIE}",
+        deadline_monotonic=time.monotonic() + 0.01,
+    )
+    assert popen_calls[0][popen_calls[0].index("--max-time") + 1] == "0.1"
 
 
 def test_nonzero_curl_exit_keeps_403(monkeypatch):
