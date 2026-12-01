@@ -96,6 +96,17 @@ class CompetitorDiscoveryTests(unittest.TestCase):
                     peers = competitors.discover_competitors("Cowork", 2, {"BRAVE_API_KEY": "test-key"})
                 self.assertEqual(peers, ["Atlas Labs", "Beacon Labs"])
 
+    def test_repeated_publisher_domain_does_not_take_a_second_peer_slot(self):
+        row = {"title": "Gamma vs Canva | Gamma.app", "snippet": "Gamma makes slides.",
+               "url": "https://www.gamma.app/guides/comparison"}
+        self.assertEqual(self._run([row], "presentation tools", 6), ["Gamma", "Canva"])
+        # A third-party site can name the domain as a separate entity. On the
+        # publisher's own site a domain can also be the only spelling supplied.
+        other_site = {**row, "url": "https://independent.com/comparison"}
+        domain_only = {**row, "title": "New release | Gamma.app", "snippet": None}
+        for example in (other_site, domain_only):
+            self.assertIn("Gamma.app", self._run([example], "presentation tools", 6))
+
     def test_no_backend_returns_empty(self):
         err = io.StringIO()
         with redirect_stderr(err):

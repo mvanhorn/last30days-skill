@@ -151,6 +151,25 @@ def _normalize_candidate(candidate: str) -> str:
     return re.sub(r"\s+", " ", candidate).strip(".,;:!?'\"()[] ")
 
 
+def _search_result_text(item: dict) -> str:
+    title = item.get("title")
+    snippet = item.get("snippet")
+    title = title if isinstance(title, str) else ""
+    snippet = snippet if isinstance(snippet, str) else ""
+
+    # "Gamma vs Canva | Gamma.app" on gamma.app credits the publisher.
+    # Keep a domain-only brand or a domain explicitly named by another site.
+    headline, separator, credit = title.rpartition("|")
+    credit = credit.strip().lower().removeprefix("www.")
+    if separator and "." in credit and credit == company_resolve._site_host(item.get("url")):
+        brand_label = credit.split(".", 1)[0]
+        if brand_label in _brand_tokens(f"{headline} {snippet}"):
+            title = headline
+
+    # Capitalized phrases cannot span the title/snippet boundary.
+    return f"{title} | {snippet}"
+
+
 def _extract_peer_entities(
     items: list[dict], topic: str, limit: int,
 ) -> list[str]:
@@ -167,11 +186,7 @@ def _extract_peer_entities(
     # form so "xAI" and "xAI" count together regardless of case.
     canonical: dict[str, str] = {}
     for item in items:
-        # A phrase must come from one search field. The title and snippet
-        # are independent text, even when one ends and the other starts with a brand.
-        fields = (item.get("title"), item.get("snippet"))
-        text = " | ".join(field for field in fields if isinstance(field, str))
-        for raw in _CAPITALIZED_PHRASE.findall(text):
+        for raw in _CAPITALIZED_PHRASE.findall(_search_result_text(item)):
             candidate = _normalize_candidate(raw)
             if not _candidate_ok(candidate, topic_tokens):
                 continue
