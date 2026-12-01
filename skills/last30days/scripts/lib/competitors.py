@@ -167,7 +167,10 @@ def _extract_peer_entities(
     # form so "xAI" and "xAI" count together regardless of case.
     canonical: dict[str, str] = {}
     for item in items:
-        text = f"{item.get('title', '')} {item.get('snippet', '')}"
+        # A phrase must come from one search field. The title and snippet
+        # are independent text, even when one ends and the other starts with a brand.
+        fields = (item.get("title"), item.get("snippet"))
+        text = " | ".join(field for field in fields if isinstance(field, str))
         for raw in _CAPITALIZED_PHRASE.findall(text):
             candidate = _normalize_candidate(raw)
             if not _candidate_ok(candidate, topic_tokens):
@@ -331,27 +334,24 @@ def discover_competitors(
 
     date_range = dates.get_date_range(lookback_days)
     queries = _queries_for(topic)
-    collected: list[dict] = []
-    searches_run = 0
-
-    def _search(label: str, query: str) -> tuple[str, list[dict]]:
-        items, _artifact = grounding.web_search(query, date_range, config)
-        return label, items
-
+    results_by_query: dict[str, list[dict]] = {}
     with ThreadPoolExecutor(max_workers=min(len(queries), MAX_DISCOVERY_WORKERS)) as executor:
         futures = {
-            executor.submit(_search, label, q): label
-            for label, q in queries.items()
+            executor.submit(grounding.web_search, query, date_range, config): label
+            for label, query in queries.items()
         }
         for future in as_completed(futures):
             label = futures[future]
             try:
-                _label, items = future.result()
-                collected.extend(items)
-                searches_run += 1
+                items, _artifact = future.result()
+                results_by_query[label] = list(items)
             except Exception as exc:
                 _log(f"Search failed for {label}: {exc}")
 
+    # First-seen breaks frequency ties. Keep declared query order and each
+    # provider's result order, regardless of when the workers finish.
+    collected = [item for label in queries for item in results_by_query.get(label, [])]
+    searches_run = len(results_by_query)
     serp_names = _extract_peer_entities(collected, topic, limit=count) if collected else []
     entities = _merge_peer_names(exa_names, serp_names, limit=count)
     if not entities:

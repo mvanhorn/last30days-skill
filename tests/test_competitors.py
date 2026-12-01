@@ -70,6 +70,32 @@ class CompetitorDiscoveryTests(unittest.TestCase):
         results = self._run([], "OpenAI", count=3)
         self.assertEqual(results, [])
 
+    def test_peer_names_only_use_text_from_one_search_field_at_a_time(self):
+        rows = [
+            {"title": "Anthropic", "snippet": None},
+            {"title": None, "snippet": "Mistral AI"},
+            {"title": "Cohere", "snippet": "Replicate"},
+            {"title": ["Fabricated"], "snippet": {"brand": "Invented"}},
+        ]
+        self.assertEqual(self._run(rows, "open models", 4),
+                         ["Anthropic", "Mistral AI", "Cohere", "Replicate"])
+
+    def test_tied_peers_follow_query_order_across_opposite_completions(self):
+        brands = {"competitors": "Atlas Labs", "alternatives": "Beacon Labs", "vs": "Cedar Labs"}
+
+        def search(query, _date_range, _config):
+            return _serp([(brands[query.split()[-1]], "")]), {}
+
+        for reverse in (False, True):
+            with self.subTest(reverse=reverse):
+                def completions(futures):
+                    return reversed(list(futures)) if reverse else iter(futures)
+
+                with mock.patch.object(competitors.grounding, "web_search", side_effect=search), \
+                     mock.patch.object(competitors, "as_completed", side_effect=completions):
+                    peers = competitors.discover_competitors("Cowork", 2, {"BRAVE_API_KEY": "test-key"})
+                self.assertEqual(peers, ["Atlas Labs", "Beacon Labs"])
+
     def test_no_backend_returns_empty(self):
         err = io.StringIO()
         with redirect_stderr(err):
