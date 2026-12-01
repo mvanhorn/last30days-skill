@@ -294,6 +294,7 @@ class Session:
                 status, body, from_memo = http.reddit_session_get(
                     url, f"reddit_session={self._cookie}", accept=accept,
                     deadline_monotonic=deadline, limiter=self.limiter,
+                    on_extra_request=lambda: self._take(entity),
                 )
                 if from_memo:
                     self._refund(entity)

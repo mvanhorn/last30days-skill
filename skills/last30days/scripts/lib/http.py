@@ -2857,6 +2857,7 @@ def reddit_session_get(
     timeout: float = 20,
     deadline_monotonic: Optional[float] = None,
     limiter: Optional[RateLimiter] = None,
+    on_extra_request: Optional[Callable[[], bool]] = None,
 ) -> tuple[Optional[int], Optional[str], bool]:
     """GET ``url`` with the session cookie: ``(status, body, from_memo)``.
 
@@ -2892,6 +2893,8 @@ def reddit_session_get(
             )
         except HTTPError as error:
             if error.status_code == 403 and os.environ.get(REDDIT_CURL_FALLBACK_VAR) == "1":
+                if on_extra_request is not None and not on_extra_request():
+                    return error.status_code, error.body, False
                 (limiter or REDDIT_SESSION_LIMITER).acquire()
                 fallback_status, fallback_body = _reddit_session_get_curl(
                     url, headers, timeout, deadline_monotonic,

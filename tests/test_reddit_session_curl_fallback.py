@@ -96,6 +96,32 @@ def test_explicitly_disabled_value_keeps_403(monkeypatch):
     assert (status, body, from_memo) == (403, "blocked", False)
 
 
+def test_fallback_spends_an_extra_request_budget(monkeypatch):
+    fake_request = _FakeRequest()
+    _install(monkeypatch, fake_request, _Proc(("logged-in-page\n200").encode()))
+    monkeypatch.setenv(http.REDDIT_CURL_FALLBACK_VAR, "1")
+    spends = []
+
+    result = http.reddit_session_get(
+        URL + "&case=budget", f"reddit_session={COOKIE}",
+        on_extra_request=lambda: bool(spends.append(1) or True),
+    )
+
+    assert result == (200, "logged-in-page", False)
+    assert spends == [1]
+
+
+def test_fallback_is_skipped_when_extra_budget_is_denied(monkeypatch):
+    fake_request = _FakeRequest()
+    popen_calls = _install(monkeypatch, fake_request, _Proc(("logged-in-page\n200").encode()))
+    monkeypatch.setenv(http.REDDIT_CURL_FALLBACK_VAR, "1")
+    result = http.reddit_session_get(
+        URL + "&case=denied", f"reddit_session={COOKIE}", on_extra_request=lambda: False,
+    )
+    assert result == (403, "blocked", False)
+    assert popen_calls == []
+
+
 def test_nonzero_curl_exit_keeps_403(monkeypatch):
     fake_request = _FakeRequest()
     _install(monkeypatch, fake_request, _Proc(("partial-page\n200").encode(), returncode=28))
