@@ -165,10 +165,14 @@ def _search_result_phrases(item: dict, topic_tokens: set[str]) -> list[str]:
     if separator and "." in credit and credit == company_resolve._site_host(item.get("url")):
         brand_label = credit.split(".", 1)[0]
         phrases = _CAPITALIZED_PHRASE.findall(headline) + snippet_phrases
-        if _candidate_ok(brand_label, topic_tokens) and any(
+        publisher_is_topic = bool(_identity_token_set([brand_label]) & topic_tokens)
+        brand_is_named = _candidate_ok(brand_label, topic_tokens) and any(
             _normalize_candidate(phrase).lower() == brand_label for phrase in phrases
-        ):
-            return phrases
+        )
+        if publisher_is_topic or brand_is_named:
+            # The same domain can also appear in the headline or the snippet.
+            spellings = {credit, f"www.{credit}"}
+            return [phrase for phrase in phrases if spellings.isdisjoint(_brand_tokens(phrase))]
 
     return _CAPITALIZED_PHRASE.findall(title) + snippet_phrases
 

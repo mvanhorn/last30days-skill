@@ -100,6 +100,8 @@ class CompetitorDiscoveryTests(unittest.TestCase):
         row = {"title": "Gamma vs Canva | Gamma.app", "snippet": "Gamma makes slides.",
                "url": "https://www.gamma.app/guides/comparison"}
         self.assertEqual(self._run([row], "presentation tools", 6), ["Gamma", "Canva"])
+        repeated_domain = {**row, "snippet": "Gamma.app makes slides."}
+        self.assertEqual(self._run([repeated_domain], "presentation tools", 6), ["Gamma", "Canva"])
         # A third-party site can name the domain as a separate entity. On the
         # publisher's own site a domain can also be the only spelling supplied.
         other_site = {**row, "url": "https://independent.com/comparison"}
@@ -111,6 +113,16 @@ class CompetitorDiscoveryTests(unittest.TestCase):
         short_label = {"title": "New release | X.com", "snippet": "try X for updates.",
                        "url": "https://x.com/blog"}
         self.assertIn("X.com", self._run([short_label], "presentation tools", 6))
+
+    def test_search_topics_cannot_reappear_under_their_publisher_domain(self):
+        row = {"title": "Gamma vs Canva | Gamma.design", "snippet": None,
+               "url": "https://www.gamma.design/compare"}
+        for snippet in (None, "Gamma.design makes slides."):
+            with self.subTest(snippet=snippet):
+                self.assertEqual(self._run([{**row, "snippet": snippet}], "Gamma", 6), ["Canva"])
+        domain_only = {**row, "title": "Canva vs other tools | Gamma.design"}
+        self.assertEqual(self._run([domain_only], "Gamma", 6), ["Canva"])
+        self.assertIn("Gamma.design", self._run([domain_only], "presentation tools", 6))
 
     def test_no_backend_returns_empty(self):
         err = io.StringIO()
