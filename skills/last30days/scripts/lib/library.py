@@ -1281,9 +1281,15 @@ def _brief_prose_summary(content: str) -> str:
 
 def _markdown_date(content: str, path: Path, *, st: os.stat_result | None = None) -> date:
     if match := _DATE_RANGE.search(content):
-        return date.fromisoformat(match.group(1))
+        try:
+            return date.fromisoformat(match.group(1))
+        except ValueError:
+            pass
     if match := _DATED_FILENAME.search(path.stem):
-        return date.fromisoformat(match.group(1))
+        try:
+            return date.fromisoformat(match.group(1))
+        except ValueError:
+            pass
     stat_res = st if st is not None else path.stat()
     return datetime.fromtimestamp(stat_res.st_mtime).date()
 
