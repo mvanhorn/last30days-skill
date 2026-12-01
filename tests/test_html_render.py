@@ -496,6 +496,31 @@ def test_citation_url_keeps_balanced_parentheses():
     assert "</a>.</p>" in text
 
 
+def test_nested_citation_keeps_full_destination_and_following_link():
+    rendered = html_render.render_html(
+        _report("Paper search", ["One"]),
+        synthesis_md=(
+            "See [Paper](https://example.test/search?filter=(and(type:paper,year:2026))&view=full). "
+            "Then [Index](https://example.test/index)."
+        ),
+    )
+    assert (
+        '<p>See <a href="https://example.test/search?filter=(and(type:paper,year:2026))&amp;view=full"'
+        ' rel="noopener noreferrer">Paper</a>. '
+        'Then <a href="https://example.test/index" rel="noopener noreferrer">Index</a>.</p>'
+    ) in rendered
+
+
+def test_unclosed_citation_leaves_following_link_intact():
+    text = html_render._markdown_to_html(
+        "[Draft](https://example.test/search?filter=(alpha) then [Index](https://example.test/index)."
+    )
+    assert (
+        "<p>[Draft](https://example.test/search?filter=(alpha) then "
+        '<a href="https://example.test/index" rel="noopener noreferrer">Index</a>.</p>'
+    ) in text
+
+
 class InvitationStripTests(unittest.TestCase):
     def test_old_reports_lose_each_expert_invitation(self):
         for name, invitation in EXPERT_INVITATIONS.items():
