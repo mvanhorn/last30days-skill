@@ -728,4 +728,5 @@ def test_live_record_keeps_the_current_date(monkeypatch):
 
     _capture_cli(monkeypatch, {"info": INFO_OK})
     out = trustpilot.search_trustpilot("Waymo", D1, D2, explicit_domain="waymo.com")
-    assert trustpilot.parse_trustpilot_response(out)[0]["date"] == dates.get_date_range(1)[0]
+    # get_date_range(1) is (yesterday, today); a live record is dated today.
+    assert trustpilot.parse_trustpilot_response(out)[0]["date"] == dates.get_date_range(1)[1]
