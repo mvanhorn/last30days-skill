@@ -7,6 +7,7 @@ Requires SCRAPECREATORS_API_KEY in config. 100 free API calls, then PAYG.
 API docs: https://scrapecreators.com/docs
 """
 
+import email.utils
 import re
 import sys
 from typing import Any, Dict, List, Optional, Set
@@ -40,6 +41,27 @@ def _extract_core_subject(topic: str) -> str:
 
 def _log(msg: str):
     log.source_log("Pinterest", msg, tty_only=False)
+
+
+def _pin_date(raw: Dict[str, Any]) -> Optional[str]:
+    """YYYY-MM-DD from a pin's created_at, or None when unreadable."""
+    value = raw.get("created_at") or raw.get("created") or raw.get("taken_at")
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        # Epoch seconds only; 8-digit numbers are dates, not timestamps.
+        if not 1_000_000_000 <= value < 10_000_000_000:
+            return None
+        return dates.timestamp_to_date(value)
+    parsed = dates.parse_date(str(value))
+    if parsed is None:
+        try:
+            parsed = email.utils.parsedate_to_datetime(str(value))
+        except (TypeError, ValueError):
+            return None
+    return parsed.date().isoformat() if parsed else None
 
 
 def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[str, Any]]:
@@ -87,6 +109,7 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
             "url": url,
             "author": author_name,
             "board": board_name,
+            "date": _pin_date(raw),
             "engagement": {
                 "saves": save_count,
                 "comments": comment_count,
@@ -159,6 +182,20 @@ def search_pinterest(
 
     # Parse items
     items = _parse_items(raw_items, core_topic)
+
+    # Drop pins dated outside the window; undated pins stay (as elsewhere).
+    if from_date or to_date:
+        kept = []
+        dropped = 0
+        for item in items:
+            day = item.get("date")
+            if day and ((from_date and day < from_date) or (to_date and day > to_date)):
+                dropped += 1
+                continue
+            kept.append(item)
+        if dropped:
+            _log(f"Filtered {dropped} pins outside date range")
+        items = kept
 
     # Sort by saves descending (primary engagement signal)
     items.sort(key=lambda x: x["engagement"]["saves"], reverse=True)
