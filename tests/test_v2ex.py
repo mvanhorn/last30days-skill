@@ -226,6 +226,19 @@ def test_refreshed_reply_count_reaches_the_engagement_score(monkeypatch):
     assert item.engagement_score > 0
 
 
+def test_malformed_reply_records_do_not_abort_enrichment(monkeypatch):
+    _install(monkeypatch, FakeApi(replies={"1": [
+        {"member": "unexpected", "content": "坏回复"},
+        {"member": ["unexpected"], "content": "另一条坏回复"},
+        _reply("bob", "claude code 好用"),
+    ]}))
+    items = _source_items([_hit(1, "Claude Code one", replies=0)])
+    v2ex.enrich_source_items(items)
+    assert items[0].title == "Claude Code one"
+    assert items[0].engagement["replies"] == 3
+    assert [c["excerpt"] for c in items[0].metadata["top_comments"]] == ["claude code 好用"]
+
+
 def test_failed_reply_fetch_keeps_the_item(monkeypatch):
     _install(monkeypatch, FakeApi(fail={"replies"}))
     items = _source_items([_hit(1, "Claude Code one", replies=4)])

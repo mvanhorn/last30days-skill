@@ -773,6 +773,7 @@ def _sanitize_plan(
         ] if isinstance(raw_sources, list) else []
         if requested:
             sources = [source for source in sources if source in requested]
+        sources = list(dict.fromkeys(sources))
         if not sources:
             if honor_plan_sources:
                 label = str(subquery.get("label") or f"q{index}")

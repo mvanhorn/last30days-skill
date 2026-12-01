@@ -74,6 +74,19 @@ def _strip_html(text: str) -> str:
     return text.strip()
 
 
+def _story_hits(response: Any) -> list[dict[str, Any]]:
+    if not isinstance(response, dict) or not isinstance(response.get("hits"), list):
+        raise ValueError("unexpected Hacker News response shape")
+    return [
+        hit for hit in response["hits"]
+        if isinstance(hit, dict) and isinstance(hit.get("title", ""), str)
+    ]
+
+
+def _story_count(value: Any) -> int:
+    return value if type(value) is int and value > 0 else 0
+
+
 def search_hackernews(
     topic: str,
     from_date: str,
@@ -128,6 +141,7 @@ def search_hackernews(
 
     try:
         response = http.request("GET", url, timeout=30)
+        raw_hits = _story_hits(response)
     except http.HTTPError as e:
         _log(f"Search failed: {e}")
         return {"hits": [], "error": str(e)}
@@ -135,17 +149,15 @@ def search_hackernews(
         _log(f"Search failed: {e}")
         return {"hits": [], "error": str(e)}
 
-    raw_hits = response.get("hits", [])
     qualifying_hits = [
         hit for hit in raw_hits
-        if (hit.get("points") or 0) > MIN_STORY_POINTS
+        if _story_count(hit.get("points")) > MIN_STORY_POINTS
     ]
     hits = qualifying_hits[:count]
     dropped_low_engagement = len(raw_hits) - len(qualifying_hits)
     if dropped_low_engagement:
         _log(f"Filtered {dropped_low_engagement}/{len(raw_hits)} low-engagement stories")
-    if len(hits) != len(raw_hits):
-        response = {**response, "hits": hits}
+    response = {**response, "hits": hits}
     _log(f"Found {len(hits)} stories")
     return response
 
@@ -174,7 +186,7 @@ def fetch_discovery_listings(
     for url in urls:
         try:
             response = http.request("GET", url, timeout=30)
-            hits.extend(response.get("hits") or [])
+            hits.extend(_story_hits(response))
         except Exception as exc:
             errors.append(str(exc))
 
@@ -285,7 +297,10 @@ def parse_hackernews_response(response: Dict[str, Any], query: str = "") -> List
     Returns:
         List of item dicts ready for normalization.
     """
-    hits = response.get("hits", [])
+    try:
+        hits = _story_hits(response)
+    except ValueError:
+        return []
     # Post-filter: remove items where query only matched an HN prefix like "Tell HN:"
     if query:
         before = len(hits)
@@ -300,13 +315,16 @@ def parse_hackernews_response(response: Dict[str, Any], query: str = "") -> List
 
     for i, hit in enumerate(hits):
         object_id = hit.get("objectID", "")
-        points = hit.get("points") or 0
-        num_comments = hit.get("num_comments") or 0
+        points = _story_count(hit.get("points"))
+        num_comments = _story_count(hit.get("num_comments"))
         created_at_i = hit.get("created_at_i")
 
         date_str = None
-        if created_at_i:
-            date_str = _unix_to_date(created_at_i)
+        if type(created_at_i) is int and created_at_i:
+            try:
+                date_str = _unix_to_date(created_at_i)
+            except (OSError, OverflowError, ValueError):
+                pass
 
         # Article URL vs HN discussion URL
         article_url = hit.get("url") or ""

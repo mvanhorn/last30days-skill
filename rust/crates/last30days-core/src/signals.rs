@@ -373,6 +373,14 @@ pub fn parse_ymd_days(date_str: &str) -> Result<i64, CoreError> {
             input: date_str.to_owned(),
         });
     }
+    if !bytes[0..4].iter().all(u8::is_ascii_digit)
+        || !bytes[5..7].iter().all(u8::is_ascii_digit)
+        || !bytes[8..10].iter().all(u8::is_ascii_digit)
+    {
+        return Err(CoreError::InvalidDate {
+            input: date_str.to_owned(),
+        });
+    }
     let year: i64 = date_str[0..4].parse().map_err(|_| CoreError::InvalidDate {
         input: date_str.to_owned(),
     })?;
@@ -384,7 +392,7 @@ pub fn parse_ymd_days(date_str: &str) -> Result<i64, CoreError> {
         .map_err(|_| CoreError::InvalidDate {
             input: date_str.to_owned(),
         })?;
-    if !(1..=12).contains(&month) || day == 0 {
+    if year < 1 || !(1..=12).contains(&month) || day == 0 {
         return Err(CoreError::InvalidDate {
             input: date_str.to_owned(),
         });

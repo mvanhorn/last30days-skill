@@ -194,7 +194,9 @@ def _fetch_replies(topic_id: str, op: str, deadline: float | None = None) -> tup
     for row in rows:
         if not isinstance(row, dict):
             continue
-        member = row.get("member") or {}
+        member = row.get("member")
+        if not isinstance(member, dict):
+            continue
         author = str(member.get("username") or "")
         raw_text = _clean(row.get("content"))
         text = _LEADING_MENTIONS.sub("", raw_text)

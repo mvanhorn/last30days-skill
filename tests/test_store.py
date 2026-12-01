@@ -2,7 +2,10 @@
 
 import json
 import sqlite3
+import sys
 import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -1345,6 +1348,54 @@ def test_record_discovery_surfacing_same_run_ref_is_idempotent(temp_db):
     assert retry == first
 
 
+def test_record_discovery_surfacing_same_run_ref_is_idempotent_concurrently(temp_db, monkeypatch):
+    real_connect = store._connect
+    barrier = threading.Barrier(2)
+
+    class CoordinatedConnection:
+        def __init__(self, conn):
+            self._conn = conn
+
+        def execute(self, sql, params=()):
+            if sql.strip().startswith("INSERT INTO discovery_topics"):
+                barrier.wait(timeout=5)
+            return self._conn.execute(sql, params)
+
+        def __getattr__(self, name):
+            return getattr(self._conn, name)
+
+    monkeypatch.setattr(store, "init_db", lambda: None)
+    monkeypatch.setattr(
+        store,
+        "_connect",
+        lambda *args, **kwargs: CoordinatedConnection(real_connect(*args, **kwargs)),
+    )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [
+            pool.submit(
+                store.record_discovery_surfacing,
+                "Gemma 4 chat templates",
+                domain="AI agents",
+                run_ref="run-1",
+                as_of="2026-11-30",
+            )
+            for _ in range(2)
+        ]
+        rows = [future.result(timeout=10) for future in futures]
+
+    assert [row["surface_count"] for row in rows] == [1, 1]
+    conn = sqlite3.connect(str(temp_db))
+    try:
+        count = conn.execute(
+            "SELECT surface_count FROM discovery_topics WHERE normalized_name = ?",
+            (store._normalize_discovery_name("Gemma 4 chat templates"),),
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    assert count == 1
+
+
 def test_record_discovery_surfacing_guard_is_per_run_not_global(temp_db):
     """A later run with a DIFFERENT run_ref still increments: the idempotency
     guard binds to one run identity, never to the row."""
@@ -1519,3 +1570,63 @@ def test_persist_report_with_scoped_store_writes_inside_save_dir(tmp_path, sampl
     # The shared store saw no findings from the scoped run.
     with sqlite3.connect(shared) as conn:
         assert conn.execute("SELECT COUNT(*) FROM findings").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("value", ["7dd", "-1d", "d", "7", "1w", "7D", ""])
+def test_store_query_since_rejects_malformed_durations(value, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["store.py", "query", "Test", f"--since={value}"])
+    monkeypatch.setattr(
+        store, "init_db", lambda: pytest.fail("malformed --since reached database setup")
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        store.main()
+
+    assert exc_info.value.code == 2
+    assert "non-negative integer duration" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("1000000000d", id="timedelta-overflow"),
+        pytest.param("10000000d", id="datetime-underflow"),
+    ],
+)
+def test_store_query_since_rejects_out_of_range_durations(value, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["store.py", "query", "Test", f"--since={value}"])
+    monkeypatch.setattr(
+        store, "init_db", lambda: pytest.fail("out-of-range --since reached database setup")
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        store.main()
+
+    assert exc_info.value.code == 2
+    assert "argument --since: duration is out of range" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("0d", "2026-11-30"), ("7d", "2026-11-23"), ("30d", "2026-10-31")],
+)
+def test_store_query_since_accepts_non_negative_day_durations(
+    value, expected, monkeypatch
+):
+    class FixedDateTime:
+        @staticmethod
+        def now(tz):
+            return datetime(2026, 11, 30, tzinfo=timezone.utc)
+
+    seen = []
+    monkeypatch.setattr(store, "datetime", FixedDateTime)
+    monkeypatch.setattr(store, "init_db", lambda: None)
+    monkeypatch.setattr(store, "get_topic", lambda name: {"id": 1, "name": name})
+    monkeypatch.setattr(
+        store, "get_new_findings", lambda topic_id, since: seen.append(since) or []
+    )
+    monkeypatch.setattr(sys, "argv", ["store.py", "query", "Test", f"--since={value}"])
+
+    store.main()
+
+    assert seen == [expected]

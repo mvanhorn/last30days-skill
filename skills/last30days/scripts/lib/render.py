@@ -3625,13 +3625,15 @@ def _render_source_coverage(
         "## Source Coverage",
         "",
     ]
-    sources = sorted(set(report.items_by_source) | set(report.source_status))
+    sources = sorted(set(report.items_by_source) | set(report.source_status) | set(report.errors_by_source))
     for source in sources:
         items = report.items_by_source.get(source, [])
         line = f"- {_source_label(source)}: {len(items)} item{'s' if len(items) != 1 else ''}"
         outcome = report.source_status.get(source)
         if outcome and outcome.state != health.OK:
             line += f" ({_format_outcome(outcome)})"
+        elif outcome is None and source in report.errors_by_source:
+            line += " (failed)"
         lines.append(line)
     if include_errors and report.errors_by_source:
         lines.append("")
@@ -3644,16 +3646,18 @@ def _render_source_coverage(
 
 def _render_source_outcome_note(report: schema.Report) -> list[str]:
     """Tell the synthesizer that a failed source is not evidence of silence."""
-    affected = [
-        outcome
+    affected = {
+        outcome.source: _format_outcome(outcome)
         for outcome in report.source_status.values()
         if outcome.state not in (health.OK, schema.NO_RESULTS)
-    ]
+    }
+    for source in report.errors_by_source.keys() - report.source_status.keys():
+        affected[source] = "failed"
     if not affected:
         return []
     summaries = "; ".join(
-        f"{_source_label(outcome.source)} {_format_outcome(outcome)}"
-        for outcome in sorted(affected, key=lambda item: item.source)
+        f"{_source_label(source)} {status}"
+        for source, status in sorted(affected.items())
     )
     return [
         "## Partial Coverage",
@@ -4704,33 +4708,25 @@ def _render_stats(report: schema.Report) -> list[str]:
 
 
 def _assess_data_freshness(report: schema.Report) -> str | None:
-    # Job postings are roles on a board, not dated evidence of what people
-    # said: a board can hold thousands, most posted long before the window.
-    dated_items = [
-        item
-        for source, items in report.items_by_source.items()
-        if source != "jobs"
-        for item in items
-        if item.published_at
-    ]
-    if not dated_items:
+    cutoff = dates.parse_date(report.range_to)
+    ages = []
+    if cutoff is not None:
+        cutoff_day = cutoff.date()
+        for source, items in report.items_by_source.items():
+            # Job listings are inventory, not dated evidence of what people said.
+            if source == "jobs":
+                continue
+            for item in items:
+                published = dates.parse_date(item.published_at)
+                if published is not None and published.date() <= cutoff_day:
+                    ages.append((cutoff_day - published.date()).days)
+    if not ages:
         return "Limited recent data: no usable dated evidence made it into the retrieved pool."
-    recent_items = [
-        item
-        for item in dated_items
-        if (
-            _days_ago := dates.days_ago(
-                item.published_at,
-                reference_date=report.range_to,
-            )
-        )
-        is not None
-        and _days_ago <= 7
-    ]
-    if len(recent_items) < 3:
-        return f"Limited recent data: only {len(recent_items)} of {len(dated_items)} dated items are from the last 7 days."
-    if len(recent_items) * 2 < len(dated_items):
-        return f"Recent evidence is thin: only {len(recent_items)} of {len(dated_items)} dated items are from the last 7 days."
+    recent = sum(age <= 7 for age in ages)
+    if recent < 3:
+        return f"Limited recent data: only {recent} of {len(ages)} dated items are from the last 7 days."
+    if recent * 2 < len(ages):
+        return f"Recent evidence is thin: only {recent} of {len(ages)} dated items are from the last 7 days."
     return None
 
 
@@ -6472,7 +6468,7 @@ def _render_top_comments(
     seen: set[str] = set()
     reddit_thread_counts: dict[str, int] = {}
     for row in priority:
-        key = row["body"][:60].lower()
+        key = row["body"].casefold()
         if key in seen:
             continue
         post_id = row.get("reddit_post_id")

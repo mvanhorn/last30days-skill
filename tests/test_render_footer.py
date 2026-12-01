@@ -55,6 +55,18 @@ def _reddit_item():
     )
 
 
+def test_compact_keeps_untyped_source_failures_visible():
+    report = _report(
+        items_by_source={"reddit": [_reddit_item()]},
+        errors_by_source={"x": "unavailable from legacy runner"},
+    )
+    text = render.render_compact(report)
+    assert "## Partial Coverage" in text
+    assert "X failed" in text
+    assert "- X: 0 items (failed)" in text
+    assert "unavailable from legacy runner" not in text
+
+
 def test_footer_omits_clean_no_results_sources():
     report = _report(
         items_by_source={"reddit": [_reddit_item()]},
@@ -249,6 +261,23 @@ def test_compact_drops_source_failure_warnings_and_source_errors_block():
     assert payload["warnings"] == report.warnings
     assert payload["errors_by_source"] == {"jobs": "URL Error: nodename nor servname provided"}
     assert payload["source_status"]["jobs"]["state"] == schema.UNREACHABLE
+
+
+def test_future_and_invalid_dates_do_not_count_as_recent_evidence():
+    def item(date):
+        return schema.SourceItem(item_id=date, source="reddit", title="Evidence", body="",
+                                 url="https://example.test/", published_at=date)
+
+    report = _report(items_by_source={"reddit": [
+        item("2026-07-03"),
+        item("2026-07-11T00:30:00+02:00"),
+        item("2026-07-10T23:30:00-02:00"),
+        item("2026-07-11"),
+        item("not a date"),
+        item(12345),
+    ]})
+    text = render.render_compact(report)
+    assert "2 of 2 dated items are from the last 7 days" in text
 
 
 def test_footer_carries_freshness_verdict():
