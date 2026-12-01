@@ -156,10 +156,13 @@ def _normalize_candidate(candidate: str) -> str:
 _TABLE_FEATURE_CELLS = re.compile(r"^([ \t]*\|[ \t]*[^|\s][^|\r\n]*\|)[^\r\n]*\|[^\r\n]*$", re.MULTILINE)
 _ALTERNATIVE_USE_CASE = re.compile(r"(\balternatives?)\s+for\s+[^|:;?–—-]*", re.IGNORECASE)
 _PEER_INTRO = re.compile(
-    r"\b(?:try|choose|consider|recommend|use|including|includes?|versus|vs\.?|"
-    r"compared (?:with|to)|switch to|alternatives? (?:include|are)|between)\s+", re.IGNORECASE,
+    r"\b(?:(?P<explicit>(?:alternatives?|competitors?|other options?) (?:include|are))|"
+    r"try|choose|consider|recommend|switch to)\s+", re.IGNORECASE,
 )
 _PEER_LIST_JOIN = re.compile(r"(?:,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)", re.IGNORECASE)
+_PEER_LIST_END = re.compile(
+    r"\s*(?:$|[|.!?;])|\s+(?:instead\b|as an? (?:alternative|competitor|option)\b)", re.IGNORECASE,
+)
 _PEER_DESCRIPTION = re.compile(
     r"\s+(?:competes with|(?:is|as) (?:also )?(?:an? |another )?(?:\w+ ){0,2}(?:alternative|competitor|option))\b",
     re.IGNORECASE,
@@ -170,22 +173,25 @@ def _comparison_snippet_peers(snippet: str) -> list[str]:
     """Read additional choices in an excerpt whose title already identifies the comparison."""
     # A sentence boundary ends a name, while the period in "U.S. Bank" does not.
     snippet = re.sub(r"(?<!\b[A-Z])\.(?=\s)|[\r\n]+", "|", snippet)
-    standalone = snippet.strip(" \t\r\n.!?")
     names = []
     for intro in _PEER_INTRO.finditer(snippet):
         pos = intro.end()
+        choices = []
+        end = pos
         while match := _CAPITALIZED_PHRASE.match(snippet, pos):
-            names.append(match.group())
-            separator = _PEER_LIST_JOIN.match(snippet, match.end())
+            choices.append(match.group())
+            end = match.end()
+            separator = _PEER_LIST_JOIN.match(snippet, end)
             if not separator:
                 break
             pos = separator.end()
+        # "Try A or B." offers choices. "Try A for exports" can describe a feature.
+        if intro["explicit"] or _PEER_LIST_END.match(snippet, end):
+            names.extend(choices)
     names.extend(
         match.group() for match in _CAPITALIZED_PHRASE.finditer(snippet)
         if _PEER_DESCRIPTION.match(snippet, match.end())
     )
-    if not names and _CAPITALIZED_PHRASE.fullmatch(standalone):
-        return [standalone]
     return list(dict.fromkeys(names))
 
 
@@ -364,6 +370,13 @@ def _extract_peer_entities(
         names = comparisons.get(index)
         if names == []:
             continue  # This comparison belongs to a different topic.
+        excerpt = item.get("snippet")
+        if names and isinstance(excerpt, str):
+            # A bare name can corroborate another site's nomination. It cannot
+            # nominate a product on its own, even when two sites repeat it.
+            standalone = excerpt.strip(" \t\r\n.!?")
+            if _CAPITALIZED_PHRASE.fullmatch(standalone):
+                mentions[standalone.lower()].add(hosts[index])
         names_in_title = set(names or ())
         phrases = _search_result_phrases(
             item, topic_tokens, corroborating=bool(comparisons), title_names=names,

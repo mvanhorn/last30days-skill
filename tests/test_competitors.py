@@ -260,6 +260,19 @@ class CompetitorDiscoveryTests(unittest.TestCase):
                 self.assertEqual(self._run([rows[0], {**rows[1], "snippet": excerpt}, rows[2]], "Acme", 6),
                                  ["Beacon", "Cedar", "Trello"])
 
+    def test_feature_instructions_in_independent_excerpts_do_not_nominate_a_peer(self):
+        rows = [
+            {"title": "Acme vs Beacon", "url": "https://one.example.com/compare"},
+            {"title": "Acme vs Cedar", "url": "https://two.example.org/compare"},
+        ]
+        for excerpt in ("Use PDF for exports.", "Features include Cloud Sync.",
+                        "Try Portable Format for exports.", "PDF."):
+            with self.subTest(excerpt=excerpt):
+                self.assertEqual(self._run([{**row, "snippet": excerpt} for row in rows], "Acme", 6),
+                                 ["Beacon", "Cedar"])
+        nominated = [{**row, "snippet": "Alternatives include PDF Expert for teams."} for row in rows]
+        self.assertEqual(self._run(nominated, "Acme", 6), ["Beacon", "Cedar", "PDF Expert"])
+
     def test_backend_error_returns_empty(self):
         config = {"BRAVE_API_KEY": "test-key"}
 
