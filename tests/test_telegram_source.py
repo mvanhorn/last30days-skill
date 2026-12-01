@@ -253,6 +253,48 @@ def test_date_filtering(monkeypatch):
     assert "2026-07-01" not in dates
 
 
+def test_malformed_post_rows_do_not_abort_channel(monkeypatch):
+    def mock_get(url, **kwargs):
+        return {
+            "success": True,
+            "channel": {**MOCK_CHANNEL, "subscriber_count": "10K"},
+            "posts": [
+                {
+                    "id": "1",
+                    "text": "Valid post",
+                    "published_at": "2026-08-20T10:00:00+00:00",
+                    "view_count": 500,
+                    "reaction_count": 10,
+                },
+                None,
+                "unavailable",
+                {
+                    "id": "2",
+                    "text": "Abbreviated counter",
+                    "published_at": "2026-08-20T10:00:00+00:00",
+                    "view_count": "1.2K",
+                    "reaction_count": {"total": 5},
+                },
+            ],
+            "has_more": False,
+        }
+
+    monkeypatch.setattr(telegram.http, "get", mock_get)
+
+    result = telegram.search_telegram(
+        "AI agents",
+        "2026-08-01",
+        "2026-08-21",
+        token="test-key",
+        config={"TELEGRAM_SOURCES": "testchannel"},
+    )
+
+    items = {item["id"]: item for item in result["items"]}
+    assert set(items) == {"1", "2"}
+    assert items["1"]["engagement"] == {"views": 500, "reactions": 10, "subscribers": 0}
+    assert items["2"]["engagement"] == {"views": 0, "reactions": 0, "subscribers": 0}
+
+
 def test_topic_relevance_scoring(monkeypatch):
     def mock_get(url, **kwargs):
         return {
