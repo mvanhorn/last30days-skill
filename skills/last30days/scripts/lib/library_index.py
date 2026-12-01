@@ -8,6 +8,7 @@ import os
 import re
 import sqlite3
 import stat
+import unicodedata
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import date
@@ -672,8 +673,18 @@ def _search_store_sightings(
 
 
 def _fts_expression(query: str) -> str:
-    tokens = _TOKEN.findall(query)
-    return " AND ".join(f'"{token.replace(chr(34), chr(34) * 2)}"' for token in tokens)
+    terms = []
+    for word in _TOKEN.findall(query):
+        # unicode61 can index a multi-accent letter and its decomposed form
+        # differently. Include both spellings without rewriting other words.
+        decomposed = unicodedata.normalize("NFD", word)
+        if re.search(r"[\u0300-\u036f]", decomposed):
+            forms = dict.fromkeys((word, unicodedata.normalize("NFC", word), decomposed))
+        else:
+            forms = (word,)
+        quoted = [f'"{form}"' for form in forms]
+        terms.append(quoted[0] if len(quoted) == 1 else "(" + " OR ".join(quoted) + ")")
+    return " AND ".join(terms)
 
 
 def _fingerprint(content: str) -> str:
