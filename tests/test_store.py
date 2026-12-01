@@ -1537,6 +1537,26 @@ def test_store_query_since_rejects_malformed_durations(value, monkeypatch, capsy
 
 
 @pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("1000000000d", id="timedelta-overflow"),
+        pytest.param("10000000d", id="datetime-underflow"),
+    ],
+)
+def test_store_query_since_rejects_out_of_range_durations(value, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["store.py", "query", "Test", f"--since={value}"])
+    monkeypatch.setattr(
+        store, "init_db", lambda: pytest.fail("out-of-range --since reached database setup")
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        store.main()
+
+    assert exc_info.value.code == 2
+    assert "argument --since: duration is out of range" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
     ("value", "expected"),
     [("0d", "2026-11-30"), ("7d", "2026-11-23"), ("30d", "2026-10-31")],
 )
