@@ -460,6 +460,18 @@ def test_task_named_in_the_repository_can_precede_the_tool_noun():
     assert [c.item_id for c in ranked if rerank.candidate_counts_for_topic(c, topic)] == ["on-topic"]
 
 
+def test_coordinated_tool_tasks_can_match_either_requested_format():
+    topic = "Claude Code PPT slide and HTML tools"
+    for query in (topic, topic.lower()):
+        ppt = _repo_snapshot("ppt", "one/ppt-slide-skill", 5000, 2, "one")
+        ppt.snippet = "Generate editable PPT slides."
+        html = _repo_snapshot("html", "two/html-pages", 3000, 2, "two")
+        html.snippet = "Creates HTML pages."
+        unrelated = _repo_snapshot("db", "three/migrations", 8000, 2, "three")
+        ranked = _rank(query, {"github": [ppt, html, unrelated]})
+        assert {c.item_id for c in ranked if rerank.candidate_counts_for_topic(c, query)} == {"ppt", "html"}
+
+
 def test_tool_task_match_is_scoped_to_explicit_projects():
     topic = "StudioOne and StudioTwo plugins to transcribe meeting recordings"
     selected = _repo_snapshot("selected", "one/transcribe", 3000, 2, "one")

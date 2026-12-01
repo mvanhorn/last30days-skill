@@ -222,6 +222,10 @@ _GENERIC_GROUNDING_MIN_TOKENS = 4
 _TOOL_NOUN_RE = re.compile(r"\b(?:skills?|tools?|plug-?ins?|extensions?)\b|技能|工具|插件|扩展", re.I)
 _TOOL_PURPOSE_RE = re.compile(r"\s+(?:for|to)\s+(.+)", re.I)
 _TOOL_TASK_SEPARATOR_RE = re.compile(r"[:：,，]|有哪些|有什么|推荐")
+_TOOL_CONJUNCTION_RE = re.compile(r"\s+(?:and|or|&)\s+", re.I)
+_LEADING_TOOL_HOSTS_RE = re.compile(
+    r"^(?:[A-Z][a-z][\w.-]*\s+)+(?:(?:and|or|&)\s+(?:[A-Z][a-z][\w.-]*\s+)+)*"
+)
 _GROUNDING_ANCHOR_MIN_LENGTH = 6
 _GROUNDING_LOW_SIGNAL_TOKENS = relevance.LOW_SIGNAL_QUERY_TOKENS | {"still", "work"}
 
@@ -995,6 +999,28 @@ def _project_description(item: schema.SourceItem) -> str:
     return ""
 
 
+def _tool_task_phrases(topic: str, tool: re.Match) -> list[str]:
+    purpose = _TOOL_PURPOSE_RE.match(topic, tool.end())
+    if purpose:
+        return [purpose[1]]
+    prefix = topic[:tool.start()].strip()
+    if not prefix:
+        return []
+    clauses = _TOOL_TASK_SEPARATOR_RE.split(prefix)
+    if len(clauses) > 1:
+        return _TOOL_CONJUNCTION_RE.split(clauses[-1])
+    # Preserve the whole capability following a named host, including
+    # alternatives such as "Claude Code PPT slide and HTML tools".
+    task, named_hosts = _LEADING_TOOL_HOSTS_RE.subn("", prefix, count=1)
+    if named_hosts:
+        return _TOOL_CONJUNCTION_RE.split(task)
+    # Without a host boundary, use adjacent modifiers. Short leading groups
+    # such as "visual studio" may name another host in a platform comparison.
+    groups = [part.split() for part in _TOOL_CONJUNCTION_RE.split(prefix)]
+    earlier_tasks = [" ".join(words[-2:]) for words in groups[:-1] if len(words) > 2]
+    return [*earlier_tasks, groups[-1][-1]]
+
+
 def _pinned_project_matches_task(candidate: schema.Candidate, topic: str) -> bool:
     """A selected tool can describe the requested task without naming its host."""
     if candidate.source != "github":
@@ -1007,23 +1033,16 @@ def _pinned_project_matches_task(candidate: schema.Candidate, topic: str) -> boo
     tool = _TOOL_NOUN_RE.search(topic)
     if not tool:
         return False
-    purpose = _TOOL_PURPOSE_RE.match(topic, tool.end())
-    if purpose:
-        task_text = purpose[1]
-    else:
-        prefix = topic[:tool.start()].strip()
-        if not prefix:
-            return False
-        # "Host: PPT and HTML tools" has an explicit task clause. In "Host
-        # presentation tools", only the adjacent modifier identifies the task.
-        clauses = _TOOL_TASK_SEPARATOR_RE.split(prefix)
-        task_text = clauses[-1] if len(clauses) > 1 else prefix.split()[-1]
-    task = relevance.PreparedQuery(task_text)
-    if not (task.q_tokens - relevance.LOW_SIGNAL_QUERY_TOKENS):
-        return False
     name = (item.container or item.url).rstrip("/").rsplit("/", 1)[-1]
     text = f"{name.replace('_', '-')} {_project_description(item)}"
-    return relevance.token_overlap_relevance(task, text) >= FALLBACK_ENTITY_MISS_TOPIC_ESCAPE
+    for phrase in _tool_task_phrases(topic, tool):
+        task = relevance.PreparedQuery(phrase)
+        if (
+            task.q_tokens - relevance.LOW_SIGNAL_QUERY_TOKENS
+            and relevance.token_overlap_relevance(task, text) >= FALLBACK_ENTITY_MISS_TOPIC_ESCAPE
+        ):
+            return True
+    return False
 
 
 def _fallback_tuple(
