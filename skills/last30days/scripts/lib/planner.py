@@ -879,25 +879,28 @@ def _sanitize_plan(
 
 
 def _normalize_subquery_weights(subqueries: list[schema.SubQuery]) -> list[schema.SubQuery]:
-    total = sum(subquery.weight for subquery in subqueries) or 1.0
+    weights = _normalize_weights({index: query.weight for index, query in enumerate(subqueries)})
     return [
         schema.SubQuery(
             label=subquery.label,
             search_query=subquery.search_query,
             ranking_query=subquery.ranking_query,
             sources=subquery.sources,
-            weight=subquery.weight / total,
+            weight=weights[index],
         )
-        for subquery in subqueries
+        for index, subquery in enumerate(subqueries)
     ]
 
 
-def _normalize_weights(weights: dict[str, float]) -> dict[str, float]:
-    total = sum(max(weight, 0.0) for weight in weights.values()) or 1.0
-    return {
-        source: max(weight, 0.0) / total
-        for source, weight in weights.items()
-    }
+def _normalize_weights[K](weights: dict[K, float]) -> dict[K, float]:
+    positive = {key: max(weight, 0.0) for key, weight in weights.items()}
+    total = sum(positive.values())
+    if math.isinf(total):
+        # Preserve the ratios of finite weights even when their raw sum overflows.
+        largest = max(positive.values())
+        positive = {key: weight / largest for key, weight in positive.items()}
+        total = sum(positive.values())
+    return {key: weight / (total or 1.0) for key, weight in positive.items()}
 
 
 def _trim_subqueries_for_depth(

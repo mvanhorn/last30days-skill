@@ -89,3 +89,21 @@ def test_invalid_weight_normalizes_like_an_omitted_weight(invalid_weight):
     assert [query.weight for query in actual.subqueries] == [
         query.weight for query in expected.subqueries
     ] == [0.25, 0.75]
+
+
+def test_finite_source_boosts_keep_their_ratios_when_the_sum_overflows():
+    payload = {
+        "source_weights": {"hackernews": 1.6e308, "reddit": 8e307},
+        "subqueries": [_query("first")],
+    }
+    plan = planner._sanitize_plan(
+        payload, "SQLite storage", ["hackernews", "reddit"], None, "default"
+    )
+    assert plan.source_weights == pytest.approx({"hackernews": 2 / 3, "reddit": 1 / 3})
+
+
+def test_finite_subquery_boosts_keep_their_ratios_when_the_sum_overflows():
+    plan = _plan({
+        "subqueries": [_query("first", weight=1.6e308), _query("second", weight=8e307)],
+    }, depth="default")
+    assert [query.weight for query in plan.subqueries] == pytest.approx([2 / 3, 1 / 3])
