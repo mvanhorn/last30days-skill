@@ -236,6 +236,30 @@ class CompetitorDiscoveryTests(unittest.TestCase):
         ]
         self.assertEqual(self._run(rows, "Acme", 6), ["Beacon", "Cedar", "Trello"])
 
+    def test_comparison_chain_reaches_peers_in_reverse_search_order(self):
+        rows = [
+            {"title": "Cedar vs Delta", "url": "https://one.example.com/compare"},
+            {"title": "Beacon vs Cedar", "url": "https://two.example.org/compare"},
+            {"title": "Acme vs Beacon", "url": "https://three.example.net/compare"},
+            {"title": "Jupiter vs Saturn", "url": "https://four.example.edu/compare"},
+            {"title": "Saturn vs Neptune", "url": "https://five.example.com/compare"},
+        ]
+        self.assertEqual(set(self._run(rows, "Acme", 6)), {"Beacon", "Cedar", "Delta"})
+
+    def test_compared_titles_preserve_independently_supported_snippet_peers(self):
+        rows = [
+            {"title": "Acme vs Beacon", "snippet": "Try Trello and Orbit. Export in Markdown files.",
+             "url": "https://one.example.com/compare"},
+            {"title": "Acme vs Cedar", "snippet": "try Trello. Export in Markdown files.",
+             "url": "https://two.example.org/compare"},
+            {"title": "Acme vs Beacon", "snippet": "try Orbit.",
+             "url": "https://www.one.example.com/another"},
+        ]
+        for excerpt in (rows[1]["snippet"], "Trello.", "Try Trello.", "Trello is another option. Export in Markdown files."):
+            with self.subTest(excerpt=excerpt):
+                self.assertEqual(self._run([rows[0], {**rows[1], "snippet": excerpt}, rows[2]], "Acme", 6),
+                                 ["Beacon", "Cedar", "Trello"])
+
     def test_backend_error_returns_empty(self):
         config = {"BRAVE_API_KEY": "test-key"}
 

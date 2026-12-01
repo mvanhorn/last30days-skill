@@ -155,20 +155,58 @@ def _normalize_candidate(candidate: str) -> str:
 
 _TABLE_FEATURE_CELLS = re.compile(r"^([ \t]*\|[ \t]*[^|\s][^|\r\n]*\|)[^\r\n]*\|[^\r\n]*$", re.MULTILINE)
 _ALTERNATIVE_USE_CASE = re.compile(r"(\balternatives?)\s+for\s+[^|:;?–—-]*", re.IGNORECASE)
+_PEER_INTRO = re.compile(
+    r"\b(?:try|choose|consider|recommend|use|including|includes?|versus|vs\.?|"
+    r"compared (?:with|to)|switch to|alternatives? (?:include|are)|between)\s+", re.IGNORECASE,
+)
+_PEER_LIST_JOIN = re.compile(r"(?:,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)", re.IGNORECASE)
+_PEER_DESCRIPTION = re.compile(
+    r"\s+(?:competes with|(?:is|as) (?:also )?(?:an? |another )?(?:\w+ ){0,2}(?:alternative|competitor|option))\b",
+    re.IGNORECASE,
+)
 
 
-def _search_result_phrases(item: dict, topic_tokens: set[str], *, corroborating: bool = False) -> list[str]:
+def _comparison_snippet_peers(snippet: str) -> list[str]:
+    """Read additional choices in an excerpt whose title already identifies the comparison."""
+    # A sentence boundary ends a name, while the period in "U.S. Bank" does not.
+    snippet = re.sub(r"(?<!\b[A-Z])\.(?=\s)|[\r\n]+", "|", snippet)
+    standalone = snippet.strip(" \t\r\n.!?")
+    names = []
+    for intro in _PEER_INTRO.finditer(snippet):
+        pos = intro.end()
+        while match := _CAPITALIZED_PHRASE.match(snippet, pos):
+            names.append(match.group())
+            separator = _PEER_LIST_JOIN.match(snippet, match.end())
+            if not separator:
+                break
+            pos = separator.end()
+    names.extend(
+        match.group() for match in _CAPITALIZED_PHRASE.finditer(snippet)
+        if _PEER_DESCRIPTION.match(snippet, match.end())
+    )
+    if not names and _CAPITALIZED_PHRASE.fullmatch(standalone):
+        return [standalone]
+    return list(dict.fromkeys(names))
+
+
+def _search_result_phrases(
+    item: dict, topic_tokens: set[str], *, corroborating: bool = False,
+    title_names: list[str] | None = None,
+) -> list[str]:
     """Mine each search field independently, preserving the only usable brand spelling."""
     title = item.get("title")
     snippet = item.get("snippet")
     title = title if isinstance(title, str) else ""
+    snippet = snippet if isinstance(snippet, str) else ""
     if corroborating:
         # "Alternatives for UI design" names a use case. Peers may follow a colon.
         title = _ALTERNATIVE_USE_CASE.sub(r"\1", title)
-        if isinstance(snippet, str):
-            # Keep the row label. A blank corner cell starts a column-header row.
-            snippet = _TABLE_FEATURE_CELLS.sub(r"\1", snippet)
-    snippet_phrases = _CAPITALIZED_PHRASE.findall(snippet) if isinstance(snippet, str) else []
+        # Keep the row label. A blank corner cell starts a column-header row.
+        snippet = _TABLE_FEATURE_CELLS.sub(r"\1", snippet)
+    if title_names is None:
+        snippet_phrases = _CAPITALIZED_PHRASE.findall(snippet)
+    else:
+        snippet_phrases = _comparison_snippet_peers(snippet)
 
     # "Gamma vs Canva | Gamma.app" on gamma.app credits the publisher.
     # Keep a domain-only brand or a domain explicitly named by another site.
@@ -176,7 +214,8 @@ def _search_result_phrases(item: dict, topic_tokens: set[str], *, corroborating:
     credit = credit.strip().lower().removeprefix("www.")
     if separator and "." in credit and credit == company_resolve._site_host(item.get("url")):
         brand_label = credit.split(".", 1)[0]
-        phrases = _CAPITALIZED_PHRASE.findall(headline) + snippet_phrases
+        headline_phrases = title_names if title_names is not None else _CAPITALIZED_PHRASE.findall(headline)
+        phrases = headline_phrases + snippet_phrases
         publisher_is_topic = bool(_identity_token_set([brand_label]) & topic_tokens)
         brand_is_named = _candidate_ok(brand_label, topic_tokens) and any(
             _normalize_candidate(phrase).lower() == brand_label for phrase in phrases
@@ -186,7 +225,8 @@ def _search_result_phrases(item: dict, topic_tokens: set[str], *, corroborating:
             spellings = {credit, f"www.{credit}"}
             return [phrase for phrase in phrases if spellings.isdisjoint(_brand_tokens(phrase))]
 
-    return _CAPITALIZED_PHRASE.findall(title) + snippet_phrases
+    headline_phrases = title_names if title_names is not None else _CAPITALIZED_PHRASE.findall(title)
+    return headline_phrases + snippet_phrases
 
 
 _VERSUS = re.compile(r"\s+(?:vs\.?|versus)\s+", re.IGNORECASE)
@@ -226,6 +266,26 @@ def _distinct_category_name(name: str, topic_words: list[str], topic_tokens: set
         and "".join(topic_words) not in _identity_token_set(words)
         and "".join(words) not in topic_tokens
     )
+
+
+def _connected_comparisons(comparisons: dict[int, list[str]], topic_identity: str) -> set[int]:
+    """Follow shared comparison participants starting at the named topic."""
+    groups = {
+        index: {name_key(name).replace(" ", "") for name in names}
+        for index, names in comparisons.items()
+    }
+    by_participant: dict[str, set[int]] = defaultdict(set)
+    for index, group in groups.items():
+        for participant in group:
+            by_participant[participant].add(index)
+    reached: set[int] = set()
+    pending = [topic_identity]
+    while pending:
+        for index in by_participant.get(pending.pop(), ()):
+            if index not in reached:
+                reached.add(index)
+                pending.extend(groups[index])
+    return reached
 
 
 def _corroborated_titles(
@@ -270,15 +330,10 @@ def _corroborated_titles(
             continue
         verified[index] = names
 
-    topic_identity = "".join(topic_words)
-    related = {
-        name.lower() for group in verified.values()
-        if any(name_key(side).replace(" ", "") == topic_identity for side in group)
-        for name in group
-    }
+    related = _connected_comparisons(verified, "".join(topic_words))
     confirmed = {}
     for index, names in verified.items():
-        if related and all(name.lower() not in related for name in names):
+        if related and index not in related:
             # A corroborated comparison about a different subject cannot supply peers.
             confirmed[index] = []
             continue
@@ -307,17 +362,21 @@ def _extract_peer_entities(
     canonical: dict[str, str] = {}
     for index, item in enumerate(items):
         names = comparisons.get(index)
-        phrases = names if names is not None else _search_result_phrases(
-            item, topic_tokens, corroborating=bool(comparisons),
+        if names == []:
+            continue  # This comparison belongs to a different topic.
+        names_in_title = set(names or ())
+        phrases = _search_result_phrases(
+            item, topic_tokens, corroborating=bool(comparisons), title_names=names,
         )
         for raw in phrases:
             candidate = _normalize_candidate(raw)
-            if not names and not _candidate_ok(candidate, topic_tokens):
+            in_title = raw in names_in_title
+            if not in_title and not _candidate_ok(candidate, topic_tokens):
                 continue
             key = candidate.lower()
             canonical.setdefault(key, candidate)
             counts[key] += 1
-            if names:
+            if in_title:
                 compared.add(key)
             if comparisons and hosts[index]:
                 mentions[key].add(hosts[index])
