@@ -52,11 +52,7 @@ func TestEnsureSkipsWhenSentinelMatches(t *testing.T) {
 		t.Fatalf("stat: %v", err)
 	}
 
-	// Reset the sync.Once so a second call would re-extract if not for the
-	// sentinel short-circuit. Without the reset, sync.Once would skip the
-	// extraction regardless of sentinel state.
-	resetOnce(cacheDir)
-
+	// The second call revalidates the cached tree and reuses it as-is.
 	if _, err := Ensure(src, base, "v1"); err != nil {
 		t.Fatalf("second Ensure: %v", err)
 	}

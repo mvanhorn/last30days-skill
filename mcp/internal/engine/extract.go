@@ -65,7 +65,9 @@ func validateVersion(version string) error {
 //
 // Extraction writes to a unique sibling directory and publishes it under a
 // filesystem lock so another process cannot remove a completed cache. Concurrent
-// callers within the same process serialize behind a per-cache-dir sync.Once.
+// callers within the same process share one attempt through a per-cache-dir
+// call, and every call validates the cached tree first: a long-lived process
+// that finds its cache deleted or corrupted rebuilds it instead of using it.
 func Ensure(src fs.FS, baseDir, version string) (string, error) {
 	if err := validateVersion(version); err != nil {
 		return "", err
@@ -76,17 +78,27 @@ func Ensure(src fs.FS, baseDir, version string) (string, error) {
 		return "", fmt.Errorf("engine: cache path escaped parent for version %q", version)
 	}
 
-	once := getOnce(cacheDir)
-	once.Do(func() {
-		once.err = ensureLocked(src, cacheDir, version)
-		if once.err != nil {
-			// Waiting callers share this error; a later call can retry with
-			// a new entry after the failed extraction has finished.
-			resetOnce(cacheDir)
-		}
-	})
-	if once.err != nil {
-		return "", once.err
+	call := getCacheCall(cacheDir)
+	call.mu.Lock()
+	live := call.live
+	owns := live == nil
+	if owns {
+		live = &liveAttempt{done: make(chan struct{})}
+		call.live = live
+	}
+	call.mu.Unlock()
+
+	if owns {
+		live.err = ensureLocked(src, cacheDir, version)
+		call.mu.Lock()
+		call.live = nil
+		call.mu.Unlock()
+		close(live.done)
+	} else {
+		<-live.done
+	}
+	if live.err != nil {
+		return "", live.err
 	}
 	return cacheDir, nil
 }
@@ -414,31 +426,32 @@ func copyEmbeddedFile(src fs.FS, root *os.Root, srcPath, relDst string) ([32]byt
 	return sum, nil
 }
 
-// onceRegistry serializes first-call extraction per cache directory so the
-// rename in ensureLocked happens exactly once across goroutines.
-type extractionOnce struct {
-	sync.Once
-	err error
+// cacheCall groups the Ensure calls racing on one cache directory. A caller
+// either runs the attempt or waits for the one already in flight, so N
+// goroutines on a cold cache pay one extraction. The attempt is forgotten as
+// soon as it finishes, so the next call validates the tree again.
+type cacheCall struct {
+	mu   sync.Mutex
+	live *liveAttempt
+}
+
+type liveAttempt struct {
+	done chan struct{}
+	err  error
 }
 
 var (
-	onceMu       sync.Mutex
-	onceRegistry = map[string]*extractionOnce{}
+	cacheCallsMu sync.Mutex
+	cacheCalls   = map[string]*cacheCall{}
 )
 
-func getOnce(cacheDir string) *extractionOnce {
-	onceMu.Lock()
-	defer onceMu.Unlock()
-	if o, ok := onceRegistry[cacheDir]; ok {
-		return o
+func getCacheCall(cacheDir string) *cacheCall {
+	cacheCallsMu.Lock()
+	defer cacheCallsMu.Unlock()
+	if c, ok := cacheCalls[cacheDir]; ok {
+		return c
 	}
-	o := &extractionOnce{}
-	onceRegistry[cacheDir] = o
-	return o
-}
-
-func resetOnce(cacheDir string) {
-	onceMu.Lock()
-	defer onceMu.Unlock()
-	delete(onceRegistry, cacheDir)
+	c := &cacheCall{}
+	cacheCalls[cacheDir] = c
+	return c
 }

@@ -131,7 +131,6 @@ func TestEnsurePreservesActiveStagesAndReclaimsThemAfterOwnerDeath(t *testing.T)
 	}
 	mustReadFile(t, filepath.Join(stages[0], "alpha.txt"), "alpha")
 	stopOwner()
-	resetOnce(cacheDir)
 	if _, err := EnsureUserCache(newTestFS(), "v1"); err != nil {
 		t.Fatalf("reuse completed cache: %v", err)
 	}
