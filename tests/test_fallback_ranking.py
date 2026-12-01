@@ -451,6 +451,14 @@ def test_task_named_in_the_repository_can_precede_the_tool_noun():
         ranked = _rank(topic, {"github": [selected, unrelated]})
         assert [c.item_id for c in ranked if rerank.candidate_counts_for_topic(c, topic)] == ["selected"]
 
+    topic = "Claude Code and Visual Studio presentation tools"
+    host_only = _repo_snapshot("host-only", "two/visual-studio-tools", 50000, 12, "two")
+    host_only.snippet = "Database migrations for Visual Studio."
+    on_topic = _repo_snapshot("on-topic", "one/slides", 5000, 2, "one")
+    on_topic.snippet = "A presentation editor for slide decks."
+    ranked = _rank(topic, {"github": [host_only, on_topic]})
+    assert [c.item_id for c in ranked if rerank.candidate_counts_for_topic(c, topic)] == ["on-topic"]
+
 
 def test_tool_task_match_is_scoped_to_explicit_projects():
     topic = "StudioOne and StudioTwo plugins to transcribe meeting recordings"

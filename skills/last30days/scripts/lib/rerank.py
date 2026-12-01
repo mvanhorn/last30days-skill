@@ -221,6 +221,7 @@ _LEADING_INTENT_MODIFIER_RE = re.compile(
 _GENERIC_GROUNDING_MIN_TOKENS = 4
 _TOOL_NOUN_RE = re.compile(r"\b(?:skills?|tools?|plug-?ins?|extensions?)\b|技能|工具|插件|扩展", re.I)
 _TOOL_PURPOSE_RE = re.compile(r"\s+(?:for|to)\s+(.+)", re.I)
+_TOOL_TASK_SEPARATOR_RE = re.compile(r"[:：,，]|有哪些|有什么|推荐")
 _GROUNDING_ANCHOR_MIN_LENGTH = 6
 _GROUNDING_LOW_SIGNAL_TOKENS = relevance.LOW_SIGNAL_QUERY_TOKENS | {"still", "work"}
 
@@ -1006,20 +1007,23 @@ def _pinned_project_matches_task(candidate: schema.Candidate, topic: str) -> boo
     tool = _TOOL_NOUN_RE.search(topic)
     if not tool:
         return False
-    name = (item.container or item.url).rstrip("/").rsplit("/", 1)[-1].replace("_", "-")
     purpose = _TOOL_PURPOSE_RE.match(topic, tool.end())
     if purpose:
-        task = relevance.PreparedQuery(purpose[1])
-        if not (task.q_tokens - relevance.LOW_SIGNAL_QUERY_TOKENS):
+        task_text = purpose[1]
+    else:
+        prefix = topic[:tool.start()].strip()
+        if not prefix:
             return False
-        text = f"{name} {_project_description(item)}"
-        return relevance.token_overlap_relevance(task, text) >= FALLBACK_ENTITY_MISS_TOPIC_ESCAPE
-
-    # A task can also precede the tool noun, including in a mixed-language
-    # query. Require two informative words from the repository name itself.
-    words = set(re.findall(r"[a-z][a-z0-9]+", _TOOL_NOUN_RE.sub(" ", name.lower())))
-    words -= relevance.STOPWORDS | relevance.LOW_SIGNAL_QUERY_TOKENS | {"ai", "agent", "agents", "coding"}
-    return len(words & relevance.tokenize(topic[:tool.start()])) >= 2
+        # "Host: PPT and HTML tools" has an explicit task clause. In "Host
+        # presentation tools", only the adjacent modifier identifies the task.
+        clauses = _TOOL_TASK_SEPARATOR_RE.split(prefix)
+        task_text = clauses[-1] if len(clauses) > 1 else prefix.split()[-1]
+    task = relevance.PreparedQuery(task_text)
+    if not (task.q_tokens - relevance.LOW_SIGNAL_QUERY_TOKENS):
+        return False
+    name = (item.container or item.url).rstrip("/").rsplit("/", 1)[-1]
+    text = f"{name.replace('_', '-')} {_project_description(item)}"
+    return relevance.token_overlap_relevance(task, text) >= FALLBACK_ENTITY_MISS_TOPIC_ESCAPE
 
 
 def _fallback_tuple(
