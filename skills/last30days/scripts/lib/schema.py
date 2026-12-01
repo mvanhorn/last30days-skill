@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import re
 from typing import Any, Literal
 
-from . import health
+from . import dates, health
 
 
 def _drop_none(value: Any) -> Any:
@@ -779,30 +779,23 @@ def candidate_out_of_window(candidate: Candidate) -> bool:
     Candidates with no dated item at all are not treated as out of window — an
     unknown date is a coverage gap, not a stale item.
     """
+    start = dates.parse_date(candidate.metadata.get("range_from"))
+    end = dates.parse_date(candidate.metadata.get("range_to"))
+    if start is not None and end is not None:
+        start_day, end_day = start.date(), end.date()
+        has_dated_evidence = False
+        for item in candidate.source_items:
+            # Comment search can date the evidence even when the thread has no date.
+            for value in (item.published_at, (item.metadata or {}).get("matched_comment_date")):
+                parsed = dates.parse_date(value)
+                if parsed is not None:
+                    has_dated_evidence = True
+                    if start_day <= parsed.date() <= end_day:
+                        return False
+        return has_dated_evidence
+
     dated = [item for item in candidate.source_items if item.published_at]
-    if not dated:
-        return False
-
-    range_from = candidate.metadata.get("range_from")
-    range_to = candidate.metadata.get("range_to")
-    if range_from and range_to:
-        try:
-            start = datetime.fromisoformat(range_from).date()
-            end = datetime.fromisoformat(range_to).date()
-            for item in dated:
-                item_date = datetime.fromisoformat(item.published_at[:10]).date()
-                if start <= item_date <= end:
-                    return False
-                # A Reddit comment-search hit is in the window by the date of
-                # the comment it matched, whatever the thread's own date.
-                matched = (item.metadata or {}).get("matched_comment_date")
-                if matched and start <= datetime.fromisoformat(str(matched)[:10]).date() <= end:
-                    return False
-            return True
-        except (ValueError, TypeError):
-            pass
-
-    return all(item.date_confidence != "high" for item in dated)
+    return bool(dated) and all(item.date_confidence != "high" for item in dated)
 
 
 def candidate_best_published_at(candidate: Candidate) -> str | None:
