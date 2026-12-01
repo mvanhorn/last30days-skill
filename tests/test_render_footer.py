@@ -55,6 +55,18 @@ def _reddit_item():
     )
 
 
+def test_compact_keeps_untyped_source_failures_visible():
+    report = _report(
+        items_by_source={"reddit": [_reddit_item()]},
+        errors_by_source={"x": "unavailable from legacy runner"},
+    )
+    text = render.render_compact(report)
+    assert "## Partial Coverage" in text
+    assert "X failed" in text
+    assert "- X: 0 items (failed)" in text
+    assert "unavailable from legacy runner" not in text
+
+
 def test_footer_omits_clean_no_results_sources():
     report = _report(
         items_by_source={"reddit": [_reddit_item()]},

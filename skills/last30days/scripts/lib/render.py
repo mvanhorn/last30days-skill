@@ -3625,13 +3625,15 @@ def _render_source_coverage(
         "## Source Coverage",
         "",
     ]
-    sources = sorted(set(report.items_by_source) | set(report.source_status))
+    sources = sorted(set(report.items_by_source) | set(report.source_status) | set(report.errors_by_source))
     for source in sources:
         items = report.items_by_source.get(source, [])
         line = f"- {_source_label(source)}: {len(items)} item{'s' if len(items) != 1 else ''}"
         outcome = report.source_status.get(source)
         if outcome and outcome.state != health.OK:
             line += f" ({_format_outcome(outcome)})"
+        elif outcome is None and source in report.errors_by_source:
+            line += " (failed)"
         lines.append(line)
     if include_errors and report.errors_by_source:
         lines.append("")
@@ -3644,16 +3646,18 @@ def _render_source_coverage(
 
 def _render_source_outcome_note(report: schema.Report) -> list[str]:
     """Tell the synthesizer that a failed source is not evidence of silence."""
-    affected = [
-        outcome
+    affected = {
+        outcome.source: _format_outcome(outcome)
         for outcome in report.source_status.values()
         if outcome.state not in (health.OK, schema.NO_RESULTS)
-    ]
+    }
+    for source in report.errors_by_source.keys() - report.source_status.keys():
+        affected[source] = "failed"
     if not affected:
         return []
     summaries = "; ".join(
-        f"{_source_label(outcome.source)} {_format_outcome(outcome)}"
-        for outcome in sorted(affected, key=lambda item: item.source)
+        f"{_source_label(source)} {status}"
+        for source, status in sorted(affected.items())
     )
     return [
         "## Partial Coverage",
