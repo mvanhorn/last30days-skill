@@ -263,6 +263,23 @@ def test_compact_drops_source_failure_warnings_and_source_errors_block():
     assert payload["source_status"]["jobs"]["state"] == schema.UNREACHABLE
 
 
+def test_future_and_invalid_dates_do_not_count_as_recent_evidence():
+    def item(date):
+        return schema.SourceItem(item_id=date, source="reddit", title="Evidence", body="",
+                                 url="https://example.test/", published_at=date)
+
+    report = _report(items_by_source={"reddit": [
+        item("2026-07-03"),
+        item("2026-07-11T00:30:00+02:00"),
+        item("2026-07-10T23:30:00-02:00"),
+        item("2026-07-11"),
+        item("not a date"),
+        item(12345),
+    ]})
+    text = render.render_compact(report)
+    assert "2 of 2 dated items are from the last 7 days" in text
+
+
 def test_footer_carries_freshness_verdict():
     """The freshness verdict reaches the footer, not just the report body."""
     stale = [
