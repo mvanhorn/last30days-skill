@@ -830,18 +830,16 @@ def _pin_snippet_to_primary_submission(candidate: schema.Candidate) -> None:
     """Keep a card's Evidence on the item whose metrics it shows.
 
     The card renders :func:`schema.candidate_primary_item`'s metrics beside
-    ``candidate.snippet``. When the candidate also holds a distinct
-    same-source sibling (two HN submissions of one article), the longest- or
-    best-snippet rule above can pick the sibling's text, so one story's
-    numbers would sit beside another story's words. Other candidates keep
-    their snippet unchanged.
+    ``candidate.snippet``. A longer description or a spoken caption can come
+    from a different submission of the same URL, on the same or another
+    source. Copies of one submission have already merged their enrichment.
     """
     primary = schema.candidate_primary_item(candidate)
     if primary is None:
         return
     primary_key = source_item_key(primary)
     if any(
-        item.source == primary.source and source_item_key(item) != primary_key
+        source_item_key(item) != primary_key
         for item in candidate.source_items
     ):
         candidate.snippet = primary.snippet or ""
