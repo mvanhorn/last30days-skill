@@ -337,6 +337,23 @@ def test_enrichment_targets_top_items_with_comments(monkeypatch):
     assert not items[1].metadata.get("top_comments")
 
 
+def test_malformed_comment_records_do_not_abort_enrichment(monkeypatch):
+    malformed_info = {"comment_info": "unexpected", "user_info": {"user_name": "bob"}}
+    malformed_user = _comment("carol", "这条评论不应丢失正文")
+    malformed_user["user_info"] = ["unexpected"]
+    _install(monkeypatch, FakeApi(comments={"1": [
+        malformed_info,
+        malformed_user,
+        _comment("dave", "claude code 好用", likes=3),
+    ]}))
+    items = _source_items([_row(1, "Claude Code one", comments=3)])
+    juejin.enrich_source_items(items)
+    assert items[0].title == "Claude Code one"
+    assert [(c["author"], c["excerpt"]) for c in items[0].metadata["top_comments"]] == [
+        ("dave", "claude code 好用"),
+    ]
+
+
 def test_failed_comment_fetch_keeps_the_item(monkeypatch):
     _install(monkeypatch, FakeApi(fail={"comments"}))
     items = _source_items([_row(1, "Claude Code one", comments=4)])
