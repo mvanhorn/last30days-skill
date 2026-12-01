@@ -925,4 +925,18 @@ Private internal procurement score SECRET_TOKEN_42.
     assert entries[0].slug == "codex-vs-cursor"
 
 
+def test_scan_library_ignores_invalid_date_range_and_filename_dates(tmp_path):
+    """An invalid ISO date falls back to file mtime instead of skipping the report."""
+    report = tmp_path / "ai-agents-2026-02-30.md"
+    report.write_text(
+        "# last30days v4.8.1: AI agents\n\n- Date range: 2026-01-01 to 2026-02-30\n",
+        encoding="utf-8",
+    )
+    stamp = datetime(2026, 7, 10, 12, 0, tzinfo=timezone.utc).timestamp()
+    os.utime(report, (stamp, stamp))
 
+    entries, notes = library.scan_library(tmp_path, tmp_path / "missing-briefings")
+
+    assert notes == []
+    assert len(entries) == 1
+    assert entries[0].published_date == date(2026, 7, 10)
