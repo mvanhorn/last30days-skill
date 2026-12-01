@@ -769,6 +769,7 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         # Keyless reddit.com token-bucket rate (req/sec). http.py reads it
         # from os.environ on each acquire, so .env values are exported below.
         ('LAST30DAYS_REDDIT_KEYLESS_RATE', None),
+        ('LAST30DAYS_REDDIT_CURL_FALLBACK', None),
         # Doctor cache freshness window in seconds (doctor --cached).
         ('LAST30DAYS_DOCTOR_TTL', None),
         # Per-source deadline (seconds) for doctor --probe live checks.
@@ -1117,6 +1118,7 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         'LAST30DAYS_YT_TRANSCRIPT_FAST_ATTEMPTS',
         'LAST30DAYS_YT_SEARCH_TIMEOUT',
         'LAST30DAYS_REDDIT_KEYLESS_RATE',
+        'LAST30DAYS_REDDIT_CURL_FALLBACK',
         'LAST30DAYS_YT_PLAYER_CLIENT',
         'LAST30DAYS_JOBS_RESPECT_ROBOTS',
         'SCRAPECREATORS_BASE_URL',

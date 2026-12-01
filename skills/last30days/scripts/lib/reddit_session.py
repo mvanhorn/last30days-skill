@@ -17,7 +17,7 @@ reads, never writes:
 
 Nothing calls ``/api/``, a write endpoint, the home feed, the inbox or saved
 items. The identity check is the first search page itself: a logged-in page
-carries :data:`LOGGED_IN_MARKER`; every later page is checked again, so a
+carries one of :data:`LOGGED_IN_MARKERS`; every later page is checked again, so a
 session that expires mid-run is caught. A logged-out page or a 403 on a
 search page means Reddit no longer honors the session: the path is skipped
 for six hours under this cookie's fingerprint (a new login clears it) and the
@@ -57,7 +57,9 @@ from .reddit_refs import LIVE, MatchedComment, ThreadRef, canonical_thread
 
 PATH = "session"
 BASE = "https://www.reddit.com"
-LOGGED_IN_MARKER = "user-logged-in"
+# www.reddit.com/svc/shreddit pages use "user-logged-in"; old.reddit.com
+# search pages carry "loggedin" in the body class. Accept either page.
+LOGGED_IN_MARKERS = ("user-logged-in", "loggedin")
 REQUEST_CAP = 60
 # Post-search pages per depth; comments, communities and each in-community
 # search take one page.
@@ -432,7 +434,7 @@ def relogin_hint(session: Session) -> str:
 def page_state(status: Optional[int], body: Optional[str]) -> str:
     """What one session search page says about the session."""
     if status == 200:
-        return OK if LOGGED_IN_MARKER in (body or "") else EXPIRED
+        return OK if any(m in (body or "") for m in LOGGED_IN_MARKERS) else EXPIRED
     if status == 403:
         # A valid session gets this page; a refusal with the cookie attached
         # is Reddit no longer honoring it.

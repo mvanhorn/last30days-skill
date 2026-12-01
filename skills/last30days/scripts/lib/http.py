@@ -11,8 +11,10 @@ import math
 import os
 import random
 import re
+import shutil
 import socket
 import string
+import subprocess
 import threading
 import time
 import urllib.error
@@ -2773,6 +2775,55 @@ def reddit_only_redirect(url: str) -> bool:
     return parts.scheme == "https" and (host == "reddit.com" or host.endswith(".reddit.com"))
 
 
+REDDIT_CURL_FALLBACK_VAR = 'LAST30DAYS_REDDIT_CURL_FALLBACK'
+
+
+def _reddit_session_get_curl(
+    url: str,
+    headers: Dict[str, str],
+    timeout: float,
+    deadline_monotonic: Optional[float],
+) -> tuple[Optional[int], Optional[str]]:
+    """One curl GET for the session lane, or ``(None, None)`` when unavailable.
+
+    The cookie is sent through curl's stdin config, never as a command
+    argument or log line. Redirects are not followed, so the URL guard still
+    decides which hosts this lane may contact.
+    """
+    curl = shutil.which("curl")
+    if not curl:
+        return None, None
+    max_time = float(timeout)
+    if deadline_monotonic is not None:
+        remaining = deadline_monotonic - time.monotonic()
+        if remaining <= 0:
+            return None, None
+        max_time = min(max_time, remaining)
+    try:
+        proc = subprocess.run(
+            [
+                curl, "--silent", "--compressed", "--max-redirs", "0",
+                "--connect-timeout", "10", "--max-time", f"{max_time:.1f}",
+                "--config", "-", "--write-out", "\n%{http_code}", url,
+            ],
+            input="\n".join(
+                f'header = "{name}: {value}"' for name, value in headers.items()
+            ).encode(),
+            capture_output=True, timeout=max_time + 5,
+        )
+    except Exception:
+        return None, None
+    parts = (proc.stdout or b"").rsplit(b"\n", 1)
+    if len(parts) != 2:
+        return None, None
+    try:
+        status = int(parts[1].decode("ascii", "replace").strip() or 0)
+    except ValueError:
+        return None, None
+    body = parts[0].decode("utf-8", "replace") if status else ""
+    return (status or None), body
+
+
 def reddit_session_get(
     url: str,
     cookie_header: str,
@@ -2814,6 +2865,12 @@ def reddit_session_get(
                 max_429_retries=0, raw=True, **bounds,
             )
         except HTTPError as error:
+            if error.status_code == 403 and os.environ.get(REDDIT_CURL_FALLBACK_VAR):
+                status, body = _reddit_session_get_curl(
+                    url, headers, timeout, deadline_monotonic,
+                )
+                if status is not None:
+                    return status, body, False
             return error.status_code, error.body, False
         except Exception:
             return None, None, False

@@ -365,6 +365,7 @@ The engine then acts as your account. Automated use of a logged-in account may b
 | `REDDIT_SESSION_OFFERED` | `.env` | `true` once you have answered, so a returning user is asked once. |
 | `LAST30DAYS_SCHEDULED_RUN` | process environment only | `1` marks an unattended run. `watchlist.py` and `briefing.py` set it; set it yourself in cron jobs that call `last30days.py` directly. A scheduled run never uses the session unless `LAST30DAYS_REDDIT_SESSION_SCHEDULED=1`. A `.env` line is ignored. |
 | `LAST30DAYS_REDDIT_SESSION_SCHEDULED` | `.env` or environment | `1` lets a scheduled run use the session. Watchlist runs still never read a browser cookie, because they pass `--no-browser-cookies`. |
+| `LAST30DAYS_REDDIT_CURL_FALLBACK` | `.env` or environment | `1` retries a session page with the `curl` binary when the normal client gets HTTP 403. Some hosts have a valid cookie that Reddit refuses from the Python client but accepts from curl. Redirects are not followed; without curl on PATH the original 403 stands. |
 
 `setup --reddit-session` records the yes and finds the login. It prints JSON with a `status`: `found` (with `browser`), `not-found` (with the browsers it `checked`; log in to reddit.com in one and run it again), `vetoed` (a saved refusal blocks every browser read) or `unavailable` (a Grok Bot host). `setup --no-reddit-session` records the no. Passing both is an error, and `--reddit-session` with `--no-browser-cookies` is refused.
 
