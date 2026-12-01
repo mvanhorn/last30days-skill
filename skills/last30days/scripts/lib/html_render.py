@@ -831,6 +831,7 @@ def _markdown_to_html(
             index += 1
             continue
 
+        close_list()
         paragraph.append(line)
         index += 1
 
@@ -1078,6 +1079,43 @@ def _safe_library_href(url: str) -> str | None:
     return escaped
 
 
+def _render_inline_links(escaped: str, code_prefix: str) -> str:
+    if "](" not in escaped:
+        return escaped
+
+    closing_parens: dict[int, int] = {}
+    open_parens: list[int] = []
+    # Pair delimiters once so unclosed destinations do not rescan the same suffix.
+    for delimiter in re.finditer(r"[()]|\s+", escaped):
+        if delimiter[0] == "(":
+            open_parens.append(delimiter.start())
+        elif delimiter[0] == ")":
+            if open_parens:
+                closing_parens[open_parens.pop()] = delimiter.start()
+        else:
+            open_parens.clear()
+
+    link_start = re.compile(r"\[([^\]]+)\]\(")
+    parts: list[str] = []
+    copied_until = search_from = 0
+    while match := link_start.search(escaped, search_from):
+        start = match.end()
+        search_from = start
+        end = closing_parens.get(start - 1)
+        if end is None or end == start:
+            continue
+        search_from = end + 1
+        url = escaped[start:end]
+        # Never allow an inline code span to expand into markup inside href.
+        if code_prefix in url or not _is_safe_link_url(url):
+            continue
+        parts.append(escaped[copied_until:match.start()])
+        parts.append(f'<a href="{url}" rel="noopener noreferrer">{match[1]}</a>')
+        copied_until = search_from
+    parts.append(escaped[copied_until:])
+    return "".join(parts)
+
+
 def _inline_markdown(text: str) -> str:
     escaped = html.escape(text, quote=True)
     nonce = secrets.token_hex(12)
@@ -1091,17 +1129,7 @@ def _inline_markdown(text: str) -> str:
 
     escaped = re.sub(r"`([^`]+)`", code_replace, escaped)
     escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
-
-    def link_replace(match: re.Match[str]) -> str:
-        label = match.group(1)
-        url = match.group(2)
-        # Never allow an inline code span inside a link destination to expand
-        # into `<code>...</code>` inside `href="..."`.
-        if code_prefix in url or not _is_safe_link_url(url):
-            return f"[{label}]({url})"
-        return f'<a href="{url}" rel="noopener noreferrer">{label}</a>'
-
-    escaped = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", link_replace, escaped)
+    escaped = _render_inline_links(escaped, code_prefix)
     if code_tokens:
         token_re = re.compile(rf"{re.escape(code_prefix)}\d+__")
         escaped = token_re.sub(

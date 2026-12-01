@@ -47,6 +47,19 @@ class DepthSettingsOverrideTests(unittest.TestCase):
         self.assertEqual(0, settings["rerank_limit"])
         self.assertEqual(0, settings["per_stream_limit"])
 
+    def test_negative_overrides_are_clamped_to_zero(self):
+        # The caps reach list slicing directly (e.g. legacy[:per_stream_limit]),
+        # where a negative bound keeps everything but the last |cap| items: a
+        # cap of -2 retains more than a cap of 2. Clamp to the documented lower
+        # bound instead of inverting the cap.
+        settings = pipeline._resolve_depth_settings(
+            "deep", {"_max_results": -5, "_max_per_source": -2}
+        )
+        self.assertEqual(0, settings["per_stream_limit"])
+        self.assertEqual(0, settings["digg_stream_limit"])
+        self.assertEqual(0, settings["pool_limit"])
+        self.assertEqual(0, settings["rerank_limit"])
+
 
 class PipelineV3Tests(unittest.TestCase):
     def test_failed_rerank_keeps_agent_export_usage_null(self):

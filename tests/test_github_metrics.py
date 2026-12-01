@@ -18,11 +18,11 @@ def _fake_json(url, **kwargs):
             "id": "event-1", "type": "PushEvent", "actor": {"login": "alice"},
             "repo": {"name": "alice/own"}, "created_at": "2026-10-20T12:00:00Z",
         }]
-    if "/users/alice/repos" in parsed.path:
-        return [{
+    if parsed.path == "/search/repositories":
+        return {"items": [{
             "full_name": "alice/own", "stargazers_count": 123,
             "open_issues_count": 17, "description": "Own repo", "fork": False,
-        }]
+        }]}
     if parsed.path == "/search/issues":
         query = urllib.parse.parse_qs(parsed.query).get("q", [""])[0]
         if "author:alice" in query:

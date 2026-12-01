@@ -1119,7 +1119,14 @@ def _is_unsuffixed_raw_dump(stem: str) -> bool:
 
 def _keep_preferred(entries: dict[str, LibraryEntry], entry: LibraryEntry) -> None:
     existing = entries.get(entry.entry_id)
-    if existing is None or entry.source_updated_at > existing.source_updated_at:
+    if existing is None:
+        entries[entry.entry_id] = entry
+        return
+    if entry.source_mtime_ns is not None and existing.source_mtime_ns is not None:
+        newer = entry.source_mtime_ns > existing.source_mtime_ns
+    else:
+        newer = entry.source_updated_at > existing.source_updated_at
+    if newer:
         entries[entry.entry_id] = entry
 
 

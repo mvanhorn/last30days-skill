@@ -1022,18 +1022,20 @@ def test_high018_abandoned_straggler_does_not_block_interpreter_exit():
         "with pipeline._abandoning_executor(max_workers=1) as pool:\n"
         "    pool.submit(hang)\n"
         "    assert started.wait(timeout=5)\n"
+        "    print(time.monotonic(), flush=True)\n"
     )
     env = {**os.environ, "PYTHONPATH": scripts_dir}
-    t0 = time.monotonic()
     proc = subprocess.run(
         [sys.executable, "-c", code],
         env=env,
         capture_output=True,
         text=True,
-        timeout=5.0,
+        timeout=20.0,
     )
-    elapsed = time.monotonic() - t0
     assert proc.returncode == 0, proc.stderr
+    # The monotonic clock is shared across processes. Start the exit budget
+    # when the worker is running, after the child has imported the pipeline.
+    elapsed = time.monotonic() - float(proc.stdout.strip())
     assert elapsed < 2.5, f"interpreter blocked on abandoned straggler ({elapsed:.2f}s)"
 
 

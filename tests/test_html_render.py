@@ -488,6 +488,39 @@ REPORT_BODY = (
 )
 
 
+def test_citation_url_keeps_balanced_parentheses():
+    text = html_render._markdown_to_html(
+        "[Paper](https://example.test/wiki/Article_(journal)?lang=en&view=full)."
+    )
+    assert 'href="https://example.test/wiki/Article_(journal)?lang=en&amp;view=full"' in text
+    assert "</a>.</p>" in text
+
+
+def test_nested_citation_keeps_full_destination_and_following_link():
+    rendered = html_render.render_html(
+        _report("Paper search", ["One"]),
+        synthesis_md=(
+            "See [Paper](https://example.test/search?filter=(and(type:paper,year:2026))&view=full). "
+            "Then [Index](https://example.test/index)."
+        ),
+    )
+    assert (
+        '<p>See <a href="https://example.test/search?filter=(and(type:paper,year:2026))&amp;view=full"'
+        ' rel="noopener noreferrer">Paper</a>. '
+        'Then <a href="https://example.test/index" rel="noopener noreferrer">Index</a>.</p>'
+    ) in rendered
+
+
+def test_unclosed_citation_leaves_following_link_intact():
+    text = html_render._markdown_to_html(
+        "[Draft](https://example.test/search?filter=(alpha) then [Index](https://example.test/index)."
+    )
+    assert (
+        "<p>[Draft](https://example.test/search?filter=(alpha) then "
+        '<a href="https://example.test/index" rel="noopener noreferrer">Index</a>.</p>'
+    ) in text
+
+
 class InvitationStripTests(unittest.TestCase):
     def test_old_reports_lose_each_expert_invitation(self):
         for name, invitation in EXPERT_INVITATIONS.items():
@@ -551,6 +584,14 @@ class InvitationStripTests(unittest.TestCase):
         self.assertIn("<strong>The apology letter</strong>", rendered)
         self.assertIn("Closing pattern stays in the brief", rendered)
         self.assertIn('<div class="engine-footer">', rendered)
+
+
+def test_report_blocks_after_a_list_render_outside_the_list():
+    result = html_render._markdown_to_html(
+        "- First item\nFollow-up prose\n\n1. Ranked result\n🌐 last30days · today"
+    )
+    assert "</ul>\n<p>Follow-up prose</p>" in result
+    assert '</ol>\n<div class="badge">' in result
 
 
 class HtmlCliIntegrationTests(unittest.TestCase):
