@@ -489,3 +489,21 @@ class TestLinkedinPlanner(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_oversized_narrow_page_leaves_room_for_covering_bucket():
+    recent = [{"text": f"recent post {i}"} for i in range(10)]
+    older = {"text": "older post only found by the covering bucket"}
+    with mock.patch(
+        "lib.linkedin._buckets_for_window", return_value=["last-month", "last-year"]
+    ), mock.patch(
+        "lib.linkedin.http.get", side_effect=[{"posts": recent}, {"posts": [older]}]
+    ) as get:
+        result = search_linkedin(
+            "AI agents", "2026-05-27", "2026-06-26", depth="quick", token="dummy-token",
+        )
+
+    assert [call.kwargs["params"]["date_posted"] for call in get.call_args_list] == [
+        "last-month", "last-year",
+    ]
+    assert result["posts"] == [*recent[:5], older]
