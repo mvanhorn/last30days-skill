@@ -108,11 +108,12 @@ def test_atom_drops_xml_invalid_characters_from_saved_reports(tmp_path):
     (memory / "ai-agents-raw.md").write_text(
         REPORT.replace("AI agents", "AI\x01 agents")
         .replace("durable", "dura\ufffeble")
-        .replace("one-shot prompts.", "one-shot\x1f prompts."),
+        .replace("one-shot prompts.", "one-shot\x02 prompts."),
         encoding="utf-8",
     )
     entries, notes = library.scan_library(memory, tmp_path / "briefs")
     assert notes == []
+    assert "\x02" in entries[0].summary
 
     root = ET.fromstring(feed.render_atom(entries, library_id="a" * 32))
     namespace = {"atom": feed.ATOM_NS}
