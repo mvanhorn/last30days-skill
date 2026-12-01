@@ -131,6 +131,111 @@ class CompetitorDiscoveryTests(unittest.TestCase):
         self.assertEqual(results, [])
         self.assertIn("No web search backend", err.getvalue())
 
+    def test_comparison_titles_distinguish_peers_from_incidental_text(self):
+        rows = [
+            {"title": "Gamma vs. Canva: Which Tool Fits?", "snippet": "Start with a PDF.",
+             "url": "https://gamma.app/compare"},
+            {"title": "Gamma VS Pitch (2026)", "snippet": "Start here.",
+             "url": "https://slides.example.net/test"},
+            {"title": "Options", "snippet": "Not all teams use Prezi for work.",
+             "url": "https://office.example.org/presentations"},
+            {"title": "Alternatives", "snippet": "Not every class uses Prezi for school.",
+             "url": "https://school.example.com/tools"},
+            {"title": "Jupiter vs Saturn", "snippet": "", "url": "https://astronomy.example.edu/planets"},
+        ]
+        self.assertEqual(self._run(rows, "presentation tools", 6), ["Gamma", "Canva", "Pitch", "Prezi"])
+
+    def test_topic_can_connect_comparisons_without_taking_a_peer_slot(self):
+        rows = [
+            {"title": "Acme vs PDF Expert: Which Editor Wins?", "url": "https://first.example.com/editors"},
+            {"title": "Acme versus Power BI versus AWS", "url": "https://second.example.org/editors"},
+        ]
+        self.assertEqual(self._run(rows, "Acme", 6), ["PDF Expert", "Power BI", "AWS"])
+
+    def test_repeated_links_from_one_host_leave_keyword_discovery_available(self):
+        rows = [
+            {"title": "Acme vs Beacon", "url": "https://example.com/one"},
+            {"title": "Acme vs Cedar", "url": "https://www.example.com/two"},
+            {"title": "Trello", "url": "https://another.example.net/tool"},
+        ]
+        self.assertIn("Trello", self._run(rows, "Acme", 6))
+
+    def test_independent_headline_naming_the_same_pair_confirms_a_comparison(self):
+        rows = [
+            {"title": "AWS vs Azure vs Google Cloud: The Big Three", "url": "https://builder.example.com/one"},
+            {"title": "A directory of AWS, Azure and Google Cloud services",
+             "snippet": "Everything is new.", "url": "https://cloud.example.org/two"},
+        ]
+        self.assertEqual(self._run(rows, "AWS", 6), ["Azure", "Google Cloud"])
+
+    def test_titles_containing_only_the_topic_leave_snippet_peers_available(self):
+        rows = [
+            {"title": "OpenAI vs OpenAI Labs", "snippet": "try Anthropic today.",
+             "url": "https://first.example.com/one"},
+            {"title": "OpenAI vs OpenAI Research", "snippet": "try xAI today.",
+             "url": "https://second.example.org/two"},
+        ]
+        self.assertEqual(self._run(rows, "OpenAI", 6), ["Anthropic", "xAI"])
+
+    def test_independently_named_product_can_share_a_word_with_a_category(self):
+        rows = [
+            {"title": "PDF Expert vs Foxit", "url": "https://first.example.com/editors"},
+            {"title": "Adobe Acrobat vs PDF Expert vs UPDF", "url": "https://second.example.org/editors"},
+        ]
+        self.assertIn("PDF Expert", self._run(rows, "PDF editors", 6))
+        self.assertNotIn("PDF Expert", self._run(rows, "PDF Expert", 6))
+
+    def test_repeated_compound_spelling_of_the_topic_is_still_excluded(self):
+        rows = [
+            {"title": "Diet Coca Cola vs Pepsi", "url": "https://first.example.com/drinks"},
+            {"title": "Diet Coca Cola vs Dr Pepper", "url": "https://second.example.org/drinks"},
+        ]
+        self.assertEqual(self._run(rows, "Coca Cola", 6), ["Pepsi", "Dr Pepper"])
+
+    def test_independent_excerpt_can_confirm_the_pair_in_another_sites_title(self):
+        rows = [
+            {"title": "Figma vs Penpot vs Sketch: Which App Wins?", "url": "https://first.example.com/design"},
+            {"title": "Alternatives", "snippet": "| Penpot | team projects |\n| Sketch | local work |",
+             "url": "https://second.example.org/design"},
+        ]
+        self.assertEqual(self._run(rows, "Figma", 6), ["Penpot", "Sketch"])
+
+    def test_comparison_syntax_and_year_preserve_an_independently_named_acronym(self):
+        rows = [
+            {"title": "Zed vs Cursor vs VS Code 2026: Which Editor Wins?", "url": "https://first.example.com/editors"},
+            {"title": "A guide to Cursor, VS Code and Zed", "url": "https://second.example.org/editors"},
+        ]
+        self.assertEqual(set(self._run(rows, "code editors", 6)), {"Zed", "Cursor", "VS Code"})
+
+    def test_table_feature_columns_do_not_vote_as_additional_products(self):
+        rows = [
+            {"title": "Acme vs Beacon", "url": "https://one.example.com/compare"},
+            {"title": "Acme vs Cedar", "url": "https://two.example.org/compare"},
+            {"title": "Options", "snippet": "| Trello | UI workflows | Open-source plugins |\n| | Trello | Linear |",
+             "url": "https://three.example.net/tools"},
+            {"title": "Alternatives", "snippet": "| Trello | UI controls | Open-source themes |\n| | Trello | Linear |",
+             "url": "https://four.example.edu/tools"},
+        ]
+        self.assertEqual(self._run(rows, "Acme", 6), ["Beacon", "Cedar", "Trello", "Linear"])
+
+    def test_unrelated_comparison_group_cannot_displace_a_named_topics_peers(self):
+        rows = [
+            {"title": "Jupiter vs Saturn", "url": "https://one.example.com/astronomy"},
+            {"title": "Jupiter vs Neptune", "url": "https://two.example.org/astronomy"},
+            {"title": "Acme vs Beacon", "url": "https://three.example.net/tools"},
+            {"title": "Beacon vs Cedar", "url": "https://four.example.edu/tools"},
+        ]
+        self.assertEqual(self._run(rows, "Acme", 3), ["Beacon", "Cedar"])
+
+    def test_alternatives_for_an_audience_does_not_name_the_audience_as_a_peer(self):
+        rows = [
+            {"title": "Acme vs Beacon", "url": "https://one.example.com/compare"},
+            {"title": "Acme vs Cedar", "url": "https://two.example.org/compare"},
+            {"title": "Acme alternatives for UI design: Trello", "url": "https://three.example.net/tools"},
+            {"title": "Acme alternatives for UI teams: Trello", "url": "https://four.example.edu/tools"},
+        ]
+        self.assertEqual(self._run(rows, "Acme", 6), ["Beacon", "Cedar", "Trello"])
+
     def test_backend_error_returns_empty(self):
         config = {"BRAVE_API_KEY": "test-key"}
 
