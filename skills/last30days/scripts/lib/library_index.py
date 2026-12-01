@@ -8,7 +8,6 @@ import os
 import re
 import sqlite3
 import stat
-import unicodedata
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import date
@@ -25,7 +24,9 @@ DEFAULT_STORE_DB = library.DEFAULT_BRIEFS_DIR.parent / "research.db"
 INDEX_FINGERPRINT_VERSION = "last30days-library-index/v3"
 LIBRARY_CONTEXT_START = "<!-- last30days:library-context:start -->"
 LIBRARY_CONTEXT_END = "<!-- last30days:library-context:end -->"
-_TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
+# Keep combining diacritics attached to their word so SQLite's unicode61
+# tokenizer sees the same spelling on the query and indexing paths.
+_TOKEN = re.compile(r"[^\W_](?:[^\W_]|[\u0300-\u036f])*")
 _MARKED_LIBRARY_CONTEXT = re.compile(
     rf"^{re.escape(LIBRARY_CONTEXT_START)}\s*$.*?"
     rf"^{re.escape(LIBRARY_CONTEXT_END)}\s*$\n?",
@@ -671,7 +672,7 @@ def _search_store_sightings(
 
 
 def _fts_expression(query: str) -> str:
-    tokens = _TOKEN.findall(unicodedata.normalize("NFC", query))
+    tokens = _TOKEN.findall(query)
     return " AND ".join(f'"{token.replace(chr(34), chr(34) * 2)}"' for token in tokens)
 
 

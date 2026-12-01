@@ -43,8 +43,14 @@ def _write_report(
     return path
 
 
-@pytest.mark.parametrize("query", ["résumé", "re\u0301sume\u0301"])
-def test_search_matches_canonically_equivalent_queries(tmp_path, query):
+@pytest.mark.parametrize(("headline", "query"), [
+    ("Résumé writing", "résumé"),
+    ("Résumé writing", "re\u0301sume\u0301"),
+    ("Re\u0301sume\u0301 writing", "résumé"),
+    ("क़लम", "क़लम"),
+    ("\u1100\u1161\u11a8", "\u1100\u1161\u11a8"),
+])
+def test_search_matches_accented_and_non_latin_words(tmp_path, headline, query):
     memory = tmp_path / "memory"
     memory.mkdir()
     _write_report(
@@ -52,7 +58,7 @@ def test_search_matches_canonically_equivalent_queries(tmp_path, query):
         name="hiring.md",
         topic="Hiring",
         date="2026-07-01",
-        headline="Résumé writing",
+        headline=headline,
         evidence="Applicants are updating their documents.",
     )
     db_path = tmp_path / "library.db"
