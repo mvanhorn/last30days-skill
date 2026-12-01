@@ -671,9 +671,9 @@ def extract_cookies(
 
     Args:
         browser: One of 'firefox', 'chrome', 'brave', 'edge', 'vivaldi',
-            'opera', 'arc', 'dia', 'chromium', 'safari', or 'auto'.
+            'opera', 'arc', 'dia', 'ardia', 'chromium', 'safari', or 'auto'.
             'auto' tries browsers in platform-appropriate order:
-            - macOS: Chrome -> Brave -> Edge -> Vivaldi -> Opera -> Arc -> Dia -> Chromium -> Firefox -> Safari
+            - macOS: Chrome -> Brave -> Edge -> Vivaldi -> Opera -> Arc -> Dia -> Ardia -> Chromium -> Firefox -> Safari
             - Linux: Firefox only
         domain: The cookie domain to match (e.g. ".x.com").
         cookie_names: List of cookie names to extract.
@@ -755,7 +755,7 @@ def extract_cookies_with_source(
 
     Args:
         browser: One of 'firefox', 'chrome', 'brave', 'edge', 'vivaldi',
-            'opera', 'arc', 'dia', 'chromium', 'safari', or 'auto'.
+            'opera', 'arc', 'dia', 'ardia', 'chromium', 'safari', or 'auto'.
         domain: Bare or dot-prefixed cookie domain (e.g. "x.com" or ".x.com").
         cookie_names: List of cookie names to extract.
 
