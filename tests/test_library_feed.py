@@ -102,6 +102,30 @@ def test_atom_is_valid_and_entry_ids_are_stable(tmp_path):
     )
 
 
+def test_atom_drops_xml_invalid_characters_from_saved_reports(tmp_path):
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    (memory / "ai-agents-raw.md").write_text(
+        REPORT.replace("AI agents", "AI\x01 agents")
+        .replace("durable", "dura\ufffeble")
+        .replace("one-shot prompts.", "one-shot\x1f prompts."),
+        encoding="utf-8",
+    )
+    entries, notes = library.scan_library(memory, tmp_path / "briefs")
+    assert notes == []
+
+    root = ET.fromstring(feed.render_atom(entries, library_id="a" * 32))
+    namespace = {"atom": feed.ATOM_NS}
+
+    assert root.find("atom:entry/atom:category", namespace).attrib["term"] == "AI agents"
+    assert root.findtext("atom:entry/atom:title", namespaces=namespace) == (
+        "Agent loops are becoming durable"
+    )
+    assert root.findtext("atom:entry/atom:summary", namespaces=namespace) == (
+        "Teams prefer inspectable loops over one-shot prompts."
+    )
+
+
 def test_atom_ids_are_namespaced_by_persisted_library_id(tmp_path):
     first_memory = tmp_path / "first"
     second_memory = tmp_path / "second"
