@@ -51,6 +51,7 @@ _TOPIC_META_COMMENT = re.compile(r"^<!--\s*last30days-topic:\s*(.+?)\s*-->$", re
 _BADGE_LINE = re.compile(r"^🌐\s*last30days\b[^\r\n]*$", re.MULTILINE)
 _BADGE_SYNCED_DATE = re.compile(r"\bsynced\s+(\d{4}-\d{2}-\d{2})\b", re.IGNORECASE)
 _BADGE_VERSION = re.compile(r"^v\d+\.\d+(?:\.\d+)*(?:[-+][A-Za-z0-9._-]+)?$")
+_BADGE_DEPTH_WORDS = frozenset({"quick", "default", "deep", "cached"})
 _BADGE_MONTH_DAY_YEAR = re.compile(
     r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2}),\s*(\d{4})\b",
     re.IGNORECASE,
@@ -1197,23 +1198,28 @@ def _parse_badge_line(content: str) -> tuple[str, date | None]:
         return "", None
     line = match.group(0).strip()
     parts = [part.strip() for part in line.split("·") if part.strip()]
-    topic = ""
-    published: date | None = None
     if synced := _BADGE_SYNCED_DATE.search(line):
         try:
-            published = date.fromisoformat(synced.group(1))
+            return "", date.fromisoformat(synced.group(1))
         except ValueError:
-            published = None
-    else:
-        for segment in parts[1:]:
-            if published is None:
-                parsed = _parse_badge_date(segment)
-                if parsed is not None:
-                    published = parsed
-                    continue
-            if not topic and not _BADGE_VERSION.fullmatch(segment) and segment.lower() not in {"quick", "default", "deep", "cached"}:
-                topic = segment
-    return topic, published
+            return "", None
+    # Read the line right to left: trailing version/depth segments, then the
+    # window. Whatever is left is the topic, rejoined with its own separator,
+    # so topics that contain "·" round-trip instead of being cut at the first
+    # separator ("US · China trade" must stay one topic, not "US").
+    body = parts[1:]
+    while body and (
+        _BADGE_VERSION.fullmatch(body[-1])
+        or body[-1].lower() in _BADGE_DEPTH_WORDS
+    ):
+        body.pop()
+    published: date | None = None
+    if body:
+        parsed = _parse_badge_date(body[-1])
+        if parsed is not None:
+            published = parsed
+            body.pop()
+    return " · ".join(body), published
 
 
 def _parse_badge_date(text: str) -> date | None:

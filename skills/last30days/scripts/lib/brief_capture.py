@@ -9,7 +9,7 @@ import os
 import re
 import tempfile
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 from typing import Iterator
 
@@ -24,7 +24,6 @@ _RAW_DUMP_MARKERS = (
     "<!-- EVIDENCE FOR SYNTHESIS",
     "# END OF last30days CANONICAL OUTPUT",
 )
-_SYNCED_DATE = library._BADGE_SYNCED_DATE
 _VERSION_TOKEN = re.compile(r"\bv(\d+\.\d+(?:\.\d+)*(?:[-+][A-Za-z0-9._-]+)?)\b")
 _FIRST_HEADING = re.compile(r"^#{1,2}\s+(.+?)\s*$", re.MULTILINE)
 _RAW_SAVED_PATH = re.compile(r"Raw results saved to\s+([^\r\n]+?\.md)\s*$", re.MULTILINE)
@@ -127,21 +126,7 @@ def parse_badge_metadata(
     version_match = _VERSION_TOKEN.search(badge_line)
     version = version_match.group(1) if version_match else ""
 
-    parts = [part.strip() for part in badge_line.split("·") if part.strip()]
-    badge_topic = ""
-    published: date | None = None
-
-    if synced := _SYNCED_DATE.search(badge_line):
-        published = _safe_iso_date(synced.group(1))
-    else:
-        for segment in parts[1:]:
-            if published is None:
-                parsed = _parse_date_segment(segment)
-                if parsed is not None:
-                    published = parsed
-                    continue
-            if not badge_topic and not _is_meta_segment(segment):
-                badge_topic = segment
+    badge_topic, published = library._parse_badge_line(badge_line)
 
     raw_topic, raw_slug = _topic_from_raw_footer(body)
 
@@ -337,15 +322,6 @@ def _write_exclusive(path: Path, content: str, *, private: bool) -> bool:
         staged_path.unlink(missing_ok=True)
 
 
-def _is_meta_segment(segment: str) -> bool:
-    lowered = segment.lower()
-    if _VERSION_TOKEN.fullmatch(segment):
-        return True
-    if lowered in {"quick", "default", "deep", "cached"}:
-        return True
-    return _SYNCED_DATE.search(segment) is not None
-
-
 def _topic_from_body(body: str) -> str:
     for match in _FIRST_HEADING.finditer(body):
         raw_heading = library._COMPARISON_TITLE_SUFFIX.sub("", match.group(1))
@@ -361,10 +337,3 @@ def _topic_from_body(body: str) -> str:
 
 def _parse_date_segment(text: str) -> date | None:
     return library._parse_badge_date(text)
-
-
-def _safe_iso_date(value: str) -> date | None:
-    try:
-        return datetime.strptime(value, "%Y-%m-%d").date()
-    except ValueError:
-        return None
