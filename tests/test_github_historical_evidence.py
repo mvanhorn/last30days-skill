@@ -185,3 +185,26 @@ def test_push_card_keeps_event_date_and_omits_later_releases(monkeypatch):
     assert item["date"] == "2024-03-18"
     assert "in-window" in item["snippet"] and "future-version" not in item["snippet"]
     assert "at retrieval" in item["snippet"]
+
+
+def test_keyword_research_ranks_only_comment_text_available_by_the_cutoff(monkeypatch):
+    url = "https://github.com/example/repo/issues/41"
+    comments = [
+        ("later reply", "2024-04-01T00:00:00Z", "2024-04-01T00:00:00Z", 120),
+        ("later edit", "2024-03-02T00:00:00Z", "2024-04-01T00:00:00Z", 110),
+        ("undated", None, None, 100),
+        ("last second", "2024-04-01T01:59:59+02:00", "2024-03-31T23:59:59Z", 3),
+    ]
+    def fetch(request_url, *, timeout):
+        assert request_url.endswith("/issues/41/comments?per_page=100")
+        return [
+            {"body": text, "created_at": created, "updated_at": updated, "user": {"login": "alice"},
+             "reactions": {"total_count": score}, "html_url": f"{url}#issuecomment-{index}"}
+            for index, (text, created, updated, score) in enumerate(comments)
+        ]
+
+    monkeypatch.setattr(github, "_fetch_json", fetch)
+    [item] = github.enrich_with_comments([{"url": url, "metadata": {}}], "quick", to_date=END)
+    assert [(c["excerpt"], c["date"], c["url"]) for c in item["metadata"]["top_comments"]] == [
+        ("last second", END, f"{url}#issuecomment-3"),
+    ]

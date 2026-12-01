@@ -298,7 +298,7 @@ def test_enrich_with_comments_respects_deadline_and_keeps_found_items():
     unblock = threading.Event()
     seen_timeouts = []
 
-    def _slow_comments(issue_url, max_comments=5, timeout=15):
+    def _slow_comments(issue_url, max_comments=5, timeout=15, *, as_of=None):
         seen_timeouts.append(timeout)
         unblock.wait(timeout=5.0)
         return [{"score": 1, "excerpt": "late", "author": "bob"}]
@@ -381,8 +381,9 @@ def test_pipeline_github_reserves_return_margin_for_comment_enrichment():
     deadline = time.monotonic() + 5.0
     captured = {}
 
-    def _fake_enrich(items, depth="default", *, deadline=None, stopped=None):
+    def _fake_enrich(items, depth="default", *, deadline=None, stopped=None, to_date=None):
         captured["deadline"] = deadline
+        captured["to_date"] = to_date
         return items
 
     sq = schema.SubQuery(
@@ -425,3 +426,4 @@ def test_pipeline_github_reserves_return_margin_for_comment_enrichment():
 
     assert len(items) == 1
     assert captured["deadline"] == deadline - 1.0
+    assert captured["to_date"] == "2026-03-31"

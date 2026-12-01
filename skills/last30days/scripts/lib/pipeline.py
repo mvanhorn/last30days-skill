@@ -9429,7 +9429,7 @@ def _retrieve_stream_impl(
         comment_deadline = (deadline - 1.0) if deadline is not None else None
         if token and items and not _research_stopped(config):
             items = github.enrich_with_comments(
-                items, depth=depth, deadline=comment_deadline, stopped=stopped_fn
+                items, depth=depth, deadline=comment_deadline, stopped=stopped_fn, to_date=to_date,
             )
         if response.get("stopped_reason"):
             state = schema.PARTIAL if items else health.TIMEOUT

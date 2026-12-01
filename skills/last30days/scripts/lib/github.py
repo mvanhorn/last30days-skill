@@ -609,6 +609,7 @@ def enrich_with_comments(
     *,
     deadline: Optional[float] = None,
     stopped: Optional[Callable[[], bool]] = None,
+    to_date: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Fetch public comments for top items by reactions and attach to metadata."""
     if not items:
@@ -630,6 +631,7 @@ def enrich_with_comments(
         reverse=True,
     )
     to_enrich = by_reactions[:limit]
+    as_of = _historical_cutoff(to_date) if to_date else None
 
     _log(f"Enriching top {len(to_enrich)} items with comments")
 
@@ -640,6 +642,7 @@ def enrich_with_comments(
                 _fetch_item_comments,
                 items[idx]["url"],
                 timeout=req_timeout,
+                as_of=as_of,
             ): idx
             for idx in to_enrich
         }
@@ -686,6 +689,8 @@ def _fetch_item_comments(
     issue_url: str,
     max_comments: int = 5,
     timeout: float = 15,
+    *,
+    as_of: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Fetch comments for a GitHub issue/PR.
 
@@ -717,17 +722,31 @@ def _fetch_item_comments(
         user = c.get("user")
         if _is_bot_user(user):
             continue
+        created = _parse_date(c.get("created_at"))
+        if as_of:
+            if not created or created > as_of:
+                continue
+            # The REST endpoint returns only the current revision of a comment.
+            if c.get("updated_at"):
+                updated = _parse_date(c["updated_at"])
+                if not updated or updated > as_of:
+                    continue
         body = c.get("body") or ""
         excerpt = body[:300] + "..." if len(body) > 300 else body
         reactions = c.get("reactions", {})
         reaction_count = reactions.get("total_count", 0) if isinstance(reactions, dict) else 0
         author = user.get("login", "") if isinstance(user, dict) else ""
 
-        comments.append({
+        comment = {
             "score": reaction_count,
             "excerpt": excerpt,
             "author": author,
-        })
+        }
+        if created:
+            comment["date"] = created
+        if c.get("html_url"):
+            comment["url"] = c["html_url"]
+        comments.append(comment)
 
     # Python's sort is stable, preserving API order for reaction-count ties.
     comments.sort(key=lambda comment: comment["score"], reverse=True)
