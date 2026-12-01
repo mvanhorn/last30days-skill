@@ -70,6 +70,8 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
     """Parse raw Threads items into normalized dicts."""
     items = []
     for i, raw in enumerate(raw_items):
+        if not isinstance(raw, dict):
+            continue
         post_id = str(
             raw.get("id")
             or raw.get("pk")
