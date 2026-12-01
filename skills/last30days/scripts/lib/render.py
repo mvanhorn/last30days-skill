@@ -1509,23 +1509,26 @@ def _parse_comparison_entities(topic: str) -> list[str] | None:
     return entities if len(entities) >= 2 else None
 
 
-def _render_comparison_scaffold(topic: str) -> list[str]:
+def _render_comparison_scaffold(
+    topic: str, *, entities: list[str] | None = None,
+) -> list[str]:
     """Emit a markdown comparison table scaffold for synthesizer to fill.
 
-    Returns empty list if topic is not a comparison query. When present,
-    the block is bracketed so the synthesizer can detect it and pass through.
+    When the comparison has already been routed, use the original labels
+    from its subruns. Otherwise parse the comparison from the raw topic.
 
     Axes match the April 9 launch-video exemplar (9 axes suited to AI-tool
     comparisons). For non-AI-tool comparisons, the synthesizer writes N/A
     or topic-appropriate substitutes in irrelevant rows. The "What it is" row
     grounds in first-party positioning fetched during the run when available.
     """
-    entities = _parse_comparison_entities(topic)
-    if not entities:
+    if entities is None:
+        entities = _parse_comparison_entities(topic)
+    if not entities or len(entities) < 2:
         return []
 
     # Header row - uses "Dimension" per the April 9 exemplar (not "Feature")
-    header = "| Dimension | " + " | ".join(entities) + " |"
+    header = "| Dimension | " + " | ".join(map(_escape_table_cell, entities)) + " |"
     # Separator row matching column count
     separator = "|" + "|".join(["---"] * (len(entities) + 1)) + "|"
     # 9 axes from the April 9 exemplar. Model fills with topic-appropriate
@@ -1633,10 +1636,7 @@ def render_comparison_multi(
         if freshness_verdicts:
             lines.extend([f"## {label}", "", *freshness_verdicts, ""])
 
-    # Reuse the existing comparison scaffold by feeding it the synthesized
-    # topic. _parse_comparison_entities splits on " vs " so the scaffold
-    # picks up all N entities automatically.
-    scaffold = _render_comparison_scaffold(synthesized_topic)
+    scaffold = _render_comparison_scaffold(synthesized_topic, entities=entities)
     lines.extend(scaffold)
 
     footer = _render_emoji_footer(
