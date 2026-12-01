@@ -760,9 +760,8 @@ def _sanitize_plan(
     if not isinstance(raw_subqueries, list):
         raw_subqueries = []
     max_subqueries = _max_subqueries(intent_hint, topic)
-    if honor_plan_sources:
-        raw_subqueries = raw_subqueries[:max_subqueries]
-    # A malformed provider row should not cost a usable query its slot.
+    # Only usable subqueries count against the cap; an external lane can be
+    # unavailable under the current configuration or source selection.
     for index, subquery in enumerate(raw_subqueries, start=1):
         if not isinstance(subquery, dict):
             continue
