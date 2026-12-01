@@ -321,6 +321,11 @@ def test_github_snapshot_cards_are_visible_but_do_not_count_as_recent_events():
     cards[1].published_at = "2026-06-15"
     assert "1 of 2 dated items" in render.render_compact(report)
 
+    restored = schema.report_from_dict(schema.to_dict(report))
+    assert "1 of 2 dated items" in render.render_full(restored, save_path="topic-raw.md")
+    assert "1 of 2 dated items" in render.render_for_html(restored)
+    assert any("1 of 2 dated items" in note for note in render.collect_html_warnings(restored))
+
 
 def test_raw_results_only_footer_includes_freshness_line():
     """AE3: raw-results-only footer still includes the freshness line.
