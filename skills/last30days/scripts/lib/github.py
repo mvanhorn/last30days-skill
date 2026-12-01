@@ -792,30 +792,77 @@ def _fetch_readme_snippet(repo: str, max_chars: int = 500) -> Optional[str]:
     return cut.rstrip() + "..."
 
 
+def _historical_cutoff(to_date: str) -> Optional[str]:
+    """Only a window ending before the current UTC day needs historical lookup."""
+    return to_date if to_date < dates.get_date_range(0)[1] else None
+
+
+_RELEASE_HISTORY_PAGES = 3
+
+
 def _fetch_latest_releases(
-    repo: str, count: int = 3, max_body: int = 300,
+    repo: str, count: int = 3, max_body: int = 300, *, as_of: Optional[str] = None,
 ) -> List[Dict[str, str]]:
-    """Fetch latest releases for a repo."""
-    url = f"https://api.github.com/repos/{repo}/releases?per_page={count}"
-    data = _fetch_json(url, timeout=10)
-    if not data or not isinstance(data, list):
-        return []
+    """Fetch published releases through the cutoff. Live lookups use one small page."""
+    page_size = 100 if as_of else count
+    page_limit = _RELEASE_HISTORY_PAGES if as_of else 1
+    cutoff = as_of or dates.get_date_range(0)[1]
     releases = []
-    for r in data[:count]:
-        tag = r.get("tag_name", "")
-        date = _parse_date(r.get("published_at"))
-        body = (r.get("body") or "")[:max_body]
-        name = r.get("name") or tag
-        releases.append({"tag": tag, "name": name, "date": date, "body": body})
-    return releases
+    for page in range(1, page_limit + 1):
+        url = f"https://api.github.com/repos/{repo}/releases?per_page={page_size}"
+        if page > 1:
+            url += f"&page={page}"
+        rows = _fetch_json(url, timeout=10)
+        if not isinstance(rows, list):
+            break
+        for row in rows:
+            if not isinstance(row, dict) or row.get("draft"):
+                continue
+            published = dates.parse_date(row.get("published_at"))
+            if not published or published.date().isoformat() > cutoff:
+                continue
+            tag = row.get("tag_name") or ""
+            releases.append((published, {
+                "tag": tag, "name": row.get("name") or tag, "date": published.date().isoformat(),
+                "body": (row.get("body") or "")[:max_body],
+            }))
+        if len(releases) >= count or len(rows) < page_size:
+            break
+    else:
+        if as_of:
+            _log(f"{repo}: historical release lookup reached its {page_limit * page_size}-record limit")
+    releases.sort(key=lambda entry: entry[0], reverse=True)
+    return [release for _, release in releases[:count]]
 
 
-def _fetch_top_issues(repo: str, token: str) -> Dict[str, Any]:
+def _repo_detail_lines(
+    releases: List[Dict[str, Any]], description: str, readme: Optional[str] = None,
+    *, as_of: Optional[str], readme_limit: int = 300, release_label: str = "Latest release",
+) -> List[str]:
+    context = [f"  {description}"] if description else []
+    if readme:
+        context.append(f"  README: {readme[:readme_limit]}")
+    versions = []
+    for release in releases[:2]:
+        preview = f" - {release['body'][:150]}" if release.get("body") else ""
+        versions.append(f"  {release_label}: {release['name']} ({release['date']}){preview}")
+    if as_of:
+        # Normalized snippets are truncated. Keep dated evidence ahead of a long live README.
+        note = "  Repository counts, descriptions, README and issue status are current at retrieval."
+        if not versions:
+            versions.append(f"  No published release through {as_of} was found in the history checked.")
+        return [note, *versions, *context]
+    return context + versions
+
+
+def _fetch_top_issues(repo: str, token: str, as_of: Optional[str] = None) -> Dict[str, Any]:
     """Fetch top feature request (by reactions) and top complaint (by comments)."""
     result: Dict[str, Any] = {}
 
     # Top feature request: issues with enhancement label, sorted by reactions
     issue_query = f"is:public repo:{repo} is:issue is:open"
+    if as_of:
+        issue_query += f" created:<={as_of}"
     feat_q = urllib.parse.quote(f"{issue_query} label:enhancement")
     feat_url = f"{SEARCH_URL}?q={feat_q}&sort=reactions&order=desc&per_page=1"
     feat_data = _fetch_json(feat_url, token=token, timeout=10)
@@ -875,6 +922,7 @@ def _fetch_repo_info(repo: str, token: str) -> Optional[Dict[str, Any]]:
         return None
     return {
         "stars": data.get("stargazers_count", 0),
+        "created_on": _parse_date(data.get("created_at")),
         "forks": data.get("forks_count", 0),
         "description": (data.get("description") or "")[:200],
         "language": data.get("language") or "",
@@ -955,9 +1003,11 @@ def search_github_person(
     _log(f"Person-mode search for @{username} (since {from_date})")
 
     # Phase 1: PR velocity via search API
+    as_of = _historical_cutoff(to_date)
     author_query = f"is:public author:{username} type:pr created:{from_date}..{to_date}"
     total_q = urllib.parse.quote(author_query)
-    merged_q = urllib.parse.quote(f"{author_query} is:merged")
+    merged_by = f" merged:<={as_of}" if as_of else ""
+    merged_q = urllib.parse.quote(f"{author_query}{merged_by} is:merged")
 
     total_url = f"{SEARCH_URL}?q={total_q}&per_page=1"
     merged_url = f"{SEARCH_URL}?q={merged_q}&sort=reactions&order=desc&per_page=100"
@@ -1006,12 +1056,25 @@ def search_github_person(
 
     # Phase 3: Fetch own repos
     encoded_username = urllib.parse.quote(username, safe="")
-    own_repos_url = f"https://api.github.com/users/{encoded_username}/repos?sort=stars&per_page={limits['own_repos']}&direction=desc"
-    own_repos_data = _fetch_json(own_repos_url, token=resolved_token, timeout=15)
+    if as_of:
+        # Apply the creation bound before limiting the results. New popular
+        # repositories could otherwise displace older repositories entirely.
+        params = urllib.parse.urlencode({
+            "q": f"is:public user:{username} created:<={as_of}",
+            "sort": "stars", "order": "desc", "per_page": limits["own_repos"],
+        })
+        found = _fetch_json(f"https://api.github.com/search/repositories?{params}", token=resolved_token, timeout=15)
+        own_repos_data = found.get("items") if isinstance(found, dict) else []
+    else:
+        own_repos_url = f"https://api.github.com/users/{encoded_username}/repos?sort=stars&per_page={limits['own_repos']}&direction=desc"
+        own_repos_data = _fetch_json(own_repos_url, token=resolved_token, timeout=15)
     own_repo_names = set()
     own_repos_info: List[Dict[str, Any]] = []
     if own_repos_data and isinstance(own_repos_data, list):
         for r in own_repos_data:
+            created = _parse_date(r.get("created_at"))
+            if as_of and created and created > as_of:
+                continue
             full_name = r.get("full_name", "")
             if _REPO_SLUG.fullmatch(full_name or "") and not r.get("fork"):
                 own_repo_names.add(full_name)
@@ -1036,6 +1099,8 @@ def search_github_person(
     submitted_line = f"- {total_prs} total PRs submitted"
     if type(open_count) is int and 0 <= open_count <= total_prs:
         submitted_line += f", {open_count} still open"
+        if as_of:
+            submitted_line += " at retrieval"
     merge_rate = round(100 * merged_count / total_prs) if total_prs > 0 else 0
     num_repos = len(repo_pr_counts)
     velocity_text = (
@@ -1075,12 +1140,12 @@ def search_github_person(
         # External repo enrichment: stars + releases
         ext_futures = {}
         for repo, pr_count in external_repos:
-            ext_futures[executor.submit(_enrich_external_repo, repo, resolved_token)] = (repo, pr_count)
+            ext_futures[executor.submit(_enrich_external_repo, repo, resolved_token, as_of)] = (repo, pr_count)
 
         # Own repo enrichment: README + releases + top issues
         own_futures = {}
         for own_repo in own_repos_info:
-            own_futures[executor.submit(_enrich_own_repo, own_repo["full_name"], resolved_token)] = own_repo
+            own_futures[executor.submit(_enrich_own_repo, own_repo["full_name"], resolved_token, as_of)] = own_repo
 
         # Collect external repo results
         for future in as_completed(ext_futures):
@@ -1099,12 +1164,7 @@ def search_github_person(
             desc = repo_info["description"] if repo_info else ""
 
             snippet_parts = [f"Contributed {pr_count} merged PRs to {repo} ({stars_str} stars)"]
-            if desc:
-                snippet_parts.append(f"  {desc}")
-            if releases:
-                for rel in releases[:2]:
-                    body_preview = f" - {rel['body'][:150]}" if rel.get("body") else ""
-                    snippet_parts.append(f"  Latest release: {rel['name']} ({rel['date']}){body_preview}")
+            snippet_parts.extend(_repo_detail_lines(releases, desc, as_of=as_of))
 
             idx += 1
             items.append({
@@ -1150,14 +1210,7 @@ def search_github_person(
             top_issues = enrichment.get("top_issues", {})
 
             snippet_parts = [f"Own project: {repo_name} ({stars_str} stars, {open_issues} open issues)"]
-            if desc:
-                snippet_parts.append(f"  {desc}")
-            if readme:
-                snippet_parts.append(f"  README: {readme[:300]}")
-            if releases:
-                for rel in releases[:2]:
-                    body_preview = f" - {rel['body'][:150]}" if rel.get("body") else ""
-                    snippet_parts.append(f"  Latest release: {rel['name']} ({rel['date']}){body_preview}")
+            snippet_parts.extend(_repo_detail_lines(releases, desc, readme, as_of=as_of))
             feat = top_issues.get("top_feature_request")
             if feat:
                 snippet_parts.append(f"  Top feature request: \"{feat['title']}\" ({feat['reactions']} reactions, {feat['comments']} comments)")
@@ -1289,10 +1342,11 @@ def _person_recent_pushes(
     selected = recent[:limits["own_repos"]]
 
     enrichments: Dict[str, Dict[str, Any]] = {}
+    as_of = _historical_cutoff(to_date)
     _log(f"Public events: enriching {len(selected)} top-ranked repositories")
     with ThreadPoolExecutor(max_workers=8) as executor:
         enrichment_futures = {
-            executor.submit(_enrich_own_repo, r["full_name"], token): r["full_name"]
+            executor.submit(_enrich_own_repo, r["full_name"], token, as_of): r["full_name"]
             for r in selected
         }
         for future in as_completed(enrichment_futures):
@@ -1318,13 +1372,9 @@ def _person_recent_pushes(
             f"@{repo['actor']} pushed {name} on {repo['pushed']} "
             f"({stars_str} stars, {open_issues} open issues)"
         ]
-        if info.get("description"):
-            snippet_parts.append(f"  {info['description']}")
-        if readme:
-            snippet_parts.append(f"  README: {readme[:300]}")
-        for rel in releases[:2]:
-            body_preview = f" - {rel['body'][:150]}" if rel.get("body") else ""
-            snippet_parts.append(f"  Release: {rel['name']} ({rel['date']}){body_preview}")
+        snippet_parts.extend(_repo_detail_lines(
+            releases, info.get("description", ""), readme, as_of=as_of, release_label="Release",
+        ))
 
         items.append({
             "id": f"GH{idx}",
@@ -1356,18 +1406,18 @@ def _person_recent_pushes(
     return items
 
 
-def _enrich_external_repo(repo: str, token: str) -> Dict[str, Any]:
+def _enrich_external_repo(repo: str, token: str, as_of: Optional[str] = None) -> Dict[str, Any]:
     """Fetch star count + releases for an external repo."""
     info = _fetch_repo_info(repo, token)
-    releases = _fetch_latest_releases(repo, count=3)
+    releases = _fetch_latest_releases(repo, as_of=as_of)
     return {"info": info, "releases": releases}
 
 
-def _enrich_own_repo(repo: str, token: str) -> Dict[str, Any]:
+def _enrich_own_repo(repo: str, token: str, as_of: Optional[str] = None) -> Dict[str, Any]:
     """Fetch README + releases + top issues for an own repo."""
     readme = _fetch_readme_snippet(repo, max_chars=500)
-    releases = _fetch_latest_releases(repo, count=3)
-    top_issues = _fetch_top_issues(repo, token)
+    releases = _fetch_latest_releases(repo, as_of=as_of)
+    top_issues = _fetch_top_issues(repo, token, as_of)
     return {"readme": readme, "releases": releases, "top_issues": top_issues}
 
 
@@ -1429,9 +1479,10 @@ def search_github_project(
 
     items: List[Dict[str, Any]] = []
 
+    as_of = _historical_cutoff(to_date)
     with ThreadPoolExecutor(max_workers=min(8, len(repos))) as executor:
         futures = {
-            executor.submit(_enrich_project_repo, repo, resolved_token): repo
+            executor.submit(_enrich_project_repo, repo, resolved_token, as_of): repo
             for repo in repos
         }
 
@@ -1459,14 +1510,7 @@ def search_github_project(
             lang = info["language"]
 
             snippet_parts = [f"Project: {repo} ({stars_str} stars, {open_issues} open issues, {lang})"]
-            if desc:
-                snippet_parts.append(f"  {desc}")
-            if readme:
-                snippet_parts.append(f"  README: {readme[:400]}")
-            if releases:
-                for rel in releases[:2]:
-                    body_preview = f" - {rel['body'][:150]}" if rel.get("body") else ""
-                    snippet_parts.append(f"  Latest release: {rel['name']} ({rel['date']}){body_preview}")
+            snippet_parts.extend(_repo_detail_lines(releases, desc, readme, as_of=as_of, readme_limit=400))
             feat = top_issues.get("top_feature_request")
             if feat:
                 snippet_parts.append(f"  Top feature request: \"{feat['title']}\" ({feat['reactions']} reactions, {feat['comments']} comments)")
@@ -1503,12 +1547,12 @@ def search_github_project(
     return items
 
 
-def _enrich_project_repo(repo: str, token: str) -> Dict[str, Any]:
+def _enrich_project_repo(repo: str, token: str, as_of: Optional[str] = None) -> Dict[str, Any]:
     """Fetch all project data for a repo: info + README + releases + top issues."""
     info = _fetch_repo_info(repo, token)
-    if not info:
+    if not info or (as_of and info.get("created_on") and info["created_on"] > as_of):
         return {}
-    return {"info": info, **_enrich_own_repo(repo, token)}
+    return {"info": info, **_enrich_own_repo(repo, token, as_of)}
 
 
 # ---------------------------------------------------------------------------

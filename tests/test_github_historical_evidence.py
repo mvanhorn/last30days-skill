@@ -1,0 +1,187 @@
+"""Published evidence on GitHub cards must respect the report's UTC cutoff."""
+
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from lib import github, normalize
+
+
+START, END = "2024-03-01", "2024-03-31"
+
+
+def release(tag, published):
+    return {"tag_name": tag, "published_at": published}
+
+
+def test_pinned_project_reads_past_newer_releases_and_keeps_utc_boundaries(monkeypatch):
+    pages = []
+
+    def fetch(url, *, token=None, timeout):
+        parsed = urlsplit(url)
+        params = parse_qs(parsed.query)
+        if parsed.path.endswith("/releases"):
+            assert token is None
+            page = int(params.get("page", ["1"])[0])
+            pages.append(page)
+            if page == 1:
+                size = int(params["per_page"][0])
+                return [release(f"future-{i}", "2024-04-01T00:00:00Z") for i in range(size)]
+            return [
+                release("start", "2024-03-01T00:00:00Z"),
+                release("no-date", None),
+                {**release("draft", "2024-03-31T23:59:59Z"), "draft": True},
+                release("end", "2024-04-01T01:59:59+02:00"),
+            ]
+        if parsed.path == "/search/issues":
+            return {"items": [], "total_count": 0}
+        assert parsed.path == "/repos/example/pinned"
+        return {"visibility": "public", "created_at": "2024-03-01T00:00:00Z", "stargazers_count": 42}
+
+    monkeypatch.setattr(github, "_fetch_json", fetch)
+    monkeypatch.setattr(github, "_fetch_readme_snippet", lambda *a, **kw: "Long current README " * 25)
+    [item] = github.search_github_project(["example/pinned"], START, END, token="token")
+
+    assert pages == [1, 2]
+    assert item["date"] == END
+    assert item["metadata"]["date_is_snapshot"] is False
+    assert "Latest release: end (2024-03-31)" in item["snippet"]
+    assert "Latest release: start (2024-03-01)" in item["snippet"]
+    assert "future-" not in item["snippet"] and "draft" not in item["snippet"]
+    assert "at retrieval" in item["snippet"]
+    [normalized] = normalize.normalize_source_items("github", [item], START, END)
+    assert "Latest release: end (2024-03-31)" in normalized.snippet
+
+
+@pytest.mark.parametrize("created,expected", [("2024-04-01", 0), ("2024-03-31", 1)])
+def test_repository_creation_and_old_context_are_distinct_from_recent_activity(monkeypatch, created, expected):
+    enrichment = []
+
+    def fetch(url, *, token=None, timeout):
+        path = urlsplit(url).path
+        if path == "/repos/alice/project":
+            return {"visibility": "public", "created_at": created + "T00:00:00Z"}
+        enrichment.append(path)
+        if path.endswith("/releases"):
+            return [release("future", "2024-04-01"), release("old", "2024-02-29")]
+        return {"items": [], "total_count": 0}
+
+    monkeypatch.setattr(github, "_fetch_json", fetch)
+    monkeypatch.setattr(github, "_fetch_readme_snippet", lambda *a, **kw: None)
+    items = github.search_github_project(["alice/project"], START, END, token="token")
+    assert len(items) == expected
+    if expected:
+        assert items[0]["date"] == END and items[0]["metadata"]["date_is_snapshot"]
+        assert "Latest release: old (2024-02-29)" in items[0]["snippet"]
+        assert "future" not in items[0]["snippet"]
+    else:
+        assert enrichment == []
+
+
+def test_person_counts_and_both_repository_card_types_share_the_cutoff(monkeypatch):
+    repos = [
+        {"full_name": "alice/future", "created_at": "2024-04-01"},
+        {"full_name": "alice/own", "created_at": "2023-01-01"},
+    ]
+    queries = []
+
+    def fetch(url, *, token=None, timeout):
+        parsed = urlsplit(url)
+        query = parse_qs(parsed.query).get("q", [""])[0]
+        if parsed.path == "/search/issues":
+            queries.append(query)
+            if "type:pr" in query:
+                hits = [{"html_url": "https://github.com/team/external/pull/1"}] if "is:merged" in query else []
+                return {"total_count": 1, "items": hits}
+            return {"total_count": 0, "items": []}
+        if parsed.path == "/search/repositories":
+            assert token == "token"
+            assert query == f"is:public user:alice created:<={END}"
+            assert parse_qs(parsed.query)["sort"] == ["stars"]
+            return {"items": repos}
+        if parsed.path.endswith("/releases"):
+            return [release("future-version", "2024-04-01"), release("in-window", "2024-03-20")]
+        assert parsed.path == "/repos/team/external"
+        return {"visibility": "public", "created_at": "2022-12-01"}
+
+    monkeypatch.setattr(github, "_fetch_json", fetch)
+    monkeypatch.setattr(github, "_fetch_readme_snippet", lambda *a, **kw: None)
+    items = github.search_github_person("alice", START, END, token="token")
+    by_repo = {item["container"]: item for item in items}
+    assert set(by_repo) == {"@alice", "team/external", "alice/own"}
+    assert any(f"merged:<={END}" in q for q in queries)
+    assert all(f"created:<={END}" in q for q in queries if "is:issue" in q)
+    assert "still open at retrieval" in by_repo["@alice"]["snippet"]
+    for repo in ("team/external", "alice/own"):
+        assert by_repo[repo]["date"] == "2024-03-20"
+        assert not by_repo[repo]["metadata"]["date_is_snapshot"]
+        assert "future-version" not in by_repo[repo]["snippet"]
+
+
+def test_live_project_still_fetches_one_small_release_page(monkeypatch):
+    queries = []
+    pages = []
+    _, today = github.dates.get_date_range(0)
+
+    def fetch(url, *, token=None, timeout):
+        parsed = urlsplit(url)
+        params = parse_qs(parsed.query)
+        if parsed.path.endswith("/releases"):
+            pages.append(params)
+            return [release("now", today)]
+        if parsed.path == "/search/issues":
+            queries.append(params["q"][0])
+            return {"items": [], "total_count": 0}
+        return {"visibility": "public"}
+
+    monkeypatch.setattr(github, "_fetch_json", fetch)
+    monkeypatch.setattr(github, "_fetch_readme_snippet", lambda *a, **kw: None)
+    [item] = github.search_github_project(["owner/name"], today, today, token="token")
+    assert pages == [{"per_page": ["3"]}]
+    assert all("created:" not in q for q in queries)
+    assert "at retrieval" not in item["snippet"]
+    assert item["date"] == today and not item["metadata"]["date_is_snapshot"]
+
+
+def test_busy_repository_historical_lookup_stops_without_dating_a_future_release(monkeypatch):
+    pages = []
+
+    def fetch(url, *, token=None, timeout):
+        parsed = urlsplit(url)
+        if parsed.path.endswith("/releases"):
+            params = parse_qs(parsed.query)
+            pages.append(int(params.get("page", ["1"])[0]))
+            return [release(f"new-{pages[-1]}-{i}", "2024-04-01") for i in range(int(params["per_page"][0]))]
+        if parsed.path == "/search/issues":
+            return {"items": [], "total_count": 0}
+        return {"visibility": "public"}
+
+    monkeypatch.setattr(github, "_fetch_json", fetch)
+    monkeypatch.setattr(github, "_fetch_readme_snippet", lambda *a, **kw: None)
+    [item] = github.search_github_project(["owner/busy"], START, END, token="token")
+    assert pages == [1, 2, 3]
+    assert item["metadata"]["date_is_snapshot"]
+    assert "No published release through 2024-03-31 was found in the history checked" in item["snippet"]
+    assert "new-" not in item["snippet"]
+
+
+def test_push_card_keeps_event_date_and_omits_later_releases(monkeypatch):
+    def fetch(url, *, token=None, timeout):
+        path = urlsplit(url).path
+        if path.endswith("/events/public"):
+            return [{
+                "type": "PushEvent", "id": "1", "created_at": "2024-03-18T12:00:00Z",
+                "actor": {"login": "alice"}, "repo": {"name": "alice/tool"},
+            }]
+        if path.endswith("/releases"):
+            return [release("future-version", "2024-04-01"), release("in-window", "2024-03-30")]
+        if path == "/search/issues":
+            return {"items": [], "total_count": 0}
+        return {"visibility": "public"}
+
+    monkeypatch.setattr(github, "_fetch_json", fetch)
+    monkeypatch.setattr(github, "_fetch_readme_snippet", lambda *a, **kw: None)
+    [item] = github.search_github_person("alice", START, END, token="token")
+    assert item["date"] == "2024-03-18"
+    assert "in-window" in item["snippet"] and "future-version" not in item["snippet"]
+    assert "at retrieval" in item["snippet"]
