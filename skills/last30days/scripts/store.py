@@ -1331,7 +1331,12 @@ def get_stats() -> Dict[str, Any]:
             (week_ago,),
         ).fetchone()[0]
         cost_7d = conn.execute(
-            "SELECT COALESCE(SUM(token_cost), 0) FROM research_runs WHERE run_date >= ?",
+            """SELECT COALESCE(SUM(token_cost), 0)
+               FROM (
+                   SELECT token_cost FROM research_runs WHERE run_date >= ?1
+                   UNION ALL
+                   SELECT token_cost FROM removed_run_usage WHERE run_day >= ?1
+               )""",
             (week_ago,),
         ).fetchone()[0]
 
