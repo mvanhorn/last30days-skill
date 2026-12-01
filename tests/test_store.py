@@ -3,6 +3,8 @@
 import json
 import sqlite3
 import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -1343,6 +1345,54 @@ def test_record_discovery_surfacing_same_run_ref_is_idempotent(temp_db):
     assert retry["surface_count"] == 1
     assert retry["last_surfaced"] == "2026-07-13"
     assert retry == first
+
+
+def test_record_discovery_surfacing_same_run_ref_is_idempotent_concurrently(temp_db, monkeypatch):
+    real_connect = store._connect
+    barrier = threading.Barrier(2)
+
+    class CoordinatedConnection:
+        def __init__(self, conn):
+            self._conn = conn
+
+        def execute(self, sql, params=()):
+            if sql.strip().startswith("INSERT INTO discovery_topics"):
+                barrier.wait(timeout=5)
+            return self._conn.execute(sql, params)
+
+        def __getattr__(self, name):
+            return getattr(self._conn, name)
+
+    monkeypatch.setattr(store, "init_db", lambda: None)
+    monkeypatch.setattr(
+        store,
+        "_connect",
+        lambda *args, **kwargs: CoordinatedConnection(real_connect(*args, **kwargs)),
+    )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [
+            pool.submit(
+                store.record_discovery_surfacing,
+                "Gemma 4 chat templates",
+                domain="AI agents",
+                run_ref="run-1",
+                as_of="2026-11-30",
+            )
+            for _ in range(2)
+        ]
+        rows = [future.result(timeout=10) for future in futures]
+
+    assert [row["surface_count"] for row in rows] == [1, 1]
+    conn = sqlite3.connect(str(temp_db))
+    try:
+        count = conn.execute(
+            "SELECT surface_count FROM discovery_topics WHERE normalized_name = ?",
+            (store._normalize_discovery_name("Gemma 4 chat templates"),),
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    assert count == 1
 
 
 def test_record_discovery_surfacing_guard_is_per_run_not_global(temp_db):
