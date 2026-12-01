@@ -167,7 +167,7 @@ def _extract_peer_entities(
     # form so "xAI" and "xAI" count together regardless of case.
     canonical: dict[str, str] = {}
     for item in items:
-        text = f"{item.get('title', '')} {item.get('snippet', '')}"
+        text = f"{item.get('title') or ''} {item.get('snippet') or ''}"
         for raw in _CAPITALIZED_PHRASE.findall(text):
             candidate = _normalize_candidate(raw)
             if not _candidate_ok(candidate, topic_tokens):
