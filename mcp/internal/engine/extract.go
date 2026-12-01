@@ -65,7 +65,7 @@ func validateVersion(version string) error {
 //
 // Extraction writes to a unique sibling directory and publishes it under a
 // filesystem lock so another process cannot remove a completed cache. Concurrent
-// callers within the same process serialize behind a per-cache-dir sync.Once.
+// callers in this process share an in-flight validation; later calls revalidate.
 func Ensure(src fs.FS, baseDir, version string) (string, error) {
 	if err := validateVersion(version); err != nil {
 		return "", err
@@ -76,17 +76,32 @@ func Ensure(src fs.FS, baseDir, version string) (string, error) {
 		return "", fmt.Errorf("engine: cache path escaped parent for version %q", version)
 	}
 
-	once := getOnce(cacheDir)
-	once.Do(func() {
-		once.err = ensureLocked(src, cacheDir, version)
-		if once.err != nil {
-			// Waiting callers share this error; a later call can retry with
-			// a new entry after the failed extraction has finished.
-			resetOnce(cacheDir)
+	state := getExtractionState(cacheDir)
+	state.mu.Lock()
+	call := state.call
+	leader := call == nil
+	if leader {
+		call = &extractionCall{done: make(chan struct{})}
+		state.call = call
+	}
+	state.mu.Unlock()
+
+	if leader {
+		err := ensureLocked(src, cacheDir, version)
+		state.mu.Lock()
+		call.err = err
+		state.call = nil
+		close(call.done)
+		state.mu.Unlock()
+		if err != nil {
+			return "", err
 		}
-	})
-	if once.err != nil {
-		return "", once.err
+		return cacheDir, nil
+	}
+
+	<-call.done
+	if call.err != nil {
+		return "", call.err
 	}
 	return cacheDir, nil
 }
@@ -414,31 +429,28 @@ func copyEmbeddedFile(src fs.FS, root *os.Root, srcPath, relDst string) ([32]byt
 	return sum, nil
 }
 
-// onceRegistry serializes first-call extraction per cache directory so the
-// rename in ensureLocked happens exactly once across goroutines.
-type extractionOnce struct {
-	sync.Once
-	err error
+type extractionCall struct {
+	done chan struct{}
+	err  error
+}
+
+type extractionState struct {
+	mu   sync.Mutex
+	call *extractionCall
 }
 
 var (
-	onceMu       sync.Mutex
-	onceRegistry = map[string]*extractionOnce{}
+	extractionRegistryMu sync.Mutex
+	extractionRegistry   = map[string]*extractionState{}
 )
 
-func getOnce(cacheDir string) *extractionOnce {
-	onceMu.Lock()
-	defer onceMu.Unlock()
-	if o, ok := onceRegistry[cacheDir]; ok {
-		return o
+func getExtractionState(cacheDir string) *extractionState {
+	extractionRegistryMu.Lock()
+	defer extractionRegistryMu.Unlock()
+	if state, ok := extractionRegistry[cacheDir]; ok {
+		return state
 	}
-	o := &extractionOnce{}
-	onceRegistry[cacheDir] = o
-	return o
-}
-
-func resetOnce(cacheDir string) {
-	onceMu.Lock()
-	defer onceMu.Unlock()
-	delete(onceRegistry, cacheDir)
+	state := &extractionState{}
+	extractionRegistry[cacheDir] = state
+	return state
 }
