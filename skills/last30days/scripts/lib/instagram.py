@@ -229,9 +229,12 @@ def _parse_date(item: Dict[str, Any]) -> Optional[str]:
             return dt.strftime("%Y-%m-%d")
         except (ValueError, TypeError):
             pass
-        # Try just the date portion (a numeric string is a unix timestamp)
-        if len(ts) >= 10 and not ts.strip().isdigit():
-            return ts[:10]
+        # Numeric strings are epoch seconds and fall through to the unix
+        # fallback below. Any other non-ISO text is not a date: slicing it
+        # ("12 Jan 2026" -> "12 Jan 202") fabricates a value that can never
+        # pass the window filter, silently losing the item.
+        if not ts.strip().isdigit():
+            return None
 
     # Fall back to unix timestamp
     try:
