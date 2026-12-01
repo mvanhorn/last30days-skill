@@ -282,3 +282,30 @@ class TestParseTruthSocialResponse(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_malformed_statuses_and_counters_do_not_discard_valid_posts():
+    response = {"statuses": [
+        None,
+        {"content": ["not a post"]},
+        {"content": "<p>First usable post</p>", "account": "unavailable",
+         "favourites_count": "12", "reblogs_count": -5, "replies_count": float("inf")},
+        {"content": "<p>Second usable post</p>", "account": {"acct": "reader"}},
+    ]}
+
+    first, second = truthsocial.parse_truthsocial_response(response)
+
+    assert first["text"] == "First usable post"
+    assert first["engagement"] == {"likes": 12, "reposts": 0, "replies": 0}
+    assert second["handle"] == "reader"
+
+
+@patch("lib.truthsocial.http.request", return_value={"statuses": None})
+def test_invalid_status_collection_is_a_source_error(_mock_request):
+    result = truthsocial.search_truthsocial(
+        "study topic", "2026-02-09", "2026-03-09",
+        config={"TRUTHSOCIAL_TOKEN": "dummy-token"},
+    )
+
+    assert result["statuses"] == []
+    assert "unexpected response" in result["error"]

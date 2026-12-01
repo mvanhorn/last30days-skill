@@ -1,0 +1,1 @@
+- Keep usable Truth Social posts when individual results or counters are malformed, and report malformed search envelopes as failures.

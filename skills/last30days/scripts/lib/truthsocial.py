@@ -127,9 +127,21 @@ def search_truthsocial(
         _log(f"Search failed: {type(e).__name__}: {safe_err}")
         return {"statuses": [], "error": f"{type(e).__name__}: {safe_err}"}
 
-    statuses = response.get("statuses", [])
+    statuses = response.get("statuses") if isinstance(response, dict) else None
+    if not isinstance(statuses, list):
+        return {"statuses": [], "error": "Truth Social returned an unexpected response"}
     _log(f"Found {len(statuses)} posts")
     return response
+
+
+def _counter(value: Any) -> int:
+    if not isinstance(value, (int, float, str)) or isinstance(value, bool):
+        return 0
+    try:
+        count = int(value)
+    except (ValueError, OverflowError):
+        return 0
+    return count if 0 <= count < 2**63 else 0
 
 
 def parse_truthsocial_response(response: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -138,22 +150,37 @@ def parse_truthsocial_response(response: Dict[str, Any]) -> List[Dict[str, Any]]
     Returns:
         List of item dicts ready for normalization.
     """
-    statuses = response.get("statuses", [])
+    statuses = response.get("statuses") if isinstance(response, dict) else None
+    if not isinstance(statuses, list):
+        return []
     items = []
 
     for i, status in enumerate(statuses):
-        content_html = status.get("content") or ""
-        text = _strip_html(content_html)
+        if not isinstance(status, dict):
+            continue
+        content_html = status.get("content")
+        if content_html is not None and not isinstance(content_html, str):
+            continue
+        text = _strip_html(content_html or "")
 
-        account = status.get("account") or {}
-        handle = account.get("acct") or account.get("username") or ""
-        display_name = account.get("display_name") or handle
+        account = status.get("account")
+        if not isinstance(account, dict):
+            account = {}
+        handle = next(
+            (account[key] for key in ("acct", "username")
+             if isinstance(account.get(key), str) and account[key]),
+            "",
+        )
+        name = account.get("display_name")
+        display_name = name if isinstance(name, str) and name else handle
 
-        url = status.get("url") or ""
+        url = status.get("url")
+        if not isinstance(url, str):
+            url = ""
 
-        likes = status.get("favourites_count") or 0
-        reposts = status.get("reblogs_count") or 0
-        replies = status.get("replies_count") or 0
+        likes = _counter(status.get("favourites_count"))
+        reposts = _counter(status.get("reblogs_count"))
+        replies = _counter(status.get("replies_count"))
 
         date_str = _parse_date(status)
 
