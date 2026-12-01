@@ -9,6 +9,7 @@ import re
 import unicodedata
 from collections import Counter
 from contextlib import nullcontext
+from dataclasses import replace
 from threading import Event
 
 from . import (
@@ -859,7 +860,7 @@ def _sanitize_plan(
         freshness_mode=freshness_mode,
         cluster_mode=cluster_mode,
         raw_topic=topic,
-        subqueries=_normalize_subquery_weights(
+        subqueries=_normalize_subquery_weights(_unique_subquery_labels(
             _trim_subqueries_for_depth(
                 subqueries,
                 intent,
@@ -868,7 +869,7 @@ def _sanitize_plan(
                 requested_sources=requested_sources,
                 honor_plan_sources=honor_plan_sources,
             )
-        ),
+        )),
         source_weights=source_weights,
         notes=[note.strip() for note in notes if isinstance(note, str) and note.strip()]
         + (_enablement_notes(topic) if not honor_plan_sources and intent == "how_to" and _is_enablement(topic) else []),
@@ -876,6 +877,23 @@ def _sanitize_plan(
         polymarket_hints=hints,
         jobs_queries=jobs_story.clean_terms(raw.get("jobs_queries")),
     )
+
+
+def _unique_subquery_labels(subqueries: list[schema.SubQuery]) -> list[schema.SubQuery]:
+    # Retrieval, ranking, and provenance use the label as a stream key.
+    reserved = {query.label for query in subqueries}
+    used: set[str] = set()
+    out = []
+    for query in subqueries:
+        if query.label in used:
+            suffix = 2
+            while f"{query.label}-{suffix}" in reserved:
+                suffix += 1
+            query = replace(query, label=f"{query.label}-{suffix}")
+            reserved.add(query.label)
+        used.add(query.label)
+        out.append(query)
+    return out
 
 
 def _normalize_subquery_weights(subqueries: list[schema.SubQuery]) -> list[schema.SubQuery]:
