@@ -508,7 +508,6 @@ def test_guard_restores_every_patched_socket_function(tmp_path):
 
 def test_detached_fixture_does_not_authorize_a_port(tmp_path):
     result = _run_probe(tmp_path, """
-        import os
         import socket
 
         def test_detached_fixture():
@@ -516,7 +515,7 @@ def test_detached_fixture_does_not_authorize_a_port(tmp_path):
             server.bind(('127.0.0.1', 0))
             address = server.getsockname()
             descriptor = server.detach()
-            os.close(descriptor)
+            socket.close(descriptor)
             try:
                 socket.create_connection(address)
             except OSError:
