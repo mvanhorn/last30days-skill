@@ -741,7 +741,7 @@ def read_profile(
             return {"status": "failed", "data": None, "detail": "not enough time left to start"}
     try:
         response = http.get(
-            f"{SC_BASE}/profile",
+            f"{_sc_base()}/profile",
             params={"url": clean_url},
             headers=http.scrapecreators_headers(clean_token),
             timeout=timeout,

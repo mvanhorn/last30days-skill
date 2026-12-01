@@ -718,7 +718,7 @@ def parse_trustpilot_response(
             "reviewCount": review_count,
             # A live TrustScore is a fact about now. A cached record is dated
             # by its fetch, and undated when the fetch time is unreadable.
-            "date": info.get("_cache_date") if cache_label else dates.get_date_range(1)[0],
+            "date": info.get("_cache_date") if cache_label else dates.get_date_range(1)[1],
             "engagement": engagement,
             "relevance": round(min(1.0, max(0.4, relevance)), 2),
             "why_relevant": why,
