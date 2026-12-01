@@ -3375,9 +3375,10 @@ def run(
         else:
             bundle.mark_attempted("github")
             try:
+                project_failures = []
                 project_items = github.search_github_project(
                     github_repos, from_date, to_date,
-                    depth=depth, token=_github_token,
+                    depth=depth, token=_github_token, failure_out=project_failures,
                 )
                 if project_items:
                     normalized = _normalize_score_dedupe(
@@ -3389,12 +3390,20 @@ def run(
                     primary_label = plan.subqueries[0].label if plan.subqueries else "primary"
                     bundle.add_items(primary_label, "github", normalized)
                     _github_enriched_repos = {r.lower() for r in github_repos}
-                else:
+                elif not project_failures:
                     bundle.record_failure(
                         "github",
                         schema.NO_RESULTS,
                         f"Project mode found no activity for {', '.join(github_repos)} in the window",
                     )
+                if project_failures:
+                    failures = sorted(set(project_failures))
+                    state = min(
+                        (http.classify_failure(message=reason) for _, reason in failures),
+                        key=lambda value: health.FAILURE_SPECIFICITY.get(value, 9),
+                    )
+                    detail = " | ".join(f"{repo}: {reason}" for repo, reason in failures)
+                    bundle.record_failure("github", state, detail)
             except Exception as exc:
                 bundle.errors_by_source["github"] = f"Project-mode failed: {exc}"
                 state, attempted = _classify_source_failure(exc)
@@ -9429,7 +9438,7 @@ def _retrieve_stream_impl(
         comment_deadline = (deadline - 1.0) if deadline is not None else None
         if token and items and not _research_stopped(config):
             items = github.enrich_with_comments(
-                items, depth=depth, deadline=comment_deadline, stopped=stopped_fn
+                items, depth=depth, deadline=comment_deadline, stopped=stopped_fn, to_date=to_date,
             )
         if response.get("stopped_reason"):
             state = schema.PARTIAL if items else health.TIMEOUT

@@ -20,22 +20,24 @@ def test_person_partition_queries_are_public_and_keep_auth(monkeypatch, username
             queries.append(query)
             assert token == TOKEN
             return {"total_count": 0 if query.endswith(" is:open") else 1, "items": []}
-        assert path == f"/users/{username}/repos"
-        return []
+        assert path == "/search/repositories"
+        assert parse_qs(urlsplit(url).query)["q"] == [f"is:public user:{username} created:<={END}"]
+        assert token == TOKEN
+        return {"items": []}
 
     monkeypatch.setattr(github, "_fetch_json", fetch)
 
     results = github.search_github_person(username, START, END, token=TOKEN)
 
     base = f"is:public author:{username} type:pr created:{START}..{END}"
-    assert queries == [base, f"{base} is:merged", f"{base} is:open"]
+    assert queries == [base, f"{base} merged:<={END} is:merged", f"{base} is:open"]
     assert results[0]["engagement"]["total_prs"] == 1
 
 
 def test_public_project_keeps_authenticated_metadata_and_public_release(monkeypatch):
     calls = []
 
-    def fetch(url, *, token=None, timeout):
+    def fetch(url, *, token=None, timeout, failure_out=None):
         parsed = urlsplit(url)
         if parsed.path == "/repos/alice/project":
             assert token == TOKEN
@@ -59,9 +61,9 @@ def test_public_project_keeps_authenticated_metadata_and_public_release(monkeypa
     assert "Public README" in results[0]["snippet"]
     assert "Latest release: v1" in results[0]["snippet"]
     assert calls == [
-        "is:public repo:alice/project is:issue is:open label:enhancement",
-        "is:public repo:alice/project is:issue is:open",
-        "is:public repo:alice/project is:issue is:open",
+        f"is:public repo:alice/project is:issue is:open created:<={END} label:enhancement",
+        f"is:public repo:alice/project is:issue is:open created:<={END}",
+        f"is:public repo:alice/project is:issue is:open created:<={END}",
     ]
 
 
@@ -73,7 +75,7 @@ def test_public_project_keeps_authenticated_metadata_and_public_release(monkeypa
 def test_project_without_confirmed_public_metadata_skips_enrichment(monkeypatch, metadata):
     urls = []
 
-    def fetch(url, *, token=None, timeout):
+    def fetch(url, *, token=None, timeout, failure_out=None):
         urls.append(url)
         return metadata
 
