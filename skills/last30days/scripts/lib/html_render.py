@@ -831,6 +831,7 @@ def _markdown_to_html(
             index += 1
             continue
 
+        close_list()
         paragraph.append(line)
         index += 1
 
