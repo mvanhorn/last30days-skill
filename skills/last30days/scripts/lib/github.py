@@ -835,13 +835,12 @@ def _fetch_latest_releases(
     return [release for _, release in releases[:count]]
 
 
-def _repo_detail_lines(
-    releases: List[Dict[str, Any]], description: str, readme: Optional[str] = None,
+def _add_repo_details(
+    lines: List[str], releases: List[Dict[str, Any]], readme: Optional[str] = None,
     *, as_of: Optional[str], readme_limit: int = 300, release_label: str = "Latest release",
-) -> List[str]:
-    context = [f"  {description}"] if description else []
+) -> None:
     if readme:
-        context.append(f"  README: {readme[:readme_limit]}")
+        lines.append(f"  README: {readme[:readme_limit]}")
     versions = []
     for release in releases[:2]:
         preview = f" - {release['body'][:150]}" if release.get("body") else ""
@@ -851,8 +850,9 @@ def _repo_detail_lines(
         note = "  Repository counts, descriptions, README and issue status are current at retrieval."
         if not versions:
             versions.append(f"  No published release through {as_of} was found in the history checked.")
-        return [note, *versions, *context]
-    return context + versions
+        lines[1:1] = [note, *versions]
+    else:
+        lines.extend(versions)
 
 
 def _fetch_top_issues(repo: str, token: str, as_of: Optional[str] = None) -> Dict[str, Any]:
@@ -1164,7 +1164,9 @@ def search_github_person(
             desc = repo_info["description"] if repo_info else ""
 
             snippet_parts = [f"Contributed {pr_count} merged PRs to {repo} ({stars_str} stars)"]
-            snippet_parts.extend(_repo_detail_lines(releases, desc, as_of=as_of))
+            if desc:
+                snippet_parts.append(f"  {desc}")
+            _add_repo_details(snippet_parts, releases, as_of=as_of)
 
             idx += 1
             items.append({
@@ -1210,7 +1212,9 @@ def search_github_person(
             top_issues = enrichment.get("top_issues", {})
 
             snippet_parts = [f"Own project: {repo_name} ({stars_str} stars, {open_issues} open issues)"]
-            snippet_parts.extend(_repo_detail_lines(releases, desc, readme, as_of=as_of))
+            if desc:
+                snippet_parts.append(f"  {desc}")
+            _add_repo_details(snippet_parts, releases, readme, as_of=as_of)
             feat = top_issues.get("top_feature_request")
             if feat:
                 snippet_parts.append(f"  Top feature request: \"{feat['title']}\" ({feat['reactions']} reactions, {feat['comments']} comments)")
@@ -1372,9 +1376,9 @@ def _person_recent_pushes(
             f"@{repo['actor']} pushed {name} on {repo['pushed']} "
             f"({stars_str} stars, {open_issues} open issues)"
         ]
-        snippet_parts.extend(_repo_detail_lines(
-            releases, info.get("description", ""), readme, as_of=as_of, release_label="Release",
-        ))
+        if info.get("description"):
+            snippet_parts.append(f"  {info['description']}")
+        _add_repo_details(snippet_parts, releases, readme, as_of=as_of, release_label="Release")
 
         items.append({
             "id": f"GH{idx}",
@@ -1510,7 +1514,9 @@ def search_github_project(
             lang = info["language"]
 
             snippet_parts = [f"Project: {repo} ({stars_str} stars, {open_issues} open issues, {lang})"]
-            snippet_parts.extend(_repo_detail_lines(releases, desc, readme, as_of=as_of, readme_limit=400))
+            if desc:
+                snippet_parts.append(f"  {desc}")
+            _add_repo_details(snippet_parts, releases, readme, as_of=as_of, readme_limit=400)
             feat = top_issues.get("top_feature_request")
             if feat:
                 snippet_parts.append(f"  Top feature request: \"{feat['title']}\" ({feat['reactions']} reactions, {feat['comments']} comments)")
