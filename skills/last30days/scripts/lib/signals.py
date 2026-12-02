@@ -420,11 +420,11 @@ def is_repo_snapshot(item: schema.SourceItem) -> bool:
     of the repo's whole history rather than an audience response inside the
     window. Issues and PRs carry reactions/comments, never stars.
     """
-    return (
-        item.source == "github"
-        and "stars" in (item.engagement or {})
-        and not (item.metadata or {}).get("is_pr")
-    )
+    repo_page = schema.github_repository_page(item)
+    if repo_page is not None:
+        return repo_page
+    # Keep recognizing older GitHub snapshots with a lifetime count and no canonical URL.
+    return "stars" in (item.engagement or {})
 
 
 def engagement_score(item: schema.SourceItem) -> int | None:

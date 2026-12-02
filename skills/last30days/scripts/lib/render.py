@@ -780,6 +780,10 @@ def _escape_table_cell(value: str) -> str:
     return _safe_title(value).replace("\\", "\\\\").replace("|", "\\|")
 
 
+def _freshness_time_label(value: str) -> str:
+    return _escape_table_cell(value).replace("[", "\\[").replace("]", "\\]")
+
+
 def _freshness_table(verdicts: list[schema.FreshnessVerdict], heading: str) -> list[str]:
     lines = [
         f"## {heading}",
@@ -794,14 +798,10 @@ def _freshness_table(verdicts: list[schema.FreshnessVerdict], heading: str) -> l
             # rows and the reason a claim could not be re-checked otherwise.
             detail = _escape_table_cell(verdict.detail)
             claim += f" ({detail})"
-        raw_label = str(
-            verdict.evidence_timestamp or verdict.source_timestamp or "source"
-        )
-        evidence_label = (
-            _escape_table_cell(raw_label)
-            .replace("[", "\\[")
-            .replace("]", "\\]")
-        )
+        if verdict.source_timestamp:
+            original = _freshness_time_label(str(verdict.source_timestamp))
+            claim += f" · original source {original}"
+        evidence_label = _freshness_time_label(str(verdict.evidence_timestamp or "source"))
         if verdict.evidence_url:
             rendered_link = _markdown_url_link(verdict.evidence_url)
             if rendered_link.startswith("[") and "](" in rendered_link and rendered_link.endswith(")"):
@@ -812,7 +812,7 @@ def _freshness_table(verdicts: list[schema.FreshnessVerdict], heading: str) -> l
             else:
                 evidence = evidence_label
         else:
-            evidence = evidence_label
+            evidence = evidence_label if verdict.evidence_timestamp else "No fresh evidence"
         checked_at = _escape_table_cell(str(verdict.checked_at or ""))
         state = _escape_table_cell(str(verdict.verdict or ""))
         lines.append(
@@ -2330,8 +2330,8 @@ def _format_item_engagement(item: schema.SourceItem) -> str:
     # blank case without adding previously-unshown keys to sources that
     # already render fine.
     if not parts:
-        for key, val in sorted(eng.items()):
-            formatted = _safe_val(val)
+        for key in sorted(eng):
+            formatted = _safe_val(schema.engagement_value(item, key))
             if formatted:
                 parts.append(f"{formatted} {key}")
     return ", ".join(parts) if parts else ""
@@ -3946,8 +3946,7 @@ _FOOTER_SOURCES: list[tuple[str, str, str, str, list[tuple[str, str]]]] = [
 def _sum_engagement(items: list[schema.SourceItem], key: str) -> int:
     total = 0
     for item in items:
-        engagement = item.engagement if isinstance(item.engagement, dict) else {}
-        numeric = _coerce_numeric(engagement.get(key))
+        numeric = _coerce_numeric(schema.engagement_value(item, key))
         if numeric is None:
             continue
         next_total = total + int(numeric)
@@ -3955,6 +3954,58 @@ def _sum_engagement(items: list[schema.SourceItem], key: str) -> int:
             return 0
         total = next_total
     return total
+
+
+def _github_repo_count_notes(report: schema.Report, items: list[schema.SourceItem]) -> list[str]:
+    """Qualify repository totals with their coverage and observation dates."""
+    notes: list[str] = []
+    measured_labels: list[str] = []
+    observed_days: set[date | None] = set()
+    for key, label, unavailable in (("stars", "stars", "stars unavailable"),
+                                    ("open_issues", "open issues/PRs", "open issue/PR count unavailable")):
+        measurements = []
+        missing = 0
+        for item in items:
+            count = _coerce_numeric(schema.engagement_value(item, key))
+            if count is None or count < 0:
+                if key in schema.github_repo_counter_fields(item):
+                    missing += 1
+                continue
+            observed = schema.github_repo_count_time(item)
+            measurements.append((count, observed.date() if observed else None))
+        # Older collectors filled a failed lookup with zero. Without a dated
+        # reading the footer cannot establish that such a zero was measured.
+        measured = sum(count > 0 or day is not None for count, day in measurements)
+        if not measured:
+            if missing:
+                notes.append(unavailable)
+            continue
+        cards = len(measurements) + missing
+        if measured < cards:
+            notes.append(f"{label} measured on {measured} of {cards} repository cards")
+        if not any(count > 0 for count, _ in measurements):
+            notes.append(f"0 {label}")
+        measured_labels.append(label)
+        observed_days.update(day for _, day in measurements)
+    cutoff = dates.parse_date(report.range_to)
+    if not measured_labels or cutoff is None:
+        return notes
+    generated = dates.parse_date(report.generated_at)
+    dated = sorted(day for day in observed_days if day is not None)
+    historical = generated is not None and generated.date() > cutoff.date()
+    undated_drill = None in observed_days and bool((report.artifacts or {}).get("drill_history"))
+    if not historical and not undated_drill and all(day == cutoff.date() for day in dated):
+        return notes
+
+    name = " and ".join(measured_labels)
+    if None in observed_days:
+        # Older reports have no per-repository receipt. A later drill can also retain old rows.
+        when = f" (report generated {generated.date()} UTC)" if generated else ""
+        notes.append(f"{name} at retrieval{when}")
+    else:
+        span = str(dated[0]) if len(dated) == 1 else f"{dated[0]} to {dated[-1]}"
+        notes.append(f"{name} observed {span} UTC")
+    return notes
 
 
 def _on_topic_items(
@@ -4042,6 +4093,8 @@ def _build_source_footer_lines(
             if total > 0 and _is_finite_number(total):
                 total_str = f"{total:,}" if total >= 1000 else str(total)
                 parts.append(f"{total_str} {word}")
+        if source_key == "github":
+            parts.extend(_github_repo_count_notes(report, counted))
         # YouTube: always append "M/N with transcripts" so a zero-transcript run
         # (typically caused by a stale yt-dlp binary) is visible at the conclusion
         # surface. Hiding zero converts a problem signal into an absence; the very
@@ -4693,6 +4746,8 @@ def _render_stats(report: schema.Report) -> list[str]:
         engagement_summary = _aggregate_engagement(source, items)
         if engagement_summary:
             parts.append(engagement_summary)
+        if source == "github":
+            parts.extend(_github_repo_count_notes(report, items))
         actor_summary = _top_actor_summary(
             source, items, subject_handle=subject_handle if source == "x" else "",
         )
@@ -4719,6 +4774,8 @@ def _assess_data_freshness(report: schema.Report) -> str | None:
             if source == "jobs":
                 continue
             for item in items:
+                if (item.metadata or {}).get("date_is_snapshot"):
+                    continue
                 published = dates.parse_date(item.published_at)
                 if published is not None and published.date() <= cutoff_day:
                     ages.append((cutoff_day - published.date()).days)
@@ -4789,7 +4846,7 @@ def _format_engagement(item: schema.SourceItem | None) -> str | None:
     engagement = item.engagement
     fields = ENGAGEMENT_DISPLAY.get(item.source)
     if fields:
-        text = _fmt_pairs([(engagement.get(field), label) for field, label in fields])
+        text = _fmt_pairs([(schema.engagement_value(item, field), label) for field, label in fields])
         if item.source == "reddit" and reddit_refs.score_pending(item.metadata):
             # A fresh archive snapshot reads 0 or 1 whatever the thread's
             # real score is, so it is withheld rather than shown.
@@ -4820,11 +4877,13 @@ def _fmt_pairs(pairs: list[tuple[object, str]]) -> str:
 def _format_number(value: object) -> str:
     if isinstance(value, bool):
         return str(value)
+    if isinstance(value, int):
+        if not _is_finite_number(value):
+            return ""
+        return f"{value:,}" if value >= 1000 else str(value)
     try:
         numeric = float(value)
     except (TypeError, ValueError, OverflowError):
-        if isinstance(value, int):
-            return ""
         try:
             return str(value)
         except ValueError:
@@ -4853,8 +4912,7 @@ def _aggregate_engagement(source: str, items: list[schema.SourceItem]) -> str | 
         found = False
         overflowed = False
         for item in items:
-            engagement = item.engagement if isinstance(item.engagement, dict) else {}
-            numeric = _coerce_numeric(engagement.get(field))
+            numeric = _coerce_numeric(schema.engagement_value(item, field))
             if numeric is None:
                 continue
             next_total = total + numeric

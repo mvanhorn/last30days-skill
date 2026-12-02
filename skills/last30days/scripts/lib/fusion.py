@@ -311,6 +311,47 @@ def _merge_polymarket_match_bundle(
     return True
 
 
+def _keep_github_repo_snapshot(existing: schema.SourceItem, incoming: schema.SourceItem) -> schema.SourceItem | None:
+    """Keep one inventory reading and return the other copy for independent enrichment."""
+    if existing.source != "github" or incoming.source != "github":
+        return None
+    mine = schema.GITHUB_REPO_COUNTERS.intersection(existing.engagement or {})
+    theirs = schema.GITHUB_REPO_COUNTERS.intersection(incoming.engagement or {})
+    if not mine and not theirs:
+        return None
+
+    if not mine or not theirs:
+        # A failed enrichment on another repo card cannot replace a reading.
+        unmeasured = incoming if mine else existing
+        if not schema.github_repo_counter_fields(unmeasured):
+            return None
+        prefer_incoming = bool(theirs)
+    else:
+        before = schema.github_repo_count_time(existing)
+        after = schema.github_repo_count_time(incoming)
+        if before == after:
+            prefer_incoming = len(theirs) > len(mine)
+        else:
+            prefer_incoming = after is not None and (before is None or after > before)
+    if not prefer_incoming:
+        return incoming
+
+    # Keep the attachment identity used by the stream. The prose, release/event
+    # date and inventory belong to the selected card, including an observed zero.
+    previous = _clone_source_item(existing)
+    existing.title = incoming.title
+    existing.body = incoming.body
+    existing.snippet = incoming.snippet
+    existing.author = incoming.author
+    existing.container = incoming.container
+    existing.published_at = incoming.published_at
+    existing.date_confidence = incoming.date_confidence
+    existing.why_relevant = incoming.why_relevant
+    existing.metadata = copy.deepcopy(incoming.metadata or {})
+    existing.engagement = dict(incoming.engagement or {})
+    return previous
+
+
 def merge_source_items(
     existing: schema.SourceItem,
     incoming: schema.SourceItem,
@@ -337,6 +378,10 @@ def merge_source_items(
     eng_before = dict(existing.engagement)
     eng_src_before = existing.metadata.get("engagement_source")
     comments_before = existing.metadata.get("top_comments")
+
+    other_repo_snapshot = _keep_github_repo_snapshot(existing, incoming)
+    if other_repo_snapshot is not None:
+        incoming = other_repo_snapshot
 
     reddit = existing.source == "reddit" and incoming.source == "reddit"
     if reddit:
@@ -386,6 +431,8 @@ def merge_source_items(
                 else theirs
             )
     for field_name, value in (incoming.engagement or {}).items():
+        if other_repo_snapshot is not None and field_name in schema.GITHUB_REPO_COUNTERS:
+            continue
         if reddit and field_name == "score":
             continue
         if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -403,7 +450,7 @@ def merge_source_items(
         from . import signals
 
         existing.engagement_score = signals.engagement_score(existing)
-    if not polymarket_match_preserved:
+    if not polymarket_match_preserved and other_repo_snapshot is None:
         if len(incoming.body or "") > len(existing.body or ""):
             existing.body = incoming.body
         # A reel or TikTok fetched twice can come back once with its spoken
@@ -836,6 +883,10 @@ def _pin_snippet_to_primary_submission(candidate: schema.Candidate) -> None:
     """
     primary = schema.candidate_primary_item(candidate)
     if primary is None:
+        return
+    if primary.source == "github" and schema.GITHUB_REPO_COUNTERS.intersection(primary.engagement or {}):
+        candidate.title = primary.title
+        candidate.snippet = primary.snippet or ""
         return
     primary_key = source_item_key(primary)
     if any(
