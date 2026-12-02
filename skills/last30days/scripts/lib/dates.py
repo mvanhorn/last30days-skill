@@ -182,6 +182,15 @@ def parse_date(date_str: Optional[str]) -> Optional[datetime]:
         return None
 
 
+def provider_publication_day(value: object) -> Optional[str]:
+    """Read the UTC day of a provider timestamp, including legacy date-prefixed labels."""
+    if not isinstance(value, str):
+        return None
+    raw = value.strip()
+    parsed = parse_date(raw) or parse_date(raw[:10])
+    return parsed.date().isoformat() if parsed else None
+
+
 def timestamp_to_date(ts: Optional[float]) -> Optional[str]:
     """Convert Unix timestamp to YYYY-MM-DD string."""
     if ts is None or isinstance(ts, bool):

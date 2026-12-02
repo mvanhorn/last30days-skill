@@ -5778,7 +5778,7 @@ def _main(
 
         if args.auto_resolve and not external_plan:
             from lib import resolve
-            resolution = resolve.auto_resolve(auto_resolve_topic, config)
+            resolution = resolve.auto_resolve(auto_resolve_topic, config, date_range=requested_window)
             if resolution.get("subreddits") and not subreddits:
                 subreddits = resolution["subreddits"]
                 sys.stderr.write(f"[AutoResolve] Subreddits: {', '.join(subreddits)}\n")
@@ -5825,7 +5825,8 @@ def _main(
         # homepage; the homepage wins over a handle auto-resolve picked by
         # counting mentions in search results.
         official_site = (args.official_site or "").strip() or auto_official_site
-        if official_site and not args.mock:
+        # Today's homepage cannot establish which account the site linked at a past cutoff.
+        if official_site and not args.mock and not dates.historical_cutoff(args.as_of_date):
             from lib import resolve as resolve_lib
             socials = resolve_lib.official_site_socials(official_site)
             if socials["x_handle"] and (not args.x_handle or x_handle_from_auto):
@@ -6238,7 +6239,7 @@ def _main(
                     and resolve_mod._has_backend(entity_config)
                 ):
                     try:
-                        r = resolve_mod.auto_resolve(entity, entity_config)
+                        r = resolve_mod.auto_resolve(entity, entity_config, date_range=requested_window)
                     except Exception as exc:
                         sys.stderr.write(
                             f"[Competitors] auto_resolve failed for {entity!r}: "

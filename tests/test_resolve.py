@@ -124,6 +124,46 @@ class TestCanonicalizeGithubRepos(unittest.TestCase):
 
 
 class TestAutoResolve(unittest.TestCase):
+    @patch("lib.resolve.grounding.web_search")
+    def test_historical_searches_share_the_window_and_filter_before_extraction(self, search):
+        window = ("2024-01-08", "2024-01-15")
+
+        def results(query, _window, _config):
+            if " news " in query:
+                return [
+                    {"snippet": "Later launch", "date": "2024-01-16", "metadata": {"date_window_basis": "server_bounds"}},
+                    {"snippet": "Undated current result", "metadata": {"date_window_basis": "keyless_current"}},
+                    {"snippet": "Verified first day", "date": "2024-01-07T23:30:00-02:00"},
+                    {"snippet": "Provider bounded both dates", "metadata": {"date_window_basis": "server_bounds"}},
+                ], {}
+            if "subreddit" in query:
+                return [
+                    {"title": "r/Outside", "date": "2024-01-07"},
+                    {"title": "r/Uncertain"},
+                    {"title": "r/Inside", "date": "2024-01-15"},
+                ], {}
+            return [], {}
+
+        search.side_effect = results
+        found = resolve.auto_resolve("Widgetworks", {"BRAVE_API_KEY": "fake"}, date_range=window)
+        self.assertEqual(search.call_count, 4)
+        self.assertEqual({call.args[1] for call in search.call_args_list}, {window})
+        self.assertIn("Widgetworks news January 2024", [call.args[0] for call in search.call_args_list])
+        self.assertEqual(found["context"], "Verified first day Provider bounded both dates")
+        self.assertEqual(found["subreddits"], ["Inside"])
+
+    @patch("lib.resolve.grounding.web_search", return_value=([], {}))
+    def test_news_search_can_cover_multiple_months_and_a_single_day(self, search):
+        for window, news in [
+            (("2023-12-24", "2024-01-15"), "Widgetworks news"),
+            (("2020-02-29", "2020-02-29"), "Widgetworks news February 2020"),
+        ]:
+            with self.subTest(window=window):
+                search.reset_mock()
+                resolve.auto_resolve("Widgetworks", {"BRAVE_API_KEY": "fake"}, date_range=window)
+                self.assertEqual({call.args[1] for call in search.call_args_list}, {window})
+                self.assertIn(news, [call.args[0] for call in search.call_args_list])
+
     def test_no_backend_returns_empty(self):
         result = resolve.auto_resolve("test topic", {})
         self.assertEqual(result["subreddits"], [])
