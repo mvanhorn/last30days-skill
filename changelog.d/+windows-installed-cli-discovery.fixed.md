@@ -1,0 +1,1 @@
+Windows setup and doctor now report where to find Grok and Bright Data when npm's global directory is missing from the host PATH. Setup also recognizes existing Digg, arXiv, Techmeme and Yahoo Finance executables in Go's bin directories and the user's local bin directory.
