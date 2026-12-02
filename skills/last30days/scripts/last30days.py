@@ -6114,6 +6114,7 @@ def _main(
                     return 2
                 discovered = competitors_mod.discover_competitors(
                     topic, comp_count, config, lookback_days=args.lookback_days,
+                    as_of_date=args.as_of_date,
                     is_company=(
                         not main_company.get("company_via_person")
                         and main_company.get("company_peer_discovery")
