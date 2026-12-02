@@ -4278,14 +4278,14 @@ def run(
             star_map = star_replayed if isinstance(star_replayed, dict) else {}
             github.apply_star_map(ranked_candidates, star_map)
         else:
-            collected_star_map: dict[str, int] = {}
+            collected_snapshots: dict[str, dict[str, Any]] = {}
             github.enrich_candidates_with_stars(
                 ranked_candidates,
                 token=config.get("GITHUB_TOKEN"),
                 already_enriched=_github_enriched_repos,
-                collect_map=collected_star_map,
+                collect_snapshots=collected_snapshots,
             )
-            http.fixture_source_record(star_request, collected_star_map)
+            http.fixture_source_record(star_request, collected_snapshots)
 
     # Reorder here, not in render, so chat numbering, the saved file and
     # --drill N (report.clusters[N - 1]) agree on which cluster is which.

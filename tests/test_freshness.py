@@ -1,6 +1,8 @@
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -1251,6 +1253,61 @@ def _candidate_star_report(*, repos: dict[str, int], item_source: str = "reddit"
     report = _report(primary)
     report.ranked_candidates[0].metadata["github_stars"] = dict(repos)
     return report
+
+
+@pytest.mark.parametrize(("receipts", "expected"), [
+    ({"repo_counts_observed_at": "2026-07-10T10:00:05.45Z"}, "2026-07-10T10:00:05.45Z"),
+    ({"repo_counts_observed_at": "invalid", "repo_counts_observed_on": "2026-07-10"}, "2026-07-10"),
+    ({}, None),
+])
+def test_star_verdict_dates_the_count_separately_from_the_activity(monkeypatch, receipts, expected):
+    item = _item("github", title="Widget is active", container="example/widget",
+                 url="https://github.com/example/widget", published_at="2026-07-01",
+                 engagement={"stars": 0}, metadata=receipts)
+    report = _report(item)
+    monkeypatch.setattr(github, "_resolve_token", lambda: None)
+    monkeypatch.setattr(github.http, "request", lambda *args, **kwargs: {
+        "visibility": "public", "stargazers_count": 1, "updated_at": "2026-06-10T01:00:00Z",
+    })
+    received = datetime(2026, 7, 11, 12, 0, 5, tzinfo=timezone.utc)
+    with patch.object(github, "datetime", wraps=datetime) as clock:
+        clock.now.return_value = received
+        stars, status = freshness.verify_report(report, checked_at="2026-07-11T12:00:00Z")
+
+    assert (stars.verdict, stars.original_value, stars.current_value) == ("stale", 0, 1)
+    assert stars.source_timestamp == expected
+    assert stars.evidence_timestamp == received.isoformat()
+    assert stars.evidence_timestamp in render.render_compact(report)
+    assert status.source_timestamp == item.published_at == "2026-07-01"
+    saved = schema.to_agent_export(schema.report_from_dict(schema.to_dict(report)))
+    assert saved["freshness_verdicts"][0].get("source_timestamp") == expected
+    assert saved["freshness_verdicts"][0]["evidence_timestamp"] == received.isoformat()
+
+
+def test_enriched_star_verdict_keeps_its_own_observation_through_record_and_replay(monkeypatch):
+    repo = "acme/widget"
+    report = _report(_item("reddit", title="Tools on github.com/Acme/Widget", published_at="2026-07-01"))
+    candidate = report.ranked_candidates[0]
+    # This other count predates timestamp recording on this same candidate.
+    candidate.metadata["github_stars"] = {"another/project": 5}
+    stamp = "2026-07-10T15:30:08Z"
+    monkeypatch.setattr(github, "_resolve_token", lambda *args: "dummy-token")
+    monkeypatch.setattr(github, "_fetch_repo_info", lambda *args: {"stars": 0, "repo_counts_observed_at": stamp})
+    collected, snapshots = {}, {}
+    assert github.enrich_candidates_with_stars([candidate], collect_map=collected, collect_snapshots=snapshots) == 1
+    assert collected == {repo: 0}
+
+    def observed():
+        restored = schema.report_from_dict(schema.to_dict(report))
+        claims = freshness.extract_claims(restored)
+        return {claim.datum_key: (claim.original_value, claim.source_timestamp) for claim in claims}
+
+    assert observed() == {"Acme/Widget": (0, stamp), "another/project": (5, None)}
+    # Replaying an older count on the same candidate clears the previous observation time.
+    assert github.apply_star_map([candidate], {repo: 3}) == 1
+    assert observed()["Acme/Widget"] == (3, None)
+    assert github.apply_star_map([candidate], snapshots) == 1
+    assert observed()["Acme/Widget"] == (0, stamp)
 
 
 def test_candidate_star_claims_dispatch_despite_non_github_primary_item():

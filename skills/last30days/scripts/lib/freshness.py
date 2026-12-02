@@ -79,6 +79,14 @@ def _claim_id(candidate_id: str, kind: str, key: str) -> str:
     return f"claim-{digest}"
 
 
+def _star_observation_time(*receipts: object) -> str | None:
+    """Keep the precision of a recorded count, including older day-only observations."""
+    for receipt in receipts:
+        if isinstance(receipt, str) and dates.parse_date(receipt) is not None:
+            return receipt.strip()
+    return None
+
+
 def _claim(
     grounded: grounding.GroundedClaimText,
     kind: str,
@@ -89,6 +97,11 @@ def _claim(
     datum_market_id: str | None = None,
 ) -> Claim:
     item = grounded.item
+    timestamp = item.published_at
+    if kind == "github_stars":
+        timestamp = _star_observation_time(
+            item.metadata.get("repo_counts_observed_at"), item.metadata.get("repo_counts_observed_on"),
+        )
     return Claim(
         claim_id=_claim_id(grounded.candidate_id, kind, key),
         candidate_id=grounded.candidate_id,
@@ -96,7 +109,7 @@ def _claim(
         source=item.source,
         source_item_id=item.item_id,
         source_url=item.url,
-        source_timestamp=item.published_at,
+        source_timestamp=timestamp,
         datum_kind=kind,
         datum_key=key,
         original_value=value,
@@ -247,6 +260,7 @@ def _candidate_star_claims(
         stars_map = candidate.metadata.get("github_stars")
         if not isinstance(stars_map, dict):
             continue
+        observed = candidate.metadata.get("github_stars_observed_at")
         for repo, stars in sorted(stars_map.items()):
             if not isinstance(repo, str) or not re.fullmatch(r"[^/\s]+/[^/\s]+", repo):
                 continue
@@ -263,7 +277,7 @@ def _candidate_star_claims(
                     source="github",
                     source_item_id=item.item_id,
                     source_url=f"https://github.com/{repo}",
-                    source_timestamp=item.published_at,
+                    source_timestamp=_star_observation_time(observed.get(repo)) if isinstance(observed, dict) else None,
                     datum_kind="github_stars",
                     datum_key=repo,
                     original_value=int(stars),

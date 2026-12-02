@@ -1027,7 +1027,7 @@ def refetch_datum(item: schema.SourceItem | None, datum_key: str) -> dict[str, A
     return {
         "value": data["stargazers_count"],
         "url": str(data.get("html_url") or fallback_url),
-        "timestamp": data.get("updated_at"),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
 
@@ -1684,6 +1684,8 @@ def enrich_candidates_with_stars(
     already_enriched: Optional[set] = None,
     max_repos: int = 10,
     collect_map: Optional[Dict[str, int]] = None,
+    *,
+    collect_snapshots: Optional[Dict[str, dict[str, Any]]] = None,
 ) -> int:
     """Annotate candidates with live GitHub star counts.
 
@@ -1705,7 +1707,7 @@ def enrich_candidates_with_stars(
     _log(f"Star enrichment: fetching {len(to_fetch)} repos")
 
     # Parallel fetch star counts
-    star_map: Dict[str, int] = {}
+    snapshots: dict[str, dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=min(8, len(to_fetch))) as executor:
         futures = {executor.submit(_fetch_repo_info, repo, resolved_token): repo for repo in to_fetch}
         for future in as_completed(futures):
@@ -1713,23 +1715,23 @@ def enrich_candidates_with_stars(
             try:
                 info = future.result(timeout=10)
                 if info and "stars" in info:
-                    star_map[repo.lower()] = info["stars"]
+                    snapshots[repo.lower()] = {
+                        "stars": info["stars"], "observed_at": info.get("repo_counts_observed_at"),
+                    }
             except Exception:
                 pass
 
     if collect_map is not None:
-        collect_map.update(star_map)
-    if not star_map:
-        return 0
+        collect_map.update({repo: snapshot["stars"] for repo, snapshot in snapshots.items()})
+    if collect_snapshots is not None:
+        collect_snapshots.update(snapshots)
+    return apply_star_map(candidates, snapshots)
 
-    return apply_star_map(candidates, star_map)
 
+def apply_star_map(candidates: List[Any], star_map: Dict[str, Any]) -> int:
+    """Annotate candidates with recorded star counts and their observation times.
 
-def apply_star_map(candidates: List[Any], star_map: Dict[str, int]) -> int:
-    """Annotate candidates from a repo->stars map (fetch/apply split).
-
-    Split out so offline replay (the eval harness) can apply a recorded map
-    without any network or gh-credential access.
+    Older offline recordings contain just the count for each repository.
     """
     if not star_map:
         return 0
@@ -1746,20 +1748,23 @@ def apply_star_map(candidates: List[Any], star_map: Dict[str, int]) -> int:
             if not _REPO_SLUG.fullmatch(slug):
                 continue
             repo_lower = slug.lower()
-            stars = _repo_count(star_map.get(repo_lower))
-            if stars is not None:
-                stars_str = _format_stars(stars)
-                # Add to metadata
-                if not hasattr(c, "metadata") or c.metadata is None:
-                    continue
-                if "github_stars" not in c.metadata:
-                    c.metadata["github_stars"] = {}
-                c.metadata["github_stars"][slug] = stars
-                # Append to evidence if present
-                if hasattr(c, "evidence") and c.evidence and f"(live:" not in c.evidence:
-                    c.evidence = c.evidence + f" (live: {stars_str} stars)"
-                enriched_count += 1
-                break  # one annotation per candidate
+            snapshot = star_map.get(repo_lower)
+            stars = _repo_count(snapshot.get("stars") if isinstance(snapshot, dict) else snapshot)
+            if stars is None or getattr(c, "metadata", None) is None:
+                continue
+            c.metadata.setdefault("github_stars", {})[slug] = stars
+            observed_at = snapshot.get("observed_at") if isinstance(snapshot, dict) else None
+            receipts = c.metadata.get("github_stars_observed_at")
+            if isinstance(observed_at, str) and observed_at:
+                if not isinstance(receipts, dict):
+                    receipts = c.metadata["github_stars_observed_at"] = {}
+                receipts[slug] = observed_at
+            elif isinstance(receipts, dict):
+                receipts.pop(slug, None)
+            if hasattr(c, "evidence") and c.evidence and "(live:" not in c.evidence:
+                c.evidence = c.evidence + f" (live: {_format_stars(stars)} stars)"
+            enriched_count += 1
+            break  # one annotation per candidate
 
     _log(f"Star enrichment: annotated {enriched_count} candidates")
     return enriched_count
