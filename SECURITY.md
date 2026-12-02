@@ -78,6 +78,12 @@ This includes keys you configured for another purpose, such as `XAI_API_KEY` for
 - First-run setup installs `yt-dlp` with Homebrew when it's missing on macOS. It also installs the Digg, arXiv, Techmeme, News RSS, and Yahoo Finance CLIs with `npx -y @mvanhorn/printing-press-library@0.1.27`, by default into `~/.local/bin`. That package and the CLIs it installs come from outside this repository.
 - During research, the engine can run `node` (the vendored X client), `yt-dlp`, `gh`, the Printing Press CLIs, `brightdata`, `grok`, `xurl`, `pass`, and `pdftotext`, depending on which sources you turned on. On macOS it also runs `security` and `openssl` to decrypt Chromium cookies.
 
+### Lifecycle hooks and transcript harvest
+
+- The Claude Code plugin manifest (`.claude-plugin/hooks.json`) wires a local-only `Stop` hook to `skills/last30days/scripts/capture_brief_hook.py`. When a turn finishes with a complete last30days brief (matching both the opening `🌐 last30days` badge and closing fenced engine footer), it archives a copy under `<save_dir>/finished/`. On all other turns it writes nothing. The hook uses stdlib-only startup, caps stdin reads at 4 MB and transcript tail reads at 256 KB, makes no network or credential calls, and always exits `0`. Set `LAST30DAYS_AUTO_CAPTURE=off` (or an empty `LAST30DAYS_MEMORY_DIR`) to disable it.
+- Other local harnesses are never modified automatically during setup or research. `skills/last30days/scripts/lib/hook_installer.py` runs only when you explicitly invoke `setup --install-hooks [claude|antigravity|gemini|codex|cursor|grok|all]`, which adds only the `capture_brief_hook.py` entry to the selected user hook config (`~/.claude/settings.json`, `~/.agents/hooks.json`, `~/.gemini/settings.json`, `~/.codex/hooks.json`, `~/.cursor/hooks.json`, or `~/.grok/hooks/last30days-brief-capture.json`) while preserving unrelated hooks. `setup --uninstall-hooks [host|all]` removes only that entry. Hosted Grok Bot (`LAST30DAYS_HOST=grok-bot`) is always refused.
+- `library harvest` is an explicit offline command that scans local harness transcripts for past completed last30days briefs and archives them locally, with zero network or browser-cookie access.
+
 ### Local files
 
 MCP research defaults to `save=false`. It returns the report to the client and skips the report export, last-run and report caches, corpus text cache, and SQLite findings. Engine installation and source diagnostics can still use local caches.
@@ -85,6 +91,7 @@ MCP research defaults to `save=false`. It returns the report to the client and s
 | Path | Contents | Created when |
 |---|---|---|
 | `LAST30DAYS_MEMORY_DIR` (default `~/Documents/Last30Days`) | Saved reports | Every run, unless the setting is empty |
+| `<save_dir>/finished/*.md` | Archived completed chat briefs (`0600` inside `0700` `finished/` for `--corpus` briefs; `## From your files` redacted before indexing or publishing) | Post-turn `capture_brief_hook.py`, unless `LAST30DAYS_AUTO_CAPTURE=off` or save dir is empty; explicit `library harvest` still writes files when automatic capture is off, but refuses an empty save dir |
 | `~/.config/last30days/.env` | Your settings and keys (`0600`) | Setup, or when you create it |
 | `~/.config/last30days/last-report.json`, `last-run.json` | The latest report, including evidence text | Every run |
 | `~/.config/last30days/corpus-cache.json` | Text extracted from your corpus files (`0600`) | Corpus runs |

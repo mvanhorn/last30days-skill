@@ -841,7 +841,7 @@ def _normalize_digg(
         source=source,
         title=title or f"Digg cluster {index + 1}",
         body=body,
-        url=str(item.get("url") or f"https://di.gg/ai/{cluster_url_id}"),
+        url=str(item.get("url") or f"https://digg.com/ai/{cluster_url_id}"),
         author="",
         container="Digg",
         published_at=item.get("date"),

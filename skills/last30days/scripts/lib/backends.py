@@ -303,7 +303,7 @@ def _probe_grok(config: Dict[str, Any]) -> BackendFinding:
             requires=requires,
             detail="grok CLI not found on PATH",
             prescription=(
-                "install the Grok CLI: npm install -g @xai-official/grok (or the installer at https://x.ai/cli/install.sh), "
+                "install the Grok CLI: npm install -g @xai-official/grok (see https://docs.grok.com/ for other install options), "
                 "then run `grok login`"
             ),
         )
