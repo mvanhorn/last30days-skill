@@ -17,6 +17,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait as futures_wait
+from datetime import datetime, timezone
 from http.client import HTTPException
 from typing import Any, Callable, Dict, List, Optional
 
@@ -858,7 +859,8 @@ def _fetch_latest_releases(
 
 def _add_repo_details(
     lines: List[str], releases: List[Dict[str, Any]], readme: Optional[str] = None,
-    *, as_of: Optional[str], readme_limit: int = 300, release_label: str = "Latest release",
+    *, as_of: Optional[str], counts_observed_at: Optional[str] = None,
+    readme_limit: int = 300, release_label: str = "Latest release",
 ) -> None:
     if readme:
         lines.append(f"  README: {readme[:readme_limit]}")
@@ -868,7 +870,11 @@ def _add_repo_details(
         versions.append(f"  {release_label}: {release['name']} ({release['date']}){preview}")
     if as_of:
         # Normalized snippets are truncated. Keep dated evidence ahead of a long live README.
-        note = "  Repository counts, descriptions, README and issue status are current at retrieval."
+        note = "  Descriptions, README and issue status are current at retrieval."
+        observed = dates.parse_date(counts_observed_at)
+        if observed:
+            note = (f"  Repository counts observed {observed.date()} UTC. "
+                    "Descriptions, README and issue status are current at retrieval.")
         if not versions:
             versions.append(f"  No verified release evidence through {as_of} is available for this card.")
         lines[1:1] = [note, *versions]
@@ -935,6 +941,27 @@ def _is_public_repo(data: Any) -> bool:
     )
 
 
+def _repo_count(value: Any) -> int | None:
+    return value if type(value) is int and value >= 0 else None
+
+
+def _repo_metadata(data: dict, observed_at: str) -> dict:
+    """Decode both single-repository and repository-search responses."""
+    info = {
+        "created_on": _parse_date(data.get("created_at")),
+        "description": (data.get("description") or "")[:200],
+        "language": data.get("language") or "",
+    }
+    for field, key in (("stargazers_count", "stars"), ("open_issues_count", "open_issues"),
+                       ("forks_count", "forks")):
+        count = _repo_count(data.get(field))
+        if count is not None:
+            info[key] = count
+    if "stars" in info or "open_issues" in info:
+        info["repo_counts_observed_at"] = observed_at
+    return info
+
+
 def _fetch_repo_info(repo: str, token: str, *, failure_out: Optional[List[str]] = None) -> Optional[Dict[str, Any]]:
     """Fetch metadata for a public repository."""
     if not _REPO_SLUG.fullmatch(repo):
@@ -943,14 +970,7 @@ def _fetch_repo_info(repo: str, token: str, *, failure_out: Optional[List[str]] 
     data = _fetch_json(url, token=token, timeout=10, failure_out=failure_out)
     if not _is_public_repo(data):
         return None
-    return {
-        "stars": data.get("stargazers_count", 0),
-        "created_on": _parse_date(data.get("created_at")),
-        "forks": data.get("forks_count", 0),
-        "description": (data.get("description") or "")[:200],
-        "language": data.get("language") or "",
-        "open_issues": data.get("open_issues_count", 0),
-    }
+    return _repo_metadata(data, datetime.now(timezone.utc).isoformat())
 
 
 def _format_stars(n: int) -> str:
@@ -960,6 +980,16 @@ def _format_stars(n: int) -> str:
     if n >= 1_000:
         return f"{n / 1_000:.0f}K" if n >= 10_000 else f"{n / 1_000:.1f}K"
     return str(n)
+
+
+def _repo_card_counts(info: dict, *, stars_only: bool = False) -> tuple[dict[str, int], str, str]:
+    """Display missing counters explicitly and keep them out of numeric evidence."""
+    keys = ("stars",) if stars_only else ("stars", "open_issues")
+    counts = {key: info[key] for key in keys if key in info}
+    stars = f"{_format_stars(counts['stars'])} stars" if "stars" in counts else "stars unavailable"
+    issues = (f"{counts['open_issues']} open issues/PRs" if "open_issues" in counts
+              else "open issue/PR count unavailable")
+    return counts, stars, issues
 
 
 def refetch_datum(item: schema.SourceItem | None, datum_key: str) -> dict[str, Any]:
@@ -991,13 +1021,13 @@ def refetch_datum(item: schema.SourceItem | None, datum_key: str) -> dict[str, A
         "GET", f"https://api.github.com/repos/{repo}",
         headers=headers, timeout=10, retries=2,
     )
-    if not _is_public_repo(data) or not isinstance(data.get("stargazers_count"), int):
+    if not _is_public_repo(data) or _repo_count(data.get("stargazers_count")) is None:
         raise KeyError("Public GitHub star count was not returned")
     fallback_url = item.url if item is not None else f"https://github.com/{repo}"
     return {
         "value": data["stargazers_count"],
         "url": str(data.get("html_url") or fallback_url),
-        "timestamp": data.get("updated_at"),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
 
@@ -1088,6 +1118,7 @@ def search_github_person(
     own_repos_data = found.get("items") if isinstance(found, dict) else []
     own_repos_info: List[Dict[str, Any]] = []
     if own_repos_data and isinstance(own_repos_data, list):
+        observed_at = datetime.now(timezone.utc).isoformat()
         for r in own_repos_data:
             created = _parse_date(r.get("created_at"))
             if as_of and created and created > as_of:
@@ -1096,11 +1127,7 @@ def search_github_person(
             if _REPO_SLUG.fullmatch(full_name or "") and not r.get("fork"):
                 own_repos_info.append({
                     "full_name": full_name,
-                    "stars": r.get("stargazers_count", 0),
-                    "forks": r.get("forks_count", 0),
-                    "description": (r.get("description") or "")[:200],
-                    "language": r.get("language") or "",
-                    "open_issues": r.get("open_issues_count", 0),
+                    **_repo_metadata(r, observed_at),
                 })
 
     # Separate external repos from own repos
@@ -1175,22 +1202,23 @@ def search_github_person(
                 _log(f"External repo enrichment failed for {repo}: {exc}")
                 enrichment = {}
 
-            repo_info = enrichment.get("info")
+            repo_info = enrichment.get("info") or {}
             releases = enrichment.get("releases", [])
 
-            stars = repo_info["stars"] if repo_info else 0
-            stars_str = _format_stars(stars)
-            desc = repo_info["description"] if repo_info else ""
+            counts, stars_label, _ = _repo_card_counts(repo_info, stars_only=True)
+            stars = counts.get("stars")
+            observed_at = repo_info.get("repo_counts_observed_at") if counts else None
+            desc = repo_info.get("description")
 
-            snippet_parts = [f"Contributed {pr_count} merged PRs to {repo} ({stars_str} stars)"]
+            snippet_parts = [f"Contributed {pr_count} merged PRs to {repo} ({stars_label})"]
             if desc:
                 snippet_parts.append(f"  {desc}")
-            _add_repo_details(snippet_parts, releases, as_of=as_of)
+            _add_repo_details(snippet_parts, releases, as_of=as_of, counts_observed_at=observed_at)
 
             idx += 1
             items.append({
                 "id": f"GH{idx}",
-                "title": f"{repo} ({stars_str} stars) - {pr_count} PRs merged",
+                "title": f"{repo} ({stars_label}) - {pr_count} PRs merged",
                 "url": f"https://github.com/{repo}",
                 "date": _snapshot_date(releases, from_date, to_date),
                 "author": username,
@@ -1198,11 +1226,12 @@ def search_github_person(
                 "score": stars,
                 "container": repo,
                 "snippet": "\n".join(snippet_parts),
-                "relevance": min(0.9, 0.6 + math.log1p(stars) / 30 + min(0.15, pr_count / 20)),
-                "why_relevant": f"GitHub contribution: {pr_count} PRs merged to {repo} ({stars_str} stars)",
-                "engagement": {"stars": stars, "contributed_prs": pr_count},
+                "relevance": min(0.9, 0.6 + math.log1p(stars or 0) / 30 + min(0.15, pr_count / 20)),
+                "why_relevant": f"GitHub contribution: {pr_count} PRs merged to {repo} ({stars_label})",
+                "engagement": {**counts, "contributed_prs": pr_count},
                 "metadata": {
                     "labels": ["person-profile", "external-repo"],
+                    "repo_counts_observed_at": observed_at,
                     "state": "open",
                     "comment_count": 0,
                     "reactions": stars,
@@ -1221,19 +1250,19 @@ def search_github_person(
                 enrichment = {}
 
             repo_name = own_repo["full_name"]
-            stars = own_repo["stars"]
-            stars_str = _format_stars(stars)
-            open_issues = own_repo["open_issues"]
+            counts, stars_label, issues_label = _repo_card_counts(own_repo)
+            stars = counts.get("stars")
+            observed_at = own_repo.get("repo_counts_observed_at")
             desc = own_repo["description"]
 
             readme = enrichment.get("readme")
             releases = enrichment.get("releases", [])
             top_issues = enrichment.get("top_issues", {})
 
-            snippet_parts = [f"Own project: {repo_name} ({stars_str} stars, {open_issues} open issues)"]
+            snippet_parts = [f"Own project: {repo_name} ({stars_label}, {issues_label})"]
             if desc:
                 snippet_parts.append(f"  {desc}")
-            _add_repo_details(snippet_parts, releases, readme, as_of=as_of)
+            _add_repo_details(snippet_parts, releases, readme, as_of=as_of, counts_observed_at=observed_at)
             feat = top_issues.get("top_feature_request")
             if feat:
                 snippet_parts.append(f"  Top feature request: \"{feat['title']}\" ({feat['reactions']} reactions, {feat['comments']} comments)")
@@ -1244,7 +1273,7 @@ def search_github_person(
             idx += 1
             items.append({
                 "id": f"GH{idx}",
-                "title": f"{repo_name} ({stars_str} stars) - own project, {open_issues} open issues",
+                "title": f"{repo_name} ({stars_label}) - own project, {issues_label}",
                 "url": f"https://github.com/{repo_name}",
                 "date": _snapshot_date(releases, from_date, to_date),
                 "author": username,
@@ -1252,11 +1281,12 @@ def search_github_person(
                 "score": stars,
                 "container": repo_name,
                 "snippet": "\n".join(snippet_parts),
-                "relevance": min(0.95, 0.7 + math.log1p(stars) / 25),
-                "why_relevant": f"GitHub own project: {repo_name} ({stars_str} stars)",
-                "engagement": {"stars": stars, "open_issues": open_issues},
+                "relevance": min(0.95, 0.7 + math.log1p(stars or 0) / 25),
+                "why_relevant": f"GitHub own project: {repo_name} ({stars_label})",
+                "engagement": counts,
                 "metadata": {
                     "labels": ["person-profile", "own-repo"],
+                    "repo_counts_observed_at": observed_at,
                     "state": "open",
                     "comment_count": 0,
                     "reactions": stars,
@@ -1390,20 +1420,21 @@ def _person_recent_pushes(
     for idx, repo in enumerate(selected, start=1):
         name = repo["full_name"]
         info = repo_info.get(name, {})
-        stars = info.get("stars", 0)
-        stars_str = _format_stars(stars)
-        open_issues = info.get("open_issues", 0)
+        counts, stars_label, issues_label = _repo_card_counts(info)
+        stars = counts.get("stars")
+        observed_at = info.get("repo_counts_observed_at")
         enrichment = enrichments.get(name, {})
         readme = enrichment.get("readme")
         releases = enrichment.get("releases", [])
 
         snippet_parts = [
             f"@{repo['actor']} pushed {name} on {repo['pushed']} "
-            f"({stars_str} stars, {open_issues} open issues)"
+            f"({stars_label}, {issues_label})"
         ]
         if info.get("description"):
             snippet_parts.append(f"  {info['description']}")
-        _add_repo_details(snippet_parts, releases, readme, as_of=as_of, release_label="Release")
+        _add_repo_details(snippet_parts, releases, readme, as_of=as_of,
+                          counts_observed_at=observed_at, release_label="Release")
 
         items.append({
             "id": f"GH{idx}",
@@ -1415,14 +1446,15 @@ def _person_recent_pushes(
             "score": stars,
             "container": name,
             "snippet": "\n".join(snippet_parts),
-            "relevance": min(0.9, 0.6 + math.log1p(stars) / 30),
+            "relevance": min(0.9, 0.6 + math.log1p(stars or 0) / 30),
             "why_relevant": (
                 f"GitHub activity: @{repo['actor']} pushed {name} on {repo['pushed']} "
-                f"({stars_str} stars)"
+                f"({stars_label})"
             ),
-            "engagement": {"stars": stars, "open_issues": open_issues},
+            "engagement": counts,
             "metadata": {
                 "labels": ["person-profile", "recent-push"],
+                "repo_counts_observed_at": observed_at,
                 "state": "open",
                 "comment_count": 0,
                 "reactions": stars,
@@ -1541,16 +1573,19 @@ def search_github_project(
             releases = enrichment.get("releases", [])
             top_issues = enrichment.get("top_issues", {})
 
-            stars = info["stars"]
-            stars_str = _format_stars(stars)
-            open_issues = info["open_issues"]
+            counts, stars_label, issues_label = _repo_card_counts(info)
+            stars = counts.get("stars")
+            observed_at = info.get("repo_counts_observed_at")
             desc = info["description"]
             lang = info["language"]
 
-            snippet_parts = [f"Project: {repo} ({stars_str} stars, {open_issues} open issues, {lang})"]
+            summary = ", ".join(part for part in (stars_label, issues_label, lang) if part)
+            star_evidence = f"{stars_label}, live" if stars is not None else stars_label
+            snippet_parts = [f"Project: {repo} ({summary})"]
             if desc:
                 snippet_parts.append(f"  {desc}")
-            _add_repo_details(snippet_parts, releases, readme, as_of=as_of, readme_limit=400)
+            _add_repo_details(snippet_parts, releases, readme, as_of=as_of,
+                              counts_observed_at=observed_at, readme_limit=400)
             feat = top_issues.get("top_feature_request")
             if feat:
                 snippet_parts.append(f"  Top feature request: \"{feat['title']}\" ({feat['reactions']} reactions, {feat['comments']} comments)")
@@ -1560,7 +1595,7 @@ def search_github_project(
 
             items.append({
                 "id": f"GH{idx + 1}",
-                "title": f"{repo} ({stars_str} stars) - {open_issues} open issues",
+                "title": f"{repo} ({stars_label}) - {issues_label}",
                 "url": f"https://github.com/{repo}",
                 "date": _snapshot_date(releases, from_date, to_date),
                 "author": repo.split("/")[0],
@@ -1568,17 +1603,19 @@ def search_github_project(
                 "score": stars,
                 "container": repo,
                 "snippet": "\n".join(snippet_parts),
-                "relevance": min(0.95, 0.7 + math.log1p(stars) / 25),
-                "why_relevant": f"GitHub project: {repo} ({stars_str} stars, live)",
-                "engagement": {"stars": stars, "open_issues": open_issues},
+                "relevance": min(0.95, 0.7 + math.log1p(stars or 0) / 25),
+                "why_relevant": f"GitHub project: {repo} ({star_evidence})",
+                "engagement": counts,
                 "metadata": {
                     "labels": ["project-mode"],
+                    "repo_counts_observed_at": observed_at,
+                    "repo_description": desc or "",
                     "state": "open",
                     "comment_count": 0,
                     "reactions": stars,
                     "is_pr": False,
                     "date_is_snapshot": not _has_in_window_release(releases, from_date, to_date),
-                    "github_stars": {repo: stars},
+                    **({"github_stars": {repo: stars}} if stars is not None else {}),
                 },
             })
 
@@ -1647,6 +1684,8 @@ def enrich_candidates_with_stars(
     already_enriched: Optional[set] = None,
     max_repos: int = 10,
     collect_map: Optional[Dict[str, int]] = None,
+    *,
+    collect_snapshots: Optional[Dict[str, dict[str, Any]]] = None,
 ) -> int:
     """Annotate candidates with live GitHub star counts.
 
@@ -1668,31 +1707,31 @@ def enrich_candidates_with_stars(
     _log(f"Star enrichment: fetching {len(to_fetch)} repos")
 
     # Parallel fetch star counts
-    star_map: Dict[str, int] = {}
+    snapshots: dict[str, dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=min(8, len(to_fetch))) as executor:
         futures = {executor.submit(_fetch_repo_info, repo, resolved_token): repo for repo in to_fetch}
         for future in as_completed(futures):
             repo = futures[future]
             try:
                 info = future.result(timeout=10)
-                if info:
-                    star_map[repo.lower()] = info["stars"]
+                if info and "stars" in info:
+                    snapshots[repo.lower()] = {
+                        "stars": info["stars"], "observed_at": info.get("repo_counts_observed_at"),
+                    }
             except Exception:
                 pass
 
     if collect_map is not None:
-        collect_map.update(star_map)
-    if not star_map:
-        return 0
+        collect_map.update({repo: snapshot["stars"] for repo, snapshot in snapshots.items()})
+    if collect_snapshots is not None:
+        collect_snapshots.update(snapshots)
+    return apply_star_map(candidates, snapshots)
 
-    return apply_star_map(candidates, star_map)
 
+def apply_star_map(candidates: List[Any], star_map: Dict[str, Any]) -> int:
+    """Annotate candidates with recorded star counts and their observation times.
 
-def apply_star_map(candidates: List[Any], star_map: Dict[str, int]) -> int:
-    """Annotate candidates from a repo->stars map (fetch/apply split).
-
-    Split out so offline replay (the eval harness) can apply a recorded map
-    without any network or gh-credential access.
+    Older offline recordings contain just the count for each repository.
     """
     if not star_map:
         return 0
@@ -1709,20 +1748,23 @@ def apply_star_map(candidates: List[Any], star_map: Dict[str, int]) -> int:
             if not _REPO_SLUG.fullmatch(slug):
                 continue
             repo_lower = slug.lower()
-            if repo_lower in star_map:
-                stars = star_map[repo_lower]
-                stars_str = _format_stars(stars)
-                # Add to metadata
-                if not hasattr(c, "metadata") or c.metadata is None:
-                    continue
-                if "github_stars" not in c.metadata:
-                    c.metadata["github_stars"] = {}
-                c.metadata["github_stars"][slug] = stars
-                # Append to evidence if present
-                if hasattr(c, "evidence") and c.evidence and f"(live:" not in c.evidence:
-                    c.evidence = c.evidence + f" (live: {stars_str} stars)"
-                enriched_count += 1
-                break  # one annotation per candidate
+            snapshot = star_map.get(repo_lower)
+            stars = schema.github_repo_count(snapshot.get("stars") if isinstance(snapshot, dict) else snapshot)
+            if stars is None or getattr(c, "metadata", None) is None:
+                continue
+            c.metadata.setdefault("github_stars", {})[slug] = stars
+            observed_at = snapshot.get("observed_at") if isinstance(snapshot, dict) else None
+            receipts = c.metadata.get("github_stars_observed_at")
+            if isinstance(observed_at, str) and observed_at:
+                if not isinstance(receipts, dict):
+                    receipts = c.metadata["github_stars_observed_at"] = {}
+                receipts[slug] = observed_at
+            elif isinstance(receipts, dict):
+                receipts.pop(slug, None)
+            if hasattr(c, "evidence") and c.evidence and "(live:" not in c.evidence:
+                c.evidence = c.evidence + f" (live: {_format_stars(stars)} stars)"
+            enriched_count += 1
+            break  # one annotation per candidate
 
     _log(f"Star enrichment: annotated {enriched_count} candidates")
     return enriched_count

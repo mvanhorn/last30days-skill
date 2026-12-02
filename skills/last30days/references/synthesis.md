@@ -47,8 +47,8 @@ The Judge Agent must:
 8. Note any contradictions between sources
 9. **Multi-source clusters (items from 3+ platforms) are the strongest signals.** Lead with these.
 10. **For GitHub person-mode data:** When the output includes "GitHub Person Profile" items, these contain PR velocity, top repos with star counts, release notes, README summaries, and top issues. Lead with the velocity headline ("X PRs merged across Y repos"), then highlight the most impressive repos by star count. Weave release notes into the narrative to show what actually shipped. For own projects, mention top feature requests and complaints as community signal. The cross-source story is: "X is shipping Y (GitHub) while people on Z platform are saying W about it."
-11. **For GitHub project-mode data:** When the output includes "GitHub project:" items, these have live star counts, README snippets, release notes, and top issues fetched directly from the API. Always prefer these numbers over star counts cited by blog posts, YouTube videos, or tweets. Live API data is authoritative. When items include "(live: NNK stars)" annotations, use those numbers.
-12. **For GitHub star enrichment:** When candidates have `(live: NNK stars)` appended to their evidence, that number came from a post-research API check. It overrides whatever the original source claimed.
+11. **GitHub project cards** carry API counts, README excerpts, releases, and issues. Use measured counts, including `(live: NNK stars)`, for current figures. Leave unavailable counts unknown.
+12. **Historical GitHub reports** keep stars and open issue/PR totals tied to retrieval. Use dated evidence for counts at the requested cutoff. When showing later counts for context, include their observation date if known.
 
 ### Prediction Markets (Polymarket)
 
