@@ -189,6 +189,7 @@ Resolve every applicable flag before running the engine. Use the pre-engine isol
 | `--devto-tags={t1,t2}` | Step 0.55 | Tech topics: 1-3 lowercase tags (`claudecode,ai`); enables dev.to |
 | `--tiktok-creators={c1,c2,...}` | Step 0.55 | Creator / influencer / brand topics |
 | `--ig-creators={c1,c2,...}` | Step 0.55 | Creator / brand topics |
+| `--ig-creator-feed` | Step 0.55 | User asks for feed posts, photos or carousels from named Instagram accounts |
 | `--web-backend {backend}` | Explicit user request | Otherwise use automatic selection, including non-Latin topics. API backends require their resolved credential. |
 | `--web-backend parallel-mcp` | Explicit user request only | Use only when the user asks to use Parallel Search MCP. This opts the run into sending its search objective and queries to `https://search.parallel.ai/mcp`; never select it automatically. Anonymous use sends no authorization header; an existing `PARALLEL_API_KEY` is sent as Bearer auth. |
 | `--auto-resolve` | Fallback | WebSearch is available but Step 0.55 could not resolve everything cleanly — use as belt-and-suspenders |
@@ -421,6 +422,8 @@ Store as `RESOLVED_HASHTAGS` and `RESOLVED_TIKTOK_CREATORS`.
 **4. Instagram creators** - **Same rule: INFER from topic knowledge.** Use the handle of a celebrity, brand, or creator with obvious Instagram presence; skip tech CEOs and abstract concepts. Never WebSearch for a handle.
 
 Store as `RESOLVED_IG_CREATORS`.
+
+When the user asks what specific Instagram accounts posted to their feeds, pass their handles with `--ig-creators` and add `--ig-creator-feed`. Include Instagram in the research sources. This reads one recent feed page per account using a direct ScrapeCreators key and applies the research dates to photos, carousels and videos. For ordinary reel discovery, use the existing creator targeting.
 
 **5. YouTube content queries** - Infer 2-3 YouTube content-type queries from the topic without searching.
 
@@ -657,6 +660,7 @@ Add these targeting flags to that engine command before its heredoc:
 - `--devto-tags={t1,t2}` (see flag table)
 - `--tiktok-creators={RESOLVED_TIKTOK_CREATORS}` (from Step 0.55)
 - `--ig-creators={RESOLVED_IG_CREATORS}` (from Step 0.55)
+- `--ig-creator-feed` when Step 0.55 identified a request for those accounts' feed posts
 - `--ticker="{SYMBOL}:{Company}"`, `--company="{Name}:{site}"`, `--jobs-board={URL}` (Section B)
 - `--github-user={RESOLVED_GITHUB_USER}` (from Step 0.5b, person topics only)
 - `--github-repo={RESOLVED_GITHUB_REPOS}` (from Step 0.5c, product/project topics only)

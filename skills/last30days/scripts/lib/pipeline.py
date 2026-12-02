@@ -2924,6 +2924,7 @@ def run(
     tiktok_hashtags: list[str] | None = None,
     tiktok_creators: list[str] | None = None,
     ig_creators: list[str] | None = None,
+    ig_creator_feed: bool = False,
     lookback_days: int = 30,
     as_of_date: str | None = None,
     github_user: str | None = None,
@@ -3098,6 +3099,12 @@ def run(
     # submitted to the network executor below.
     if corpus_requested and "corpus" not in excluded_sources and "corpus" not in available:
         available.append("corpus")
+    if (
+        ig_creator_feed and "instagram" not in available
+        and (not requested_sources or "instagram" in requested_sources)
+    ):
+        # Let the named feed report its direct-key requirement on a keyless install.
+        available.append("instagram")
     if web_backend == "none":
         available = [s for s in available if s != "grounding"]
     elif web_backend in ("brave", "exa", "serper", "parallel", "parallel-mcp", "keyless") and "grounding" not in available:
@@ -3245,6 +3252,8 @@ def run(
         )
         for opt_in_source in ("devto", "v2ex", "juejin"):
             _ensure_opt_in_source_in_plan(plan, available, opt_in_source)
+        if ig_creator_feed:
+            _ensure_opt_in_source_in_plan(plan, available, "instagram")
     if "corpus" in available and plan.subqueries:
         # Corpus is deterministic and user-registered, so it always gets one
         # bounded stream even when a quick/LLM plan omits it. Reuse the primary
@@ -3622,6 +3631,10 @@ def run(
     )
     batches = [(futures, stream_config, stream_deadline, False)]
     background_futures = {}
+    missing_ig_feed_key = (
+        ig_creator_feed and not mock
+        and not instagram.creator_feed_available(env.get_instagram_token(config))
+    )
     with contextlib.ExitStack() as stack:
         stack.enter_context(podcasts.vtt_fast_fail_scope())
         executor = stack.enter_context(_abandoning_executor(max_workers=max_workers))
@@ -3630,6 +3643,12 @@ def run(
                 if source not in available:
                     continue
                 if source == "corpus":
+                    continue
+                if source == "instagram" and missing_ig_feed_key:
+                    bundle.record_failure(
+                        source, schema.SKIPPED_UNCONFIGURED, instagram.CREATOR_FEED_KEY_REQUIRED,
+                        attempted=False,
+                    )
                     continue
                 # Skip GitHub keyword search if person-mode already ran
                 if source == "github" and (_github_person_done or _github_custom_done):
@@ -3736,6 +3755,7 @@ def run(
                         tiktok_hashtags=tiktok_hashtags,
                         tiktok_creators=tiktok_creators,
                         ig_creators=ig_creators,
+                        ig_creator_feed=ig_creator_feed,
                         trustpilot_domain=trustpilot_domain,
                         trustpilot_domain_is_hint=trustpilot_domain_is_hint,
                         run_started=run_started,
@@ -3827,6 +3847,7 @@ def run(
                         tiktok_hashtags=tiktok_hashtags,
                         tiktok_creators=tiktok_creators,
                         ig_creators=ig_creators,
+                        ig_creator_feed=ig_creator_feed,
                         trustpilot_domain=trustpilot_domain,
                         trustpilot_domain_is_hint=trustpilot_domain_is_hint,
                         run_started=run_started,
@@ -4058,6 +4079,7 @@ def run(
         tiktok_hashtags=tiktok_hashtags,
         tiktok_creators=tiktok_creators,
         ig_creators=ig_creators,
+        ig_creator_feed=ig_creator_feed,
         first_party_handles=explicit_first_party,
         first_party_by_source=creator_first_party,
         run_started=run_started,
@@ -7668,6 +7690,7 @@ def _retry_thin_sources(
     tiktok_hashtags: list[str] | None = None,
     tiktok_creators: list[str] | None = None,
     ig_creators: list[str] | None = None,
+    ig_creator_feed: bool = False,
     first_party_handles: Iterable[str] | None = None,
     first_party_by_source: Mapping[str, Iterable[str]] | None = None,
     run_started: float | None = None,
@@ -7694,6 +7717,9 @@ def _retry_thin_sources(
     if amazon.run_backend(config) == amazon.TREG:
         # treg allows one Amazon search per run, so a retry could only fail.
         _skip = _skip | {"amazon"}
+    if ig_creator_feed:
+        # Rephrasing a topic cannot change a named account's first feed page.
+        _skip.add("instagram")
     thin_sources = [
         source
         for source in planned_sources
@@ -8638,6 +8664,7 @@ def _retrieve_stream_impl(
     tiktok_hashtags: list[str] | None = None,
     tiktok_creators: list[str] | None = None,
     ig_creators: list[str] | None = None,
+    ig_creator_feed: bool = False,
     trustpilot_domain: str | None = None,
     trustpilot_domain_is_hint: bool = False,
     run_started: float | None = None,
@@ -9480,7 +9507,9 @@ def _retrieve_stream_impl(
         # Use raw_topic so expand_instagram_queries() generates diverse variants
         # from the original user topic, not the planner's narrowed search_query.
         ig_query = raw_topic or subquery.search_query
-        has_ytdlp, ssh_host = _resolve_ytdlp(config)
+        if ig_creator_feed:
+            ig_query = raw_topic or topic
+        has_ytdlp, ssh_host = (False, None) if ig_creator_feed else _resolve_ytdlp(config)
         ig_deadline = _research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS)
         # Leave time to publish collected reels before the outer stream wait expires.
         remaining = max(0, ig_deadline - time.monotonic())
@@ -9488,33 +9517,49 @@ def _retrieve_stream_impl(
         ig_cancel = config.get("_enrich_cancel")
 
         def _fetch_instagram() -> tuple[list[dict], dict]:
-            result = instagram.search_and_enrich(
-                ig_query,
-                from_date,
-                to_date,
-                depth=depth,
-                token=env.get_instagram_token(config),
-                ig_creators=ig_creators,
-                config=config,
-                deadline=ig_deadline,
-                cancel=ig_cancel,
-            )
+            token = env.get_instagram_token(config)
+            if ig_creator_feed:
+                result = instagram.search_creator_feed(
+                    ig_query, ig_creators or [], from_date, to_date, depth, token,
+                    deadline=ig_deadline, cancel=ig_cancel,
+                )
+            else:
+                result = instagram.search_and_enrich(
+                    ig_query, from_date, to_date, depth=depth, token=token,
+                    ig_creators=ig_creators, config=config, deadline=ig_deadline, cancel=ig_cancel,
+                )
             items = instagram.parse_instagram_response(result)
             if (
                 items
                 and env.is_instagram_comments_available(config)
                 and not items[0].get("_oss_backend")
+                and not result.get("_skip_comment_enrichment")
             ):
                 instagram.enrich_with_comments(
                     _comment_candidates(items, from_date, to_date, ig_creators, topic=ig_query),
                     token=config.get("SCRAPECREATORS_API_KEY", ""),
                     deadline=ig_deadline, cancel=ig_cancel,
+                    date_range=(from_date, to_date) if ig_creator_feed else None,
                 )
             if (ig_cancel is not None and ig_cancel.is_set()) or time.monotonic() >= ig_deadline:
                 return items, _outcome_artifact(
-                    health.PARTIAL if items else health.TIMEOUT, instagram.RESEARCH_TIMEOUT,
+                    health.PARTIAL if items else health.TIMEOUT,
+                    instagram.CREATOR_FEED_TIMEOUT if ig_creator_feed else instagram.RESEARCH_TIMEOUT,
                 )
+            if ig_creator_feed and result.get("_error_state"):
+                state = result["_error_state"]
+                return items, _outcome_artifact(state, result["error"], attempted=state != health.SKIPPED_UNCONFIGURED)
             return items, _result_outcome_artifact(source, result)
+
+        def _fetch_named_instagram() -> tuple[list[dict], dict]:
+            # A paid page may succeed before another account or a comment lookup fails.
+            # Retain that outcome with the page so a sibling query cannot buy it again.
+            with http.capture_failures() as failures:
+                items, artifact = _fetch_instagram()
+            outcome = _resolve_stream_outcome(source, artifact, failures)
+            if outcome is not None:
+                artifact = {**artifact, "_source_outcome": outcome}
+            return items, artifact
 
         with youtube_yt.ssh_host_scope(ssh_host):
             return fetch_memo.fetch_once(
@@ -9523,11 +9568,13 @@ def _retrieve_stream_impl(
                     bool(env.get_instagram_token(config)),
                     has_ytdlp, ssh_host,
                     tuple(ig_creators or ()),
+                    ig_creator_feed,
                     env.is_instagram_comments_available(config),
                 ),
-                _fetch_instagram,
+                _fetch_named_instagram if ig_creator_feed else _fetch_instagram,
                 timeout=_memo_wait_seconds(config),
-                cacheable=_clean_stream_result,
+                # The same named feeds would spend the same credits again on a sibling stream.
+                cacheable=lambda result: ig_creator_feed or _clean_stream_result(result),
                 cancel=ig_cancel,
             )
     if source == "linkedin":

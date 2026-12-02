@@ -98,9 +98,9 @@ TIKTOK_MESSAGES = [
 ]
 
 INSTAGRAM_MESSAGES = [
-    "Searching Instagram Reels...",
+    "Searching Instagram...",
     "Finding what's trending on Instagram...",
-    "Scanning Instagram for relevant reels...",
+    "Scanning Instagram for relevant posts...",
 ]
 
 HN_MESSAGES = [
@@ -163,7 +163,7 @@ SOURCE_COMPLETION_META = {
     "youtube": ("YouTube", "video", "videos", Colors.RED),
     "podcasts": ("Podcasts", "episode", "episodes", Colors.PURPLE),
     "tiktok": ("TikTok", "video", "videos", Colors.PURPLE),
-    "instagram": ("Instagram", "reel", "reels", Colors.PURPLE),
+    "instagram": ("Instagram", "post", "posts", Colors.PURPLE),
     "hackernews": ("HN", "story", "stories", Colors.YELLOW),
     "devto": ("dev.to", "article", "articles", Colors.GREEN),
     "v2ex": ("V2EX", "topic", "topics", Colors.GREEN),
@@ -409,7 +409,7 @@ class ProgressDisplay:
 
     def end_instagram(self, count: int):
         if self.spinner:
-            self.spinner.stop(f"{Colors.PURPLE}Instagram{Colors.RESET} Found {count} reels")
+            self.spinner.stop(f"{Colors.PURPLE}Instagram{Colors.RESET} Found {count} posts")
 
     def start_hackernews(self):
         msg = random.choice(HN_MESSAGES)

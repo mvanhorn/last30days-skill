@@ -183,6 +183,8 @@ python3 skills/last30days/scripts/last30days.py "MCP servers" \
 
 ### Source requirements
 
+For a request such as `/last30days What photos and carousels did @example share on Instagram this month?`, the host can pass `--ig-creators=example --ig-creator-feed`. The Instagram lane reads one recent feed page per named account with a direct `SCRAPECREATORS_API_KEY`. It keeps posts dated within the requested window, so older posts beyond the first page can be missed. Video transcripts and opt-in comments use separate requests.
+
 The source table covers the engine's research sources and optional comment or transcription layers. Availability depends on the keys, tools, and opt-ins below; listing a source does not enable it. Ask `/last30days` to include a source, or use the engine flags for scripting and development.
 
 | Source | Key(s) | Required for | Free tier |
