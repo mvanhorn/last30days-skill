@@ -188,7 +188,7 @@ Before running the engine, determine every applicable targeting flag and resolve
 | `--tiktok-hashtags={h1,h2,...}` | Step 0.55 | Always — inferred from topic |
 | `--devto-tags={t1,t2}` | Step 0.55 | Tech topics: 1-3 lowercase tags (`claudecode,ai`); enables dev.to |
 | `--tiktok-creators={c1,c2,...}` | Step 0.55 | Creator / influencer / brand topics |
-| `--ig-creators={c1,c2,...}` | Step 0.55 | Creator / brand topics |
+| `--ig-creators={c1,c2,...}` | Step 0.55 | Creator / brand topics. Add `--ig-creator-feed` for feed posts, photos or carousels from named accounts. |
 | `--web-backend {backend}` | Explicit user request | Otherwise use automatic selection, including non-Latin topics. API backends require their resolved credential. |
 | `--web-backend parallel-mcp` | Explicit user request only | Use only when the user asks to use Parallel Search MCP. This opts the run into sending its search objective and queries to `https://search.parallel.ai/mcp`; never select it automatically. Anonymous use sends no authorization header; an existing `PARALLEL_API_KEY` is sent as Bearer auth. |
 | `--auto-resolve` | Fallback | WebSearch is available but Step 0.55 could not resolve everything cleanly — use as belt-and-suspenders |
@@ -427,7 +427,7 @@ THREADS_EOF_{NONCE}
 
 Store as `RESOLVED_HASHTAGS` and `RESOLVED_TIKTOK_CREATORS`.
 
-**4. Instagram creators** - **Same rule: INFER from topic knowledge.** Use the handle of a celebrity, brand, or creator with obvious Instagram presence; skip tech CEOs and abstract concepts. Never WebSearch for a handle.
+**4. Instagram creators** - Use the accounts the user names. Otherwise infer known celebrity, brand or creator handles. Skip tech CEOs and abstract concepts. Never WebSearch for a handle.
 
 Store as `RESOLVED_IG_CREATORS`.
 
@@ -653,7 +653,7 @@ Add these targeting flags to that engine command before `<<'PLAN_EOF'`:
 - `--tiktok-hashtags={RESOLVED_HASHTAGS}` (from Step 0.55)
 - `--devto-tags={t1,t2}` (see flag table)
 - `--tiktok-creators={RESOLVED_TIKTOK_CREATORS}` (from Step 0.55)
-- `--ig-creators={RESOLVED_IG_CREATORS}` (from Step 0.55)
+- `--ig-creators={RESOLVED_IG_CREATORS}` (see flag table)
 - `--ticker="{SYMBOL}:{Company}"`, `--company="{Name}:{site}"`, `--jobs-board={URL}` (Section B)
 - `--github-user={RESOLVED_GITHUB_USER}` (from Step 0.5b, person topics only)
 - `--github-repo={RESOLVED_GITHUB_REPOS}` (from Step 0.5c, product/project topics only)

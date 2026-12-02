@@ -11,6 +11,19 @@ footer.
 from lib import health, render, schema
 
 
+def test_mixed_instagram_feed_labels_photos_and_carousels_in_reports():
+    items = [
+        schema.SourceItem(item_id=f"IG{n}", source="instagram", title=kind, body="", url=f"https://www.instagram.com/p/{n}/",
+                          metadata={"instagram_media_type": kind}, engagement={"likes": 3})
+        for n, kind in enumerate(("photo", "carousel", "reel"))
+    ]
+    report = _report(items_by_source={"instagram": items})
+    line = render._build_source_footer_lines(report)[0]
+    assert "3 posts" in line and "1 photo" in line and "1 carousel" in line and "1 reel" in line
+    assert "9 likes" in line and "views" not in line
+    assert line in render.render_for_html(report)
+
+
 def _report(*, items_by_source=None, source_status=None, errors_by_source=None):
     return schema.Report(
         topic="test topic",

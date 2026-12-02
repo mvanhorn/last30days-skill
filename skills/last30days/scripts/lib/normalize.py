@@ -560,6 +560,13 @@ def _normalize_shortform_video(
     """Shared normalizer for TikTok and Instagram (identical structure)."""
     caption = str(item.get("caption_snippet") or "").strip()
     text = str(item.get("text") or "").strip()
+    media = {}
+    kind = item.get("instagram_media_type")
+    if source == "instagram" and kind in ("photo", "carousel", "video", "reel"):
+        default_title = f"Instagram {kind}"
+        media["instagram_media_type"] = kind
+        if kind == "carousel" and item.get("carousel_media_count"):
+            media["carousel_media_count"] = item["carousel_media_count"]
     return _source_item(
         item_id=str(item.get("id") or f"{id_prefix}{index + 1}"),
         source=source,
@@ -574,6 +581,7 @@ def _normalize_shortform_video(
         why_relevant=str(item.get("why_relevant") or ""),
         snippet=caption,
         metadata={
+            **media,
             "hashtags": item.get("hashtags") or [],
             # True only when the snippet is a spoken-word transcript, not the
             # written description fetch_captions starts from.

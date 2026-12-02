@@ -30,6 +30,16 @@ def test_main_targeting_does_not_leak_to_peer(
         assert observed.calls[peer].get(keyword) is None
 
 
+def test_named_instagram_feed_is_scoped_to_its_entity(monkeypatch, tmp_path):
+    observed = run_competitor_cli(
+        monkeypatch, tmp_path, args=["--ig-creators", "MainBrand", "--ig-creator-feed"],
+    )
+    assert observed.calls["MainBrand"]["ig_creator_feed"]
+    for peer in ("PeerOne", "PeerTwo"):
+        assert not observed.calls[peer].get("ig_creator_feed")
+        assert not observed.calls[peer].get("ig_creators")
+
+
 def test_main_plan_is_not_reused_for_a_peer(monkeypatch, tmp_path):
     main_plan = {
         "intent": "general",
