@@ -1310,6 +1310,28 @@ def test_enriched_star_verdict_keeps_its_own_observation_through_record_and_repl
     assert observed()["Acme/Widget"] == (0, stamp)
 
 
+@pytest.mark.parametrize("show", [render.render_compact, render.render_for_html, render.render_brief])
+def test_freshness_table_separates_original_observation_from_new_evidence(show):
+    first = "2026-07-10T09:00:00Z"
+    second = "2026-07-12T13:00:02Z"
+    report = _report(_item("github", title="Widget", container="a/widget", url="https://github.com/a/widget",
+                           published_at="2026-07-01", engagement={"stars": 2},
+                           metadata={"repo_counts_observed_at": first}))
+    freshness.verify_report(report, refetchers={
+        "github": lambda item, key: {"value": 2, "url": item.url, "timestamp": second},
+    })
+    current = next(line for line in show(report).splitlines() if line.startswith("| **current**"))
+    _, claim, evidence, _ = current.strip("| ").split(" | ")
+    assert f"original source {first}" in claim
+    assert evidence == f"[{second}](https://github.com/a/widget)"
+
+    freshness.verify_report(report, allow_network=False)
+    missing = next(line for line in show(report).splitlines() if line.startswith("| **unsupported**"))
+    _, claim, evidence, _ = missing.strip("| ").split(" | ")
+    assert f"original source {first}" in claim
+    assert evidence == "No fresh evidence"
+
+
 def test_candidate_star_claims_dispatch_despite_non_github_primary_item():
     """Regression: star facts attached during post-rerank enrichment carried
     no claims because extraction read only item-level engagement, so a

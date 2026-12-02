@@ -779,6 +779,10 @@ def _escape_table_cell(value: str) -> str:
     return _safe_title(value).replace("\\", "\\\\").replace("|", "\\|")
 
 
+def _freshness_time_label(value: str) -> str:
+    return _escape_table_cell(value).replace("[", "\\[").replace("]", "\\]")
+
+
 def _freshness_table(verdicts: list[schema.FreshnessVerdict], heading: str) -> list[str]:
     lines = [
         f"## {heading}",
@@ -793,14 +797,10 @@ def _freshness_table(verdicts: list[schema.FreshnessVerdict], heading: str) -> l
             # rows and the reason a claim could not be re-checked otherwise.
             detail = _escape_table_cell(verdict.detail)
             claim += f" ({detail})"
-        raw_label = str(
-            verdict.evidence_timestamp or verdict.source_timestamp or "source"
-        )
-        evidence_label = (
-            _escape_table_cell(raw_label)
-            .replace("[", "\\[")
-            .replace("]", "\\]")
-        )
+        if verdict.source_timestamp:
+            original = _freshness_time_label(str(verdict.source_timestamp))
+            claim += f" · original source {original}"
+        evidence_label = _freshness_time_label(str(verdict.evidence_timestamp or "source"))
         if verdict.evidence_url:
             rendered_link = _markdown_url_link(verdict.evidence_url)
             if rendered_link.startswith("[") and "](" in rendered_link and rendered_link.endswith(")"):
@@ -811,7 +811,7 @@ def _freshness_table(verdicts: list[schema.FreshnessVerdict], heading: str) -> l
             else:
                 evidence = evidence_label
         else:
-            evidence = evidence_label
+            evidence = evidence_label if verdict.evidence_timestamp else "No fresh evidence"
         checked_at = _escape_table_cell(str(verdict.checked_at or ""))
         state = _escape_table_cell(str(verdict.verdict or ""))
         lines.append(
