@@ -110,6 +110,15 @@ def test_strip_html_entities():
     # Entities are decoded
     assert "&" in result or "test" in result
 
+
+def test_strip_html_preserves_escaped_markup_in_comment_text():
+    text = (
+        "Use <code>vector&lt;int&gt;</code>.<p>"
+        "Print &lt;p&gt; when x &lt; y &amp;&amp; y &gt; 0."
+    )
+    assert hackernews._strip_html(text) == "Use vector<int>.\nPrint <p> when x < y && y > 0."
+
+
 # === Tests for _title_matches_query() ===
 
 
