@@ -143,6 +143,33 @@ def test_search_merges_dated_store_sightings(tmp_path, monkeypatch):
     assert "2.1K engagement" in render.render_library_search("MCP servers", matches)
 
 
+def test_repeated_sightings_do_not_fill_the_library_search_limit(tmp_path):
+    store_db = tmp_path / "research.db"
+    with store.scoped_db(store_db):
+        topic = store.add_topic("Telemetry")
+        for hour, article in enumerate(("overview", "setup", "setup", "setup")):
+            run_id = store.record_run(topic["id"])
+            store.store_findings(run_id, topic["id"], [{
+                "source": "web",
+                "source_url": f"https://example.test/{article}",
+                "source_title": article,
+                "content": "Telemetry relay deployment.",
+                "engagement_score": hour,
+            }])
+            with sqlite3.connect(store_db) as conn:
+                conn.execute(
+                    "UPDATE research_runs SET run_date = ? WHERE id = ?",
+                    (f"2026-12-01 {hour:02}:00:00", run_id),
+                )
+
+    results = library_index.search(
+        "relay", limit=2, db_path=tmp_path / "unused.db", store_db_path=store_db,
+    )
+
+    assert [result.headline for result in results] == ["setup", "overview"]
+    assert results[0].engagement == 3
+
+
 def test_corrupt_index_is_rebuilt_from_scanned_library(tmp_path):
     memory = tmp_path / "memory"
     memory.mkdir()

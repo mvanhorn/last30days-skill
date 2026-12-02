@@ -638,34 +638,41 @@ def _search_store_sightings(
                    JOIN topics t ON t.id = fs.topic_id
                    WHERE findings_fts MATCH ? AND rr.status IN ('completed', 'degraded')
                          AND fs.source != 'corpus' AND f.dismissed = 0
-                   ORDER BY rank, rr.run_date DESC
-                   LIMIT ?""",
-                (expression, limit),
-            ).fetchall()
+                   ORDER BY rank, rr.run_date DESC, fs.id DESC""",
+                (expression,),
+            )
+            matches: list[LibrarySearchMatch] = []
+            seen: set[tuple[str, date, str, str]] = set()
+            # One finding can occupy several raw rows after repeated runs.
+            # Count unique hits before the limit so other evidence still fits.
+            for row in rows:
+                try:
+                    published = date.fromisoformat(str(row["run_date"])[:10])
+                except ValueError:
+                    continue
+                match = LibrarySearchMatch(
+                    topic=str(row["topic"]),
+                    published_date=published,
+                    headline=str(row["headline"] or "Saved finding"),
+                    snippet=_clean_snippet(row["snippet"]),
+                    source_kind="store",
+                    rank=float(row["rank"]),
+                    url=str(row["source_url"] or ""),
+                    engagement=(
+                        float(row["engagement_score"])
+                        if row["engagement_score"] is not None
+                        else None
+                    ),
+                )
+                key = _match_identity(match)
+                if key in seen:
+                    continue
+                seen.add(key)
+                matches.append(match)
+                if len(matches) >= limit:
+                    break
     except (sqlite3.DatabaseError, OSError):
         return []
-    matches: list[LibrarySearchMatch] = []
-    for row in rows:
-        try:
-            published = date.fromisoformat(str(row["run_date"])[:10])
-        except ValueError:
-            continue
-        matches.append(
-            LibrarySearchMatch(
-                topic=str(row["topic"]),
-                published_date=published,
-                headline=str(row["headline"] or "Saved finding"),
-                snippet=_clean_snippet(row["snippet"]),
-                source_kind="store",
-                rank=float(row["rank"]),
-                url=str(row["source_url"] or ""),
-                engagement=(
-                    float(row["engagement_score"])
-                    if row["engagement_score"] is not None
-                    else None
-                ),
-            )
-        )
     return matches
 
 
@@ -799,16 +806,18 @@ def _merge_ranked_matches(
     )[:limit]
 
 
+def _match_identity(match: LibrarySearchMatch) -> tuple[str, date, str, str]:
+    return (
+        match.topic.casefold(), match.published_date,
+        match.headline.casefold(), match.source_kind,
+    )
+
+
 def _dedupe_matches(matches: list[LibrarySearchMatch]) -> list[LibrarySearchMatch]:
     seen: set[tuple[str, date, str, str]] = set()
     kept: list[LibrarySearchMatch] = []
     for match in matches:
-        key = (
-            match.topic.casefold(),
-            match.published_date,
-            match.headline.casefold(),
-            match.source_kind,
-        )
+        key = _match_identity(match)
         if key not in seen:
             seen.add(key)
             kept.append(match)
