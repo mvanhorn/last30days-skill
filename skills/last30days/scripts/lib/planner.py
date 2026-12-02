@@ -1225,7 +1225,11 @@ def _enablement_subqueries(topic: str, sources: list[str], start: int = 1) -> li
 
 def _infer_intent(topic: str) -> str:
     text = topic.lower().strip()
-    if re.search(r"\b(vs|versus|compare|compared to|difference between)\b", text):
+    # "VS Code" is a product name, not a comparator: strip a leading one
+    # before scanning so a bare "VS Code" topic is not a comparison
+    # ("VS Code vs Cursor" still is, via its second "vs").
+    probe = re.sub(r"^\s*vs\.?\s+code\b", "", text)
+    if re.search(r"\b(vs|versus|compare|compared to|difference between)\b", probe):
         return "comparison"
     # Slash-separated proper nouns: "React/Vue/Svelte" (not URLs, not acronyms like CI/CD or I/O)
     if not re.search(r"https?://", topic) and _SLASH_COMPARISON.search(topic):
@@ -1392,6 +1396,10 @@ def _comparison_entities(topic: str, *, uncapped: bool = False) -> list[str]:
     part_start = 0
     for match in re.finditer(separator, normalized, flags=re.I):
         part = normalized[part_start:match.start()].strip(trim)
+        if not part and not normalized[: match.start()].strip(trim):
+            # A leading "vs" belongs to the first entity's name
+            # ("VS Code vs Cursor"), it does not separate entities.
+            continue
         if part:
             parts.append(part)
         if part or match.group("standalone") is not None:
