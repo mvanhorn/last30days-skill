@@ -44,7 +44,11 @@ def _is_loopback_http_url(url: str) -> bool:
         return False
     if parts.scheme != "http":
         return False
-    if host == "localhost":
+    # Docker's host-gateway aliases resolve to the machine running the container, so a
+    # provider key bound for one must not ride the ambient HTTP proxy either. Keep the
+    # match exact: accepting arbitrary subdomains would reopen the proxy path this guard
+    # exists to close. Mirrors providers._is_loopback.
+    if host in {"localhost", "host.docker.internal", "gateway.docker.internal"}:
         return True
     try:
         return ipaddress.ip_address(host).is_loopback
