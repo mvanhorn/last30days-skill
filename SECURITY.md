@@ -91,7 +91,7 @@ MCP research defaults to `save=false`. It returns the report to the client and s
 | Path | Contents | Created when |
 |---|---|---|
 | `LAST30DAYS_MEMORY_DIR` (default `~/Documents/Last30Days`) | Saved reports | Every run, unless the setting is empty |
-| `<save_dir>/finished/*.md` | Archived completed chat briefs (`0600` inside `0700` `finished/` for `--corpus` briefs; `## From your files` redacted before indexing or publishing) | Post-turn `capture_brief_hook.py` or `library harvest`, unless `LAST30DAYS_AUTO_CAPTURE=off` or save dir is empty |
+| `<save_dir>/finished/*.md` | Archived completed chat briefs (`0600` inside `0700` `finished/` for `--corpus` briefs; `## From your files` redacted before indexing or publishing) | Post-turn `capture_brief_hook.py`, unless `LAST30DAYS_AUTO_CAPTURE=off` or save dir is empty; explicit `library harvest` still writes files when automatic capture is off, but refuses an empty save dir |
 | `~/.config/last30days/.env` | Your settings and keys (`0600`) | Setup, or when you create it |
 | `~/.config/last30days/last-report.json`, `last-run.json` | The latest report, including evidence text | Every run |
 | `~/.config/last30days/corpus-cache.json` | Text extracted from your corpus files (`0600`) | Corpus runs |
