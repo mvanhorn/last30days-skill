@@ -85,6 +85,7 @@ from . import (
     snippet,
     stocktwits,
     techmeme,
+    news_rss,
     telegram,
     threads,
     tiktok,
@@ -768,6 +769,7 @@ MOCK_AVAILABLE_SOURCES = [
     "digg",
     "arxiv",
     "techmeme",
+    "news_rss",
     "trustpilot",
     "amazon",
     "meta_ads",
@@ -956,6 +958,10 @@ def available_sources(
     # local sync before each run's first search).
     if which("techmeme-pp-cli"):
         available.append("techmeme")
+    # News RSS is default-on when its Printing Press CLI is installed (free,
+    # keyless Google News + Bing News RSS + optional synced OPML feeds).
+    if which("news-rss-pp-cli"):
+        available.append("news_rss")
     if env.is_bluesky_available(config):
         available.append("bluesky")
     if env.is_truthsocial_available(config):
@@ -7787,6 +7793,7 @@ def _retrieve_stream(*args, **kwargs) -> tuple[list[dict], dict]:
         "digg",
         "arxiv",
         "techmeme",
+        "news_rss",
         "trustpilot",
         "github",
     }
@@ -9231,6 +9238,22 @@ def _retrieve_stream_impl(
             techmeme.parse_techmeme_response(result, query=relevance_topic),
             _result_outcome_artifact(source, result),
         )
+    if source == "news_rss":
+        result = news_rss.search_news_rss(
+            subquery.search_query, from_date, to_date, depth=depth, config=config,
+        )
+        relevance_topic = raw_topic or topic or subquery.search_query
+        items = news_rss.parse_news_rss_response(result, query=relevance_topic)
+        artifact = _result_outcome_artifact(source, result)
+        if not artifact:
+            failure_summary = news_rss.summarize_fetch_failures(result)
+            if failure_summary:
+                if items:
+                    artifact = _outcome_artifact(schema.PARTIAL, failure_summary)
+                else:
+                    state, attempted = _classify_source_failure(SourceRunError(failure_summary))
+                    artifact = _outcome_artifact(state, failure_summary, attempted=attempted)
+        return items, artifact
     if source == "trustpilot":
         # Brand-shape gate keys off the stable research topic, not the narrowed
         # per-subquery search_query, so the company is detected consistently.
@@ -9585,6 +9608,22 @@ def _mock_stream_results(source: str, subquery: schema.SubQuery) -> tuple[list[d
                 "engagement": {},
                 "relevance": 0.83,
                 "why_relevant": "Mock Techmeme headline",
+            },
+        ],
+        "news_rss": [
+            {
+                "id": f"nr-{slug}-1",
+                "title": f"Mainstream coverage highlights major developments around {subquery.search_query}",
+                "summary": f"Reporting across multiple national outlets examines recent milestones for {subquery.search_query}.",
+                "url": f"https://www.reuters.com/world/{slug}-developments",
+                "publisher": "Reuters",
+                "publisher_domain": "reuters.com",
+                "date": dates.get_date_range(2)[0],
+                "cluster_count": 3,
+                "cluster_outlets": ["Reuters", "Bloomberg", "Associated Press"],
+                "rss_source": "google-news+bing-news",
+                "relevance": 0.86,
+                "why_relevant": "Reuters · 3 outlets · google-news+bing-news",
             },
         ],
         "dripstack": [

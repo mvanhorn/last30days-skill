@@ -21,6 +21,9 @@ SOURCE_QUALITY = {
     "digg": 0.85,
     "arxiv": 0.9,
     "techmeme": 0.85,
+    # Mainstream news/RSS augments social threads rather than outranking them:
+    # sits below reddit/x/youtube/hn so community discussion leads the front.
+    "news_rss": 0.55,
     "trustpilot": 0.78,
     # Verified-purchase reviews on a live aggregate rating: high-quality
     # buyer evidence, a notch above Trustpilot's open review model.
@@ -389,10 +392,10 @@ _ENGAGEMENT_LOG_REFERENCE: dict[str, float] = {
 #   grounding, perplexity - web results; counts are citations, not readers
 #   stocktwits - the author's follower count dominates sparse likes/reshares
 #   telegram   - the channel's subscriber count dominates per-post views
-#   arxiv, techmeme, dripstack, corpus - no engagement fields at all
+#   arxiv, techmeme, news_rss, dripstack, corpus - no engagement fields at all
 _NO_ENGAGEMENT_SCORE_SOURCES = frozenset({
     "jobs", "meta_ads", "grounding", "perplexity", "stocktwits", "telegram",
-    "arxiv", "techmeme", "dripstack", "corpus",
+    "arxiv", "techmeme", "news_rss", "dripstack", "corpus",
 })
 
 

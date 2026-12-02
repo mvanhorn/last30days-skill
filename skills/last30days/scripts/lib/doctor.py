@@ -188,6 +188,7 @@ SOURCE_ORDER = (
     "juejin",
     "digg",
     "techmeme",
+    "news_rss",
     "arxiv",
     "yahoo_finance",
     "trustpilot",
@@ -218,6 +219,7 @@ CLI_DEPENDENCIES = {
     "youtube": "yt-dlp",
     "digg": "digg-pp-cli",
     "techmeme": "techmeme-pp-cli",
+    "news_rss": "news-rss-pp-cli",
     "arxiv": "arxiv-pp-cli",
     "yahoo_finance": "yahoo-finance-pp-cli",
     "trustpilot": "trustpilot-pp-cli",
@@ -936,6 +938,10 @@ def _techmeme_record(config):
     return _cli_gated_record(config, "techmeme-pp-cli", "techmeme")
 
 
+def _news_rss_record(config):
+    return _cli_gated_record(config, "news-rss-pp-cli", "news_rss")
+
+
 def _arxiv_record(config):
     return _cli_gated_record(config, "arxiv-pp-cli", "arxiv")
 
@@ -1299,6 +1305,7 @@ _SOURCE_BUILDERS: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
     "juejin": _juejin_record,
     "digg": _digg_record,
     "techmeme": _techmeme_record,
+    "news_rss": _news_rss_record,
     "arxiv": _arxiv_record,
     "yahoo_finance": _yahoo_finance_record,
     "trustpilot": _trustpilot_record,

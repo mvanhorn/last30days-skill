@@ -213,11 +213,11 @@ class TestOnboardingContract(unittest.TestCase):
         installs all five regardless of the cookie choice."""
         consent = self.modal[self.modal.find("your browser's x.com cookies"):]
         consent = consent[: consent.find("Full Disk Access")]  # bound to the consent modal
-        for cli in ("yt-dlp", "Digg", "arXiv", "Techmeme", "Yahoo Finance"):
+        for cli in ("yt-dlp", "Digg", "arXiv", "Techmeme", "News RSS", "Yahoo Finance"):
             self.assertIn(cli, consent, cli)
         # The question and each option's description name the full list, so no
         # choice hides an install.
-        full_list = "yt-dlp (YouTube), Digg, arXiv, Techmeme, and Yahoo Finance"
+        full_list = "yt-dlp (YouTube), Digg, arXiv, Techmeme, News RSS, and Yahoo Finance"
         self.assertIn(f"Auto setup installs the free CLIs either way - {full_list}.", self.modal)
         self.assertEqual(3, consent.count(full_list))
         self.assertNotIn("arXiv, and Techmeme", self.step0)
@@ -289,10 +289,12 @@ class TestOnboardingContract(unittest.TestCase):
         self.assertIn("Digg", self.manual)
         # The prose and Grok Bot flows run the same installs, so they name the
         # same list.
+        self.assertIn("News RSS", self.prose)
+        self.assertIn("News RSS", self.grok)
         self.assertIn("Yahoo Finance", self.prose)
         self.assertIn("Yahoo Finance", self.grok)
         # The Auto-setup modal option names every installed CLI, not just two.
-        self.assertIn("yt-dlp (YouTube), Digg, arXiv, Techmeme, Yahoo Finance.", self.modal)
+        self.assertIn("yt-dlp (YouTube), Digg, arXiv, Techmeme, News RSS, Yahoo Finance.", self.modal)
 
     # --- Credit count = 10,000, no conflicting numbers in onboarding ---
 
