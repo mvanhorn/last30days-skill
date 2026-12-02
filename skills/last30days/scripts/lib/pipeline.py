@@ -8323,7 +8323,9 @@ def _retrieve_stream_impl(
         return _mock_stream_results(source, subquery)
     if source == "grounding":
         return grounding.web_search(
-            subquery.search_query, date_range, config, backend=web_backend)
+            subquery.search_query, date_range, config, backend=web_backend,
+            include_news=freshness_mode == "strict_recent",
+        )
     if source == "jobs":
         # The company the topic resolved to, so a person's name searches the
         # board of the company they lead, starting from its official site.
