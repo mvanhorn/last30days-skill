@@ -393,11 +393,11 @@ def _research_topic(
     try:
         search_queries = json.loads(topic["search_queries"]) if topic.get("search_queries") else []
         if not isinstance(search_queries, list) or any(
-            not isinstance(query, str) or not query.strip() or "\0" in query
+            not isinstance(query, str) or "\0" in query
             for query in search_queries
         ):
-            raise ValueError("expected a list of non-empty query strings")
-        search_term = search_queries[0] if search_queries else topic["name"]
+            raise ValueError("expected a list of query strings without NUL characters")
+        search_term = next((query.strip() for query in search_queries if query.strip()), topic["name"])
         search_term.encode("utf-8")
     except (TypeError, ValueError) as exc:
         error = f"Invalid saved search queries: {exc}"
