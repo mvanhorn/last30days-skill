@@ -1424,6 +1424,12 @@ _INTENT_MODIFIER_PATTERNS = (
     "how i use",
 )
 
+# Word-boundary match: a substring test treats "preview" as a "review" topic
+# (and would fan out paraphrase subqueries for "Figma preview").
+_INTENT_MODIFIER_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(p) for p in _INTENT_MODIFIER_PATTERNS) + r")\b"
+)
+
 
 def _has_intent_modifier(topic: str) -> bool:
     """Return True if the topic contains an intent modifier phrase.
@@ -1433,8 +1439,7 @@ def _has_intent_modifier(topic: str) -> bool:
     exact phrase. Intent modifiers should be stripped from search_query
     and paraphrased across multiple subqueries.
     """
-    text = topic.lower()
-    return any(pattern in text for pattern in _INTENT_MODIFIER_PATTERNS)
+    return _INTENT_MODIFIER_RE.search(topic.lower()) is not None
 
 
 def _intent_modifier_subqueries(
