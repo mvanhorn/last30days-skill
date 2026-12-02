@@ -311,15 +311,12 @@ def _merge_polymarket_match_bundle(
     return True
 
 
-_GITHUB_REPO_COUNTERS = frozenset({"stars", "open_issues"})
-
-
 def _keep_github_repo_snapshot(existing: schema.SourceItem, incoming: schema.SourceItem) -> schema.SourceItem | None:
     """Keep one inventory reading and return the other copy for independent enrichment."""
     if existing.source != "github" or incoming.source != "github":
         return None
-    mine = _GITHUB_REPO_COUNTERS.intersection(existing.engagement or {})
-    theirs = _GITHUB_REPO_COUNTERS.intersection(incoming.engagement or {})
+    mine = schema.GITHUB_REPO_COUNTERS.intersection(existing.engagement or {})
+    theirs = schema.GITHUB_REPO_COUNTERS.intersection(incoming.engagement or {})
     if not mine and not theirs:
         return None
 
@@ -434,7 +431,7 @@ def merge_source_items(
                 else theirs
             )
     for field_name, value in (incoming.engagement or {}).items():
-        if other_repo_snapshot is not None and field_name in _GITHUB_REPO_COUNTERS:
+        if other_repo_snapshot is not None and field_name in schema.GITHUB_REPO_COUNTERS:
             continue
         if reddit and field_name == "score":
             continue
@@ -887,7 +884,7 @@ def _pin_snippet_to_primary_submission(candidate: schema.Candidate) -> None:
     primary = schema.candidate_primary_item(candidate)
     if primary is None:
         return
-    if primary.source == "github" and _GITHUB_REPO_COUNTERS.intersection(primary.engagement or {}):
+    if primary.source == "github" and schema.GITHUB_REPO_COUNTERS.intersection(primary.engagement or {}):
         candidate.title = primary.title
         candidate.snippet = primary.snippet or ""
         return

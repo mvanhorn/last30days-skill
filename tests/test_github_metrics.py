@@ -310,6 +310,24 @@ def test_loading_older_whole_count_encodings_keeps_their_evidence():
     assert schema.source_item_from_dict(raw).engagement == {"score": -3}
 
 
+def test_recorded_star_enrichment_accepts_saved_count_encodings_without_loosening_live_reads(monkeypatch):
+    candidate = SimpleNamespace(url="https://github.com/example/tool", title="Tool", metadata={})
+    stamp = "2026-11-22T12:00:00Z"
+    assert github.apply_star_map([candidate], {"example/tool": {"stars": "7.00", "observed_at": stamp}}) == 1
+    assert candidate.metadata["github_stars"]["example/tool"] == 7
+    assert candidate.metadata["github_stars_observed_at"]["example/tool"] == stamp
+    assert github.apply_star_map([candidate], {"example/tool": "0.0"}) == 1
+    assert candidate.metadata["github_stars"]["example/tool"] == 0
+    assert "example/tool" not in candidate.metadata["github_stars_observed_at"]
+
+    raw = {"visibility": "public", "stargazers_count": "7.00"}
+    assert "stars" not in github._repo_metadata(raw, stamp)
+    monkeypatch.setattr(github, "_resolve_token", lambda: None)
+    monkeypatch.setattr(github.http, "request", lambda *args, **kwargs: raw)
+    with pytest.raises(KeyError):
+        github.refetch_datum(None, "example/tool")
+
+
 def test_footer_labels_each_counter_and_keeps_real_comments():
     report = schema.Report(
         topic="t", range_from=START, range_to=END, generated_at=f"{END}T12:00:00Z",

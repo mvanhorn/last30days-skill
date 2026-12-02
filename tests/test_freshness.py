@@ -1310,6 +1310,52 @@ def test_enriched_star_verdict_keeps_its_own_observation_through_record_and_repl
     assert observed()["Acme/Widget"] == (0, stamp)
 
 
+@pytest.mark.parametrize(("stored", "count"), [("2", 2), ("2.00", 2), ("0.00", 0), (2.0, 2)])
+def test_saved_repo_count_keeps_its_item_receipt_in_verdicts_and_agent_json(stored, count):
+    observed = "2026-07-10T10:00:00Z"
+    repo = "example/widget"
+    item = _item("github", title="Widget", container=repo, url=f"https://github.com/{repo}",
+                 engagement={"stars": stored, "open_issues": "7.00", "comments": 3},
+                 metadata={"repo_counts_observed_at": observed})
+    report = _report(item)
+    report.ranked_candidates[0].metadata["github_stars"] = {repo: 99, "Example/Extra": "3e0"}
+    report = schema.report_from_dict(schema.to_dict(report))
+
+    calls = []
+
+    def refetch(original, key):
+        calls.append((original is not None, key))
+        return {"value": count + 1 if original else 3, "url": f"https://github.com/{repo if original else key}"}
+
+    original, extra = freshness.verify_report(report, refetchers={"github": refetch})
+    assert calls == [(True, "stars"), (False, "Example/Extra")]
+    assert (original.verdict, original.original_value, original.source_timestamp) == ("stale", count, observed)
+    assert (extra.verdict, extra.original_value, extra.source_timestamp) == ("current", 3, None)
+    exported = schema.to_agent_export(report)["results"][0]["engagement"]
+    assert exported == {"stars": count, "open_issues": 7, "comments": 3}
+    assert type(exported["stars"]) is int and type(exported["open_issues"]) is int
+    saved = schema.to_dict(report)
+    assert saved["items_by_source"]["github"][0]["engagement"]["stars"] == stored
+    assert saved["ranked_candidates"][0]["metadata"]["github_stars"]["Example/Extra"] == "3e0"
+
+
+def test_saved_star_count_and_comparison_keep_adjacent_integers_distinct():
+    count = 2**53 + 1
+    report = _report(_item("github", title="Widget", container="example/widget",
+                           url="https://github.com/example/widget", engagement={"stars": str(count)}))
+    cid = report.ranked_candidates[0].candidate_id
+    report.clusters = [schema.Cluster(cluster_id="tools", title="Tools", candidate_ids=[cid],
+                                      representative_ids=[cid], sources=["github"], score=1.0)]
+    report = schema.report_from_dict(schema.to_dict(report))
+    [verdict] = freshness.verify_report(report, refetchers={
+        "github": lambda item, key: {"value": count - 1, "url": item.url},
+    })
+    assert verdict.verdict == "stale" and verdict.original_value == count and verdict.current_value == count - 1
+    assert f"{count:,} stars" in render.render_compact(report)
+    assert render._aggregate_engagement("github", report.items_by_source["github"]) == f"{count:,}stars"
+    assert schema.to_agent_export(report)["clusters"][0]["engagement_total"] == count
+
+
 @pytest.mark.parametrize("show", [render.render_compact, render.render_for_html, render.render_brief])
 def test_freshness_table_separates_original_observation_from_new_evidence(show):
     first = "2026-07-10T09:00:00Z"

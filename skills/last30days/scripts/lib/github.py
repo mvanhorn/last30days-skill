@@ -1749,7 +1749,7 @@ def apply_star_map(candidates: List[Any], star_map: Dict[str, Any]) -> int:
                 continue
             repo_lower = slug.lower()
             snapshot = star_map.get(repo_lower)
-            stars = _repo_count(snapshot.get("stars") if isinstance(snapshot, dict) else snapshot)
+            stars = schema.github_repo_count(snapshot.get("stars") if isinstance(snapshot, dict) else snapshot)
             if stars is None or getattr(c, "metadata", None) is None:
                 continue
             c.metadata.setdefault("github_stars", {})[slug] = stars

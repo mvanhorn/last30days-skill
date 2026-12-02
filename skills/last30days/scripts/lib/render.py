@@ -2329,8 +2329,8 @@ def _format_item_engagement(item: schema.SourceItem) -> str:
     # blank case without adding previously-unshown keys to sources that
     # already render fine.
     if not parts:
-        for key, val in sorted(eng.items()):
-            formatted = _safe_val(val)
+        for key in sorted(eng):
+            formatted = _safe_val(schema.engagement_value(item, key))
             if formatted:
                 parts.append(f"{formatted} {key}")
     return ", ".join(parts) if parts else ""
@@ -3944,8 +3944,7 @@ _FOOTER_SOURCES: list[tuple[str, str, str, str, list[tuple[str, str]]]] = [
 def _sum_engagement(items: list[schema.SourceItem], key: str) -> int:
     total = 0
     for item in items:
-        engagement = item.engagement if isinstance(item.engagement, dict) else {}
-        numeric = _coerce_numeric(engagement.get(key))
+        numeric = _coerce_numeric(schema.engagement_value(item, key))
         if numeric is None:
             continue
         next_total = total + int(numeric)
@@ -3965,8 +3964,7 @@ def _github_repo_count_notes(report: schema.Report, items: list[schema.SourceIte
         measurements = []
         missing = 0
         for item in items:
-            engagement = item.engagement if isinstance(item.engagement, dict) else {}
-            count = _coerce_numeric(engagement.get(key))
+            count = _coerce_numeric(schema.engagement_value(item, key))
             if count is None or count < 0:
                 if key in schema.github_repo_counter_fields(item):
                     missing += 1
@@ -4846,7 +4844,7 @@ def _format_engagement(item: schema.SourceItem | None) -> str | None:
     engagement = item.engagement
     fields = ENGAGEMENT_DISPLAY.get(item.source)
     if fields:
-        text = _fmt_pairs([(engagement.get(field), label) for field, label in fields])
+        text = _fmt_pairs([(schema.engagement_value(item, field), label) for field, label in fields])
         if item.source == "reddit" and reddit_refs.score_pending(item.metadata):
             # A fresh archive snapshot reads 0 or 1 whatever the thread's
             # real score is, so it is withheld rather than shown.
@@ -4877,11 +4875,13 @@ def _fmt_pairs(pairs: list[tuple[object, str]]) -> str:
 def _format_number(value: object) -> str:
     if isinstance(value, bool):
         return str(value)
+    if isinstance(value, int):
+        if not _is_finite_number(value):
+            return ""
+        return f"{value:,}" if value >= 1000 else str(value)
     try:
         numeric = float(value)
     except (TypeError, ValueError, OverflowError):
-        if isinstance(value, int):
-            return ""
         try:
             return str(value)
         except ValueError:
@@ -4910,8 +4910,7 @@ def _aggregate_engagement(source: str, items: list[schema.SourceItem]) -> str | 
         found = False
         overflowed = False
         for item in items:
-            engagement = item.engagement if isinstance(item.engagement, dict) else {}
-            numeric = _coerce_numeric(engagement.get(field))
+            numeric = _coerce_numeric(schema.engagement_value(item, field))
             if numeric is None:
                 continue
             next_total = total + numeric
