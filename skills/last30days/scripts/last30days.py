@@ -14,11 +14,13 @@ import os
 import re
 import signal
 import sqlite3
+import stat
 import sys
+import tempfile
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import NamedTuple
 
@@ -420,17 +422,33 @@ def save_rendered_output(
 ) -> Path:
     out_path = Path(output_file).expanduser().resolve()
     _ensure_output_directory(out_path.parent, private=private)
-    if private and out_path.exists():
-        out_path.chmod(0o600)
-    fd = os.open(
-        out_path,
-        os.O_CREAT | os.O_TRUNC | os.O_WRONLY,
-        0o600 if private else 0o644,
+    try:
+        old_mode = out_path.stat().st_mode
+    except FileNotFoundError:
+        old_mode = None
+    # Keep writing directly to special destinations such as /dev/null.
+    stage = (
+        tempfile.TemporaryDirectory(dir=out_path.parent, prefix=f".{out_path.name}.")
+        if old_mode is None or stat.S_ISREG(old_mode)
+        else nullcontext(None)
     )
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(rendered_content)
-    if private:
-        out_path.chmod(0o600)
+    with stage as staging_dir:
+        target = Path(staging_dir) / out_path.name if staging_dir is not None else out_path
+        if private and staging_dir is None:
+            target.chmod(0o600)
+        fd = os.open(
+            target,
+            os.O_CREAT | os.O_TRUNC | os.O_WRONLY,
+            0o600 if private else 0o644,
+        )
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            if private:
+                target.chmod(0o600)
+            elif old_mode is not None and staging_dir is not None:
+                target.chmod(stat.S_IMODE(old_mode))
+            handle.write(rendered_content)
+        if staging_dir is not None:
+            os.replace(target, out_path)
     return out_path
 
 
