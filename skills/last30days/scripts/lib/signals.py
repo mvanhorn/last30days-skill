@@ -21,7 +21,9 @@ SOURCE_QUALITY = {
     "digg": 0.85,
     "arxiv": 0.9,
     "techmeme": 0.85,
-    "news_rss": 0.85,
+    # Mainstream news/RSS augments social threads rather than outranking them:
+    # sits below reddit/x/youtube/hn so community discussion leads the front.
+    "news_rss": 0.55,
     "trustpilot": 0.78,
     # Verified-purchase reviews on a live aggregate rating: high-quality
     # buyer evidence, a notch above Trustpilot's open review model.

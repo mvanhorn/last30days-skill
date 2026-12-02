@@ -221,7 +221,8 @@ def test_news_rss_wired_across_pipeline_planner_signals_render_ui_and_doctor(mon
     assert "news_rss" in pipeline.MOCK_AVAILABLE_SOURCES
     assert "news_rss" in planner.HOST_PLAN_BACKFILL_SOURCES
     assert "news_rss" in planner.SOURCE_CAPABILITIES
-    assert signals.source_quality("news_rss") == pytest.approx(0.85)
+    assert signals.source_quality("news_rss") == pytest.approx(0.55)
+    assert news_rss.DEPTH_CONFIG == {"quick": 4, "default": 8, "deep": 15}
     assert "news_rss" in signals._NO_ENGAGEMENT_SCORE_SOURCES
     assert render.SOURCE_LABELS["news_rss"] == "News RSS"
     assert "news_rss" in ui.SOURCE_COMPLETION_META
@@ -377,3 +378,56 @@ def test_pipeline_news_rss_surfaces_fetch_failures_for_partial_and_empty_runs(mo
     assert items_failed == []
     assert art_failed["_source_outcome"]["state"] != schema.NO_RESULTS
     assert "google: HTTP 429" in art_failed["_source_outcome"]["detail"]
+
+
+def test_unwrap_bing_redirect_and_clean_publisher():
+    bing = (
+        "http://www.bing.com/news/apiclick.aspx?ref=FexRss&aid=&"
+        "url=https%3A%2F%2Fwww.reuters.com%2Fmarkets%2Ffed-rates-2026&c=123"
+    )
+    assert news_rss._unwrap_bing_redirect(bing) == "https://www.reuters.com/markets/fed-rates-2026"
+    # Non-http target scheme is never unwrapped.
+    bad = "http://www.bing.com/news/apiclick.aspx?url=javascript%3Aalert(1)"
+    assert news_rss._unwrap_bing_redirect(bad) == bad
+    # Normal URLs pass through unchanged.
+    direct = "https://www.wsj.com/economy/fed-rates"
+    assert news_rss._unwrap_bing_redirect(direct) == direct
+
+    assert news_rss._clean_publisher("ABC News - Breaking News, Latest News and Videos") == "ABC News"
+    assert news_rss._clean_publisher("CNBC | Stock Market & Business News Today") == "CNBC"
+    assert news_rss._clean_publisher("The Wall Street Journal") == "The Wall Street Journal"
+
+
+def test_planner_gives_news_rss_supporting_weight_below_social():
+    default_prod = planner._default_source_weights("product", ["reddit", "youtube", "news_rss"])
+    assert default_prod["news_rss"] < default_prod["reddit"]
+    assert default_prod["news_rss"] < default_prod["youtube"]
+
+    default_news = planner._default_source_weights("breaking_news", ["reddit", "x", "news_rss"])
+    assert default_news["news_rss"] < default_news["reddit"]
+    assert default_news["news_rss"] < default_news["x"]
+
+    # Backfilled news_rss sits below social when host omitted it from source_weights.
+    backfilled = planner._sanitize_source_weights(
+        {"reddit": 1.0, "x": 1.0},
+        available={"reddit", "x", "news_rss"},
+        requested=set(),
+        eligible_sources=["reddit", "x", "news_rss"],
+        topic="Claude Code",
+        intent_hint="product",
+        depth="default",
+    )
+    assert backfilled["news_rss"] < backfilled["reddit"]
+    assert backfilled["news_rss"] < backfilled["x"]
+
+    # Explicit host weight for news_rss is preserved relative to other sources.
+    explicit = planner._sanitize_source_weights(
+        {"reddit": 1.0, "news_rss": 2.0},
+        available={"reddit", "news_rss"},
+        requested=set(),
+        eligible_sources=["reddit", "news_rss"],
+        topic="Federal Reserve",
+        intent_hint="breaking_news",
+        depth="default",
+    )
+    assert explicit["news_rss"] > explicit["reddit"]

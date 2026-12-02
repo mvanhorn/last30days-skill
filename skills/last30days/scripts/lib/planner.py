@@ -711,10 +711,12 @@ def _sanitize_source_weights(
     else:
         default_weight = 1.0
     for source in eligible_sources:
-        source_weights.setdefault(source, default_weight)
+        weight = default_weight * 0.6 if source == "news_rss" else default_weight
+        source_weights.setdefault(source, weight)
     if intent_hint in DEFAULT_INTENT_CAPABILITIES and depth != "quick":
         for source in _default_sources_for_intent(intent_hint, eligible_sources):
-            source_weights.setdefault(source, default_weight)
+            weight = default_weight * 0.6 if source == "news_rss" else default_weight
+            source_weights.setdefault(source, weight)
     return _normalize_weights(source_weights)
 
 
@@ -1282,6 +1284,8 @@ def _default_cluster_mode(intent: str) -> str:
 
 def _default_source_weights(intent: str, sources: list[str]) -> dict[str, float]:
     base = {source: 1.0 for source in sources}
+    if "news_rss" in base:
+        base["news_rss"] = 0.75 if intent == "breaking_news" else 0.55
     if intent == "prediction":
         for source, bonus in {"polymarket": 2.5, "x": 1.3}.items():
             if source in base:

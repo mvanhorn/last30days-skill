@@ -22,6 +22,7 @@ import os
 import re
 import shutil
 from typing import Any, Dict, List
+from urllib.parse import parse_qs, urlparse
 
 from . import cjk, log, subproc
 from .relevance import token_overlap_relevance
@@ -30,9 +31,9 @@ from .relevance import token_overlap_relevance
 CLI_BIN = "news-rss-pp-cli"
 
 DEPTH_CONFIG = {
-    "quick": 8,
-    "default": 18,
-    "deep": 30,
+    "quick": 4,
+    "default": 8,
+    "deep": 15,
 }
 
 SEARCH_TIMEOUT = 30
@@ -150,10 +151,47 @@ def _record_iso_date(rec: Dict[str, Any]) -> str | None:
     return None
 
 
+def _unwrap_bing_redirect(raw_url: str) -> str:
+    """Extract the target publisher URL from Bing News ``apiclick.aspx`` redirects."""
+    if not raw_url:
+        return ""
+    try:
+        parsed = urlparse(raw_url)
+    except ValueError:
+        return raw_url
+    host = (parsed.hostname or "").lower()
+    if (host == "bing.com" or host.endswith(".bing.com")) and "/news/apiclick.aspx" in parsed.path.lower():
+        targets = parse_qs(parsed.query).get("url") or []
+        for candidate in targets:
+            cand = candidate.strip()
+            if not cand:
+                continue
+            try:
+                inner = urlparse(cand)
+            except ValueError:
+                continue
+            if inner.scheme.lower() in {"http", "https"} and inner.netloc:
+                return cand
+    return raw_url
+
+
+def _clean_publisher(raw: str) -> str:
+    """Trim SEO tagline suffixes from verbose RSS publisher names."""
+    pub = raw.strip()
+    if len(pub) <= 30:
+        return pub
+    for sep in (" - ", " | "):
+        if sep in pub:
+            head = pub.split(sep, 1)[0].strip()
+            if len(head) >= 2:
+                return head
+    return pub
+
+
 def _best_url(rec: Dict[str, Any]) -> str:
-    """Prefer a direct canonical publisher URL over a Google News redirect."""
-    canonical = str(rec.get("canonical_url") or "").strip()
-    url = str(rec.get("url") or "").strip()
+    """Prefer a direct canonical publisher URL over Google/Bing News redirects."""
+    canonical = _unwrap_bing_redirect(str(rec.get("canonical_url") or "").strip())
+    url = _unwrap_bing_redirect(str(rec.get("url") or "").strip())
     if canonical and "news.google.com/rss/articles/" not in canonical:
         return canonical
     return url or canonical
@@ -355,7 +393,7 @@ def parse_news_rss_response(
             continue
         seen_urls.add(url_key)
 
-        publisher = str(rec.get("publisher") or "").strip()
+        publisher = _clean_publisher(str(rec.get("publisher") or ""))
         domain = str(rec.get("publisher_domain") or "").strip()
         summary = str(rec.get("summary") or "").strip()
         content = str(rec.get("content") or "").strip()
@@ -374,16 +412,19 @@ def parse_news_rss_response(
         if isinstance(outlets_raw, list):
             for o in outlets_raw:
                 if isinstance(o, dict):
-                    pub = str(o.get("publisher") or "").strip()
+                    pub = _clean_publisher(str(o.get("publisher") or ""))
                     if pub and pub not in cluster_outlets:
                         cluster_outlets.append(pub)
-                elif isinstance(o, str) and o.strip() and o.strip() not in cluster_outlets:
-                    cluster_outlets.append(o.strip())
+                elif isinstance(o, str):
+                    pub = _clean_publisher(o)
+                    if pub and pub not in cluster_outlets:
+                        cluster_outlets.append(pub)
 
         if query:
             text_for_rel = f"{title} {body}".strip() if body != title else title
             rel = token_overlap_relevance(query, text_for_rel)
-            if rel < 0.15:
+            min_rel = 0.15 if cjk.has_cjk(query) else 0.20
+            if rel < min_rel:
                 continue
         else:
             rel = 0.7
