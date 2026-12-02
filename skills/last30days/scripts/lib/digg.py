@@ -189,7 +189,7 @@ _all_topic_search_lock = threading.Lock()
 
 # Strict allowlist for upstream Digg cluster IDs (short slugs and UUIDs).
 # Must start with an alphanumeric character so IDs can never be option-shaped
-# or inject path segments / query strings into https://di.gg/ai/{id}.
+# or inject path segments / query strings into https://digg.com/ai/{id}.
 _CLUSTER_ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
 _KNOWN_SEARCH_FLAGS = frozenset({"--topic", "--since", "--agent", "--limit", "--sort"})
 _UNKNOWN_FLAG_RE = re.compile(r"unknown flag:\s*(--[a-z0-9-]+)", re.IGNORECASE)
@@ -765,7 +765,7 @@ def is_upgrade_note(detail: Optional[str]) -> bool:
 def _build_url(cluster_url_id: str) -> str:
     if not _is_valid_cluster_id(cluster_url_id):
         raise ValueError(f"invalid Digg cluster_url_id: {cluster_url_id!r}")
-    return f"https://di.gg/ai/{cluster_url_id}"
+    return f"https://digg.com/ai/{cluster_url_id}"
 
 
 def _rank_score(rank: Optional[int]) -> float:
@@ -870,7 +870,7 @@ def parse_digg_response(
     A result carrying ``url`` comes from the all-topic search: its link,
     date and engagement are read from the story itself. Any other result
     is a digg-pp-cli 2026.10.x cluster and keeps the older path, with a
-    ``di.gg/ai`` link and a date derived from ``firstPostAge``.
+    ``digg.com/ai`` link and a date derived from ``firstPostAge``.
 
     Args:
         response: payload from ``search_digg``.

@@ -1520,7 +1520,7 @@ def test_high024_mock_run_skips_digg_enrich_source_items(monkeypatch):
         source="digg",
         title="Second Digg cluster on ai agents",
         body="Another angle on ai agents.",
-        url="https://di.gg/ai/mock2def-ai-agents",
+        url="https://digg.com/ai/mock2def-ai-agents",
         engagement={"postCount": 3, "uniqueAuthors": 2, "rank": 18, "rank_score": 33.0},
         metadata={"posts": []},
     )

@@ -1114,7 +1114,7 @@ def _mock_discovery_items(
             items.append({
                 "id": f"discovery-d-{index}",
                 "title": label,
-                "url": f"https://di.gg/ai/{slug}",
+                "url": f"https://digg.com/ai/{slug}",
                 "tldr": label,
                 "date": published,
                 "engagement": {"postCount": 30 - index, "uniqueAuthors": 12 - index},
@@ -9555,7 +9555,7 @@ def _mock_stream_results(source: str, subquery: schema.SubQuery) -> tuple[list[d
             {
                 "id": "mock1abc",
                 "title": f"Digg cluster about {subquery.search_query}",
-                "url": f"https://di.gg/ai/mock1abc-{slug}",
+                "url": f"https://digg.com/ai/mock1abc-{slug}",
                 "tldr": f"Curated cluster summarizing recent {subquery.search_query} discussion across the AI 1000.",
                 "author": "",
                 "date": dates.get_date_range(3)[0],
@@ -9579,7 +9579,7 @@ def _mock_stream_results(source: str, subquery: schema.SubQuery) -> tuple[list[d
             {
                 "id": "mock2def",
                 "title": f"Second Digg cluster on {subquery.search_query}",
-                "url": f"https://di.gg/ai/mock2def-{slug}",
+                "url": f"https://digg.com/ai/mock2def-{slug}",
                 "tldr": f"Another angle on {subquery.search_query}.",
                 "author": "",
                 "date": dates.get_date_range(8)[0],
