@@ -2,7 +2,9 @@
 
 import datetime
 
-from lib import normalize, pipeline, juejin
+import pytest
+
+from lib import health, juejin, normalize, pipeline
 
 UTC = datetime.timezone.utc
 
@@ -216,13 +218,19 @@ def test_later_page_failure_keeps_the_pages_fetched(monkeypatch):
     assert "error" not in result
 
 
-def test_malformed_later_page_keeps_items_but_reports_partial(monkeypatch):
+@pytest.mark.parametrize(("title", "expected_urls", "expected_state"), [
+    ("Claude Code one", ["https://juejin.cn/post/1"], health.PARTIAL),
+    ("Weekend hiking trails", [], health.ERROR),
+])
+def test_malformed_later_page_reports_outcome_for_retained_items(
+    monkeypatch, title, expected_urls, expected_state,
+):
     from lib import schema
 
     def request(method, url, headers=None, json_data=None, **kwargs):
         assert url == juejin.SEARCH_URL
         if json_data["cursor"] == "0":
-            return {"err_no": 0, "data": [_row(1, "Claude Code one")],
+            return {"err_no": 0, "data": [_row(1, title)],
                     "has_more": True, "cursor": "1"}
         return {"err_no": 0, "data": {"items": []}}
 
@@ -234,9 +242,9 @@ def test_malformed_later_page_keeps_items_but_reports_partial(monkeypatch):
         depth="default", date_range=("2026-10-28", "2026-11-27"),
         runtime=None, mock=False,
     )
-    assert [item["url"] for item in items] == ["https://juejin.cn/post/1"]
+    assert [item["url"] for item in items] == expected_urls
     outcome = artifact["_source_outcome"]
-    assert outcome["state"] == schema.PARTIAL
+    assert outcome["state"] == expected_state
     assert "page 2" in outcome["detail"]
     assert outcome["attempted"] is True
 
