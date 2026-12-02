@@ -271,7 +271,7 @@ git clone https://github.com/mvanhorn/last30days-skill.git
 ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 ```
 
-Символічне посилання синхронізує встановлений скіл із вашою робочою копією під час редагування — повторне копіювання не потрібне. Для `claude.ai` зберіть файл `.skill` із вихідного коду: `bash skills/last30days/scripts/build-skill.sh` створить `dist/last30days.skill`.
+Символічне посилання синхронізує встановлений скіл із вашою робочою копією під час редагування — повторне копіювання не потрібне. Для `claude.ai` зберіть файл `.skill` із вихідного коду: `bash skills/last30days/scripts/build-skill.sh` створить `dist/last30days.skill`. У Windows виконайте `py -3 -I scripts/build_skill.py` в PowerShell.
 
 Reddit (із коментарями), Hacker News, Polymarket і GitHub працюють одразу, плюс патентні заявки та сторінки вакансій для тем про компанії. Нуль конфігурації. Запустіть `/last30days` один раз, і майстер налаштування за 30 секунд відкриє більше джерел, зокрема безплатні CLI для arXiv та Techmeme.
 
