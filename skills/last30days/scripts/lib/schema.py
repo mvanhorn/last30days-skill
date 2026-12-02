@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 from dataclasses import asdict, dataclass, field, is_dataclass
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 import re
 from typing import Any, Literal
 
@@ -611,8 +612,29 @@ def query_plan_from_dict(payload: dict[str, Any]) -> QueryPlan:
     )
 
 
+def _valid_saved_repo_count(value: Any) -> bool:
+    """Older reports can encode a whole count as a string or float."""
+    if type(value) is int:
+        return value >= 0
+    if not isinstance(value, (str, float)):
+        return False
+    try:
+        count = Decimal(str(value))
+    except InvalidOperation:
+        return False
+    return count.is_finite() and count >= 0 and count == count.to_integral_value()
+
+
 def source_item_from_dict(payload: dict[str, Any]) -> SourceItem:
-    meta = payload.get("metadata") or {}
+    meta = dict(payload.get("metadata") or {})
+    engagement = dict(payload.get("engagement") or {})
+    if payload["source"] == "github":
+        for key in ("stars", "open_issues"):
+            if key in engagement and not _valid_saved_repo_count(engagement[key]):
+                del engagement[key]
+        if "stars" not in engagement and "open_issues" not in engagement:
+            meta.pop("repo_counts_observed_at", None)
+            meta.pop("repo_counts_observed_on", None)
     return SourceItem(
         item_id=payload["item_id"],
         source=payload["source"],
@@ -623,11 +645,11 @@ def source_item_from_dict(payload: dict[str, Any]) -> SourceItem:
         container=payload.get("container"),
         published_at=payload.get("published_at"),
         date_confidence=payload.get("date_confidence") or "low",
-        engagement=dict(payload.get("engagement") or {}),
+        engagement=engagement,
         relevance_hint=float(_first_non_none(payload.get("relevance_hint"), 0.5)),
         why_relevant=payload.get("why_relevant") or "",
         snippet=payload.get("snippet") or "",
-        metadata=dict(meta),
+        metadata=meta,
         local_relevance=_first_non_none(payload.get("local_relevance"), meta.get("local_relevance")),
         freshness=_first_non_none(payload.get("freshness"), meta.get("freshness")),
         engagement_score=_first_non_none(payload.get("engagement_score"), meta.get("engagement_score")),
@@ -637,6 +659,10 @@ def source_item_from_dict(payload: dict[str, Any]) -> SourceItem:
 
 
 def candidate_from_dict(payload: dict[str, Any]) -> Candidate:
+    meta = dict(payload.get("metadata") or {})
+    stars = meta.get("github_stars")
+    if isinstance(stars, dict):
+        meta["github_stars"] = {repo: count for repo, count in stars.items() if _valid_saved_repo_count(count)}
     return Candidate(
         candidate_id=payload["candidate_id"],
         item_id=payload["item_id"],
@@ -659,7 +685,7 @@ def candidate_from_dict(payload: dict[str, Any]) -> Candidate:
         fun_score=float(payload["fun_score"]) if payload.get("fun_score") is not None else None,
         fun_explanation=payload.get("fun_explanation"),
         cluster_id=payload.get("cluster_id"),
-        metadata=dict(payload.get("metadata") or {}),
+        metadata=meta,
     )
 
 

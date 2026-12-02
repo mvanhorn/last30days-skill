@@ -268,6 +268,48 @@ def test_failed_enrichment_of_same_push_does_not_replace_measured_copy():
         )
 
 
+def test_old_repository_counts_cannot_subtract_from_other_cards():
+    good = _item("one", {"stars": 2, "open_issues": 7})
+    bad = _item("two", {"stars": 2, "open_issues": -3}, "https://github.com/other/two")
+    for item in (good, bad):
+        item.metadata["labels"] = ["project-mode"]
+    payload = {
+        "topic": "projects", "range_from": START, "range_to": END, "generated_at": END,
+        "provider_runtime": {"reasoning_provider": "local", "planner_model": "fixture", "rerank_model": "fixture"},
+        "query_plan": {"intent": "product", "freshness_mode": "balanced_recent", "cluster_mode": "none", "raw_topic": "projects"},
+        "items_by_source": {"github": [schema.to_dict(good), schema.to_dict(bad)]},
+    }
+    report = schema.report_from_dict(payload)
+    [one, two] = report.items_by_source["github"]
+    assert one.engagement == good.engagement and two.engagement == {"stars": 2}
+    assert payload["items_by_source"]["github"][1]["engagement"]["open_issues"] == -3
+    [line] = render._build_source_footer_lines(report)
+    assert "7 open issues/PRs" in line and "open issues/PRs measured on 1 of 2 repository cards" in line
+    assert render._aggregate_engagement("github", [one, two]) == "4stars, 7open"
+
+
+@pytest.mark.parametrize("invalid", [False, -1, 1.25, "NaN", "missing"])
+def test_old_invalid_star_enrichments_preserve_measured_siblings(invalid):
+    payload = {"candidate_id": "C1", "item_id": "G1", "source": "reddit", "title": "Projects",
+               "metadata": {"github_stars": {"a/b": invalid, "c/d": 0, "e/f": 27}}}
+    cached = schema.candidate_from_dict(payload)
+    assert cached.metadata["github_stars"] == {"c/d": 0, "e/f": 27}
+    assert "a/b" in payload["metadata"]["github_stars"]
+    item = schema.to_dict(_item("G1", {"stars": invalid, "contributed_prs": 1}))
+    item["metadata"] = {"repo_counts_observed_on": END}
+    restored = schema.source_item_from_dict(item)
+    assert restored.engagement == {"contributed_prs": 1} and not schema.github_repo_count_time(restored)
+
+
+def test_loading_older_whole_count_encodings_keeps_their_evidence():
+    raw = schema.to_dict(_item("G1", {"stars": "7.00", "open_issues": 0.0}))
+    raw["metadata"] = {"repo_counts_observed_on": END}
+    item = schema.source_item_from_dict(raw)
+    assert item.engagement == raw["engagement"] and schema.github_repo_count_time(item)
+    raw.update(source="reddit", engagement={"score": -3})
+    assert schema.source_item_from_dict(raw).engagement == {"score": -3}
+
+
 def test_footer_labels_each_counter_and_keeps_real_comments():
     report = schema.Report(
         topic="t", range_from=START, range_to=END, generated_at=f"{END}T12:00:00Z",
