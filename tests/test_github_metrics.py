@@ -73,11 +73,20 @@ def _person_item(label):
     ids=["recent-push", "own-repo", "external-repo", "velocity", "project"],
 )
 def test_collector_counters_are_not_comments(collect, key, count):
-    item = collect()
+    observed = "2026-11-03"
+    with patch.object(github.dates, "get_date_range", return_value=(observed, observed)):
+        item = collect()
     assert item["engagement"][key] == count
     assert "comments" not in item["engagement"]
     assert item["metadata"].get("comment_count", 0) == 0
-    assert normalize._normalize_github("github", item, 0, START, END).engagement[key] == count
+    card = normalize._normalize_github("github", item, 0, START, END)
+    assert card.engagement[key] == count
+    if "stars" in card.engagement:
+        assert item["metadata"]["repo_counts_observed_on"] == observed
+        assert card.metadata["repo_counts_observed_on"] == observed
+        assert f"Repository counts observed {observed} UTC" in card.snippet
+    else:
+        assert "repo_counts_observed_on" not in card.metadata
 
 
 def test_project_description_survives_normalization_for_local_ranking():

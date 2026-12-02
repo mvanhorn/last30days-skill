@@ -356,6 +356,66 @@ def test_github_snapshot_cards_are_visible_but_do_not_count_as_recent_events():
     assert any("1 of 2 dated items" in note for note in render.collect_html_warnings(restored))
 
 
+def test_archived_github_counts_keep_their_observation_date_across_renderers():
+    repo = schema.SourceItem(
+        item_id="repo", source="github", title="Release", body="", url="https://github.com/example/one",
+        published_at="2026-07-08", engagement={"stars": 1200, "open_issues": 17},
+        metadata={"repo_counts_observed_on": "2026-07-12"},
+    )
+    profile = schema.SourceItem(
+        item_id="person", source="github", title="Contribution velocity", body="", url="https://github.com/example",
+        engagement={"merged_prs": 3, "total_prs": 8},
+    )
+    report = _report(items_by_source={"github": [repo, profile]})
+    report.generated_at = "2026-07-15T00:30:00+02:00"
+    restored = schema.report_from_dict(schema.to_dict(report))
+    note = "stars and open issues/PRs observed 2026-07-12 UTC"
+    for output in (
+        render.render_compact(restored), render.render_full(restored, save_path="saved.md"),
+        render.render_for_html(restored), render.render_comparison_multi([("A", restored), ("B", report)]),
+        render.render_for_html_comparison([("A", restored), ("B", report)]),
+    ):
+        line = next(line for line in output.splitlines() if "🐙 GitHub:" in line)
+        assert "1,200 stars" in line and "3 merged" in line and "8 total PRs" in line
+        assert note in line
+    assert note in "\n".join(render._render_stats(restored))
+
+    # Old captures only have a report time. Keep the UTC report date distinct from an observation.
+    repo.metadata.clear()
+    restored = schema.report_from_dict(schema.to_dict(report))
+    line = render._build_source_footer_lines(restored)[0]
+    assert "stars and open issues/PRs at retrieval (report generated 2026-07-14 UTC)" in line
+    assert "observed" not in line
+
+
+def test_multiple_github_observation_days_and_undated_rows_in_a_drill():
+    def repo(name, day):
+        return schema.SourceItem(
+            item_id=name, source="github", title=name, body="", url=f"https://github.com/example/{name}",
+            engagement={"stars": 2}, metadata={"repo_counts_observed_on": day},
+        )
+
+    older = repo("one", "2026-07-12")
+    newer = repo("two", "2026-07-15")
+    report = _report(items_by_source={"github": [newer, older]})
+    report.generated_at = "2026-07-15T20:00:00Z"
+    report.artifacts["drill_history"] = [{"target": "two"}]
+    assert "4 stars │ stars observed 2026-07-12 to 2026-07-15 UTC" in render._build_source_footer_lines(report)[0]
+    older.engagement["stars"] = 0
+    assert "2 stars │ stars observed 2026-07-12 to 2026-07-15 UTC" in render._build_source_footer_lines(report)[0]
+    older.metadata["repo_counts_observed_on"] = "unrecorded"
+    report.range_to = "2026-07-15"
+    line = render._build_source_footer_lines(report)[0]
+    assert "stars at retrieval (report generated 2026-07-15 UTC)" in line and "observed" not in line
+
+    # A current-window report keeps its normal footer even when reopened later.
+    report.items_by_source["github"] = [newer]
+    assert render._build_source_footer_lines(report) == ["🐙 GitHub: 1 item │ 2 stars"]
+    newer.engagement = {"merged_prs": 3}
+    report.range_to = "2026-07-10"
+    assert render._build_source_footer_lines(report) == ["🐙 GitHub: 1 item │ 3 merged"]
+
+
 def test_raw_results_only_footer_includes_freshness_line():
     """AE3: raw-results-only footer still includes the freshness line.
 

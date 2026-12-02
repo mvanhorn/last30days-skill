@@ -1236,6 +1236,8 @@ def _normalize_github(
             "state": metadata.get("state", ""),
             "is_pr": metadata.get("is_pr", False),
             "date_is_snapshot": bool(metadata.get("date_is_snapshot")),
+            **({"repo_counts_observed_on": metadata["repo_counts_observed_on"]}
+               if metadata.get("repo_counts_observed_on") else {}),
             **({"repo_description": metadata["repo_description"]} if "repo_description" in metadata else {}),
         },
     )
