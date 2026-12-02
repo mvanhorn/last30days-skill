@@ -2,11 +2,12 @@
 
 import io
 import urllib.parse
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 import pytest
 
-from lib import github, normalize, render, schema
+from lib import dedupe, fusion, github, normalize, render, schema
 
 START, END = "2026-10-01", "2026-10-25"
 
@@ -74,7 +75,11 @@ def _person_item(label):
 )
 def test_collector_counters_are_not_comments(collect, key, count):
     observed = "2026-11-03"
-    with patch.object(github.dates, "get_date_range", return_value=(observed, observed)):
+    received = datetime(2026, 11, 3, 9, 21, 5, tzinfo=timezone.utc)
+    with patch.object(github, "datetime", wraps=datetime) as clock, patch.object(
+        github.dates, "get_date_range", return_value=(observed, observed)
+    ):
+        clock.now.return_value = received
         item = collect()
     assert item["engagement"][key] == count
     assert "comments" not in item["engagement"]
@@ -82,11 +87,11 @@ def test_collector_counters_are_not_comments(collect, key, count):
     card = normalize._normalize_github("github", item, 0, START, END)
     assert card.engagement[key] == count
     if "stars" in card.engagement:
-        assert item["metadata"]["repo_counts_observed_on"] == observed
-        assert card.metadata["repo_counts_observed_on"] == observed
+        assert item["metadata"]["repo_counts_observed_at"] == received.isoformat()
+        assert card.metadata["repo_counts_observed_at"] == received.isoformat()
         assert f"Repository counts observed {observed} UTC" in card.snippet
     else:
-        assert "repo_counts_observed_on" not in card.metadata
+        assert "repo_counts_observed_at" not in card.metadata
 
 
 def test_project_description_survives_normalization_for_local_ranking():
@@ -114,6 +119,52 @@ def _item(item_id, engagement, url="https://github.com/alice/own"):
     return schema.SourceItem(
         item_id=item_id, source="github", title="t", body="", url=url, engagement=engagement,
     )
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("include_issues", [True, False])
+def test_repeated_repo_keeps_one_observation_and_independent_activity(reverse, include_issues):
+    older = _item("older", {"stars": 120, "open_issues": 5, "contributed_prs": 4})
+    older.metadata = {"repo_counts_observed_at": "2026-11-04T08:30:00Z", "date_is_snapshot": True,
+                      "top_comments": [{"excerpt": "A previous comment"}]}
+    older.title = older.snippet = older.body = "Earlier measurement: 120 stars and five open issues and PRs"
+    older.published_at = "2026-10-02"
+    newer = _item("newer", {"stars": 100}, url="https://github.com/alice/own/")
+    if include_issues:
+        newer.engagement["open_issues"] = 17
+    newer.title = newer.snippet = newer.body = "Later measurement: 100 stars"
+    newer.published_at = "2026-10-25"
+    newer.metadata = {"repo_counts_observed_at": "2026-11-04T09:30:00Z", "date_is_snapshot": False}
+
+    [merged] = dedupe.dedupe_items([newer, older] if reverse else [older, newer])
+    assert merged.engagement == {**newer.engagement, "contributed_prs": 4}
+    assert merged.metadata["repo_counts_observed_at"] == newer.metadata["repo_counts_observed_at"]
+    assert (merged.title, merged.body, merged.snippet) == (newer.title, newer.body, newer.snippet)
+    assert merged.published_at == newer.published_at and not merged.metadata["date_is_snapshot"]
+    assert merged.metadata["top_comments"] == older.metadata["top_comments"]
+    assert older.engagement["stars"] == 120 and "top_comments" not in newer.metadata
+
+    plan = schema.QueryPlan(
+        raw_topic="repo", intent="general", freshness_mode="balanced_recent", cluster_mode="story",
+        subqueries=[schema.SubQuery(label=label, search_query="repo", ranking_query="repo", sources=["github"])
+                    for label in ("a", "b")], source_weights={"github": 1.0},
+    )
+    rows = [newer, older] if reverse else [older, newer]
+    [candidate] = fusion.weighted_rrf({("a", "github"): rows[:1], ("b", "github"): rows[1:]}, plan, pool_limit=2)
+    assert (candidate.title, candidate.snippet) == (newer.title, newer.snippet)
+    assert schema.candidate_primary_item(candidate).engagement == merged.engagement
+
+
+def test_day_only_and_legacy_repository_snapshots_remain_coherent():
+    legacy = _item("legacy", {"stars": 10, "open_issues": 8})
+    dated = _item("dated", {"stars": 0, "open_issues": 0})
+    dated.metadata = {"repo_counts_observed_on": "2026-11-03"}
+    for pair in ([legacy, dated], [dated, legacy]):
+        [merged] = dedupe.dedupe_items(pair)
+        assert merged.engagement == dated.engagement and merged.metadata == dated.metadata
+    dated.metadata.clear()
+    [merged] = dedupe.dedupe_items([dated, legacy])
+    assert merged.engagement == dated.engagement and not merged.metadata
 
 
 def test_footer_labels_each_counter_and_keeps_real_comments():

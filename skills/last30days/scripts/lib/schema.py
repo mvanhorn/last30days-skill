@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import re
 from typing import Any, Literal
 
-from . import health
+from . import dates, health
 
 
 def _drop_none(value: Any) -> Any:
@@ -104,6 +104,13 @@ class SourceItem:
     engagement_score: float | None = None
     source_quality: float | None = None
     local_rank_score: float | None = None
+
+
+def github_repo_count_time(item: SourceItem) -> datetime | None:
+    """UTC time of the GitHub metadata response, including older day-only receipts."""
+    metadata = item.metadata or {}
+    return (dates.parse_date(metadata.get("repo_counts_observed_at"))
+            or dates.parse_date(metadata.get("repo_counts_observed_on")))
 
 
 @dataclass

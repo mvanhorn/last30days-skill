@@ -17,6 +17,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait as futures_wait
+from datetime import datetime, timezone
 from http.client import HTTPException
 from typing import Any, Callable, Dict, List, Optional
 
@@ -858,7 +859,7 @@ def _fetch_latest_releases(
 
 def _add_repo_details(
     lines: List[str], releases: List[Dict[str, Any]], readme: Optional[str] = None,
-    *, as_of: Optional[str], counts_observed_on: Optional[str] = None,
+    *, as_of: Optional[str], counts_observed_at: Optional[str] = None,
     readme_limit: int = 300, release_label: str = "Latest release",
 ) -> None:
     if readme:
@@ -870,8 +871,9 @@ def _add_repo_details(
     if as_of:
         # Normalized snippets are truncated. Keep dated evidence ahead of a long live README.
         note = "  Repository counts, descriptions, README and issue status are current at retrieval."
-        if counts_observed_on:
-            note = (f"  Repository counts observed {counts_observed_on} UTC. "
+        observed = dates.parse_date(counts_observed_at)
+        if observed:
+            note = (f"  Repository counts observed {observed.date()} UTC. "
                     "Descriptions, README and issue status are current at retrieval.")
         if not versions:
             versions.append(f"  No verified release evidence through {as_of} is available for this card.")
@@ -949,7 +951,7 @@ def _fetch_repo_info(repo: str, token: str, *, failure_out: Optional[List[str]] 
         return None
     return {
         "stars": data.get("stargazers_count", 0),
-        "repo_counts_observed_on": dates.get_date_range(0)[1],
+        "repo_counts_observed_at": datetime.now(timezone.utc).isoformat(),
         "created_on": _parse_date(data.get("created_at")),
         "forks": data.get("forks_count", 0),
         "description": (data.get("description") or "")[:200],
@@ -1093,7 +1095,7 @@ def search_github_person(
     own_repos_data = found.get("items") if isinstance(found, dict) else []
     own_repos_info: List[Dict[str, Any]] = []
     if own_repos_data and isinstance(own_repos_data, list):
-        observed_on = dates.get_date_range(0)[1]
+        observed_at = datetime.now(timezone.utc).isoformat()
         for r in own_repos_data:
             created = _parse_date(r.get("created_at"))
             if as_of and created and created > as_of:
@@ -1103,7 +1105,7 @@ def search_github_person(
                 own_repos_info.append({
                     "full_name": full_name,
                     "stars": r.get("stargazers_count", 0),
-                    "repo_counts_observed_on": observed_on,
+                    "repo_counts_observed_at": observed_at,
                     "forks": r.get("forks_count", 0),
                     "description": (r.get("description") or "")[:200],
                     "language": r.get("language") or "",
@@ -1186,14 +1188,14 @@ def search_github_person(
             releases = enrichment.get("releases", [])
 
             stars = repo_info["stars"] if repo_info else 0
-            observed_on = (repo_info or {}).get("repo_counts_observed_on")
+            observed_at = (repo_info or {}).get("repo_counts_observed_at")
             stars_str = _format_stars(stars)
             desc = repo_info["description"] if repo_info else ""
 
             snippet_parts = [f"Contributed {pr_count} merged PRs to {repo} ({stars_str} stars)"]
             if desc:
                 snippet_parts.append(f"  {desc}")
-            _add_repo_details(snippet_parts, releases, as_of=as_of, counts_observed_on=observed_on)
+            _add_repo_details(snippet_parts, releases, as_of=as_of, counts_observed_at=observed_at)
 
             idx += 1
             items.append({
@@ -1211,7 +1213,7 @@ def search_github_person(
                 "engagement": {"stars": stars, "contributed_prs": pr_count},
                 "metadata": {
                     "labels": ["person-profile", "external-repo"],
-                    "repo_counts_observed_on": observed_on,
+                    "repo_counts_observed_at": observed_at,
                     "state": "open",
                     "comment_count": 0,
                     "reactions": stars,
@@ -1231,7 +1233,7 @@ def search_github_person(
 
             repo_name = own_repo["full_name"]
             stars = own_repo["stars"]
-            observed_on = own_repo["repo_counts_observed_on"]
+            observed_at = own_repo["repo_counts_observed_at"]
             stars_str = _format_stars(stars)
             open_issues = own_repo["open_issues"]
             desc = own_repo["description"]
@@ -1243,7 +1245,7 @@ def search_github_person(
             snippet_parts = [f"Own project: {repo_name} ({stars_str} stars, {open_issues} open issues/PRs)"]
             if desc:
                 snippet_parts.append(f"  {desc}")
-            _add_repo_details(snippet_parts, releases, readme, as_of=as_of, counts_observed_on=observed_on)
+            _add_repo_details(snippet_parts, releases, readme, as_of=as_of, counts_observed_at=observed_at)
             feat = top_issues.get("top_feature_request")
             if feat:
                 snippet_parts.append(f"  Top feature request: \"{feat['title']}\" ({feat['reactions']} reactions, {feat['comments']} comments)")
@@ -1267,7 +1269,7 @@ def search_github_person(
                 "engagement": {"stars": stars, "open_issues": open_issues},
                 "metadata": {
                     "labels": ["person-profile", "own-repo"],
-                    "repo_counts_observed_on": observed_on,
+                    "repo_counts_observed_at": observed_at,
                     "state": "open",
                     "comment_count": 0,
                     "reactions": stars,
@@ -1402,7 +1404,7 @@ def _person_recent_pushes(
         name = repo["full_name"]
         info = repo_info.get(name, {})
         stars = info.get("stars", 0)
-        observed_on = info.get("repo_counts_observed_on")
+        observed_at = info.get("repo_counts_observed_at")
         stars_str = _format_stars(stars)
         open_issues = info.get("open_issues", 0)
         enrichment = enrichments.get(name, {})
@@ -1416,7 +1418,7 @@ def _person_recent_pushes(
         if info.get("description"):
             snippet_parts.append(f"  {info['description']}")
         _add_repo_details(snippet_parts, releases, readme, as_of=as_of,
-                          counts_observed_on=observed_on, release_label="Release")
+                          counts_observed_at=observed_at, release_label="Release")
 
         items.append({
             "id": f"GH{idx}",
@@ -1436,7 +1438,7 @@ def _person_recent_pushes(
             "engagement": {"stars": stars, "open_issues": open_issues},
             "metadata": {
                 "labels": ["person-profile", "recent-push"],
-                "repo_counts_observed_on": observed_on,
+                "repo_counts_observed_at": observed_at,
                 "state": "open",
                 "comment_count": 0,
                 "reactions": stars,
@@ -1556,7 +1558,7 @@ def search_github_project(
             top_issues = enrichment.get("top_issues", {})
 
             stars = info["stars"]
-            observed_on = info.get("repo_counts_observed_on")
+            observed_at = info.get("repo_counts_observed_at")
             stars_str = _format_stars(stars)
             open_issues = info["open_issues"]
             desc = info["description"]
@@ -1566,7 +1568,7 @@ def search_github_project(
             if desc:
                 snippet_parts.append(f"  {desc}")
             _add_repo_details(snippet_parts, releases, readme, as_of=as_of,
-                              counts_observed_on=observed_on, readme_limit=400)
+                              counts_observed_at=observed_at, readme_limit=400)
             feat = top_issues.get("top_feature_request")
             if feat:
                 snippet_parts.append(f"  Top feature request: \"{feat['title']}\" ({feat['reactions']} reactions, {feat['comments']} comments)")
@@ -1589,7 +1591,7 @@ def search_github_project(
                 "engagement": {"stars": stars, "open_issues": open_issues},
                 "metadata": {
                     "labels": ["project-mode"],
-                    "repo_counts_observed_on": observed_on,
+                    "repo_counts_observed_at": observed_at,
                     "repo_description": desc or "",
                     "state": "open",
                     "comment_count": 0,

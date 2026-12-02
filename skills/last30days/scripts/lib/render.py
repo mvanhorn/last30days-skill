@@ -3969,7 +3969,7 @@ def _github_repo_count_note(report: schema.Report, items: list[schema.SourceItem
     for item in items:
         engagement = item.engagement if isinstance(item.engagement, dict) else {}
         if any(_coerce_numeric(engagement.get(key)) is not None for key in counters):
-            observed = dates.parse_date((item.metadata or {}).get("repo_counts_observed_on"))
+            observed = schema.github_repo_count_time(item)
             observed_days.add(observed.date() if observed else None)
     generated = dates.parse_date(report.generated_at)
     dated = sorted(day for day in observed_days if day is not None)
