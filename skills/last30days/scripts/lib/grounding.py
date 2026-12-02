@@ -77,8 +77,7 @@ def brave_search(
     )
     items = []
     for i, r in enumerate((data.get("web", {}).get("results", []))[:count]):
-        raw_date = r.get("page_age") or ""
-        pub_date = _normalize_date(raw_date[:10]) if raw_date else None
+        pub_date = dates.provider_publication_day(r.get("page_age"))
         if _known_date_out_of_range(pub_date, date_range):
             continue
         items.append({
@@ -188,8 +187,7 @@ def exa_search(
         url = r.get("url", "")
         if not url:
             continue
-        raw_date = r.get("publishedDate") or ""
-        pub_date = _normalize_date(raw_date.split("T")[0] if "T" in raw_date else raw_date[:10]) if raw_date else None
+        pub_date = dates.provider_publication_day(r.get("publishedDate"))
         if date_range and _known_date_out_of_range(pub_date, date_range):
             continue
         metadata = {}
@@ -308,8 +306,7 @@ def parallel_search(
         url = r.get("url", "")
         if not url:
             continue
-        raw_date = r.get("publish_date") or ""
-        pub_date = _normalize_date(raw_date[:10]) if raw_date else None
+        pub_date = dates.provider_publication_day(r.get("publish_date"))
         if _known_date_out_of_range(pub_date, date_range):
             continue
         if pub_date is None and not current_window:

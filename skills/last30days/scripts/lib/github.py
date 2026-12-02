@@ -631,7 +631,7 @@ def enrich_with_comments(
         reverse=True,
     )
     to_enrich = by_reactions[:limit]
-    as_of = _historical_cutoff(to_date) if to_date else None
+    as_of = dates.historical_cutoff(to_date)
 
     _log(f"Enriching top {len(to_enrich)} items with comments")
 
@@ -809,11 +809,6 @@ def _fetch_readme_snippet(repo: str, max_chars: int = 500) -> Optional[str]:
     if last_double_newline > max_chars // 3:
         return cut[:last_double_newline].rstrip()
     return cut.rstrip() + "..."
-
-
-def _historical_cutoff(to_date: str) -> Optional[str]:
-    """Only a window ending before the current UTC day needs historical lookup."""
-    return to_date if to_date < dates.get_date_range(0)[1] else None
 
 
 _RELEASE_HISTORY_PAGES = 3
@@ -1026,7 +1021,7 @@ def search_github_person(
     _log(f"Person-mode search for @{username} (since {from_date})")
 
     # Phase 1: PR velocity via search API
-    as_of = _historical_cutoff(to_date)
+    as_of = dates.historical_cutoff(to_date)
     author_query = f"is:public author:{username} type:pr created:{from_date}..{to_date}"
     total_q = urllib.parse.quote(author_query)
     merged_by = f" merged:<={as_of}" if as_of else ""
@@ -1371,7 +1366,7 @@ def _person_recent_pushes(
     selected = recent[:limits["own_repos"]]
 
     enrichments: Dict[str, Dict[str, Any]] = {}
-    as_of = _historical_cutoff(to_date)
+    as_of = dates.historical_cutoff(to_date)
     _log(f"Public events: enriching {len(selected)} top-ranked repositories")
     with ThreadPoolExecutor(max_workers=8) as executor:
         enrichment_futures = {
@@ -1513,7 +1508,7 @@ def search_github_project(
 
     items: List[Dict[str, Any]] = []
 
-    as_of = _historical_cutoff(to_date)
+    as_of = dates.historical_cutoff(to_date)
     with ThreadPoolExecutor(max_workers=min(8, len(repos))) as executor:
         futures = {
             executor.submit(_enrich_project_repo, repo, resolved_token, as_of): repo
