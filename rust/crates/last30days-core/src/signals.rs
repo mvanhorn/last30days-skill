@@ -121,7 +121,7 @@ const VIEW_ENGAGEMENT_LOG_REFERENCE: f64 = 11.5;
 pub fn source_quality(source: &str) -> f64 {
     match source {
         "arxiv" => 0.9,
-        "youtube" | "digg" | "techmeme" => 0.85,
+        "youtube" | "digg" | "techmeme" | "news_rss" => 0.85,
         "hackernews" | "amazon" => 0.8,
         "devto" | "trustpilot" => 0.78,
         "corpus" | "juejin" => 0.75,
@@ -155,6 +155,7 @@ fn is_no_engagement_score_source(source: &str) -> bool {
             | "telegram"
             | "arxiv"
             | "techmeme"
+            | "news_rss"
             | "dripstack"
             | "corpus"
     )

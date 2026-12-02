@@ -55,7 +55,7 @@ Auto setup gives you the core sources free in about 30 seconds:
 - Reddit with comments - free keyless discovery (Reddit search + shreddit), no API key needed.
 - YouTube search + transcripts - installs yt-dlp (open source, 190K+ GitHub stars).
 - Digg - trending news, GitHub stars, and pipeline feeds - installs the free, keyless Digg CLI.
-- arXiv (papers) + Techmeme (tech-news) - install free, keyless Printing Press CLIs and run on any topic (arXiv is relevance + recency gated to research topics).
+- arXiv (papers) + Techmeme (tech-news) + News RSS (mainstream news & OPML feeds) - install free, keyless Printing Press CLIs and run on any topic (arXiv is relevance + recency gated to research topics).
 - Yahoo Finance - the share-price move over your 30 days - installs the free, keyless Yahoo Finance CLI; shows only when your topic is a listed company or the person who leads one.
 - StockTwits - retail trader sentiment - auto-on when your topic is a ticker or crypto (e.g. "$NVDA earnings", "bitcoin"), off for everything else.
 - Trustpilot - brand/company review sentiment - opt-in (add trustpilot to INCLUDE_SOURCES), off by default.
@@ -448,6 +448,7 @@ def _install_digg_cli() -> Tuple[bool, str, str, str]:
 PP_DEFAULT_SOURCES: list[tuple[str, str, str]] = [
     ("arxiv", "arxiv", "arxiv-pp-cli"),
     ("techmeme", "techmeme", "techmeme-pp-cli"),
+    ("news_rss", "news-rss", "news-rss-pp-cli"),
     # Not a search source: it adds the share-price line when a topic resolves
     # to a listed company (lib/yahoo_finance.py gates on the same binary).
     ("yahoo_finance", "yahoo-finance", "yahoo-finance-pp-cli"),
@@ -991,7 +992,10 @@ def get_setup_status_text(results: Dict[str, Any]) -> str:
 
     pp_sources = results.get("pp_sources", {})
     pp_name: dict[str, str] = {
-        "arxiv": "arXiv", "techmeme": "Techmeme", "yahoo_finance": "Yahoo Finance",
+        "arxiv": "arXiv",
+        "techmeme": "Techmeme",
+        "news_rss": "News RSS",
+        "yahoo_finance": "Yahoo Finance",
     }
     # The catalog install takes the slug, which is not always the source key
     # (yahoo_finance installs as yahoo-finance).

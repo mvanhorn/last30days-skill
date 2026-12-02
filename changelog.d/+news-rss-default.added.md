@@ -1,0 +1,1 @@
+Added News RSS (`news_rss`, powered by the free keyless `news-rss-pp-cli` from `@mvanhorn/printing-press-library`) as a default-on mainstream news and OPML RSS source, auto-installed during first-run setup alongside Digg, arXiv, Techmeme, and Yahoo Finance.
