@@ -544,6 +544,47 @@ def test_repo_snapshot_gets_no_engagement_score():
         assert signals.engagement_score(card) is None
 
 
+def test_missing_stars_do_not_hide_selected_tools_or_credit_repository_owners():
+    topic = "StudioOne and StudioTwo plugins to transcribe meeting recordings"
+    selected = _repo_snapshot("project", "alice/recorder", 0, 0, "alice")
+    selected.metadata["repo_description"] = "Transcribe meeting recordings."
+    for counters in ({}, {"open_issues": 4}, {"stars": 0}):
+        selected.engagement = counters
+        ranked = _rank(topic, {"github": [selected]})
+        assert rerank.candidate_counts_for_topic(ranked[0], topic)
+    selected.metadata["labels"] = "not-project-mode"
+    assert not rerank.candidate_counts_for_topic(_rank(topic, {"github": [selected]})[0], topic)
+    for kind in ("own-repo", "recent-push", "external-repo"):
+        card = _repo_snapshot("repo", "alice/recorder", 0, 0, "alice", labels=("person-profile", kind))
+        card.engagement = {"contributed_prs": 3} if kind == "external-repo" else {}
+        assert signals.is_repo_snapshot(card)
+        ranked = _rank("Alice", {"github": [card]}, handles={"alice"})
+        assert "first-party" not in (ranked[0].explanation or "")
+
+
+def test_historical_project_card_recovers_description_past_notes_and_releases():
+    topic = "StudioOne and StudioTwo plugins to transcribe meeting recordings"
+    description = "Transcribe meeting recordings."
+    notes = (
+        "Repository counts, descriptions, README and issue status are current at retrieval.",
+        "Descriptions, README and issue status are current at retrieval.",
+        "Repository counts observed 2026-10-11 UTC. Descriptions, README and issue status are current at retrieval.",
+    )
+    for note in notes:
+        for release in ("No verified release evidence through 2026-10-11 is available for this card.",
+                        "Latest release: v1 (2026-10-10) - Updated UI\nRelease notes continued",
+                        "Latest release: v1 (2026-10-10) - Requests\n  - Transcribe meeting recordings.",
+                        "Release: v1 (2026-10-10)"):
+            card = _repo_snapshot("project", "alice/recorder", 1, 0, "alice")
+            header = f"Project: alice/recorder (1 star)\n  {note}\n  {release}"
+            card.body = f"{card.title}\n{header}\n  {description}\n  README: Setup"
+            card.snippet = "An unrelated comment."
+            assert rerank._project_description(card) == description
+            assert rerank.candidate_counts_for_topic(_rank(topic, {"github": [card]})[0], topic)
+            card.body = f"{card.title}\n{header}\n  README: {description}"
+            assert not rerank.candidate_counts_for_topic(_rank(topic, {"github": [card]})[0], topic)
+
+
 def test_github_issues_and_prs_keep_their_engagement():
     issue = _item("i", "github", "SQLite WAL corruption", TO, {"reactions": 50, "comments": 80})
     issue.metadata = {"labels": [], "state": "open", "is_pr": False}

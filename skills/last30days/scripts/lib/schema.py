@@ -115,10 +115,20 @@ def github_repo_count_time(item: SourceItem) -> datetime | None:
             or dates.parse_date(metadata.get("repo_counts_observed_on")))
 
 
+def github_repository_page(item: SourceItem) -> bool | None:
+    """True for a repository root, False for other pages, None for an unrecognized GitHub-source URL."""
+    if item.source != "github" or (item.metadata or {}).get("is_pr"):
+        return False
+    page = re.fullmatch(r"https?://(?:www\.)?github\.com(?:/([^?#]*))?(?:[?#][^\s]*)?", item.url or "", re.I)
+    if page is None:
+        return None
+    return re.fullmatch(r"[\w-]+/[\w.-]+/?", page[1] or "", re.ASCII) is not None
+
+
 def github_repo_counter_fields(item: SourceItem) -> tuple[str, ...]:
     """The counters requested for this kind of repository card."""
     labels = (item.metadata or {}).get("labels")
-    if not isinstance(labels, (list, tuple)):
+    if not isinstance(labels, (list, tuple)) or not github_repository_page(item):
         return ()
     if any(label in labels for label in ("project-mode", "own-repo", "recent-push")):
         return ("stars", "open_issues")

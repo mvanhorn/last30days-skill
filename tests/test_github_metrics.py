@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
-from lib import dedupe, fusion, github, normalize, render, schema
+from lib import dedupe, fusion, github, normalize, render, schema, signals
 
 START, END = "2026-10-01", "2026-10-25"
 
@@ -142,6 +142,7 @@ def test_repository_cards_publish_only_measured_counters(monkeypatch, fields, ex
             counters.pop("open_issues", None)
         card = normalize._normalize_github("github", raw, 0, START, END)
         assert card.engagement == {**counters, **({"contributed_prs": 1} if external else {})}
+        assert signals.is_repo_snapshot(card) and signals.engagement_score(card) is None
         assert bool(card.metadata.get("repo_counts_observed_at")) == bool(counters)
         assert ("Repository counts observed" in card.snippet) == bool(counters)
         assert (f"{counters['stars']} stars" if "stars" in counters else "stars unavailable") in card.snippet

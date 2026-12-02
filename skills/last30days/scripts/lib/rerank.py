@@ -987,18 +987,43 @@ def _project_description(item: schema.SourceItem) -> str:
     description = (item.metadata or {}).get("repo_description")
     if isinstance(description, str):
         return description
-    # Older cards store the optional description immediately after the project
-    # header. The labeled sections below it can quote requests from users.
+    # Historical cards insert retrieval and release notes between the project
+    # header and the description. README and issue text follow the description.
     body = item.body or ""
-    card_text = body if "\nProject: " in body else (item.snippet or body)
-    for line in card_text.splitlines():
-        line = line.strip()
+    has_header = "\nProject: " in body or (body.startswith("Project: ") and "\n" in body)
+    card_text = body if has_header else (item.snippet or body)
+    historical = False
+    saved_description = ""
+    release_preview = False
+    for raw_line in card_text.splitlines():
+        line = raw_line.strip()
         if not line or line == item.title or line.startswith("Project: "):
             continue
-        if line.startswith(("README:", "Latest release:", "Top feature request:", "Top complaint:")):
-            return ""
-        return line
-    return ""
+        if line in ("Repository counts, descriptions, README and issue status are current at retrieval.",
+                    "Descriptions, README and issue status are current at retrieval.") or (
+            line.startswith("Repository counts observed ") and line.endswith("current at retrieval.")
+        ):
+            historical = True
+            continue
+        if historical and not raw_line.startswith("  "):
+            continue
+        if line.startswith(("README:", "Top feature request:", "Top complaint:")):
+            break
+        if line.startswith(("Latest release:", "Release:", "No verified release evidence through ")):
+            if not historical:
+                break
+            saved_description = ""
+            release_preview = " - " in line
+            continue
+        if not historical:
+            return line
+        # The description is the last plain field before README/issue details.
+        # Release previews can contain indented Markdown lists and other lines.
+        if not release_preview or (
+            raw_line.startswith("  " + line) and not line.startswith(("- ", "* ", "+ ", "> ", "```"))
+        ):
+            saved_description = line
+    return saved_description
 
 
 def _tool_task_text(topic: str, tool: re.Match) -> str:
@@ -1062,7 +1087,8 @@ def _pinned_project_matches_task(candidate: schema.Candidate, topic: str) -> boo
     item = schema.candidate_primary_item(candidate)
     if not item or not signals.is_repo_snapshot(item):
         return False
-    if "project-mode" not in ((item.metadata or {}).get("labels") or []):
+    labels = (item.metadata or {}).get("labels")
+    if not isinstance(labels, (list, tuple)) or "project-mode" not in labels:
         return False
     tool = _TOOL_NOUN_RE.search(topic)
     if not tool:

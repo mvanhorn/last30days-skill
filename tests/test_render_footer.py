@@ -457,6 +457,28 @@ def test_github_footer_and_stats_distinguish_missing_and_measured_zero():
         assert footer in render.render_for_html(report)
 
 
+def test_issue_labels_do_not_claim_repository_counter_coverage():
+    repo = schema.SourceItem(
+        item_id="selected", source="github", title="Selected project", body="", url="https://github.com/one/tool",
+        engagement={"stars": 8, "open_issues": 2}, metadata={"labels": ["project-mode"]},
+    )
+    for label in ("project-mode", "recent-push", "own-repo", "external-repo"):
+        for path, is_pr in (("issues/12", False), ("pull/13", True)):
+            issue = schema.SourceItem(
+                item_id="discussion", source="github", title="Discussion", body="",
+                url=f"https://github.com/one/tool/{path}", container="one/tool", engagement={"comments": 3},
+                metadata={"labels": [label], "is_pr": is_pr, "github_stars": {"one/tool": 8}},
+            )
+            assert not schema.github_repo_counter_fields(issue)
+            for items in ([issue], [issue, repo]):
+                report = _report(items_by_source={"github": items})
+                footer = render._build_source_footer_lines(report)[0]
+                assert "unavailable" not in footer and "of 2 repository cards" not in footer
+                assert "3 comments" in footer
+                if len(items) == 2:
+                    assert "8 stars" in footer and "2 open issues/PRs" in footer
+
+
 def test_raw_results_only_footer_includes_freshness_line():
     """AE3: raw-results-only footer still includes the freshness line.
 
