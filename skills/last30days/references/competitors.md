@@ -33,7 +33,7 @@ The keyword fallback prioritizes names in comparison headlines when another host
 
 Automatic discovery can count two established names as one when a returned title or excerpt explicitly identifies a rename. It uses the existing search responses and keeps separate labels when the evidence is missing or contradictory.
 
-For a past `--as-of` date, the engine searches the requested keyword window. Exa's company index describes companies today. A historical rename needs a dated search result in that window.
+Past `--as-of` searches use the requested keyword window. They skip today's Exa company index and undated HTML fallback results. A historical rename needs a dated result in the window.
 
 OpenRouter and Perplexity credentials do not enable engine auto-resolve or peer discovery. Their paid Perplexity source remains a separate opt-in. Without a supported search API key, use host web search or supply named peers; the engine's keyless general-web floor does not enable automatic peer discovery.
 

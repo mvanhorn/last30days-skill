@@ -681,7 +681,12 @@ def discover_competitors(
         for future in as_completed(futures):
             label = futures[future]
             try:
-                items, _artifact = future.result()
+                items, artifact = future.result()
+                if historical_window and artifact.get("label") == "keyless":
+                    # A configured provider may fall back to HTML without either date bound.
+                    items = [item for item in items if grounding._in_date_range(
+                        grounding._normalize_date(item.get("date")), historical_window,
+                    )]
                 results_by_query[label] = list(items)
             except Exception as exc:
                 _log(f"Search failed for {label}: {exc}")

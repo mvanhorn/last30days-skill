@@ -484,6 +484,22 @@ class CompetitorDiscoveryTests(unittest.TestCase):
                 index.assert_not_called()
                 self.assertEqual([call.args[1] for call in web.call_args_list], [("2024-01-08", "2024-01-15")] * 3)
 
+    def test_historical_html_fallback_needs_dated_evidence_for_a_peer(self):
+        def results(query, _window, _config):
+            if query.endswith("alternatives"):
+                return [
+                    {"title": "Acme vs Undated Peer", "url": "https://html.example/no-date"},
+                    {"title": "Acme vs Dated Peer", "url": "https://html.example/then", "date": "2024-01-12"},
+                    {"title": "Acme vs Later Peer", "url": "https://html.example/now", "date": "2024-01-16"},
+                ], {"label": "keyless"}
+            return [{"title": "Acme vs Bounded Peer", "url": "https://search.example/bounded",
+                     "metadata": {"date_window_basis": "server_bounds"}}], {"label": "brave"}
+
+        with mock.patch.object(competitors.grounding, "web_search", side_effect=results), redirect_stderr(io.StringIO()):
+            peers = competitors.discover_competitors("Acme", 6, {"BRAVE_API_KEY": "fixture"},
+                                                     lookback_days=7, as_of_date="2024-01-15")
+        self.assertEqual(set(peers), {"Bounded Peer", "Dated Peer"})
+
     def test_exa_failure_falls_back_to_keyword_serps(self):
         config = {"BRAVE_API_KEY": "brave-key", "EXA_API_KEY": "exa-key"}
         with mock.patch.object(
