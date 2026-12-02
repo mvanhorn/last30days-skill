@@ -312,6 +312,7 @@ def _merge_polymarket_match_bundle(
 
 
 _GITHUB_REPO_COUNTERS = frozenset({"stars", "open_issues"})
+_GITHUB_REPO_CARD_LABELS = frozenset({"project-mode", "own-repo", "external-repo", "recent-push"})
 
 
 def _keep_github_repo_snapshot(existing: schema.SourceItem, incoming: schema.SourceItem) -> schema.SourceItem | None:
@@ -320,15 +321,22 @@ def _keep_github_repo_snapshot(existing: schema.SourceItem, incoming: schema.Sou
         return None
     mine = _GITHUB_REPO_COUNTERS.intersection(existing.engagement or {})
     theirs = _GITHUB_REPO_COUNTERS.intersection(incoming.engagement or {})
-    if not mine or not theirs:
+    if not mine and not theirs:
         return None
 
-    before = schema.github_repo_count_time(existing)
-    after = schema.github_repo_count_time(incoming)
-    if before == after:
-        prefer_incoming = len(theirs) > len(mine)
+    if not mine or not theirs:
+        # A failed enrichment on another repo card cannot replace a reading.
+        unmeasured = incoming if mine else existing
+        if not _GITHUB_REPO_CARD_LABELS.intersection((unmeasured.metadata or {}).get("labels") or []):
+            return None
+        prefer_incoming = bool(theirs)
     else:
-        prefer_incoming = after is not None and (before is None or after > before)
+        before = schema.github_repo_count_time(existing)
+        after = schema.github_repo_count_time(incoming)
+        if before == after:
+            prefer_incoming = len(theirs) > len(mine)
+        else:
+            prefer_incoming = after is not None and (before is None or after > before)
     if not prefer_incoming:
         return incoming
 
