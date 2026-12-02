@@ -800,7 +800,7 @@ def _merge_ranked_matches(
 
 
 def _dedupe_matches(matches: list[LibrarySearchMatch]) -> list[LibrarySearchMatch]:
-    seen: set[tuple[str, date, str, str]] = set()
+    seen: set[tuple[str, date, str, str, str]] = set()
     kept: list[LibrarySearchMatch] = []
     for match in matches:
         key = (
@@ -808,6 +808,7 @@ def _dedupe_matches(matches: list[LibrarySearchMatch]) -> list[LibrarySearchMatc
             match.published_date,
             match.headline.casefold(),
             match.source_kind,
+            match.source_path,
         )
         if key not in seen:
             seen.add(key)

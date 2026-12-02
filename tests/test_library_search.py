@@ -102,6 +102,30 @@ def test_index_search_relevance_and_incremental_edit_delete_rename(tmp_path):
         assert conn.execute("SELECT COUNT(*) FROM library_documents").fetchone()[0] == 1
 
 
+def test_search_keeps_same_day_briefs_with_the_same_headline(tmp_path):
+    paths = [
+        _write_report(
+            tmp_path,
+            name=f"transit-raw-{days}d.md",
+            topic="Transit",
+            date="2026-07-01",
+            headline="Transit service expands",
+            evidence=f"Transit changes over the last {days} days.",
+        )
+        for days in (7, 30)
+    ]
+
+    matches, _ = library_index.sync_and_search(
+        "Transit",
+        memory_dir=tmp_path,
+        briefs_dir=tmp_path / "briefs",
+        db_path=tmp_path / "library.db",
+        store_db_path=tmp_path / "missing-store.db",
+    )
+
+    assert sorted(match.source_path for match in matches) == sorted(map(str, paths))
+
+
 def test_search_merges_dated_store_sightings(tmp_path, monkeypatch):
     store_db = tmp_path / "research.db"
     monkeypatch.setattr(store, "_db_override", store_db)
