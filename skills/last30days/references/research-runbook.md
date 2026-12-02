@@ -165,14 +165,12 @@ Without such a subagent, run the same searches directly with the same output; th
 
 **Pre-Flight Checklist — do NOT stop after the first flag. Every applicable flag below is MANDATORY for its topic class.**
 
-Before running the engine, determine every applicable targeting flag and resolve it. Run every lookup below that needs web search through the pre-engine isolated web search dispatch, together with Step 0.55. The checklist below is the full pre-flight contract; reading only the X-handle subsection is insufficient.
-
-Use the requested `--days` and `--as-of` window for these searches, including each comparison entity. For a past cutoff, confirm handles and communities using sources from the period. A live homepage can link to an account the subject adopted later.
+Resolve every applicable flag before running the engine. Use the pre-engine isolated web search dispatch with Step 0.55. Apply the `--days` and `--as-of` window to each entity, using sources from that period for historical handles and communities.
 
 | Flag | Resolved in | Applies when |
 |---|---|---|
 | `--x-handle={handle}` | Section A | X is in `ACTIVE_SOURCES_LIST` and the topic is a person, brand, product, or creator with an X presence |
-| `--official-site={domain}` | Section A | Company / product / service with a website. On current runs the engine also fills unset `--x-handle` / `--github-user` from its homepage links. |
+| `--official-site={domain}` | Section A | Company, product or service site. Live homepage links can fill `--x-handle` and `--github-user`. |
 | `--no-x-handle="{reason}"` | Section A | X is active, the topic is entity-shaped, and no first-party X account was found |
 | `--x-related={h1,h2,...}` | Section A | X is in `ACTIVE_SOURCES_LIST` and the topic has associated entities (founders, commentators, spouse, collaborators, media handles) |
 | `--ticker="{SYMBOL}:{Company}"` | Section B | Topic is a listed company, a person who leads one, or a product or subsidiary of one |
@@ -210,7 +208,7 @@ If `ACTIVE_SOURCES_LIST` contains `x` and TOPIC looks like it could have its own
 **The engine checks this step:** a hosted run whose plan searches `x` for an entity-shaped topic exits 2 without `--x-handle` or `--no-x-handle="{reason}"`. Use the latter only after both lookups below come up empty.
 
 **1. Primary handle** (the entity itself):
-- **Company, product, or service:** pass `--official-site={domain}` (e.g. `typesafe.ai`). For current research the engine reads the homepage's X and GitHub links without a key. For a past cutoff, supply accounts supported by evidence from that period.
+- **Company, product, or service:** pass `--official-site={domain}`. Live runs read the site's X and GitHub links. For a past cutoff, pass the accounts used then.
 - **Otherwise, or when the site links no X account:**
 ```
 WebSearch("{TOPIC} on X", allowed_domains: ["x.com", "twitter.com"])
@@ -395,7 +393,7 @@ WebSearch("{TOPIC} subreddit reddit community")
 WebSearch("{TOPIC} news")
 ```
 
-Apply the window's start and end dates to both searches. Add the month and year to the news query when the window falls within one calendar month. Use the news results to plan Step 0.75 subqueries and identify YouTube channels or creators.
+For a single-month window, add its month and year to the news query. Use news to plan Step 0.75 and find YouTube creators.
 
 Extract 3-5 subreddit names from the results. Store as `RESOLVED_SUBREDDITS` (comma-separated, no r/ prefix).
 
@@ -689,7 +687,7 @@ If host web search is unavailable, skip this step. Otherwise, after the script f
 
 For every research mode on a host with web search, do supplements after the engine. Web search alone does not replace the engine.
 
-Search the same date range as the report. When the search tool cannot apply both date limits, verify the publication date before using a result as evidence for the period.
+Filter supplements to the report window. If the tool cannot apply both bounds, check the publication date.
 
 Choose search queries based on QUERY_TYPE:
 
