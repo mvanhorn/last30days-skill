@@ -3955,36 +3955,57 @@ def _sum_engagement(items: list[schema.SourceItem], key: str) -> int:
     return total
 
 
-def _github_repo_count_note(report: schema.Report, items: list[schema.SourceItem]) -> str | None:
-    """Date repository inventory separately from PR activity inside the research window."""
-    counters = {
-        key: label
-        for key, label in (("stars", "stars"), ("open_issues", "open issues/PRs"))
-        if _sum_engagement(items, key) > 0
-    }
-    cutoff = dates.parse_date(report.range_to)
-    if not counters or cutoff is None:
-        return None
+def _github_repo_count_notes(report: schema.Report, items: list[schema.SourceItem]) -> list[str]:
+    """Qualify repository totals with their coverage and observation dates."""
+    notes: list[str] = []
+    measured_labels: list[str] = []
     observed_days: set[date | None] = set()
-    for item in items:
-        engagement = item.engagement if isinstance(item.engagement, dict) else {}
-        if any(_coerce_numeric(engagement.get(key)) is not None for key in counters):
+    for key, label, unavailable in (("stars", "stars", "stars unavailable"),
+                                    ("open_issues", "open issues/PRs", "open issue/PR count unavailable")):
+        measurements = []
+        missing = 0
+        for item in items:
+            engagement = item.engagement if isinstance(item.engagement, dict) else {}
+            count = _coerce_numeric(engagement.get(key))
+            if count is None or count < 0:
+                if key in schema.github_repo_counter_fields(item):
+                    missing += 1
+                continue
             observed = schema.github_repo_count_time(item)
-            observed_days.add(observed.date() if observed else None)
+            measurements.append((count, observed.date() if observed else None))
+        # Older collectors filled a failed lookup with zero. Without a dated
+        # reading the footer cannot establish that such a zero was measured.
+        measured = sum(count > 0 or day is not None for count, day in measurements)
+        if not measured:
+            if missing:
+                notes.append(unavailable)
+            continue
+        cards = len(measurements) + missing
+        if measured < cards:
+            notes.append(f"{label} measured on {measured} of {cards} repository cards")
+        if not any(count > 0 for count, _ in measurements):
+            notes.append(f"0 {label}")
+        measured_labels.append(label)
+        observed_days.update(day for _, day in measurements)
+    cutoff = dates.parse_date(report.range_to)
+    if not measured_labels or cutoff is None:
+        return notes
     generated = dates.parse_date(report.generated_at)
     dated = sorted(day for day in observed_days if day is not None)
     historical = generated is not None and generated.date() > cutoff.date()
     undated_drill = None in observed_days and bool((report.artifacts or {}).get("drill_history"))
     if not historical and not undated_drill and all(day == cutoff.date() for day in dated):
-        return None
+        return notes
 
-    name = " and ".join(counters.values())
+    name = " and ".join(measured_labels)
     if None in observed_days:
         # Older reports have no per-repository receipt. A later drill can also retain old rows.
         when = f" (report generated {generated.date()} UTC)" if generated else ""
-        return f"{name} at retrieval{when}"
-    span = str(dated[0]) if len(dated) == 1 else f"{dated[0]} to {dated[-1]}"
-    return f"{name} observed {span} UTC"
+        notes.append(f"{name} at retrieval{when}")
+    else:
+        span = str(dated[0]) if len(dated) == 1 else f"{dated[0]} to {dated[-1]}"
+        notes.append(f"{name} observed {span} UTC")
+    return notes
 
 
 def _on_topic_items(
@@ -4072,8 +4093,8 @@ def _build_source_footer_lines(
             if total > 0 and _is_finite_number(total):
                 total_str = f"{total:,}" if total >= 1000 else str(total)
                 parts.append(f"{total_str} {word}")
-        if source_key == "github" and (note := _github_repo_count_note(report, counted)):
-            parts.append(note)
+        if source_key == "github":
+            parts.extend(_github_repo_count_notes(report, counted))
         # YouTube: always append "M/N with transcripts" so a zero-transcript run
         # (typically caused by a stale yt-dlp binary) is visible at the conclusion
         # surface. Hiding zero converts a problem signal into an absence; the very
@@ -4725,8 +4746,8 @@ def _render_stats(report: schema.Report) -> list[str]:
         engagement_summary = _aggregate_engagement(source, items)
         if engagement_summary:
             parts.append(engagement_summary)
-        if source == "github" and (note := _github_repo_count_note(report, items)):
-            parts.append(note)
+        if source == "github":
+            parts.extend(_github_repo_count_notes(report, items))
         actor_summary = _top_actor_summary(
             source, items, subject_handle=subject_handle if source == "x" else "",
         )

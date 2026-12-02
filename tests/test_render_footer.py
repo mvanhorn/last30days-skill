@@ -416,6 +416,47 @@ def test_multiple_github_observation_days_and_undated_rows_in_a_drill():
     assert render._build_source_footer_lines(report) == ["🐙 GitHub: 1 item │ 3 merged"]
 
 
+def test_github_footer_and_stats_distinguish_missing_and_measured_zero():
+    def card(name, kind, counts):
+        return schema.SourceItem(
+            item_id=name, source="github", title=name, body="", url=f"https://github.com/example/{name}",
+            engagement=counts, metadata={"labels": [kind], **(
+                {"repo_counts_observed_on": "2026-07-12"} if counts else {}
+            )},
+        )
+
+    issue = card("thread", "bug", {"reactions": 4})
+    issue.metadata["labels"] = "bug-in-recent-push"
+    missing = card("push", "recent-push", {})
+    zeros = card("project", "project-mode", {"stars": 0, "open_issues": 0})
+    partial = card("owned", "own-repo", {"open_issues": 0})
+    external = card("other", "external-repo", {})
+    legacy = card("legacy", "own-repo", {"stars": 0, "open_issues": 0})
+    del legacy.metadata["repo_counts_observed_on"]
+    report = _report(items_by_source={"github": [issue]})
+    report.generated_at = "2026-07-12T12:00:00Z"
+    for items, expected, absent in [
+        ([issue], ["4 reactions"], ["unavailable", "0 stars"]),
+        ([missing], ["stars unavailable", "open issue/PR count unavailable"], ["0 stars", "observed"]),
+        ([zeros], ["0 stars", "0 open issues/PRs", "observed 2026-07-12 UTC"], ["unavailable"]),
+        ([partial], ["stars unavailable", "0 open issues/PRs", "open issues/PRs observed"], ["0 stars"]),
+        ([external], ["stars unavailable"], ["open issue", "0 stars"]),
+        ([legacy], [], ["0 stars", "0 open issues/PRs", "observed"]),
+        ([zeros, legacy], ["0 stars", "0 open issues/PRs", "1 of 2 repository cards"],
+         ["stars observed", "open issues/PRs observed"]),
+        ([issue, missing, zeros], ["0 stars", "0 open issues/PRs", "1 of 2 repository cards"],
+         ["1 of 3", "stars unavailable"]),
+    ]:
+        report.items_by_source["github"] = items
+        footer = render._build_source_footer_lines(report)[0]
+        assert all(word in footer for word in expected), footer
+        assert all(word not in footer for word in absent), footer
+        if items != [issue]:
+            stats = "\n".join(render._render_stats(report))
+            assert all(word in stats for word in expected), stats
+        assert footer in render.render_for_html(report)
+
+
 def test_raw_results_only_footer_includes_freshness_line():
     """AE3: raw-results-only footer still includes the freshness line.
 

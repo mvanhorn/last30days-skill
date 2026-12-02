@@ -113,6 +113,16 @@ def github_repo_count_time(item: SourceItem) -> datetime | None:
             or dates.parse_date(metadata.get("repo_counts_observed_on")))
 
 
+def github_repo_counter_fields(item: SourceItem) -> tuple[str, ...]:
+    """The counters requested for this kind of repository card."""
+    labels = (item.metadata or {}).get("labels")
+    if not isinstance(labels, (list, tuple)):
+        return ()
+    if any(label in labels for label in ("project-mode", "own-repo", "recent-push")):
+        return ("stars", "open_issues")
+    return ("stars",) if "external-repo" in labels else ()
+
+
 @dataclass
 class Candidate:
     """Global candidate after fusion and reranking."""
