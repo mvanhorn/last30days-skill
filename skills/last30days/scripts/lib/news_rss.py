@@ -23,7 +23,7 @@ import re
 import shutil
 from typing import Any, Dict, List
 
-from . import log, subproc
+from . import cjk, log, subproc
 from .relevance import token_overlap_relevance
 
 
@@ -297,6 +297,37 @@ def search_news_rss(
     return response
 
 
+def summarize_fetch_failures(response: Dict[str, Any]) -> str:
+    """Summarize upstream ``fetch_failures`` reported by news-rss-pp-cli.
+
+    Returns an empty string when no fetch failures are present.
+    """
+    if not isinstance(response, dict):
+        return ""
+    failures = response.get("fetch_failures")
+    if not isinstance(failures, list) or not failures:
+        return ""
+    parts: list[str] = []
+    for entry in failures[:3]:
+        if not isinstance(entry, dict):
+            continue
+        src = str(entry.get("source") or "feed").strip()
+        err = _scrub_url_userinfo(str(entry.get("error") or "fetch failed").strip())
+        parts.append(f"{src}: {err}")
+    if len(failures) > 3:
+        parts.append(f"+{len(failures) - 3} more")
+    return "; ".join(parts)
+
+
+def _is_valid_headline(title: str) -> bool:
+    """Reject bare publication-name header rows while keeping CJK headlines without spaces."""
+    if not title:
+        return False
+    if cjk.has_cjk(title):
+        return len(title) >= 4
+    return len(title.split()) >= MIN_HEADLINE_WORDS
+
+
 def parse_news_rss_response(
     response: Dict[str, Any],
     query: str = "",
@@ -314,7 +345,7 @@ def parse_news_rss_response(
         if not isinstance(rec, dict):
             continue
         title = str(rec.get("clean_title") or rec.get("title") or "").strip()
-        if not title or len(title.split()) < MIN_HEADLINE_WORDS:
+        if not _is_valid_headline(title):
             continue
         url = _best_url(rec)
         if not url:
@@ -350,7 +381,7 @@ def parse_news_rss_response(
                     cluster_outlets.append(o.strip())
 
         if query:
-            text_for_rel = f"{title} {summary}".strip()
+            text_for_rel = f"{title} {body}".strip() if body != title else title
             rel = token_overlap_relevance(query, text_for_rel)
             if rel < 0.15:
                 continue

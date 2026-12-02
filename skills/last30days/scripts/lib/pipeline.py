@@ -9243,10 +9243,17 @@ def _retrieve_stream_impl(
             subquery.search_query, from_date, to_date, depth=depth, config=config,
         )
         relevance_topic = raw_topic or topic or subquery.search_query
-        return (
-            news_rss.parse_news_rss_response(result, query=relevance_topic),
-            _result_outcome_artifact(source, result),
-        )
+        items = news_rss.parse_news_rss_response(result, query=relevance_topic)
+        artifact = _result_outcome_artifact(source, result)
+        if not artifact:
+            failure_summary = news_rss.summarize_fetch_failures(result)
+            if failure_summary:
+                if items:
+                    artifact = _outcome_artifact(schema.PARTIAL, failure_summary)
+                else:
+                    state, attempted = _classify_source_failure(SourceRunError(failure_summary))
+                    artifact = _outcome_artifact(state, failure_summary, attempted=attempted)
+        return items, artifact
     if source == "trustpilot":
         # Brand-shape gate keys off the stable research topic, not the narrowed
         # per-subquery search_query, so the company is detected consistently.

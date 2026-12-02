@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-from lib import doctor, health, news_rss, normalize, pipeline, planner, render, signals, subproc, ui
+from lib import doctor, health, news_rss, normalize, pipeline, planner, render, schema, signals, subproc, ui
 
 
 def _ok_proc(stdout: str = "", stderr: str = "", rc: int = 0) -> subprocess.CompletedProcess[str]:
@@ -252,3 +252,128 @@ def test_news_rss_wired_across_pipeline_planner_signals_render_ui_and_doctor(mon
     )
     rec = doctor._news_rss_record({})
     assert rec["status"] == health.OK
+
+
+def test_parse_news_rss_keeps_cjk_headlines_without_spaces():
+    raw = {
+        "results": [
+            {
+                "id": "jp-1",
+                "clean_title": "任天堂新作ゲーム発表まとめ",
+                "url": "https://example.jp/nintendo-news",
+                "publisher": "日経",
+                "published_date": "2026-12-01",
+                "source": "rss-pack",
+            },
+            {
+                "id": "zh-1",
+                "clean_title": "人工智能芯片发布最新突破",
+                "url": "https://example.cn/ai-chip",
+                "publisher": "科技日报",
+                "published_date": "2026-12-01",
+                "source": "google-news",
+            },
+        ]
+    }
+    parsed_jp = news_rss.parse_news_rss_response(raw, query="任天堂新作")
+    assert [p["id"] for p in parsed_jp] == ["jp-1"]
+    parsed_zh = news_rss.parse_news_rss_response(raw, query="人工智能芯片")
+    assert [p["id"] for p in parsed_zh] == ["zh-1"]
+
+
+def test_parse_news_rss_scores_content_only_newsletters():
+    raw = {
+        "results": [
+            {
+                "id": "nl-1",
+                "clean_title": "Weekly Engineering Digest Issue 42",
+                "summary": "",
+                "content": "Deep dive into Anthropic Claude tool-use architecture and prompt caching benchmarks.",
+                "canonical_url": "https://newsletter.example/issue-42",
+                "publisher": "Weekly Engineering",
+                "publisher_domain": "newsletter.example",
+                "published_date": "2026-12-01",
+                "source": "rss-pack",
+            },
+        ]
+    }
+    parsed = news_rss.parse_news_rss_response(raw, query="Anthropic Claude prompt caching")
+    assert len(parsed) == 1
+    assert parsed[0]["id"] == "nl-1"
+    assert "prompt caching" in parsed[0]["summary"]
+
+
+def test_pipeline_news_rss_surfaces_fetch_failures_for_partial_and_empty_runs(monkeypatch):
+    sq = schema.SubQuery(
+        label="primary",
+        search_query="Anthropic",
+        ranking_query="Anthropic",
+        sources=["news_rss"],
+    )
+
+    # Case 1: partial failure with usable story -> PARTIAL outcome with detail.
+    monkeypatch.setattr(
+        news_rss,
+        "search_news_rss",
+        lambda *_a, **_k: {
+            "results": [
+                {
+                    "id": "ok-1",
+                    "clean_title": "Anthropic announces new enterprise safety report",
+                    "url": "https://reuters.com/anthropic-report",
+                    "publisher": "Reuters",
+                    "published_date": "2026-12-01",
+                    "source": "google-news",
+                }
+            ],
+            "fetch_failures": [
+                {"source": "bing", "error": "HTTP 503 upstream unavailable"},
+            ],
+        },
+    )
+    runtime = schema.ProviderRuntime(
+        reasoning_provider="local",
+        planner_model="",
+        rerank_model="",
+    )
+    items_partial, art_partial = pipeline._retrieve_stream_impl(
+        source="news_rss",
+        subquery=sq,
+        topic="Anthropic",
+        raw_topic="Anthropic",
+        date_range=("2026-11-01", "2026-12-02"),
+        depth="default",
+        config={},
+        runtime=runtime,
+        mock=False,
+    )
+    assert len(items_partial) == 1
+    assert art_partial["_source_outcome"]["state"] == schema.PARTIAL
+    assert "bing: HTTP 503" in art_partial["_source_outcome"]["detail"]
+
+    # Case 2: fetch_failures with zero usable stories -> failure outcome, not clean empty.
+    monkeypatch.setattr(
+        news_rss,
+        "search_news_rss",
+        lambda *_a, **_k: {
+            "results": [],
+            "fetch_failures": [
+                {"source": "google", "error": "HTTP 429 rate limited"},
+                {"source": "bing", "error": "request timeout"},
+            ],
+        },
+    )
+    items_failed, art_failed = pipeline._retrieve_stream_impl(
+        source="news_rss",
+        subquery=sq,
+        topic="Anthropic",
+        raw_topic="Anthropic",
+        date_range=("2026-11-01", "2026-12-02"),
+        depth="default",
+        config={},
+        runtime=runtime,
+        mock=False,
+    )
+    assert items_failed == []
+    assert art_failed["_source_outcome"]["state"] != schema.NO_RESULTS
+    assert "google: HTTP 429" in art_failed["_source_outcome"]["detail"]

@@ -233,7 +233,6 @@ After the response and required citations, stop and wait unless governing instru
 - Sends search queries to X/Twitter via the official X API v2 (`api.x.com`, app-only bearer from `X_BEARER_TOKEN`, sent only in the Authorization header; the engine's default X path on a Grok Bot host next to xAI's API), optional user-provided `AUTH_TOKEN`/`CT0` env vars, explicit browser-cookie opt-in (`FROM_BROWSER` or setup consent), xAI's API (`api.x.ai`), Xquik's API (`xquik.com`), or the official X API v2 via xurl CLI (when installed and authenticated)
 - Accepts host `.json` envelopes as untrusted input: `--x-posts` (posts from the host's X connector; rows validated, citation URLs rebuilt from post ids; no X backend is called) and `--reddit-threads` (thread URLs or ids only; the engine rehydrates each)
 - Sends search queries, free and without auth, to Algolia HN Search (`hn.algolia.com`) and Polymarket Gamma (`gamma-api.polymarket.com`)
-- When `news-rss-pp-cli` is installed, sends search queries (free, keyless) to Google News RSS (`news.google.com`) and Bing News RSS (`www.bing.com`), plus searches any local OPML/pack SQLite store synced by the user (`EXCLUDE_SOURCES=news_rss` turns it off)
 - dev.to API only on `--devto-tags`/`INCLUDE_SOURCES=devto`
 - V2EX only on `INCLUDE_SOURCES=v2ex`/`--search v2ex`: queries to SOV2EX (`www.sov2ex.com`), replies from `www.v2ex.com`
 - Juejin API (`api.juejin.cn`) only on `INCLUDE_SOURCES=juejin`/`--search juejin`
