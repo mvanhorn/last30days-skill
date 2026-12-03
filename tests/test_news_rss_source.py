@@ -217,6 +217,25 @@ def test_parse_news_rss_drops_short_headlines_off_topic_and_dupes():
     assert parsed[0]["id"] == "3"
 
 
+def test_parse_news_rss_preserves_case_sensitive_article_urls():
+    urls = [
+        "https://NEWS.example/articles/AbC?id=X",
+        "https://news.example/articles/abc?id=X",
+        "https://news.example/articles/AbC?id=x",
+        "https://news.example/articles/AbC/?id=X",
+    ]
+    raw = {
+        "results": [
+            {"id": str(index), "title": "Anthropic expands Claude access", "url": url}
+            for index, url in enumerate(urls)
+        ]
+    }
+
+    parsed = news_rss.parse_news_rss_response(raw, query="Anthropic Claude")
+
+    assert [item["url"] for item in parsed] == urls[:3]
+
+
 def test_news_rss_wired_across_pipeline_planner_signals_render_ui_and_doctor(monkeypatch):
     assert "news_rss" in pipeline.MOCK_AVAILABLE_SOURCES
     assert "news_rss" in planner.HOST_PLAN_BACKFILL_SOURCES

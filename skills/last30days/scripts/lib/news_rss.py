@@ -25,6 +25,7 @@ from typing import Any, Dict, List
 from urllib.parse import parse_qs, urlparse
 
 from . import cjk, log, subproc
+from .fusion import _normalize_url
 from .relevance import token_overlap_relevance
 
 
@@ -388,7 +389,7 @@ def parse_news_rss_response(
         url = _best_url(rec)
         if not url:
             continue
-        url_key = url.rstrip("/").lower()
+        url_key = _normalize_url(url)
         if url_key in seen_urls:
             continue
         seen_urls.add(url_key)
