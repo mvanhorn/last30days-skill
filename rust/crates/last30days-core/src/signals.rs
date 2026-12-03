@@ -441,7 +441,7 @@ pub fn recency_score_from_days(
         return 0;
     };
     let age = reference_days - pub_days;
-    if age < 0 {
+    if age < 0 || (age == 0 && max_days == 0) {
         return 100;
     }
     if max_days <= 0 || age >= max_days {

@@ -256,7 +256,7 @@ def recency_score(
     if age is None:
         return 0
 
-    if age < 0:
+    if age < 0 or (age == 0 and max_days == 0):
         return 100
     if age >= max_days:
         return 0
