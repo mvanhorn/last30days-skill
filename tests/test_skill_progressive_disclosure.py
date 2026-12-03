@@ -18,6 +18,14 @@ from tests.skill_contract import (
 
 
 ROOT = SKILL_ROOT.parents[1]
+BUILDER = Path("scripts/build_skill.py")
+BUILD_COMMAND = [sys.executable, "-I", str(BUILDER)]
+
+
+def copy_builder(checkout):
+    target = checkout / BUILDER
+    target.parent.mkdir(exist_ok=True)
+    shutil.copy2(ROOT / BUILDER, target)
 
 
 def test_every_reference_has_the_correct_conditional_load_gate():
@@ -129,6 +137,7 @@ def packaged_skill(tmp_path_factory):
     skill = checkout / "skills" / "last30days"
     shutil.copytree(SKILL_ROOT, skill, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     shutil.copy2(ROOT / ".gitattributes", checkout / ".gitattributes")
+    copy_builder(checkout)
     git_home = checkout / "git-home"
     git_home.mkdir()
     env = {
@@ -139,10 +148,10 @@ def packaged_skill(tmp_path_factory):
     }
     for command in (
         ["git", "-c", "init.templateDir=", "init", "-q"],
-        ["git", "add", "--", ".gitattributes", "skills/last30days"],
+        ["git", "add", "--", ".gitattributes", "skills/last30days", str(BUILDER)],
         ["git", "-c", "user.name=Package test", "-c", "user.email=package@example.invalid",
          "-c", "commit.gpgsign=false", "commit", "-qm", "Package current skill files"],
-        ["bash", "skills/last30days/scripts/build-skill.sh"],
+        BUILD_COMMAND,
     ):
         result = subprocess.run(command, cwd=checkout, env=env, text=True, capture_output=True)
         assert result.returncode == 0, result.stdout + result.stderr
@@ -175,24 +184,27 @@ def minimal_package_source(tmp_path):
     library.mkdir(parents=True)
     (skill / "SKILL.md").write_text("# Test skill\n", encoding="utf-8")
     shutil.copy2(SKILL_ROOT / "scripts" / "build-skill.sh", scripts)
+    copy_builder(tmp_path)
+    git = shutil.which("git")
+    assert git is not None
 
     def run(*command, check=True):
         return subprocess.run(
             command, cwd=tmp_path, text=True, capture_output=True, check=check, timeout=30,
             env={
-                "PATH": os.pathsep.join((str(Path(sys.executable).parent), os.defpath)),
+                "PATH": os.pathsep.join((str(Path(sys.executable).parent), str(Path(git).parent), os.defpath)),
                 "HOME": str(tmp_path),
                 "GIT_CONFIG_NOSYSTEM": "1",
             },
         )
 
     def commit_and_build():
-        run("git", "add", "--", "skills/last30days")
+        run("git", "add", "--", "skills/last30days", str(BUILDER))
         run(
             "git", "-c", "user.name=Package test", "-c", "user.email=package@example.invalid",
             "-c", "commit.gpgsign=false", "commit", "-qm", "Package skill files",
         )
-        return run("bash", "skills/last30days/scripts/build-skill.sh", check=False)
+        return run(*BUILD_COMMAND, check=False)
 
     run("git", "-c", "init.templateDir=", "init", "-q")
     return library, commit_and_build
@@ -204,7 +216,7 @@ def test_skill_archive_accepts_200_files_and_preserves_last_build_when_over_limi
     library, commit_and_build = minimal_package_source
     for index in range(197):
         (library / f"module_{index}.py").touch()
-    (library / "additional_runtime.py").write_text("PACKAGED = True\n", encoding="utf-8")
+    (library / "additional_runtime.py").write_bytes(b"PACKAGED = True\n")
 
     result = commit_and_build()
     assert result.returncode == 0, result.stdout + result.stderr
@@ -213,7 +225,7 @@ def test_skill_archive_accepts_200_files_and_preserves_last_build_when_over_limi
         assert sum(not entry.is_dir() for entry in archive.infolist()) == 200
         assert archive.read("last30days/scripts/lib/additional_runtime.py") == b"PACKAGED = True\n"
 
-    (library / "additional_runtime.py").write_text("PACKAGED = 2\n", encoding="utf-8")
+    (library / "additional_runtime.py").write_bytes(b"PACKAGED = 2\n")
     result = commit_and_build()
     assert result.returncode == 0, result.stdout + result.stderr
     with zipfile.ZipFile(artifact) as archive:
@@ -227,6 +239,54 @@ def test_skill_archive_accepts_200_files_and_preserves_last_build_when_over_limi
     assert artifact.read_bytes() == built
 
 
+@pytest.mark.parametrize("staged", [False, True], ids=["worktree", "index"])
+def test_skill_archive_refuses_dirty_inputs(tmp_path, minimal_package_source, staged):
+    _, commit_and_build = minimal_package_source
+    assert commit_and_build().returncode == 0
+    artifact = tmp_path / "dist" / "last30days.skill"
+    built = artifact.read_bytes()
+    manifest = tmp_path / "skills" / "last30days" / "SKILL.md"
+    manifest.write_text("# Changed\n", encoding="utf-8")
+    if staged:
+        subprocess.run(["git", "add", "--", str(manifest)], cwd=tmp_path, check=True)
+    result = subprocess.run(BUILD_COMMAND, cwd=tmp_path, text=True, capture_output=True)
+    assert result.returncode == 1 and "working tree is dirty" in result.stderr
+    assert artifact.read_bytes() == built
+
+
+@pytest.mark.parametrize("autocrlf", ["true", "false"])
+def test_skill_archive_preserves_committed_bytes_across_git_checkout_settings(
+    tmp_path, minimal_package_source, autocrlf,
+):
+    library, commit_and_build = minimal_package_source
+    subprocess.run(["git", "config", "core.autocrlf", autocrlf], cwd=tmp_path, check=True)
+    (library / "module.py").write_bytes(b"first = 1\nsecond = 2\n")
+    (library / "data.bin").write_bytes(b"\0\r\n\xff\n")
+    result = commit_and_build()
+    assert result.returncode == 0, result.stderr
+    with zipfile.ZipFile(tmp_path / "dist" / "last30days.skill") as archive:
+        for name in ("module.py", "data.bin"):
+            member = f"last30days/scripts/lib/{name}"
+            committed = subprocess.check_output(["git", "show", f"HEAD:skills/{member}"], cwd=tmp_path)
+            assert archive.read(member) == committed
+
+
+@pytest.mark.parametrize("extra_manifest", [False, True], ids=["missing", "duplicate"])
+def test_skill_archive_requires_one_root_manifest(tmp_path, minimal_package_source, extra_manifest):
+    library, commit_and_build = minimal_package_source
+    assert commit_and_build().returncode == 0
+    artifact = tmp_path / "dist" / "last30days.skill"
+    built = artifact.read_bytes()
+    if extra_manifest:
+        (library / "SKILL.md").write_text("# Duplicate\n", encoding="utf-8")
+    else:
+        (library.parents[1] / "SKILL.md").unlink()
+    result = commit_and_build()
+    assert result.returncode == 1 and "expected exactly one SKILL.md" in result.stderr
+    assert artifact.read_bytes() == built
+    assert list(artifact.parent.iterdir()) == [artifact]
+
+
 @pytest.mark.parametrize("use_symlink", [False, True], ids=["directory", "symlink"])
 def test_skill_archive_rejects_directory_output(tmp_path, minimal_package_source, use_symlink):
     _, commit_and_build = minimal_package_source
@@ -235,14 +295,21 @@ def test_skill_archive_rejects_directory_output(tmp_path, minimal_package_source
     artifact.parent.mkdir()
     target.mkdir()
     if use_symlink:
-        artifact.symlink_to(target, target_is_directory=True)
+        try:
+            artifact.symlink_to(target, target_is_directory=True)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 1314:
+                raise
+            # Windows can create a directory junction without symlink privileges.
+            import _winapi
+            _winapi.CreateJunction(str(target), str(artifact))
 
     result = commit_and_build()
 
     assert result.returncode == 1, result.stdout + result.stderr
     assert "error: cannot replace dist/last30days.skill: destination is a directory" in result.stderr
     assert artifact.is_dir()
-    assert artifact.is_symlink() == use_symlink
+    assert (artifact.is_symlink() or artifact.is_junction()) == use_symlink
     assert list(target.iterdir()) == []
     assert list(artifact.parent.iterdir()) == [artifact]
 
@@ -270,21 +337,30 @@ def test_packaged_runtime_resolves_from_a_path_with_spaces_outside_cwd(packaged_
     runtime = reference_text("runtime", installed)
     assignment = re.findall(r"^LAST30DAYS_MEMORY_DIR=.*$", runtime, re.M)
     assert len(assignment) == 1
+    env = {
+        "PATH": os.defpath,
+        "HOME": str(tmp_path / "home"),
+        "SKILL_DIR": str(installed),
+        "LAST30DAYS_PYTHON": sys.executable,
+        "LAST30DAYS_CONFIG_DIR": str(tmp_path / "config"),
+        "LAST30DAYS_CACHE_DIR": str(tmp_path / "cache"),
+        "LAST30DAYS_MEMORY_DIR": str(tmp_path / "saved research"),
+    }
+    if os.name == "nt":
+        # Windows Python needs SystemRoot to initialize TLS in the packaged CLI.
+        env.update(SystemRoot=os.environ["SystemRoot"], TEMP=str(tmp_path), TMP=str(tmp_path))
+        command = [sys.executable, str(installed / "scripts" / "last30days.py"), "--resolve-save-dir"]
+    else:
+        script = tmp_path / "resolve.sh"
+        script.write_text(assignment[0] + '\nprintf "%s" "$LAST30DAYS_MEMORY_DIR"\n', encoding="utf-8")
+        command = [shutil.which("bash"), "--noprofile", "--norc", "-e", str(script)]
     result = subprocess.run(
-        ["bash", "-ec", assignment[0] + '\nprintf "%s" "$LAST30DAYS_MEMORY_DIR"'],
+        command,
         cwd=tmp_path,
-        env={
-            "PATH": os.defpath,
-            "HOME": str(tmp_path / "home"),
-            "SKILL_DIR": str(installed),
-            "LAST30DAYS_PYTHON": sys.executable,
-            "LAST30DAYS_CONFIG_DIR": str(tmp_path / "config"),
-            "LAST30DAYS_CACHE_DIR": str(tmp_path / "cache"),
-            "LAST30DAYS_MEMORY_DIR": str(tmp_path / "saved research"),
-        },
+        env=env,
         text=True, capture_output=True, timeout=15,
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout == str(tmp_path / "saved research")
+    assert result.stdout.rstrip("\r\n") == str(tmp_path / "saved research")
     assert not list(installed.rglob("__pycache__"))
     assert not list(installed.rglob("*.pyc"))
