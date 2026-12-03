@@ -83,6 +83,7 @@ def _add_transcript_fetch_stats(**counts: int) -> None:
 TRANSCRIPT_MAX_WORDS = 5000
 
 from . import bounded_get, dates, health, http, log, public_host, subproc
+from .normalize import select_text_comments
 from .query import infer_query_intent
 
 from .relevance import token_overlap_relevance as _compute_relevance
@@ -2464,12 +2465,9 @@ def _fetch_video_comments(
         _log(f"Comment fetch error for {video_id}: {exc}")
         return []
 
-    raw_comments = data.get("comments", data.get("data", []))
+    raw_comments = data.get("comments", data.get("data")) if isinstance(data, dict) else None
     comments = []
-    for c in raw_comments[:max_comments]:
-        text = c.get("text") or c.get("body") or c.get("content", "")
-        if not text:
-            continue
+    for c, text in select_text_comments(raw_comments, max_comments, text_keys=("text", "body", "content")):
 
         # SC returns author as {"name": "@handle", ...}; legacy mocks may pass a string.
         author = c.get("author") or c.get("author_name", "")

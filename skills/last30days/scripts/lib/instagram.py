@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Set
 from urllib.parse import urlsplit
 
 from . import dates, health, http, log
+from .normalize import select_text_comments
 from .query import infer_query_intent
 from .relevance import token_overlap_relevance as _compute_relevance
 
@@ -1073,20 +1074,9 @@ def _fetch_post_comments(
         _log(f"Comment fetch error for {post_url}: {exc}")
         return []
 
-    raw_comments = data.get("comments") or data.get("data") or []
-    # Sort by like count desc so normalize sees the highest-signal first.
-    raw_comments = sorted(
-        raw_comments,
-        key=lambda c: c.get("comment_like_count", 0) or 0,
-        reverse=True,
-    )
+    raw_comments = (data.get("comments") or data.get("data")) if isinstance(data, dict) else None
     out: List[Dict[str, Any]] = []
-    for c in raw_comments[:max_comments]:
-        if not isinstance(c, dict):
-            continue
-        text = c.get("text") or ""
-        if not text:
-            continue
+    for c, text in select_text_comments(raw_comments, max_comments, like_key="comment_like_count"):
         user = c.get("user") if isinstance(c.get("user"), dict) else {}
         author = user.get("username") or ""
         created_at = c.get("created_at") or ""

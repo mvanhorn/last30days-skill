@@ -17,6 +17,7 @@ import time
 from typing import Any, Dict, List, Optional, Set
 
 from . import dates, http, log
+from .normalize import select_text_comments
 
 SCRAPECREATORS_BASE = "https://api.scrapecreators.com/v1/tiktok"
 
@@ -688,7 +689,7 @@ def _fetch_post_comments(
         _log(f"Comment fetch error for {post_url}: {exc}")
         return []
 
-    raw_comments = data.get("comments") or data.get("data") or []
+    raw_comments = (data.get("comments") or data.get("data")) if isinstance(data, dict) else None
     return _normalize_comments(raw_comments, max_comments, creator)
 
 
@@ -734,26 +735,16 @@ def _fetch_public_comments(
         _log(f"Public comment fetch error for {post_url}: {exc}")
         return []
     raw_comments = data.get("comments") if isinstance(data, dict) else None
-    return _normalize_comments(raw_comments or [], max_comments, creator)
+    return _normalize_comments(raw_comments, max_comments, creator)
 
 
 def _normalize_comments(
-    raw_comments: List[Dict[str, Any]], max_comments: int, creator: str,
+    raw_comments: object, max_comments: int, creator: str,
 ) -> List[Dict[str, Any]]:
     """TikTok comment payloads (ScrapeCreators or the public endpoint, same
     field names) to the ``top_comments`` shape, most liked first."""
-    raw_comments = [c for c in raw_comments if isinstance(c, dict)]
-    # Sort by digg_count desc so normalize sees the highest-signal first.
-    raw_comments = sorted(
-        raw_comments,
-        key=lambda c: c.get("digg_count", 0) or 0,
-        reverse=True,
-    )
     out: List[Dict[str, Any]] = []
-    for c in raw_comments[:max_comments]:
-        text = c.get("text") or ""
-        if not text:
-            continue
+    for c, text in select_text_comments(raw_comments, max_comments, like_key="digg_count"):
         user = c.get("user") if isinstance(c.get("user"), dict) else {}
         # Prefer unique_id (the @handle) over nickname (display name) so
         # downstream render can cite @handle consistently across platforms.
