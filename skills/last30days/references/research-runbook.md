@@ -648,7 +648,7 @@ INPUT_EOF
 
 Run this block directly in the shell tool. Avoid `bash -lc '...'` and `zsh -lc '...'` wrappers. An apostrophe in the heredoc can close the wrapper's quotes and trigger `zsh: unmatched "`.
 
-Add these targeting flags to the engine command before its heredoc:
+Add these targeting flags to that engine command before its heredoc:
 
 - `--x-handle={RESOLVED_HANDLE}` (from Step 0.5)
 - `--subreddits={RESOLVED_SUBREDDITS}` (broad/category subs, from Step 0.55)
