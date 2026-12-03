@@ -337,7 +337,18 @@ def test_packaged_runtime_resolves_from_a_path_with_spaces_outside_cwd(packaged_
     runtime = reference_text("runtime", installed)
     assignment = re.findall(r"^LAST30DAYS_MEMORY_DIR=.*$", runtime, re.M)
     assert len(assignment) == 1
+    env = {
+        "PATH": os.defpath,
+        "HOME": str(tmp_path / "home"),
+        "SKILL_DIR": str(installed),
+        "LAST30DAYS_PYTHON": sys.executable,
+        "LAST30DAYS_CONFIG_DIR": str(tmp_path / "config"),
+        "LAST30DAYS_CACHE_DIR": str(tmp_path / "cache"),
+        "LAST30DAYS_MEMORY_DIR": str(tmp_path / "saved research"),
+    }
     if os.name == "nt":
+        # Windows Python needs SystemRoot to initialize TLS in the packaged CLI.
+        env.update(SystemRoot=os.environ["SystemRoot"], TEMP=str(tmp_path), TMP=str(tmp_path))
         command = [sys.executable, str(installed / "scripts" / "last30days.py"), "--resolve-save-dir"]
     else:
         script = tmp_path / "resolve.sh"
@@ -346,15 +357,7 @@ def test_packaged_runtime_resolves_from_a_path_with_spaces_outside_cwd(packaged_
     result = subprocess.run(
         command,
         cwd=tmp_path,
-        env={
-            "PATH": os.defpath,
-            "HOME": str(tmp_path / "home"),
-            "SKILL_DIR": str(installed),
-            "LAST30DAYS_PYTHON": sys.executable,
-            "LAST30DAYS_CONFIG_DIR": str(tmp_path / "config"),
-            "LAST30DAYS_CACHE_DIR": str(tmp_path / "cache"),
-            "LAST30DAYS_MEMORY_DIR": str(tmp_path / "saved research"),
-        },
+        env=env,
         text=True, capture_output=True, timeout=15,
     )
     assert result.returncode == 0, result.stderr
