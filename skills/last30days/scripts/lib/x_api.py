@@ -361,6 +361,10 @@ def _fit(tokens: List[str], compile_tokens: Callable[[List[str]], str]) -> str:
 def build_query(topic: str) -> str:
     """Compile a topic into one quoted phrase plus ``-is:retweet``.
 
+    Note: :func:`search_x` now compiles space-joined keyword queries via
+    :func:`_compile_keywords` instead of calling this function, so multi-word
+    topics match non-verbatim posts consistently with ``xurl_x``.
+
     Mirrors ``bird_x.build_topic_query`` (grouping characters become spaces,
     quotes are balanced) and additionally drops every operator-shaped token
     (anything with a colon, anything starting with ``-``, bare OR/AND) so a
@@ -370,6 +374,24 @@ def build_query(topic: str) -> str:
     "" when nothing lexical survives.
     """
     return _fit(_topic_tokens(topic), _compile)
+
+
+MAX_RELAXATION_ATTEMPTS = 3
+
+
+def _relaxations(
+    tokens: List[str],
+    max_attempts: int = MAX_RELAXATION_ATTEMPTS,
+) -> List[List[str]]:
+    """Yield progressively shorter token prefixes down to 1 token, bounded by max_attempts."""
+    if not tokens or max_attempts < 1:
+        return []
+    candidates: List[List[str]] = []
+    end = len(tokens)
+    while end >= 1 and len(candidates) < max_attempts:
+        candidates.append(tokens[:end])
+        end -= 1
+    return candidates
 
 
 def build_keyword_query(topic: str) -> str:
@@ -679,15 +701,26 @@ def search_x(
     if not token:
         return {"items": [], "error": ERR_NO_TOKEN}
     count = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["default"])
-    compiled = build_query(query)
-    if not compiled:
+    tokens = _topic_tokens(query, preserve_trailing_colon=True)
+    candidates = _relaxations(tokens)
+    if not candidates:
         _log("topic compiled to an empty query after sanitizing")
         return {"items": [], "error": ERR_EMPTY_QUERY}
-    return _run_search(
-        token, compiled, from_date, to_date, count,
-        topic=query, id_prefix="XAPI", label="topic", deadline=deadline,
-        **({"cancel": cancel} if cancel is not None else {}),
-    )
+    result: Dict[str, Any] = {"items": []}
+    for attempt, candidate in enumerate(candidates):
+        compiled = _fit(candidate, _compile_keywords)
+        if not compiled:
+            continue
+        if attempt > 0:
+            _log(f"topic: no posts; loosening the keyword AND ({compiled})")
+        result = _run_search(
+            token, compiled, from_date, to_date, count,
+            topic=query, id_prefix="XAPI", label="topic", deadline=deadline,
+            **({"cancel": cancel} if cancel is not None else {}),
+        )
+        if result.get("items") or result.get("error"):
+            return result
+    return result
 
 
 def is_own_post(url: str, handle: str) -> bool:
