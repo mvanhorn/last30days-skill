@@ -407,22 +407,9 @@ Label conservatively: only a sub clearly named for / dedicated to the entity goe
 
 **Category peers:** when the product eligibility rule above applies, follow the root routing gate for `category-peers.md` before continuing.
 
-**2b. Host Reddit threads.** Keep each `reddit.com/r/<sub>/comments/<id>/` URL found (no `/s/` share or redirect links; max 50). The engine reads only `url`, drops off-topic or stale ones. If any, write one-line JSON in the same shell as the engine call (fresh 12-char `{NONCE}`) and add `--reddit-threads="$REDDIT_THREADS_FILE"` (single-topic runs, as for 2c):
+**2b. Host Reddit threads.** Keep up to 50 `reddit.com/r/<sub>/comments/<id>/` URLs (skip share/redirect links). The engine reads the URLs, rehydrates the threads and checks their dates and relevance. For single-topic runs, pass them in the `reddit_threads` field at Step 1 with `--reddit-threads -`.
 
-```bash
-if [ "${_L30D_TMP_PID:-}" != "$$" ] || [ -z "${_L30D_TMP_DIR:-}" ]; then
-  _L30D_TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/last30days-envelopes.XXXXXX")
-  _L30D_TMP_PID="$$"
-  trap 'rm -rf -- "$_L30D_TMP_DIR"' EXIT
-fi
-REDDIT_THREADS_DIR="$_L30D_TMP_DIR"
-REDDIT_THREADS_FILE="$REDDIT_THREADS_DIR/threads.json"
-cat >| "$REDDIT_THREADS_FILE" <<'THREADS_EOF_{NONCE}'
-{"schema": "last30days-reddit-threads/1", "topic": "{TOPIC}", "threads": [{"url": "{THREAD_URL}"}]}
-THREADS_EOF_{NONCE}
-```
-
-**2c. Host TikTok/Instagram URLs.** Only if `tiktok` or `instagram` is active and `has_scrapecreators` is false: run 2-3 searches (`{TOPIC} site:tiktok.com`, `{TOPIC} tiktok account`, `site:instagram.com reel {TOPIC}`); keep post and `@creator` URLs, even old (max 40). Add up to 5 handles posting on it (official, fan, reviewer) to `RESOLVED_TIKTOK_CREATORS`. If any, write `shortform.json` in a private `mktemp -d` dir with an `EXIT` trap (reuse `$_L30D_TMP_DIR` only when `_L30D_TMP_PID == "$$"`) via `cat >|` + nonced single-quoted heredoc as `{"schema": "last30days-shortform-urls/1", "topic": "{TOPIC}", "urls": [{"url": "{URL}"}]}` and add `--shortform-urls="$SHORTFORM_FILE"`.
+**2c. Host TikTok/Instagram URLs.** If TikTok or Instagram is active and `has_scrapecreators` is false, run 2–3 searches (`{TOPIC} site:tiktok.com`, `{TOPIC} tiktok account`, `site:instagram.com reel {TOPIC}`). Keep up to 40 post and creator URLs, including older results. Add up to 5 relevant handles to `RESOLVED_TIKTOK_CREATORS`. For single-topic runs, pass the URLs in `shortform_urls` at Step 1 with `--shortform-urls -`.
 
 **3. TikTok hashtags + creators** - **INFER these from topic knowledge. Never WebSearch for a TikTok account (2c aside); most people and CEOs have none.**
 
@@ -647,9 +634,21 @@ RESEARCH_TOPIC=${RESEARCH_TOPIC%$'\n'}
 PLAN_EOF
 ```
 
+For a single topic with host evidence from 2b or 2c, send the plan and evidence in **one** JSON object. Use the matching flag and field for each source with results. Serialize values as JSON and choose a quoted delimiter absent from the data. The example includes both sources; omit either flag and field together when unused. With only one stdin flag, send its ordinary JSON directly as above.
+
+```bash
+"${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" "$RESEARCH_TOPIC" --emit=compact --save-dir="${LAST30DAYS_MEMORY_DIR}" --save-suffix=v3 --plan - --reddit-threads - --shortform-urls - <<'INPUT_EOF'
+{
+  "plan": {QUERY_PLAN_JSON_FROM_STEP_0.75},
+  "reddit_threads": {"schema":"last30days-reddit-threads/1","topic":"{TOPIC}","threads":[{"url":"{THREAD_URL}"}]},
+  "shortform_urls": {"schema":"last30days-shortform-urls/1","topic":"{TOPIC}","urls":[{"url":"{POST_URL}"}]}
+}
+INPUT_EOF
+```
+
 Run this block directly in the shell tool. Avoid `bash -lc '...'` and `zsh -lc '...'` wrappers. An apostrophe in the heredoc can close the wrapper's quotes and trigger `zsh: unmatched "`.
 
-Add these targeting flags to that engine command before `<<'PLAN_EOF'`:
+Add these targeting flags to the engine command before its heredoc:
 
 - `--x-handle={RESOLVED_HANDLE}` (from Step 0.5)
 - `--subreddits={RESOLVED_SUBREDDITS}` (broad/category subs, from Step 0.55)

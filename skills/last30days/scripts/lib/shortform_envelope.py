@@ -43,7 +43,7 @@ import json
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, BinaryIO, Optional
 from urllib.parse import urlsplit
 
 from . import log
@@ -173,7 +173,7 @@ def _classify(text: str) -> tuple[str, str]:
     return "non-shortform", ""
 
 
-def read(path: str | os.PathLike[str], topic: str) -> Envelope:
+def read(path: str | os.PathLike[str], topic: str, *, stdin: BinaryIO | None = None) -> Envelope:
     """Validate a ``--shortform-urls`` file (or ``-`` for stdin) for this run.
 
     ``topic`` is the run topic. Raises ``EnvelopeContractError`` (exit 2) for
@@ -185,7 +185,7 @@ def read(path: str | os.PathLike[str], topic: str) -> Envelope:
         where = "on stdin" if raw_path == STDIN else raw_path
         return EnvelopeContractError(f"--shortform-urls file {where} {what}. {_REMEDY}")
 
-    data = _read_bytes(raw_path, fail)
+    data = _read_bytes(raw_path, fail, stdin)
     digest = hashlib.sha256(data).hexdigest()
     try:
         payload = json.loads(data.decode("utf-8"))
