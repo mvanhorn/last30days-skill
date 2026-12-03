@@ -236,6 +236,34 @@ def test_parse_news_rss_preserves_case_sensitive_article_urls():
     assert [item["url"] for item in parsed] == urls[:3]
 
 
+def test_parse_news_rss_keeps_relevant_copy_after_off_topic_tracking_link():
+    raw = {
+        "results": [
+            {
+                "id": "off-topic",
+                "title": "Industry group publishes its latest report",
+                "url": "https://news.example/report?utm_source=rss",
+            },
+            {
+                "id": "relevant",
+                "title": "Industry group publishes its latest report",
+                "summary": "The report covers Anthropic Claude adoption.",
+                "url": "https://news.example/report",
+            },
+            {
+                "id": "duplicate",
+                "title": "Industry group publishes its latest report",
+                "summary": "The report covers Anthropic Claude adoption.",
+                "url": "https://news.example/report?utm_source=site",
+            },
+        ]
+    }
+
+    parsed = news_rss.parse_news_rss_response(raw, query="Anthropic Claude")
+
+    assert [item["id"] for item in parsed] == ["relevant"]
+
+
 def test_news_rss_wired_across_pipeline_planner_signals_render_ui_and_doctor(monkeypatch):
     assert "news_rss" in pipeline.MOCK_AVAILABLE_SOURCES
     assert "news_rss" in planner.HOST_PLAN_BACKFILL_SOURCES
