@@ -545,11 +545,14 @@ def _normalize_youtube(
     from_date: str,
     to_date: str,
 ) -> schema.SourceItem:
-    transcript = str(item.get("transcript_snippet") or "").strip()
+    raw_transcript = item.get("transcript_snippet")
+    transcript = raw_transcript.strip() if isinstance(raw_transcript, str) else ""
     description = str(item.get("description") or "").strip()
     title = str(item.get("title") or "").strip()
     highlights = item.get("transcript_highlights") or []
     metadata: dict[str, Any] = {}
+    if transcript:
+        metadata["transcript_snippet"] = transcript
     if highlights:
         metadata["transcript_highlights"] = highlights
     if item.get("captions_disabled"):
