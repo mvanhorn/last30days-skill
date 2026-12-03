@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Set
 from urllib.parse import urlsplit
 
 from . import dates, health, http, log
+from .captions import limit_words, prepare_shortform_captions, transcript_text
 from .normalize import select_text_comments
 from .query import infer_query_intent
 from .relevance import token_overlap_relevance as _compute_relevance
@@ -768,20 +769,8 @@ def fetch_captions(
     top_items = video_items[:max_captions]
     _log(f"Enriching captions for {len(top_items)} reels")
 
-    captions = {}
-
-    # First pass: use text field as caption (always available, free)
-    for item in top_items:
-        vid = item["video_id"]
-        text = item.get("text", "")
-        if text:
-            words = text.split()
-            if len(words) > CAPTION_MAX_WORDS:
-                text = ' '.join(words[:CAPTION_MAX_WORDS]) + '...'
-            captions[vid] = text
-
-    # Second pass: try to get spoken-word transcripts (1 credit each)
-    for item in top_items:
+    captions, pending = prepare_shortform_captions(top_items, CAPTION_MAX_WORDS)
+    for item in pending:
         if _budget_expired(deadline, cancel):
             break
         vid = item["video_id"]
@@ -802,15 +791,16 @@ def fetch_captions(
                 )
             transcripts = data.get("transcripts") or []
             if transcripts and isinstance(transcripts, list):
-                transcript_text = " ".join(
-                    t.get("text", "") for t in transcripts
-                    if isinstance(t, dict) and t.get("text")
+                parts = (
+                    transcript_text(media.get("text"))
+                    or transcript_text(media.get("transcript_with_timestamp"))
+                    for media in transcripts if isinstance(media, dict)
                 )
-                if transcript_text:
-                    words = transcript_text.split()
-                    if len(words) > CAPTION_MAX_WORDS:
-                        transcript_text = ' '.join(words[:CAPTION_MAX_WORDS]) + '...'
-                    captions[vid] = transcript_text
+                spoken = " ".join(part for part in parts if part)
+                if spoken:
+                    spoken = limit_words(spoken, CAPTION_MAX_WORDS)
+                    captions[vid] = spoken
+                    item["caption_snippet"] = spoken
                     item["caption_is_transcript"] = True
         except Exception as e:
             _log(f"Transcript fetch failed for {vid}: {e}")

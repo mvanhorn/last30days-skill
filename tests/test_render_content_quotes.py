@@ -214,6 +214,30 @@ def test_one_long_spoken_sentence_stays_whole():
     assert render._content_quotes(reel, "Sequoia Capital") == [sentence + "."]
 
 
+def test_unspaced_spoken_sentences_keep_their_words_in_each_video_quote():
+    from lib import youtube_yt
+
+    sentence = "这款咖啡磨豆机调到第3档以后，手冲咖啡的味道终于稳定了。"
+    speech = "先准备好磨豆机。" + sentence + "完成以后记得清理机器。"
+    highlights = youtube_yt.extract_transcript_highlights(speech, "咖啡", limit=1)
+    assert highlights == [sentence]
+    for source in ("youtube", "instagram", "tiktok"):
+        video = _item(source, f"https://example.com/{source}/clip", author="maker", likes=200,
+                      highlights=highlights if source == "youtube" else None, snippet=speech, spoken=True)
+        lines = _lines(video, NEOLIBERAL)
+        assert any(sentence in line and line.endswith("— said") for line in lines), source
+
+
+def test_punctuation_free_japanese_excerpts_are_contiguous_in_the_original_caption():
+    from lib import youtube_yt
+
+    speech = "朝のコーヒーではModel42の設定を調整してからお湯をゆっくり注いで味を確認します" * 6
+    highlights = youtube_yt.extract_transcript_highlights(speech, "コーヒー")
+    assert len(highlights) >= 2
+    assert all(line in speech and len(line) < len(speech) for line in highlights)
+    assert youtube_yt.extract_transcript_highlights("珈琲。", "珈琲") == []
+
+
 def test_normalize_marks_only_transcripts_as_spoken():
     from lib import normalize
 

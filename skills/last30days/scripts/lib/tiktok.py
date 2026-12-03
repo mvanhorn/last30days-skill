@@ -17,6 +17,7 @@ import time
 from typing import Any, Dict, List, Optional, Set
 
 from . import dates, http, log
+from .captions import limit_words, prepare_shortform_captions, transcript_text
 from .normalize import select_text_comments
 
 SCRAPECREATORS_BASE = "https://api.scrapecreators.com/v1/tiktok"
@@ -118,26 +119,6 @@ def _parse_date(item: Dict[str, Any]) -> Optional[str]:
         except (ValueError, TypeError):
             pass
     return None
-
-
-def _clean_webvtt(text: str) -> str:
-    """Strip WebVTT timestamps and headers from transcript text."""
-    if not text:
-        return ""
-    lines = text.split('\n')
-    cleaned = []
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        if line.startswith('WEBVTT'):
-            continue
-        if re.match(r'^\d{2}:\d{2}', line):
-            continue
-        if '-->' in line:
-            continue
-        cleaned.append(line)
-    return ' '.join(cleaned)
 
 
 def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[str, Any]]:
@@ -392,21 +373,8 @@ def fetch_captions(
     top_items = video_items[:max_captions]
     _log(f"Enriching captions for {len(top_items)} videos")
 
-    captions = {}
-
-    # First pass: use text field as caption (always available, free)
-    for item in top_items:
-        vid = item["video_id"]
-        text = item.get("text", "")
-        if text:
-            words = text.split()
-            if len(words) > CAPTION_MAX_WORDS:
-                text = ' '.join(words[:CAPTION_MAX_WORDS]) + '...'
-            captions[vid] = text
-            item["caption_snippet"] = text
-
-    # Second pass: try to get spoken-word transcripts (1 credit each)
-    for item in top_items:
+    captions, pending = prepare_shortform_captions(top_items, CAPTION_MAX_WORDS)
+    for item in pending:
         _check_budget(deadline, cancel)
         vid = item["video_id"]
         url = item.get("url", "")
@@ -426,18 +394,14 @@ def fetch_captions(
                     deadline_monotonic=deadline,
                     cancel=cancel,
                 )
-            transcript = data.get("transcript")
+            transcript = transcript_text(data.get("transcript")) or transcript_text(
+                data.get("transcript_with_timestamp")
+            )
             if transcript:
-                if isinstance(transcript, list):
-                    transcript = " ".join(str(s) for s in transcript)
-                transcript = _clean_webvtt(transcript)
-                if transcript:
-                    words = transcript.split()
-                    if len(words) > CAPTION_MAX_WORDS:
-                        transcript = ' '.join(words[:CAPTION_MAX_WORDS]) + '...'
-                    captions[vid] = transcript
-                    item["caption_snippet"] = transcript
-                    item["caption_is_transcript"] = True
+                transcript = limit_words(transcript, CAPTION_MAX_WORDS)
+                captions[vid] = transcript
+                item["caption_snippet"] = transcript
+                item["caption_is_transcript"] = True
         except http.DeadlineExceeded:
             raise
         except Exception as e:
