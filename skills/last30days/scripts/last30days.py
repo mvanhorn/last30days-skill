@@ -9,6 +9,7 @@ import argparse
 import atexit
 import datetime
 import hashlib
+import io
 import json
 import os
 import re
@@ -837,7 +838,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help=(
             "Leg 2 of the discovery protocol: resume from the nominations "
-            "bundle, applying the host judgments file at PATH. Requires "
+            "bundle, applying host judgments from PATH or - for stdin. Requires "
             "--discover"
         ),
     )
@@ -854,7 +855,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--angles",
         metavar="PATH",
         help=(
-            "Optional host angles file for --discover --finalize (omitting it "
+            "Host angles from PATH or - for stdin for --discover --finalize (omitting it "
             "ships the brief without angle lines)"
         ),
     )
@@ -1012,7 +1013,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Use at most one Perplexity Deep Research run. Direct PERPLEXITY_API_KEY uses the Agent API background path; OPENROUTER_API_KEY keeps the synchronous Sonar fallback; cannot be combined with competitor or vs-mode.")
     parser.add_argument("--hiring-signals", action="store_true",
                         help="Analyze public jobs/careers postings as evidence-backed company focus signals.")
-    parser.add_argument("--plan", help="JSON query plan (skips internal LLM planner). Can be a JSON string, a file path, or - for stdin.")
+    parser.add_argument("--plan", help="JSON query plan as a string, file, or - for stdin. When multiple inputs use -, send one object with the corresponding plan, reddit_threads and/or shortform_urls fields.")
     parser.add_argument("--save-suffix", help="Suffix for saved output filename (e.g., 'gemini' → kanye-west-raw-gemini.md)")
     parser.add_argument("--subreddits", help="Comma-separated broad/category subreddit names to search (e.g., SaaS,Entrepreneur)")
     parser.add_argument("--dedicated-subreddits", help="Comma-separated entity-home subreddit names (e.g., Kanye,WestSubEver). Pulled in full (top+hot+new) and exempt from the relevance floor since the whole sub is the topic.")
@@ -2864,11 +2865,11 @@ def _run_discover_nominate(args: argparse.Namespace, config: dict[str, object]) 
         discovery_handoff.pending_report_path(state_dir).unlink(missing_ok=True)
     print(discovery_handoff.build_host_digest(bundle))
     print(
-        "\nJudgments file schema (leg 2): "
+        "\nJudgments JSON (leg 2): "
         f'{{"bundle_id": "{bundle.bundle_id}", "judgments": '
         '[{"id": "n1", "name": "<short topic name>", "junk": false, '
         '"worthiness": 0-100}, ...]}. '
-        "Then resume with: --discover --judgments <path>."
+        "Then resume with: --discover --judgments - (stdin) or supply a path."
     )
     return _discovery_strict_exit_code(result.source_status, config)
 
@@ -2961,12 +2962,12 @@ def _run_discover_resume(args: argparse.Namespace, config: dict[str, object]) ->
     print("\nAngle inputs by nomination id:")
     print(json.dumps(result.angle_inputs, indent=2))
     print(
-        "\nWrite the angles file (leg 3): "
+        "\nSend angles as JSON (leg 3): "
         f'{{"bundle_id": "{bundle.bundle_id}", "angles": '
         '[{"id": "n1", "podcast": "<one-sentence hook>", '
         '"x_article": "<one-sentence hook>"}, ...]} - one row per topic id '
         "above.\n"
-        "Then finalize with: --discover --finalize --angles <path>."
+        "Then finalize with: --discover --finalize --angles - (stdin) or supply a path."
     )
     return _discovery_strict_exit_code(report.source_status, config)
 
@@ -4680,6 +4681,56 @@ def _unsupported_hosted_options(args: argparse.Namespace) -> list[str]:
     return [flag for flag, requested in options if requested]
 
 
+class _ResearchStdin:
+    """Route one JSON document when multiple research inputs select stdin."""
+
+    def __init__(self, args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+        self.fields = {
+            name for name in ("plan", "reddit_threads", "shortform_urls")
+            if getattr(args, name) == "-"
+        }
+        self.parser = parser
+        self.document: dict | None = None
+
+    def section(self, name: str) -> io.BytesIO | None:
+        # Defer the read until an enabled source or the planner needs its input.
+        if len(self.fields) < 2 or name not in self.fields:
+            return None
+        if self.document is None:
+            limit = len(self.fields) * reddit_envelope.MAX_BYTES + 1024
+            try:
+                raw = getattr(sys.stdin, "buffer", sys.stdin).read(limit + 1)
+                if isinstance(raw, str):
+                    raw = raw.encode("utf-8")
+                if len(raw) > limit:
+                    self.parser.error("combined research stdin exceeds the size limit")
+                document = json.loads(raw.decode("utf-8"))
+            except (OSError, ValueError, RecursionError, AttributeError) as exc:
+                self.parser.error(f"cannot read combined research stdin as UTF-8 JSON: {exc}")
+            # A second flag can be ignored by --search or EXCLUDE_SOURCES.
+            # Preserve the original bytes of a bare plan or envelope for the
+            # first consumer. A second active consumer will report its missing field.
+            if (isinstance(document, dict) and self.fields.isdisjoint(document)
+                    and ("subqueries" in document or "schema" in document)):
+                self.document = {}
+                return io.BytesIO(raw)
+            if not isinstance(document, dict) or document.keys() - self.fields:
+                self.parser.error("combined research stdin expects an object with fields for the flags set to -: "
+                                  + ", ".join(sorted(self.fields)))
+            self.document = document
+        part = self.document.get(name)
+        if not isinstance(part, dict):
+            self.parser.error(f"combined research stdin requires a JSON object in '{name}'")
+        try:
+            data = json.dumps(part, ensure_ascii=False, allow_nan=False, sort_keys=True,
+                              separators=(",", ":")).encode("utf-8")
+        except (ValueError, RecursionError) as exc:
+            self.parser.error(f"invalid JSON in combined research stdin field '{name}': {exc}")
+        if len(data) > reddit_envelope.MAX_BYTES:
+            self.parser.error(f"combined research stdin field '{name}' exceeds the 1 MiB limit")
+        return io.BytesIO(data)
+
+
 def _main(
     parser: argparse.ArgumentParser,
     args: argparse.Namespace,
@@ -4870,13 +4921,14 @@ def _main(
         config["_CORPUS_DIRS"] = [str(path) for path in resolved_corpus_dirs]
     if _config_truthy(config.get("LAST30DAYS_CORPUS_IN_EXPORT")):
         config["_CORPUS_IN_EXPORT"] = True
+    research_stdin = _ResearchStdin(args, parser)
     external_plan = None
     if args.plan:
         import json as _json
         plan_str = args.plan
         if plan_str == "-":
             try:
-                stdin_buffer = getattr(sys.stdin, "buffer", None)
+                stdin_buffer = research_stdin.section("plan") or getattr(sys.stdin, "buffer", None)
                 plan_str = (
                     stdin_buffer.read().decode("utf-8")
                     if stdin_buffer is not None else sys.stdin.read()
@@ -5553,7 +5605,9 @@ def _main(
             )
             return 2
         try:
-            reddit_threads_envelope = reddit_envelope.read(args.reddit_threads, topic)
+            reddit_threads_envelope = reddit_envelope.read(
+                args.reddit_threads, topic, stdin=research_stdin.section("reddit_threads"),
+            )
         except reddit_envelope.EnvelopeContractError as exc:
             sys.stderr.write(f"[last30days] {exc.message}\n")
             return 2
@@ -5584,7 +5638,9 @@ def _main(
             )
             return 2
         try:
-            shortform_urls_envelope = shortform_envelope.read(args.shortform_urls, topic)
+            shortform_urls_envelope = shortform_envelope.read(
+                args.shortform_urls, topic, stdin=research_stdin.section("shortform_urls"),
+            )
         except shortform_envelope.EnvelopeContractError as exc:
             sys.stderr.write(f"[last30days] {exc.message}\n")
             return 2
