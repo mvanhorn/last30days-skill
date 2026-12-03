@@ -345,7 +345,9 @@ def _execute_search(
             )
             break
 
-        tweets = response.get("tweets", [])
+        # A missing "tweets" field is schema drift (or an error body), not an
+        # empty page, so report it instead of returning "no results".
+        tweets = response.get("tweets")
         if not isinstance(tweets, list):
             _record_failure(
                 health.SCHEMA_DRIFT,

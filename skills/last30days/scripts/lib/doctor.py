@@ -1453,7 +1453,12 @@ def _x_auth_path(config: Dict[str, Any]) -> Dict[str, Any]:
         ):
             note = "xAI via API key (verified, cookie-free; paid per call)"
         elif has_key:
-            note = "XAI_API_KEY key-backed path (verified, cookie-free)"
+            # Name only the keys the user actually configured.
+            names = [
+                k for k in ("XAI_API_KEY", "XQUIK_API_KEY", "TWITTERAPI_IO_API_KEY")
+                if config.get(k)
+            ]
+            note = f"{' / '.join(names)} key-backed path (verified, cookie-free)"
         elif cookie:
             note = (
                 "browser-cookie path primary; add XAI_API_KEY for a verified "

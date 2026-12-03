@@ -262,6 +262,10 @@ class TestErrors(unittest.TestCase):
         with patch("lib.twitterapi_io.http.get", return_value={"tweets": "nope"}):
             result = search_twitterapi("t", "2026-01-01", "2026-03-01", depth="quick", token="k")
         self.assertIn("no tweets array", result["error"])
+        with patch("lib.twitterapi_io.http.get", return_value={"status": "error", "msg": "x"}):
+            result = search_twitterapi("t", "2026-01-01", "2026-03-01", depth="quick", token="k")
+        self.assertEqual([], result["items"])
+        self.assertIn("no tweets array", result["error"])
         with patch("lib.twitterapi_io.http.get", return_value=["not", "a", "dict"]):
             result = search_twitterapi("t", "2026-01-01", "2026-03-01", depth="quick", token="k")
         self.assertIn("unexpected payload", result["error"])
@@ -495,3 +499,12 @@ class TestEnvWiring(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDoctorAuthNote(unittest.TestCase):
+    def test_auth_note_names_only_configured_key(self):
+        from lib import doctor
+        with patch("lib.doctor.env.x_pending_browser_auth", return_value=False):
+            note = doctor._x_auth_path({"TWITTERAPI_IO_API_KEY": "k"})["note"]
+        self.assertIn("TWITTERAPI_IO_API_KEY", note)
+        self.assertNotIn("XAI_API_KEY", note)
