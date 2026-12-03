@@ -176,6 +176,39 @@ def normalize_source_items(
     return filtered
 
 
+def _comment_score(value: Any) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def select_text_comments(
+    rows: object,
+    limit: int,
+    *,
+    like_key: str | None = None,
+    text_keys: tuple[str, ...] = ("text",),
+) -> list[tuple[dict[str, Any], str]]:
+    """Select nonblank replies in provider order, or by descending likes with stable ties."""
+    if not isinstance(rows, list) or limit <= 0:
+        return []
+    selected = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        for key in text_keys:
+            text = row.get(key)
+            if isinstance(text, str) and (text := text.strip()):
+                selected.append((row, text))
+                break
+        if like_key is None and len(selected) == limit:
+            return selected
+    if like_key is not None:
+        selected.sort(key=lambda entry: _comment_score(entry[0].get(like_key)), reverse=True)
+    return selected[:limit]
+
+
 def _remap_comments(
     raw: list[Any],
     score_keys: tuple[str, ...],
@@ -206,10 +239,7 @@ def _remap_comments(
         if score is None and preserve_absent_score:
             normalized_score = None
         else:
-            try:
-                normalized_score = int(score or 0)
-            except (TypeError, ValueError):
-                normalized_score = 0
+            normalized_score = _comment_score(score)
         entry: dict[str, Any] = {
             "score": normalized_score,
             "excerpt": str(excerpt or "")[:400],
@@ -515,11 +545,14 @@ def _normalize_youtube(
     from_date: str,
     to_date: str,
 ) -> schema.SourceItem:
-    transcript = str(item.get("transcript_snippet") or "").strip()
+    raw_transcript = item.get("transcript_snippet")
+    transcript = raw_transcript.strip() if isinstance(raw_transcript, str) else ""
     description = str(item.get("description") or "").strip()
     title = str(item.get("title") or "").strip()
     highlights = item.get("transcript_highlights") or []
     metadata: dict[str, Any] = {}
+    if transcript:
+        metadata["transcript_snippet"] = transcript
     if highlights:
         metadata["transcript_highlights"] = highlights
     if item.get("captions_disabled"):
