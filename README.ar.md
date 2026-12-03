@@ -3,7 +3,7 @@
 [English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | العربية | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md)
 
 <p align="center">
-  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days: البحث في أحاديث الناس وتفاعلهم باستخدام وكيل ذكاء اصطناعي" />
+  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days: محرك البحث الاجتماعي الوكيل رقم 1 الذي يبحث في أحاديث الناس وتفاعلهم" />
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@
   </a>
 </p>
 
-**محرك بحث يقوده وكيل ذكاء اصطناعي، ويستند ترتيب نتائجه إلى تصويت الناس وتفاعلهم، وحتى الأموال التي يضعونها وراء توقعاتهم**
+**محرك البحث الاجتماعي الوكيل رقم 1 — يرتّب النتائج حسب تصويت الناس، الإعجابات، المشاهدات، والأموال الحقيقية، لا المحررين.**
 
 تشرح هذه النسخة مسار العمل الحالي في الإصدار الرابع `v4`، أما المرجع المعتمد للأوامر وطريقة الإعداد الأحدث فهو [ملف المهارة](skills/last30days/SKILL.md)
 

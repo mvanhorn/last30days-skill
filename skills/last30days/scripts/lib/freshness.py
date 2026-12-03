@@ -79,6 +79,14 @@ def _claim_id(candidate_id: str, kind: str, key: str) -> str:
     return f"claim-{digest}"
 
 
+def _star_observation_time(*receipts: object) -> str | None:
+    """Keep the precision of a recorded count, including older day-only observations."""
+    for receipt in receipts:
+        if isinstance(receipt, str) and dates.parse_date(receipt) is not None:
+            return receipt.strip()
+    return None
+
+
 def _claim(
     grounded: grounding.GroundedClaimText,
     kind: str,
@@ -89,6 +97,11 @@ def _claim(
     datum_market_id: str | None = None,
 ) -> Claim:
     item = grounded.item
+    timestamp = item.published_at
+    if kind == "github_stars":
+        timestamp = _star_observation_time(
+            item.metadata.get("repo_counts_observed_at"), item.metadata.get("repo_counts_observed_on"),
+        )
     return Claim(
         claim_id=_claim_id(grounded.candidate_id, kind, key),
         candidate_id=grounded.candidate_id,
@@ -96,7 +109,7 @@ def _claim(
         source=item.source,
         source_item_id=item.item_id,
         source_url=item.url,
-        source_timestamp=item.published_at,
+        source_timestamp=timestamp,
         datum_kind=kind,
         datum_key=key,
         original_value=value,
@@ -107,7 +120,7 @@ def _claim(
 def extract_claims(report: schema.Report) -> list[Claim]:
     """Extract only structured numerics/dates and tightly shaped status claims."""
     claims: list[Claim] = []
-    item_level_repos: set[str] = set()
+    item_level_repos: set[tuple[str, str]] = set()
     for grounded in grounding.claim_source_map(report).values():
         item = grounded.item
         if item.source == "polymarket":
@@ -174,17 +187,17 @@ def extract_claims(report: schema.Report) -> list[Claim]:
                     )
                 )
         elif item.source == "github":
-            stars = item.engagement.get("stars")
+            stars = schema.engagement_value(item, "stars")
             repo = _github_repo(item)
-            if repo and isinstance(stars, (int, float)) and not isinstance(stars, bool):
+            if repo and stars is not None:
                 item_level_repos.add((grounded.candidate_id, repo.casefold()))
                 claims.append(
                     _claim(
                         grounded,
                         "github_stars",
                         "stars",
-                        int(stars),
-                        f"{repo} has {int(stars):,} GitHub stars",
+                        stars,
+                        f"{repo} has {stars:,} GitHub stars",
                     )
                 )
         elif item.source == "stocktwits":
@@ -247,10 +260,12 @@ def _candidate_star_claims(
         stars_map = candidate.metadata.get("github_stars")
         if not isinstance(stars_map, dict):
             continue
-        for repo, stars in sorted(stars_map.items()):
+        observed = candidate.metadata.get("github_stars_observed_at")
+        for repo, raw_stars in sorted(stars_map.items()):
             if not isinstance(repo, str) or not re.fullmatch(r"[^/\s]+/[^/\s]+", repo):
                 continue
-            if isinstance(stars, bool) or not isinstance(stars, (int, float)):
+            stars = schema.github_repo_count(raw_stars)
+            if stars is None:
                 continue
             if (grounded.candidate_id, repo.casefold()) in item_level_repos:
                 continue
@@ -259,14 +274,14 @@ def _candidate_star_claims(
                 Claim(
                     claim_id=_claim_id(grounded.candidate_id, "github_stars", repo),
                     candidate_id=grounded.candidate_id,
-                    text=f"{repo} has {int(stars):,} GitHub stars",
+                    text=f"{repo} has {stars:,} GitHub stars",
                     source="github",
                     source_item_id=item.item_id,
                     source_url=f"https://github.com/{repo}",
-                    source_timestamp=item.published_at,
+                    source_timestamp=_star_observation_time(observed.get(repo)) if isinstance(observed, dict) else None,
                     datum_kind="github_stars",
                     datum_key=repo,
-                    original_value=int(stars),
+                    original_value=stars,
                 )
             )
     return claims
@@ -345,6 +360,8 @@ def _format_verdict_value(kind: str, value: Any) -> str:
 
 
 def _values_match(claim: Claim, current: Any) -> bool:
+    if claim.datum_kind == "github_stars":
+        return not isinstance(current, bool) and claim.original_value == current
     if claim.datum_kind == "polymarket_probability":
         try:
             return abs(float(claim.original_value) - float(current)) < 0.005

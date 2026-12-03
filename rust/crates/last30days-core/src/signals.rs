@@ -130,6 +130,7 @@ pub fn source_quality(source: &str) -> f64 {
         "x" => 0.68,
         "bluesky" => 0.66,
         "instagram" | "tiktok" => 0.58,
+        "news_rss" => 0.55,
         "polymarket" => 0.5,
         _ => 0.6,
     }
@@ -155,6 +156,7 @@ fn is_no_engagement_score_source(source: &str) -> bool {
             | "telegram"
             | "arxiv"
             | "techmeme"
+            | "news_rss"
             | "dripstack"
             | "corpus"
     )

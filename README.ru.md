@@ -3,7 +3,7 @@
 [English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | Русский | [Українська](README.uk.md)
 
 <p align="center">
-  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days: поисковик под управлением ИИ-агента, который ищет у людей, а не у редакторов" />
+  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days: агентный социальный поисковик № 1, который ищет у людей, а не у редакторов" />
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@
   </a>
 </p>
 
-**Поисковик под управлением ИИ-агента. Порядок результатов задают апвоуты, лайки и реальные деньги, а не редакторы.**
+**Агентный социальный поисковик № 1 — порядок результатов задают апвоуты, лайки, просмотры и реальные деньги, а не редакторы.**
 
 Этот README описывает текущий конвейер v4. Спецификация скилла лежит в [skills/last30days/SKILL.md](skills/last30days/SKILL.md). Актуальное поведение команд и настройку задаёт она. Если README с ней расходится, верна спецификация.
 

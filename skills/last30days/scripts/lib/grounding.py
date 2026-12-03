@@ -10,9 +10,10 @@ import time
 import urllib.parse
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from itertools import zip_longest
 from urllib.parse import urlparse
 
-from . import dates, env, http, parallel_mcp, proxy, schema, web_search_keyless
+from . import dates, env, fusion, http, parallel_mcp, proxy, public_host, relevance, schema, web_search_keyless
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,7 @@ def brave_search(
     query: str, date_range: tuple[str, str], api_key: str, count: int = 5,
     freshness: str | None = None,
     *,
+    include_news: bool = False,
     deadline_monotonic: float | None = None,
     cancel: threading.Event | None = None,
 ) -> tuple[list[dict], dict]:
@@ -76,9 +78,12 @@ def brave_search(
         deadline_monotonic=deadline_monotonic, cancel=cancel,
     )
     items = []
-    for i, r in enumerate((data.get("web", {}).get("results", []))[:count]):
-        raw_date = r.get("page_age") or ""
-        pub_date = _normalize_date(raw_date[:10]) if raw_date else None
+    web = _result_rows(data.get("web"))
+    for i, r in enumerate(web if include_news else web[:count]):
+        if not isinstance(r, dict) or not public_host.is_public_address_syntax(r.get("url")):
+            continue
+        raw_date = r.get("page_age")
+        pub_date = _normalize_date(raw_date[:10]) if isinstance(raw_date, str) else None
         if _known_date_out_of_range(pub_date, date_range):
             continue
         items.append({
@@ -86,12 +91,14 @@ def brave_search(
             "title": r.get("title", ""),
             "url": r.get("url", ""),
             "source_domain": _domain(r.get("url", "")),
-            "snippet": r.get("description", ""),
+            "snippet": r.get("description") or "",
             "date": pub_date,
             "relevance": 0.8,
             "why_relevant": "Brave web search",
             "metadata": {"date_window_basis": "server_bounds"},
         })
+    if include_news:
+        items = _with_dated_news(items, _result_rows(data.get("news")), query, date_range, count, backend="brave")
     artifact = {"label": "brave", "webSearchQueries": [query], "resultCount": len(items)}
     return items, artifact
 
@@ -247,6 +254,7 @@ def exa_people_search(
 
 def serper_search(
     query: str, date_range: tuple[str, str], api_key: str, count: int = 5,
+    *, include_news: bool = False,
 ) -> tuple[list[dict], dict]:
     data = http.request(
         "POST", "https://google.serper.dev/search",
@@ -259,8 +267,11 @@ def serper_search(
         timeout=15,
     )
     items = []
-    for i, r in enumerate((data.get("organic", []))[:count]):
-        raw_date = r.get("date") or ""
+    organic = _result_rows(data.get("organic"))
+    for i, r in enumerate(organic if include_news else organic[:count]):
+        if not isinstance(r, dict) or not public_host.is_public_address_syntax(r.get("link")):
+            continue
+        raw_date = r.get("date") if isinstance(r.get("date"), str) else ""
         pub_date = _parse_serper_date(raw_date)
         if pub_date is None and _SERPER_RELATIVE_RE.match(raw_date.strip()):
             continue
@@ -271,12 +282,14 @@ def serper_search(
             "title": r.get("title", ""),
             "url": r.get("link", ""),
             "source_domain": _domain(r.get("link", "")),
-            "snippet": r.get("snippet", ""),
+            "snippet": r.get("snippet") or "",
             "date": pub_date,
             "relevance": 0.8,
             "why_relevant": "Serper web search",
             "metadata": {"date_window_basis": "server_bounds"},
         })
+    if include_news:
+        items = _with_dated_news(items, _result_rows(data.get("topStories")), query, date_range, count, backend="serper")
     artifact = {"label": "serper", "webSearchQueries": [query], "resultCount": len(items)}
     return items, artifact
 
@@ -401,6 +414,67 @@ def _parse_serper_date(raw: str, now: datetime | None = None) -> str | None:
     return _parse_serper_relative(raw, now)
 
 
+def _result_rows(section: object) -> list:
+    if isinstance(section, dict):
+        section = section.get("results")
+    return section if isinstance(section, list) else []
+
+
+def _with_dated_news(
+    web: list[dict], stories: list, query: str, date_range: tuple[str, str], count: int, *, backend: str,
+) -> list[dict]:
+    """Interleave dated stories and web results from one response at the requested limit."""
+    if not stories or count <= 0:
+        return web[:max(count, 0)]
+    web_by_url = {}
+    for item in web:
+        web_by_url.setdefault(fusion._normalize_url(item["url"]), item)
+    news_by_url = {}
+    brave = backend == "brave"
+    now = _now()
+    for index, story in enumerate(stories, 1):
+        if not isinstance(story, dict):
+            continue
+        url = story.get("url" if brave else "link")
+        title = story.get("title")
+        if not public_host.is_public_address_syntax(url) or not isinstance(title, str) or not title.strip():
+            continue
+        raw_date = (story.get("page_age") or story.get("age")) if brave else story.get("date")
+        day = _parse_serper_date(raw_date, now) if isinstance(raw_date, str) else None
+        if not _in_date_range(day, date_range):
+            continue
+        key = fusion._normalize_url(url)
+        if key in news_by_url:
+            continue
+        snippet = story.get("description" if brave else "snippet")
+        if not isinstance(snippet, str) or not snippet.strip():
+            snippet = web_by_url.get(key, {}).get("snippet", "")
+        news_by_url[key] = {
+            "id": f"WBN{index}" if brave else f"WSN{index}",
+            "title": title.strip(), "url": url, "source_domain": _domain(url),
+            "snippet": snippet, "date": day, "relevance": 0.8,
+            "why_relevant": "Brave news result" if brave else "Serper top story",
+            "metadata": {"date_window_basis": "server_bounds", "web_result_type": "news"},
+        }
+    if not news_by_url:
+        return web[:count]
+    # The carousel can be longer than the entire stream. Let stories that name
+    # the subject reach the report ranker, keeping the provider order on ties.
+    topic = relevance.PreparedQuery(query)
+    news = sorted(news_by_url.values(), key=lambda item: relevance.token_overlap_relevance(
+        topic, f"{item['title']} {item['snippet']}",
+    ), reverse=True)
+    other_web = (item for key, item in web_by_url.items() if key not in news_by_url)
+    items = []
+    for pair in zip_longest(news, other_web):
+        for item in pair:
+            if item is not None:
+                items.append(item)
+                if len(items) == count:
+                    return items
+    return items
+
+
 
 
 # ---------------------------------------------------------------------------
@@ -435,6 +509,7 @@ def web_search(
     config: dict,
     backend: str = "auto",
     *,
+    include_news: bool = False,
     deadline_monotonic: float | None = None,
     cancel: threading.Event | None = None,
 ) -> tuple[list[dict], dict]:
@@ -445,6 +520,7 @@ def web_search(
             query,
             date_range,
             config,
+            include_news=include_news,
             deadline_monotonic=deadline_monotonic,
             cancel=cancel,
         )
@@ -459,6 +535,7 @@ def web_search(
                 query,
                 date_range,
                 config,
+                include_news=include_news,
                 deadline_monotonic=deadline_monotonic,
                 cancel=cancel,
             )
@@ -476,6 +553,7 @@ def _web_search_with(
     date_range: tuple[str, str],
     config: dict,
     *,
+    include_news: bool = False,
     deadline_monotonic: float | None = None,
     cancel: threading.Event | None = None,
 ) -> tuple[list[dict], dict]:
@@ -491,11 +569,12 @@ def _web_search_with(
         if cancel is not None
         else config.get("_enrich_cancel")
     )
+    news_options = {"include_news": True} if include_news else {}
     if backend == "brave":
         key = config.get("BRAVE_API_KEY")
         if not key:
             raise RuntimeError("BRAVE_API_KEY is required when web_backend='brave'")
-        items, artifact = brave_search(query, date_range, key)
+        items, artifact = brave_search(query, date_range, key, **news_options)
     elif backend == "exa":
         key = config.get("EXA_API_KEY")
         if not key:
@@ -505,7 +584,7 @@ def _web_search_with(
         key = config.get("SERPER_API_KEY")
         if not key:
             raise RuntimeError("SERPER_API_KEY is required when web_backend='serper'")
-        items, artifact = serper_search(query, date_range, key)
+        items, artifact = serper_search(query, date_range, key, **news_options)
     elif backend == "parallel":
         key = config.get("PARALLEL_API_KEY")
         if not key:
