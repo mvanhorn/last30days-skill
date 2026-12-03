@@ -50,6 +50,7 @@ PROVIDER_CREDENTIALS = {
     "truthsocial": "Truth Social token",
     "apify": "Apify API token",
     "xquik": "Xquik API key",
+    "twitterapi": "twitterapi.io API key",
     "brightdata": "Bright Data API key",
     "groq": "Groq API key",
     "deepline": "Deepline API key",
@@ -299,6 +300,10 @@ def build(
         },
         "apify": {"present": _has_secret(config.get("APIFY_API_TOKEN")), "label": PROVIDER_CREDENTIALS["apify"]},
         "xquik": {"present": _has_secret(config.get("XQUIK_API_KEY")), "label": PROVIDER_CREDENTIALS["xquik"]},
+        "twitterapi": {
+            "present": _has_secret(config.get("TWITTERAPI_IO_API_KEY")),
+            "label": PROVIDER_CREDENTIALS["twitterapi"],
+        },
         "brightdata": {
             "present": _has_secret(config.get("BRIGHTDATA_API_KEY")),
             "label": PROVIDER_CREDENTIALS["brightdata"],

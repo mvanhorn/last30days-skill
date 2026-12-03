@@ -331,6 +331,7 @@ func TestResearchExtraEnvAllowsEnginePlanning(t *testing.T) {
 	t.Setenv("LAST30DAYS_X_BACKEND", "")
 	t.Setenv("XAI_API_KEY", "")
 	t.Setenv("XQUIK_API_KEY", "")
+	t.Setenv("TWITTERAPI_IO_API_KEY", "")
 	got := researchExtraEnv()
 	want := []string{
 		"LAST30DAYS_ALLOW_ENGINE_PLAN=1", "LAST30DAYS_NO_JOBS_DIGEST=1",
@@ -413,7 +414,7 @@ func TestResearchExtraEnvXAPIAutoOptIn(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, key := range []string{
 				"X_BEARER_TOKEN", "LAST30DAYS_X_API_OPT_IN", "LAST30DAYS_X_BACKEND",
-				"XAI_API_KEY", "XQUIK_API_KEY", "AUTH_TOKEN", "CT0",
+				"XAI_API_KEY", "XQUIK_API_KEY", "TWITTERAPI_IO_API_KEY", "AUTH_TOKEN", "CT0",
 			} {
 				t.Setenv(key, "")
 			}

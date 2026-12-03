@@ -335,6 +335,9 @@ def test_proxied_xai_ranks_after_the_users_own_x_backends(proxy_env, monkeypatch
     chain = env.x_backend_chain(config, local_only=True)
     assert chain[-1] == "xai"
     assert chain.index("xquik") < chain.index("xai")
+    chain = env.x_backend_chain(_config(TWITTERAPI_IO_API_KEY="user-twitterapi"), local_only=True)
+    assert chain[-1] == "xai"
+    assert chain.index("twitterapi") < chain.index("xai")
 
 
 # ---------------------------------------------------------------------------

@@ -56,7 +56,7 @@ def test_configuration_pin_row_lists_opt_ins_last():
     """Pin row shows all backends with the opt-ins (grok, xapi) last."""
     text = (REPO / "CONFIGURATION.md").read_text()
     # Auto-chain order first, then the opt-in backends.
-    assert "`bird` / `xai` / `xurl` / `xquik` / `grok` / `xapi`" in text
+    assert "`bird` / `xai` / `xurl` / `xquik` / `twitterapi` / `grok` / `xapi`" in text
 
 
 def test_configuration_does_not_claim_grok_is_free():

@@ -30,7 +30,7 @@ say the next run will try" — rendered as "will use". It is not an
 observation of what served a past run, and runtime failover can still
 diverge mid-run (a present-but-expired paid key passes a presence probe).
 
-Paid lanes (xai, xapi, xquik, serper, and every other API-key backend,
+Paid lanes (xai, xapi, xquik, twitterapi, serper, and every other API-key backend,
 including ScrapeCreators) probe KEY PRESENCE ONLY: a dict lookup, never a
 network call or credential spend. Binary-backed lanes reuse the U1 dependency
 probe layer (``health.probe_dependency``) so a stale shim reads as BROKEN,
@@ -542,10 +542,13 @@ _X_PROBES: Dict[str, Callable[[Dict[str, Any]], BackendFinding]] = {
     "bird": _probe_bird,
     "xurl": _probe_xurl,
     "xquik": _key_probe("xquik", "XQUIK_API_KEY", "XQUIK_API_KEY (xquik.com)"),
+    "twitterapi": _key_probe(
+        "twitterapi", "TWITTERAPI_IO_API_KEY", "TWITTERAPI_IO_API_KEY (twitterapi.io)",
+    ),
     # Direct X API v2 with an app-only bearer: key presence only, no network.
     "xapi": _probe_xapi,
 }
-_X_PAID = {"xai", "xquik", "xapi"}
+_X_PAID = {"xai", "xquik", "twitterapi", "xapi"}
 # Opt-in backends: never auto-selected; require explicit pin.
 _X_OPT_IN = set(env.X_BACKEND_OPT_IN)
 
@@ -585,6 +588,7 @@ _X_REQUIRES: Dict[str, str] = {
     "bird": "X browser cookies (AUTH_TOKEN/CT0) + node",
     "xurl": "xurl CLI installed + app-only bearer auth",
     "xquik": "XQUIK_API_KEY (xquik.com)",
+    "twitterapi": "TWITTERAPI_IO_API_KEY (twitterapi.io)",
     "xapi": "X_BEARER_TOKEN (X API v2)",
 }
 

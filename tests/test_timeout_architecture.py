@@ -111,6 +111,11 @@ def test_fetch_x_backend_forwards_deadline(monkeypatch):
     )
     monkeypatch.setattr(pipeline.xquik, "parse_xquik_response", lambda r: [])
     monkeypatch.setattr(
+        pipeline.twitterapi_io, "search_twitterapi",
+        lambda *a, **k: (seen.update(twitterapi=k.get("deadline")), {"items": []})[1],
+    )
+    monkeypatch.setattr(pipeline.twitterapi_io, "parse_twitterapi_response", lambda r: [])
+    monkeypatch.setattr(
         pipeline.x_api, "search_x",
         lambda *a, **k: (seen.update(xapi=k.get("deadline")), {"items": []})[1],
     )
@@ -133,6 +138,8 @@ def test_fetch_x_backend_forwards_deadline(monkeypatch):
     assert seen["xai"] == deadline
     pipeline._fetch_x_backend("xquik", "q", "2026-08-01", "2026-08-31", "quick", cfg, deadline=deadline)
     assert seen["xquik"] == deadline
+    pipeline._fetch_x_backend("twitterapi", "q", "2026-08-01", "2026-08-31", "quick", cfg, deadline=deadline)
+    assert seen["twitterapi"] == deadline
     pipeline._fetch_x_backend("xapi", "q", "2026-08-01", "2026-08-31", "quick", cfg, deadline=deadline)
     assert seen["xapi"] == deadline
     pipeline._fetch_x_backend("bird", "q", "2026-08-01", "2026-08-31", "quick", cfg, deadline=deadline)

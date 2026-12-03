@@ -80,7 +80,8 @@ REGISTRY: Dict[Tuple[str, str], Prescription] = dict((
             "log into x.com in your browser and re-run (cookies detected "
             "automatically), or set AUTH_TOKEN and CT0 manually in your .env "
             "if browser cookies cannot be read, or add XAI_API_KEY to your .env "
-            "(get key at api.x.ai), or add XQUIK_API_KEY to your .env (get key at xquik.com)"
+            "(get key at api.x.ai), or add XQUIK_API_KEY to your .env (get key at xquik.com), "
+            "or add TWITTERAPI_IO_API_KEY to your .env (get key at twitterapi.io)"
         ),
         fix_cli=SETUP_BROWSER_COOKIES_CLI,
         anchor="api-keys-env",

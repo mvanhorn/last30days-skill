@@ -235,6 +235,7 @@ KEY_PRESENCE_VARS = (
     "SCRAPECREATORS_API_KEY",
     "XAI_API_KEY",
     "XQUIK_API_KEY",
+    "TWITTERAPI_IO_API_KEY",
     "X_BEARER_TOKEN",
     "DEEPLINE_API_KEY",
     "BRIGHTDATA_API_KEY",
@@ -1435,12 +1436,21 @@ def _x_auth_path(config: Dict[str, Any]) -> Dict[str, Any]:
     """
     policy = env.x_policy(config)
     if not policy.official_only:
-        has_key = bool(config.get("XAI_API_KEY") or config.get("XQUIK_API_KEY"))
+        has_key = bool(
+            config.get("XAI_API_KEY")
+            or config.get("XQUIK_API_KEY")
+            or config.get("TWITTERAPI_IO_API_KEY")
+        )
         cookie = bool(
             env.x_pending_browser_auth(config, local_only=True)
             and health.probe_dependency("node").status == health.OK
         )
-        if has_key and proxy.is_sentinel(config.get("XAI_API_KEY")) and not config.get("XQUIK_API_KEY"):
+        if (
+            has_key
+            and proxy.is_sentinel(config.get("XAI_API_KEY"))
+            and not config.get("XQUIK_API_KEY")
+            and not config.get("TWITTERAPI_IO_API_KEY")
+        ):
             note = "xAI via API key (verified, cookie-free; paid per call)"
         elif has_key:
             note = "XAI_API_KEY key-backed path (verified, cookie-free)"
