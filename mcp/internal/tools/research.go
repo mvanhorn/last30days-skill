@@ -259,7 +259,7 @@ func researchExtraEnv() []string {
 // environment and LAST30DAYS_X_API_OPT_IN is not already set explicitly.
 // Python still honors explicit LAST30DAYS_X_BACKEND pins (while treating "auto"
 // as unpinned) and prefers usable higher-priority backends (bird when node and
-// cookies work, xai, xurl, xquik) ahead of xapi.
+// cookies work, xai, xurl, xquik, twitterapi) ahead of xapi.
 func shouldAutoEnableXAPI() bool {
 	if !hasExplicitEnvValue("X_BEARER_TOKEN") {
 		return false

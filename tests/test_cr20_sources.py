@@ -7,12 +7,12 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from lib import dates, grok_x, subproc, trustpilot, web_search_keyless, xquik
+from lib import dates, grok_x, subproc, trustpilot, twitterapi_io, web_search_keyless, xquik
 
 
 def test_adapters_are_imported_from_this_checkout():
     scripts = Path(__file__).resolve().parents[1] / "skills" / "last30days" / "scripts"
-    for module in (dates, grok_x, trustpilot, web_search_keyless, xquik):
+    for module in (dates, grok_x, trustpilot, twitterapi_io, web_search_keyless, xquik):
         assert Path(module.__file__).resolve().is_relative_to(scripts)
 
 
@@ -40,6 +40,14 @@ def _search_xquik(lane, start, end):
     if lane == "from":
         return xquik.search_handles(["subject"], "boundary subject", start, end, token="dummy-key")
     return xquik.search_mentions(["subject"], start, end, token="dummy-key")
+
+
+def _search_twitterapi(lane, start, end):
+    if lane == "topic":
+        return twitterapi_io.search_twitterapi("boundary subject", start, end, depth="deep", token="dummy-key")["items"]
+    if lane == "from":
+        return twitterapi_io.search_handles(["subject"], "boundary subject", start, end, token="dummy-key")
+    return twitterapi_io.search_mentions(["subject"], start, end, token="dummy-key")
 
 
 @pytest.mark.parametrize("lane", ["topic", "from", "from-topic", "mentions", "name"])
@@ -92,6 +100,30 @@ def test_xquik_all_lanes_request_the_inclusive_end_date(monkeypatch, lane, end, 
         )
 
 
+@pytest.mark.parametrize("lane", ["topic", "from", "mentions"])
+@pytest.mark.parametrize("end,exclusive", [
+    ("2024-02-29", "2024-03-01"),
+    ("2024-12-31", "2025-01-01"),
+    ("9999-12-30", "9999-12-31"),
+    ("9999-12-31", None),
+])
+def test_twitterapi_all_lanes_request_the_inclusive_end_date(monkeypatch, lane, end, exclusive):
+    queries = []
+
+    def get(url, **kwargs):
+        queries.append(parse_qs(urlsplit(url).query)["query"][0])
+        return {"tweets": [], "has_next_page": False, "next_cursor": ""}
+
+    monkeypatch.setattr(twitterapi_io.http, "get", get)
+    _search_twitterapi(lane, "2024-02-01", end)
+    assert queries
+    for query in queries:
+        assert "since:2024-02-01" in query.split()
+        assert [part for part in query.split() if part.startswith("until:")] == (
+            [f"until:{exclusive}"] if exclusive else []
+        )
+
+
 def _snowflake(timestamp):
     instant = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
     return str((int(instant.timestamp() * 1000) - 1288834974657) << 22)
@@ -101,6 +133,7 @@ def _snowflake(timestamp):
     ("grok", "topic"), ("grok", "from"), ("grok", "from-topic"),
     ("grok", "mentions"), ("grok", "name"),
     ("xquik", "topic"), ("xquik", "from"), ("xquik", "mentions"),
+    ("twitterapi", "topic"), ("twitterapi", "from"), ("twitterapi", "mentions"),
 ])
 def test_x_adapters_retain_final_day_but_not_following_day(monkeypatch, adapter, lane):
     timestamps = ["2024-02-29T23:59:59.999Z", "2024-03-01T00:00:00Z"]
@@ -127,8 +160,19 @@ def test_x_adapters_retain_final_day_but_not_following_day(monkeypatch, adapter,
     monkeypatch.setattr(grok_x, "binary_path", lambda: "/dummy/grok")
     monkeypatch.setattr(grok_x, "_check_cli_version", lambda *args: (None, "grok 1.0.70 (f50904eaee6c)"))
     monkeypatch.setattr(grok_x.subproc, "run_with_timeout", grok_run)
-    monkeypatch.setattr(xquik.http, "get", xquik_get)
-    search = _search_grok if adapter == "grok" else _search_xquik
+    def twitterapi_get(url, **kwargs):
+        query = parse_qs(urlsplit(url).query)["query"][0]
+        return {"tweets": [
+            {"id": _snowflake(stamp), "author": {"userName": handle}, "text": "boundary subject", "createdAt": stamp}
+            for stamp in matching(query)
+        ], "has_next_page": False, "next_cursor": ""}
+
+    # Both adapters share lib.http, so patch only the one under test.
+    if adapter == "twitterapi":
+        monkeypatch.setattr(twitterapi_io.http, "get", twitterapi_get)
+    else:
+        monkeypatch.setattr(xquik.http, "get", xquik_get)
+    search = {"grok": _search_grok, "xquik": _search_xquik, "twitterapi": _search_twitterapi}[adapter]
     items = search(lane, "2024-02-01", "2024-02-29")
     assert [item["url"] for item in items] == [f"https://x.com/{handle}/status/{_snowflake(timestamps[0])}"]
 

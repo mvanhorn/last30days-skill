@@ -53,6 +53,7 @@ def _has_x_credentials(config: dict) -> bool:
         config.get("AUTH_TOKEN")
         or config.get("XAI_API_KEY")
         or config.get("XQUIK_API_KEY")
+        or config.get("TWITTERAPI_IO_API_KEY")
     ):
         return True
     if config.get("X_BEARER_TOKEN"):

@@ -121,14 +121,14 @@ ALLOWED_INTENTS = {
 ALLOWED_CLUSTER_MODES = {"none", "story", "workflow", "market", "debate"}
 
 QUICK_SOURCE_PRIORITY = {
-    "factual": ["hackernews", "reddit", "x", "xquik", "youtube"],
-    "product": ["jobs", "youtube", "reddit", "x", "xquik", "tiktok"],
-    "concept": ["hackernews", "reddit", "x", "xquik", "youtube"],
-    "opinion": ["reddit", "x", "xquik", "youtube", "hackernews"],
-    "how_to": ["youtube", "reddit", "x", "xquik", "hackernews"],
-    "comparison": ["reddit", "x", "xquik", "hackernews", "youtube"],
-    "breaking_news": ["x", "xquik", "reddit", "hackernews", "youtube", "polymarket"],
-    "prediction": ["polymarket", "x", "xquik", "hackernews", "reddit", "youtube"],
+    "factual": ["hackernews", "reddit", "x", "xquik", "twitterapi", "youtube"],
+    "product": ["jobs", "youtube", "reddit", "x", "xquik", "twitterapi", "tiktok"],
+    "concept": ["hackernews", "reddit", "x", "xquik", "twitterapi", "youtube"],
+    "opinion": ["reddit", "x", "xquik", "twitterapi", "youtube", "hackernews"],
+    "how_to": ["youtube", "reddit", "x", "xquik", "twitterapi", "hackernews"],
+    "comparison": ["reddit", "x", "xquik", "twitterapi", "hackernews", "youtube"],
+    "breaking_news": ["x", "xquik", "twitterapi", "reddit", "hackernews", "youtube", "polymarket"],
+    "prediction": ["polymarket", "x", "xquik", "twitterapi", "hackernews", "reddit", "youtube"],
 }
 SOURCE_PRIORITY = {
     "factual": ["hackernews", "reddit", "x", "youtube"],
@@ -163,6 +163,7 @@ SOURCE_CAPABILITIES = {
     "reddit": {"discussion", "social"},
     "x": {"discussion", "social"},
     "xquik": {"discussion", "social"},
+    "twitterapi": {"discussion", "social"},
     "youtube": {"video", "video_longform", "discussion"},
     "tiktok": {"video", "video_shortform", "social"},
     "instagram": {"video", "video_shortform", "social"},

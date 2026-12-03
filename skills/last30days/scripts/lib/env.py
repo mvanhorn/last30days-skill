@@ -75,7 +75,7 @@ KEYCHAIN_KEYS = (
     "AUTH_TOKEN", "CT0", "BSKY_HANDLE", "BSKY_APP_PASSWORD",
     "TRUTHSOCIAL_TOKEN", "BRAVE_API_KEY", "EXA_API_KEY", "SERPER_API_KEY",
     "OPENROUTER_API_KEY", "PERPLEXITY_API_KEY", "PARALLEL_API_KEY", "XQUIK_API_KEY",
-    "XIAOHONGSHU_API_BASE", "GITHUB_TOKEN", "BRIGHTDATA_API_KEY",
+    "TWITTERAPI_IO_API_KEY", "XIAOHONGSHU_API_BASE", "GITHUB_TOKEN", "BRIGHTDATA_API_KEY",
     "X_BEARER_TOKEN", "DEEPLINE_API_KEY",
 )
 
@@ -840,6 +840,7 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         ('LAST30DAYS_PERPLEXITY_DEEP_TIMEOUT_SECONDS', '600'),
         ('PARALLEL_API_KEY', None),
         ('XQUIK_API_KEY', None),
+        ('TWITTERAPI_IO_API_KEY', None),
         # Deepline: one key for the person-run lanes (LinkedIn profile and
         # posts, name-to-profile lookup). Called directly, never proxied.
         ('DEEPLINE_API_KEY', None),
@@ -1812,6 +1813,7 @@ _X_METHOD_LABELS = {
     "xurl": "bearer",  # xurl CLI (official X API v2, app-only bearer, free developer app)
     "xapi": "bearer",
     "xquik": "api_key",
+    "twitterapi": "api_key",
 }
 
 
@@ -1820,8 +1822,8 @@ def get_x_source_with_method(config: dict[str, Any]) -> tuple[str | None, str]:
 
     Walks the policy's unpinned auto chain (``x_auto_chain``): on a default
     host bird first (cookies beat XAI_API_KEY when both are present), then
-    xai, xurl, xquik; on an official-only host xapi, xai, xurl. Opt-in
-    backends (grok, and xapi off Grok Bot) are never auto-selected here.
+    xai, xurl, xquik, twitterapi; on an official-only host xapi, xai, xurl.
+    Opt-in backends (grok, and xapi off Grok Bot) are never auto-selected here.
     """
     has_bird_creds = bool(config.get("AUTH_TOKEN") and config.get("CT0"))
     for backend in x_auto_chain(config):
@@ -1868,7 +1870,8 @@ def get_reddit_source(config: dict[str, Any]) -> str | None:
 #   xai   — xAI/Grok live search (XAI_API_KEY)
 #   xurl  — official X API v2 (xurl CLI, OAuth2)
 #   xquik — key-based REST X search (XQUIK_API_KEY)
-_X_BACKEND_ORDER = ("bird", "xai", "xurl", "xquik")
+#   twitterapi — key-based REST X search via twitterapi.io (TWITTERAPI_IO_API_KEY)
+_X_BACKEND_ORDER = ("bird", "xai", "xurl", "xquik", "twitterapi")
 
 # Opt-in backends: never in the default unpinned auto chain; require an
 # explicit pin. grok is here because a leftover ~/.grok/auth.json must never
@@ -2132,6 +2135,8 @@ def _x_backend_available(
         return xurl_x.is_available()
     if backend == 'xquik':
         return is_xquik_available(config)
+    if backend == 'twitterapi':
+        return is_twitterapi_available(config)
     if backend == 'xapi':
         # Key presence only (no network); local_only needs no branch.
         return bool(config.get('X_BEARER_TOKEN'))
@@ -2223,10 +2228,11 @@ def x_pending_browser_auth(config: dict[str, Any], local_only: bool = False) -> 
     preserved.
 
     Returns False whenever X is already available outright (static AUTH_TOKEN/CT0,
-    or xAI/xurl/xquik backend), and in ``read`` mode (a real run has already
+    or xAI/xurl/xquik/twitterapi backend), and in ``read`` mode (a real run has already
     extracted creds, so its status must be unchanged — never "pending").
     """
-    # Already available via a static backend (bird creds, xAI, xurl, xquik).
+    # Already available via a static backend (bird creds, xAI, xurl, xquik,
+    # twitterapi).
     # local_only (doctor/safe-diagnose) answers the xurl leg from the token
     # store instead of the live `xurl whoami` network call.
     if get_x_source(config, local_only=local_only):
@@ -2716,7 +2722,7 @@ def get_x_source_status(config: dict[str, Any], probe: bool = False) -> dict[str
     from . import bird_x
 
     # Backends this host may run: the policy's auto chain plus a known pin.
-    # Bird is primed/probed and xquik is probed only when they are in that
+    # Bird is primed/probed and xquik/twitterapi are probed only when they are in that
     # set, so an official-only host never touches the scraper or the
     # third-party API unless the backend is pinned.
     policy = x_policy(config)
@@ -2761,6 +2767,18 @@ def get_x_source_status(config: dict[str, Any], probe: bool = False) -> dict[str
         else:
             xquik_status = "configured (not probed)"
 
+    # twitterapi.io: a second key-based X source, probed the same way as xquik.
+    twitterapi_available = is_twitterapi_available(config)
+    twitterapi_working: bool | None = None
+    twitterapi_status = ""
+    if twitterapi_available and 'twitterapi' in considered:
+        if probe:
+            from . import twitterapi_io
+            twitterapi_working = twitterapi_io.probe_works(get_twitterapi_token(config))
+            twitterapi_status = twitterapi_io.probe_reason()
+        else:
+            twitterapi_status = "configured (not probed)"
+
     # Xurl availability, computed ONCE. probe=True (a live diagnose) may run
     # the real `xurl whoami`; probe=False is the safe path (doctor,
     # --diagnose, --preflight) and must stay local-only — the live check is
@@ -2779,7 +2797,7 @@ def get_x_source_status(config: dict[str, Any], probe: bool = False) -> dict[str
     # pin is exclusive, mirroring x_backend_chain's [] semantics. Pinned
     # backend available -> that source. Pinned backend unavailable -> None.
     # Otherwise walk the policy's auto chain (default: bird first, cookies
-    # beat XAI_API_KEY when both are present, then xai, xurl, xquik;
+    # beat XAI_API_KEY when both are present, then xai, xurl, xquik, twitterapi;
     # official-only: xapi, xai, xurl). Opt-in backends are never
     # auto-selected; a leftover ~/.grok/auth.json must not steal the X lane.
     usable = {
@@ -2787,6 +2805,7 @@ def get_x_source_status(config: dict[str, Any], probe: bool = False) -> dict[str
         'xai': xai_available,
         'xurl': xurl_available,
         'xquik': xquik_available and xquik_working is not False,
+        'twitterapi': twitterapi_available and twitterapi_working is not False,
         'grok': grok_available,
         'xapi': xapi_available,
     }
@@ -2808,6 +2827,9 @@ def get_x_source_status(config: dict[str, Any], probe: bool = False) -> dict[str
         "xquik_available": xquik_available,
         "xquik_working": xquik_working,
         "xquik_status": xquik_status,
+        "twitterapi_available": twitterapi_available,
+        "twitterapi_working": twitterapi_working,
+        "twitterapi_status": twitterapi_status,
         "can_install_bird": bird_status["can_install"],
     }
 
@@ -2840,3 +2862,17 @@ def is_xquik_available(config: dict[str, Any]) -> bool:
 def get_xquik_token(config: dict[str, Any]) -> str:
     """Get Xquik API key."""
     return config.get('XQUIK_API_KEY') or ''
+
+
+# twitterapi.io
+def is_twitterapi_available(config: dict[str, Any]) -> bool:
+    """Check if the twitterapi.io X search source is available.
+
+    Requires TWITTERAPI_IO_API_KEY (API key from twitterapi.io).
+    """
+    return bool(config.get('TWITTERAPI_IO_API_KEY'))
+
+
+def get_twitterapi_token(config: dict[str, Any]) -> str:
+    """Get twitterapi.io API key."""
+    return config.get('TWITTERAPI_IO_API_KEY') or ''

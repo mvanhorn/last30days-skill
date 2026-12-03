@@ -112,6 +112,7 @@ def normalize_source_items(
             s, i, idx, fd, td, "TG", "Telegram post"
         ),
         "xquik": _normalize_x,
+        "twitterapi": _normalize_x,
         "pinterest": _normalize_pinterest,
         "polymarket": _normalize_polymarket,
         "digg": _normalize_digg,

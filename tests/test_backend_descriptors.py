@@ -168,11 +168,11 @@ class TestDescriptorRegistry:
         d = backends.get_descriptor("x")
         assert d.mode == backends.MODE_ALTERNATIVE
         # Auto chain order: bird first, grok excluded (opt-in only).
-        assert env.X_BACKEND_ORDER == ("bird", "xai", "xurl", "xquik")
+        assert env.X_BACKEND_ORDER == ("bird", "xai", "xurl", "xquik", "twitterapi")
         # Grok and xapi are opt-in only off Grok Bot, not in the auto chain.
         assert env.X_BACKEND_OPT_IN == ("grok", "xapi")
         # All known backends (auto + opt-in) for pin validation.
-        assert env.X_BACKEND_KNOWN == ("bird", "xai", "xurl", "xquik", "grok", "xapi")
+        assert env.X_BACKEND_KNOWN == ("bird", "xai", "xurl", "xquik", "twitterapi", "grok", "xapi")
         # Descriptor includes all backends (auto + opt-in) for doctor visibility.
         assert tuple(s.name for s in d.backends) == env.X_BACKEND_ORDER + env.X_BACKEND_OPT_IN
         # Grok and xapi are marked opt-in in the descriptor.
@@ -484,6 +484,7 @@ class TestPaidLaneProbes:
     PAID = [
         ("x", "xai", "XAI_API_KEY"),
         ("x", "xquik", "XQUIK_API_KEY"),
+        ("x", "twitterapi", "TWITTERAPI_IO_API_KEY"),
         ("web", "serper", "SERPER_API_KEY"),
         ("youtube", "scrapecreators", "SCRAPECREATORS_API_KEY"),
         ("reddit", "scrapecreators", "SCRAPECREATORS_API_KEY"),

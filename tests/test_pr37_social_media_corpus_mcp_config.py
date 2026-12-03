@@ -1149,7 +1149,7 @@ class TestHigh221And222McpManifestConfig:
         assert user_config["last30days_x_backend"]["required"] is False
         assert "xapi" in user_config["x_bearer_token"]["description"]
         assert "LAST30DAYS_X_BACKEND" in user_config["x_bearer_token"]["description"]
-        for higher_priority in ("XAI_API_KEY", "XQUIK_API_KEY", "AUTH_TOKEN+CT0"):
+        for higher_priority in ("XAI_API_KEY", "XQUIK_API_KEY", "TWITTERAPI_IO_API_KEY", "AUTH_TOKEN+CT0"):
             assert higher_priority in user_config["last30days_x_backend"]["description"]
             assert higher_priority in user_config["x_bearer_token"]["description"]
 
@@ -1175,6 +1175,10 @@ class TestHigh221And222McpManifestConfig:
             {"X_BEARER_TOKEN": "dummy-bearer", "XQUIK_API_KEY": "dummy-xquik"},
             local_only=True,
         ) == ["xquik", "xapi"]
+        assert env.x_backend_chain(
+            {"X_BEARER_TOKEN": "dummy-bearer", "TWITTERAPI_IO_API_KEY": "dummy-twitterapi"},
+            local_only=True,
+        ) == ["twitterapi", "xapi"]
         assert env.x_backend_chain(
             {"X_BEARER_TOKEN": "dummy-bearer", "LAST30DAYS_X_BACKEND": "bird"},
             local_only=True,

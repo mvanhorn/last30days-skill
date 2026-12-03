@@ -138,14 +138,15 @@ def test_x_failover_stops_after_inflight_backend(monkeypatch, x_run, stop):
     assert calls == ["xapi"]
 
 
-@pytest.mark.parametrize("backend", ["xapi", "bird", "xquik", "grok"])
+@pytest.mark.parametrize("backend", ["xapi", "bird", "xquik", "twitterapi", "grok"])
 def test_supplemental_stops_between_lanes(monkeypatch, x_run, backend):
     topic, _, plan, runtime = x_run
     runtime = replace(runtime, x_search_backend=backend)
     cancel = threading.Event()
     calls = []
     adapter = {"xapi": pipeline.x_api, "bird": pipeline.bird_x,
-               "xquik": pipeline.xquik, "grok": pipeline.grok_x}[backend]
+               "xquik": pipeline.xquik, "twitterapi": pipeline.twitterapi_io,
+               "grok": pipeline.grok_x}[backend]
 
     def from_search(*args, **kwargs):
         calls.append("FROM")
@@ -161,7 +162,8 @@ def test_supplemental_stops_between_lanes(monkeypatch, x_run, backend):
     monkeypatch.setattr(pipeline.grok_x, "search_name", lambda *a, **k: calls.append("NAME") or ([], False))
     pipeline._run_supplemental_searches(
         topic=topic, bundle=schema.RetrievalBundle(), plan=plan,
-        config={"_enrich_cancel": cancel, "X_BEARER_TOKEN": "dummy", "XQUIK_API_KEY": "dummy"},
+        config={"_enrich_cancel": cancel, "X_BEARER_TOKEN": "dummy", "XQUIK_API_KEY": "dummy",
+                "TWITTERAPI_IO_API_KEY": "dummy"},
         depth="default", date_range=dates.get_date_range(30), runtime=runtime, mock=False,
         rate_limited_sources=set(), rate_limit_lock=threading.Lock(), x_handle="widget",
         x_related=["related"],
@@ -301,7 +303,7 @@ def test_planner_does_not_start_after_cancelled_source_resolution(monkeypatch, x
     assert calls == []
 
 
-@pytest.mark.parametrize("adapter", ["grok", "bird", "xquik", "xapi"])
+@pytest.mark.parametrize("adapter", ["grok", "bird", "xquik", "twitterapi", "xapi"])
 def test_adapter_cancellation_stops_its_next_request(monkeypatch, adapter):
     cancel = threading.Event()
     calls = []
@@ -332,6 +334,11 @@ def test_adapter_cancellation_stops_its_next_request(monkeypatch, adapter):
         topic = "best widget compiler tools for incremental development"
         assert len(pipeline.xquik.expand_xquik_queries(topic, "default")) > 1
         result = pipeline.xquik.search_xquik(topic, *dates.get_date_range(30), token="dummy", cancel=cancel)
+    elif adapter == "twitterapi":
+        monkeypatch.setattr(pipeline.twitterapi_io.http, "get", request)
+        topic = "best widget compiler tools for incremental development"
+        assert len(pipeline.twitterapi_io.expand_twitterapi_queries(topic, "default")) > 1
+        result = pipeline.twitterapi_io.search_twitterapi(topic, *dates.get_date_range(30), token="dummy", cancel=cancel)
     else:
         monkeypatch.setattr(pipeline.x_api.http, "get", request)
         result = pipeline.x_api.search_x("dummy", "widget compiler", *dates.get_date_range(30), cancel=cancel)
@@ -403,6 +410,30 @@ def test_xquik_final_query_preserves_stop_status_and_items(monkeypatch, outcome)
 
     monkeypatch.setattr(pipeline.xquik.http, "get", request)
     result = pipeline.xquik.search_xquik("Widget", *dates.get_date_range(30), depth="quick", token="dummy", cancel=cancel)
+    if outcome == "empty":
+        assert result == {"items": []}
+    else:
+        assert "timed out" in result.get("error", "")
+        assert len(result["items"]) == (1 if outcome == "partial" else 0)
+
+
+@pytest.mark.parametrize("outcome", ["cancelled", "partial", "empty"])
+def test_twitterapi_final_query_preserves_stop_status_and_items(monkeypatch, outcome):
+    cancel = threading.Event()
+    tweet = {"id": "123", "text": "Widget release", "author": {"userName": "widget"}}
+
+    def request(*args, **kwargs):
+        if outcome != "empty":
+            cancel.set()
+        if outcome == "cancelled":
+            raise http.DeadlineExceeded()
+        # A next page is offered, but cancellation must stop pagination too.
+        return {"tweets": [tweet] if outcome == "partial" else [], "has_next_page": True, "next_cursor": "c"}
+
+    monkeypatch.setattr(pipeline.twitterapi_io.http, "get", request)
+    result = pipeline.twitterapi_io.search_twitterapi(
+        "Widget", *dates.get_date_range(30), depth="quick", token="dummy", cancel=cancel,
+    )
     if outcome == "empty":
         assert result == {"items": []}
     else:
