@@ -105,6 +105,8 @@ def source_item_key(
 _ENRICHMENT_KEYS = (
     "top_comments",
     "github_search_body",
+    "github_review",
+    "github_merge_actor",
     "comment_insights",
     "transcript_highlights",
     "transcript_snippet",

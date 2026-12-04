@@ -1130,7 +1130,29 @@ def github_search_status(item: SourceItem | None) -> str:
     if not label or state in ("issue", "pull_request", "no_merge_recorded"):
         return label or ""
     when = dates.parse_date(outcome.get("date"))
-    return f"{label} {when.date()}" if when else ""
+    if not when:
+        return ""
+    status = f"{label} {when.date()}"
+    actor = item.metadata.get("github_merge_actor")
+    if state == "merged" and isinstance(actor, dict) and actor.get("date") == when.date().isoformat():
+        login = actor.get("login")
+        if isinstance(login, str) and re.fullmatch(r"[A-Za-z0-9_-]+(?:\[bot\])?", login):
+            bot_label = " (bot)" if actor.get("is_bot") and not login.endswith("[bot]") else ""
+            return f"{status} by {login}{bot_label}"
+    return status
+
+
+def github_review_evidence(item: SourceItem | None) -> tuple[str, str, str] | None:
+    """Return the review citation saved for this submission, including its original verdict."""
+    review = (item.metadata or {}).get("github_review") if item else None
+    if not isinstance(review, dict) or not all(
+        isinstance(review.get(key), str) and review[key] for key in ("author", "date", "state", "excerpt", "url")
+    ):
+        return None
+    if not re.fullmatch(re.escape(item.url) + r"#pullrequestreview-[0-9]+", review["url"]):
+        return None
+    label = f"Review by {review['author']} ({review['state']}, {review['date']})"
+    return label, review["excerpt"], review["url"]
 
 
 def _agent_summary(candidate: Candidate) -> str:
@@ -1158,6 +1180,9 @@ def _agent_summary(candidate: Candidate) -> str:
                 discussion.append(f"{label}: {excerpt}")
             if discussion:
                 summary = "\n".join(part for part in [body, *discussion] if part)
+        if review := github_review_evidence(search_item):
+            label, excerpt, url = review
+            summary = "\n".join(filter(None, [summary, f"{label}: {excerpt} — {url}"]))
     status = github_search_status(search_item)
     if status and summary:
         return f"{status}. {summary}"

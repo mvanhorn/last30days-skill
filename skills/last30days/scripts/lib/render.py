@@ -3276,6 +3276,11 @@ def _render_candidate(
         lines.append(
             f"   - Evidence: {_format_untrusted_evidence(evidence, 360)}"
         )
+    if review := schema.github_review_evidence(search_item):
+        label, excerpt, url = review
+        lines.append(
+            f"   - {_safe_title(label)}: {_format_untrusted_evidence(excerpt, 300)} — {_markdown_url_link(url)}"
+        )
     comment_source = _comment_source(primary) if primary else None
     for tc in comments:
         excerpt = str(tc.get("excerpt") or tc.get("body") or tc.get("text") or "")
