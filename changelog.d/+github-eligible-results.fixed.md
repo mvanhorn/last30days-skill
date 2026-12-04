@@ -1,1 +1,1 @@
-GitHub issue and pull request searches fill the result limit with matches for the research topic and date window. Results identify issues, merged PRs and proposals closed without a merge as of the requested date.
+GitHub issue and pull request searches fill the result limit with matches for the research topic and date window. Results identify issues, merged PRs and proposals closed without a merge as of the requested date. Excerpts recover the author's text when introductory screenshots or hidden template comments push it past the preview limit.

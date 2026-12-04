@@ -538,6 +538,47 @@ def _search_outcome(item: dict, cutoff: str) -> dict[str, str]:
     return {"state": "pull_request"}
 
 
+_SEARCH_BODY_PREAMBLE = re.compile(
+    r"[ \t]*\r?\n"  # Blank separator.
+    r"| {0,3}<!--[\s\S]*?-->"  # Complete HTML comment.
+    r"| {0,3}(?:!\[[^\]\r\n]*\]\([^()\s]+\)|<img(?=[\s/>])[^<>]*>)"
+    r"[ \t]*(?:\r?\n|\Z)",  # Image on its own line.
+    re.IGNORECASE,
+)
+_BODY_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+([^\r\n]+)\r?\n", re.MULTILINE)
+
+
+def _search_body_preview(body: str) -> str:
+    """Put source text ahead of a leading image or comment block when the body is clipped."""
+    excerpt = body[:300]
+    if len(body) <= len(excerpt):
+        return excerpt
+    pos = 0
+    while match := _SEARCH_BODY_PREAMBLE.match(body, pos):
+        pos = match.end()
+    if not body[:pos].strip():
+        return excerpt
+    rest = body[pos:]
+    if not rest.strip():
+        return excerpt
+
+    # When the old excerpt showed only markup, prefer the author's description
+    # over an opening reference list. Keep references that were already visible.
+    first = _BODY_HEADING.match(rest) if pos >= len(excerpt) else None
+    if first and re.search(r"\breferences\b", first.group(1), re.IGNORECASE):
+        following = _BODY_HEADING.search(rest, first.end(), len(excerpt))
+        if (
+            following
+            and following.group(1).strip().casefold() in {"description", "summary"}
+            and not re.search(r"(?m)^ {0,3}(?:`{3}|~{3})", rest[:following.start()])
+        ):
+            rest = rest[following.end():].lstrip("\r\n") or rest
+    recovered = rest[:400]  # The existing normalized GitHub snippet budget.
+    # Another comment can close a generated review block or introduce more
+    # template instructions. That mixed block is not a plain source excerpt.
+    return excerpt if "<!--" in recovered else recovered
+
+
 def parse_github_response(
     response: Dict[str, Any],
     topic: Optional[str] = None,
@@ -597,7 +638,7 @@ def parse_github_response(
             "source": "github",
             "score": reactions_total,
             "container": repo,
-            "snippet": body_text[:300] if body_text else "",
+            "snippet": _search_body_preview(body_text),
             "relevance": relevance,
             "why_relevant": f"GitHub {'PR' if is_pr else 'issue'}: {title[:60]}",
             "engagement": {
