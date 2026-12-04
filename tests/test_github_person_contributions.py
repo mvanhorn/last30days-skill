@@ -11,7 +11,7 @@ def _prs(repo, start, count):
     return [{"html_url": f"https://github.com/{repo}/pull/{n}"} for n in range(start, start + count)]
 
 
-def _profile(monkeypatch, pages, *, depth="default", total=250):
+def _profile(monkeypatch, pages, *, depth="default", total=250, releases=()):
     requested = []
 
     def fetch(url, *, token, timeout):
@@ -32,7 +32,7 @@ def _profile(monkeypatch, pages, *, depth="default", total=250):
         return {"total_count": total} if total is not None else None
 
     monkeypatch.setattr(github, "_fetch_json", fetch)
-    monkeypatch.setattr(github, "_enrich_external_repo", lambda *args: {})
+    monkeypatch.setattr(github, "_enrich_external_repo", lambda *args: {"releases": list(releases)})
     monkeypatch.setattr(github, "_historical_cutoff", lambda date: date)
     items = github.search_github_person("alice", "2026-11-03", "2026-12-03", depth=depth, token="fixture")
     return items[0], {r["container"]: r for r in items[1:]}, requested
@@ -111,10 +111,51 @@ def test_a_repository_url_without_a_pr_cannot_complete_the_breakdown(monkeypatch
     assert repos["team/proj"]["engagement"] == {"sampled_contributed_prs": 1}
 
 
+def test_external_card_cites_the_contributors_observed_merge_across_pages(monkeypatch):
+    first = _prs("team/proj", 1, 100)
+    first[0].update(title="Earlier change", pull_request={"merged_at": "2026-11-08T09:00:00Z"})
+    last = _prs("team/proj", 101, 1)
+    last[0].update(title="Align the warmup steps", pull_request={"merged_at": "2026-11-26T08:55:11Z"})
+    pages = [{"total_count": 101, "items": rows} for rows in (first, last)]
+    releases = [{"name": "project release", "date": "2026-12-01", "body": ""}]
+    for depth, day, example, count_key in (
+        ("default", "2026-11-08", first[0], "sampled_contributed_prs"),
+        ("deep", "2026-11-26", last[0], "contributed_prs"),
+    ):
+        _, repos, _ = _profile(monkeypatch, pages, depth=depth, releases=releases)
+        card = repos["team/proj"]
+        assert card["date"] == day and not card["metadata"]["date_is_snapshot"]
+        assert card["engagement"][count_key] == (100 if depth == "default" else 101)
+        assert example["html_url"] in card["snippet"] and example["title"] in card["snippet"]
+        assert "project release (2026-12-01)" in card["snippet"]
+
+
+def test_closed_at_does_not_date_a_contribution_without_a_merge_timestamp(monkeypatch):
+    rows = _prs("team/proj", 1, 1)
+    rows[0].update(closed_at="2026-11-30T23:59:00Z", pull_request={"merged_at": None})
+    _, repos, _ = _profile(monkeypatch, [{"total_count": 1, "items": rows}])
+    card = repos["team/proj"]
+    assert card["date"] == "2026-12-03" and card["metadata"]["date_is_snapshot"]
+    assert rows[0]["html_url"] not in card["snippet"]
+
+
+def test_only_an_in_window_timestamp_can_date_the_cited_pr(monkeypatch):
+    rows = _prs("team/proj", 1, 3)
+    for row, day in zip(rows, ("2026-11-02", "2026-11-03", "2026-12-04")):
+        row.update(pull_request={"merged_at": day + "T00:00:00Z"})
+    _, repos, _ = _profile(monkeypatch, [{"total_count": 3, "items": rows}])
+    card = repos["team/proj"]
+    assert card["date"] == "2026-11-03"
+    assert rows[1]["html_url"] in card["snippet"]
+    assert rows[0]["html_url"] not in card["snippet"] and rows[2]["html_url"] not in card["snippet"]
+
+
 def test_paging_deadline_preserves_the_first_page(monkeypatch):
     monkeypatch.setattr(github.time, "monotonic", lambda: 121.0)
     monkeypatch.setattr(github, "_fetch_json", lambda *args, **kwargs: pytest.fail("expired page request"))
     first = {"total_count": 150, "items": _prs("team/proj", 1, 100)}
-    counts, complete = github._person_merged_repos(github.SEARCH_URL, first, "fixture", 10, deadline=120)
-    assert counts == {"team/proj": 100}
+    repos, complete = github._person_merged_repos(
+        github.SEARCH_URL, first, "fixture", 10, from_date="2026-11-03", to_date="2026-12-03", deadline=120,
+    )
+    assert {repo: group.count for repo, group in repos.items()} == {"team/proj": 100}
     assert not complete

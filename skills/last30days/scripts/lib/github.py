@@ -16,7 +16,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import defaultdict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait as futures_wait
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from http.client import HTTPException
 from typing import Any, Callable, Dict, List, Optional
@@ -1039,13 +1041,20 @@ def _search_count(response: Any) -> Optional[int]:
     return None
 
 
+@dataclass
+class _RepoMerges:
+    count: int = 0
+    latest_at: datetime | None = None
+    example: str = ""
+
+
 def _person_merged_repos(
     url: str, first_page: Any, token: str, page_limit: int,
-    *, deadline: Optional[float] = None,
-) -> tuple[dict[str, int], bool]:
-    """Group distinct public PRs. A bounded or interrupted search is a sample."""
+    *, from_date: str, to_date: str, deadline: Optional[float] = None,
+) -> tuple[dict[str, _RepoMerges], bool]:
+    """Count distinct public PRs per repo and retain one dated example from the pages read."""
     expected = _search_count(first_page)
-    counts: Dict[str, int] = {}
+    repos: dict[str, _RepoMerges] = defaultdict(_RepoMerges)
     seen = set()
     page = first_page
     for number in range(1, page_limit + 1):
@@ -1055,7 +1064,7 @@ def _person_merged_repos(
                 break
             page = _fetch_json(f"{url}&page={number}", token=token, timeout=timeout)
         if not isinstance(page, dict) or not isinstance(page.get("items"), list):
-            return counts, False
+            return repos, False
         for item in page["items"]:
             link = item.get("html_url") if isinstance(item, dict) else None
             match = _PERSON_PR_URL.fullmatch(link) if isinstance(link, str) else None
@@ -1065,14 +1074,22 @@ def _person_merged_repos(
             if key in seen:
                 continue
             seen.add(key)
-            repo = match[1]
-            counts[repo] = counts.get(repo, 0) + 1
+            group = repos[match[1]]
+            group.count += 1
+            pr = item.get("pull_request")
+            merged_at = dates.parse_date(pr.get("merged_at")) if isinstance(pr, dict) else None
+            if (merged_at and from_date <= merged_at.date().isoformat() <= to_date
+                    and (group.latest_at is None or merged_at > group.latest_at)):
+                group.latest_at = merged_at
+                title = item.get("title")
+                title = " ".join(title.split())[:120] if isinstance(title, str) else ""
+                group.example = f"  Merged {merged_at.date()} · {link}" + (f" · {title}" if title else "")
         page_total = _search_count(page)
         if page_total is None or page_total != expected:
-            return counts, False
+            return repos, False
         if len(seen) >= page_total or len(page["items"]) < _PERSON_PRS_PER_PAGE:
             break
-    return counts, len(seen) == expected
+    return repos, len(seen) == expected
 
 
 def search_github_person(
@@ -1115,10 +1132,11 @@ def search_github_person(
 
     total_prs = _search_count(total_data)
     merged_count = _search_count(merged_data)
-    repo_pr_counts, repo_counts_complete = _person_merged_repos(
-        merged_url, merged_data, resolved_token, limits["pr_pages"], deadline=deadline,
+    repo_merges, repo_counts_complete = _person_merged_repos(
+        merged_url, merged_data, resolved_token, limits["pr_pages"],
+        from_date=from_date, to_date=to_date, deadline=deadline,
     )
-    sample_size = sum(repo_pr_counts.values())
+    sample_size = sum(group.count for group in repo_merges.values())
     if merged_count is not None and merged_count < sample_size:
         merged_count = None
     if total_prs is not None and total_prs < (merged_count or sample_size):
@@ -1146,7 +1164,7 @@ def search_github_person(
     open_count = _search_count(open_data)
 
     # Sort repos by PR count (most active first)
-    sorted_repos = sorted(repo_pr_counts.items(), key=lambda x: x[1], reverse=True)
+    sorted_repos = sorted(repo_merges.items(), key=lambda x: x[1].count, reverse=True)
 
     # Repository search supports sorting by stars before the per-page limit.
     repo_query = f"is:public user:{username}"
@@ -1173,7 +1191,7 @@ def search_github_person(
 
     # Separate external repos from own repos
     external_repos = [
-        (repo, count) for repo, count in sorted_repos
+        (repo, group) for repo, group in sorted_repos
         if repo.split("/", 1)[0].casefold() != username.casefold()
     ]
     external_repos = external_repos[:limits["external_repos"]]
@@ -1188,7 +1206,7 @@ def search_github_person(
         submitted_line += f", {open_count} still open"
         if as_of:
             submitted_line += " at retrieval"
-    num_repos = len(repo_pr_counts)
+    num_repos = len(repo_merges)
     repo_label = f"{num_repos} {'repo' if num_repos == 1 else 'repos'}"
     merged_line = f"{merged_count} PRs merged" if merged_count is not None else ""
     if repo_counts_complete:
@@ -1237,8 +1255,8 @@ def search_github_person(
     with ThreadPoolExecutor(max_workers=8) as executor:
         # External repo enrichment: stars + releases
         ext_futures = {}
-        for repo, pr_count in external_repos:
-            ext_futures[executor.submit(_enrich_external_repo, repo, resolved_token, as_of)] = (repo, pr_count)
+        for repo, group in external_repos:
+            ext_futures[executor.submit(_enrich_external_repo, repo, resolved_token, as_of)] = (repo, group)
 
         # Own repo enrichment: README + releases + top issues
         own_futures = {}
@@ -1247,7 +1265,8 @@ def search_github_person(
 
         # Collect external repo results
         for future in as_completed(ext_futures):
-            repo, pr_count = ext_futures[future]
+            repo, group = ext_futures[future]
+            pr_count = group.count
             try:
                 enrichment = future.result(timeout=20)
             except Exception as exc:
@@ -1263,8 +1282,9 @@ def search_github_person(
             desc = repo_info.get("description")
 
             if repo_counts_complete:
-                contribution = f"{pr_count} PRs merged"
-                summary = f"Contributed {pr_count} merged PRs to {repo} ({stars_label})"
+                pr_label = "PR" if pr_count == 1 else "PRs"
+                contribution = f"{pr_count} {pr_label} merged"
+                summary = f"Contributed {pr_count} merged {pr_label} to {repo} ({stars_label})"
                 metric = "contributed_prs"
             else:
                 contribution = f"{pr_count} of {sample_size} sampled merged PRs"
@@ -1274,13 +1294,16 @@ def search_github_person(
             if desc:
                 snippet_parts.append(f"  {desc}")
             _add_repo_details(snippet_parts, releases, as_of=as_of, counts_observed_at=observed_at)
+            if group.example:
+                snippet_parts.insert(1, group.example)
 
             idx += 1
             items.append({
                 "id": f"GH{idx}",
                 "title": f"{repo} ({stars_label}) - {contribution}",
                 "url": f"https://github.com/{repo}",
-                "date": _snapshot_date(releases, from_date, to_date),
+                "date": (group.latest_at.date().isoformat() if group.latest_at
+                         else _snapshot_date(releases, from_date, to_date)),
                 "author": username,
                 "source": "github",
                 "score": stars,
@@ -1296,7 +1319,9 @@ def search_github_person(
                     "comment_count": 0,
                     "reactions": stars,
                     "is_pr": False,
-                    "date_is_snapshot": not _has_in_window_release(releases, from_date, to_date),
+                    "date_is_snapshot": group.latest_at is None and not _has_in_window_release(
+                        releases, from_date, to_date,
+                    ),
                 },
             })
 
