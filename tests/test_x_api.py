@@ -407,6 +407,26 @@ class TestRequestShape:
         assert err_result.get("error") == x_api.ERR_UNAUTHORIZED
         assert get_mock.call_count == 1
 
+    def test_long_topic_relaxes_from_fitted_tokens_without_duplicates(self, get_mock, fixed_now):
+        get_mock.return_value = _v2([])
+        long_topic = " ".join(f"word{i:03d}" for i in range(120))
+        result = x_api.search_x(DUMMY_TOKEN, long_topic, FROM, TO, depth="quick")
+        assert result == {"items": []}
+        queries = [_params(c)["query"] for c in get_mock.call_args_list]
+        assert len(queries) == x_api.MAX_RELAXATION_ATTEMPTS
+        assert len(set(queries)) == len(queries)
+        assert all(len(q) <= x_api.MAX_QUERY_CHARS for q in queries)
+        assert len(queries[0].split()) > len(queries[1].split()) > len(queries[2].split())
+
+    def test_unsearchable_recent_window_stops_without_relaxation(self, get_mock, fixed_now):
+        get_mock.side_effect = [
+            _http_error(403, body='{"reason":"client-not-enrolled"}'),
+        ]
+        # Window ends before FIXED_NOW - 7 days, so recent search cannot run.
+        result = x_api.search_x(DUMMY_TOKEN, "one two three four", "2026-08-01", "2026-08-15", depth="quick")
+        assert result == {"items": [], "warning": x_api.TRUNCATION_DETAIL}
+        assert get_mock.call_count == 1
+
 
 # ---------------------------------------------------------------------------
 # 403 enrollment fallback (KTD4)

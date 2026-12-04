@@ -605,15 +605,42 @@ def _run_search(
     cancel: Any = None,
     deadline_is_warning: bool = False,
 ) -> Dict[str, Any]:
-    """Full-archive search with the recent-search fallback.
+    """Full-archive search with the recent-search fallback."""
+    result, _ = _run_search_with_status(
+        token,
+        query,
+        from_date,
+        to_date,
+        count,
+        topic=topic,
+        id_prefix=id_prefix,
+        label=label,
+        deadline=deadline,
+        cancel=cancel,
+        deadline_is_warning=deadline_is_warning,
+    )
+    return result
 
-    ``deadline`` (a ``time.monotonic()`` instant) is shared with the caller's
-    other lanes; without one the search gets its own ``DEADLINE_SECONDS``.
-    A shared deadline that has already passed sends no request at all.
 
-    Returns ``{"items": [...]}`` (plus ``"warning"`` when the window was
-    truncated or the deadline stopped the walk early) or ``{"items": [],
-    "error": <fixed string>}``.
+def _run_search_with_status(
+    token: str,
+    query: str,
+    from_date: str,
+    to_date: str,
+    count: int,
+    *,
+    topic: str,
+    id_prefix: str,
+    label: str,
+    deadline: Optional[float] = None,
+    cancel: Any = None,
+    deadline_is_warning: bool = False,
+) -> tuple[Dict[str, Any], bool]:
+    """Full-archive search with fallback; returns ``(result, stop_relaxing)``.
+
+    ``stop_relaxing`` is True when retrying with looser keywords cannot help
+    (e.g. an API error, an exhausted deadline before starting, or a date window
+    that predates the recent-search floor).
     """
     start, end = _window(from_date, to_date)
     params = {
@@ -630,9 +657,9 @@ def _run_search(
     if cancelled or expired:
         if deadline_is_warning:
             _log(f"{label}: lane budget ({LANE_BUDGET_SECONDS:.0f}s) exhausted before the search started")
-            return {"items": [], "warning": DEADLINE_DETAIL}
+            return {"items": [], "warning": DEADLINE_DETAIL}, True
         _log(f"{label}: {ERR_TIMED_OUT}")
-        return {"items": [], "error": ERR_TIMED_OUT}
+        return {"items": [], "error": ERR_TIMED_OUT}, True
     _log(f"Searching: {label}")
     warnings: List[str] = []
     if deadline is None:
@@ -647,7 +674,7 @@ def _run_search(
     except _XApiFailure as exc:
         if not exc.enrollment:
             _log(f"{label}: {exc}")
-            return {"items": [], "error": str(exc)}
+            return {"items": [], "error": str(exc)}, True
         floor = _recent_floor()
         truncated_window = floor > start
         if truncated_window:
@@ -658,13 +685,13 @@ def _run_search(
             # The whole window predates what recent search can reach: an
             # empty, truncated result, never a start_time after end_time.
             _log(f"{label}: window ends before the recent-search floor; nothing to fetch")
-            return {"items": [], "warning": TRUNCATION_DETAIL}
+            return {"items": [], "warning": TRUNCATION_DETAIL}, True
         params["start_time"] = max(start, floor)
         try:
             response = _search_pages(token, _SEARCH_RECENT_URL, params, count, deadline, **({"cancel": cancel} if cancel is not None else {}))
         except _XApiFailure as exc2:
             _log(f"{label}: {exc2}")
-            return {"items": [], "error": str(exc2)}
+            return {"items": [], "error": str(exc2)}, True
         if truncated_window:
             warnings.append(TRUNCATION_DETAIL)
     if response.get("truncated"):
@@ -673,7 +700,7 @@ def _run_search(
     result: Dict[str, Any] = {"items": items}
     if warnings:
         result["warning"] = "; ".join(warnings)
-    return result
+    return result, bool(items or response.get("truncated"))
 
 
 # ---------------------------------------------------------------------------
@@ -702,23 +729,28 @@ def search_x(
         return {"items": [], "error": ERR_NO_TOKEN}
     count = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["default"])
     tokens = _topic_tokens(query, preserve_trailing_colon=True)
-    candidates = _relaxations(tokens)
-    if not candidates:
+    initial = _fit(tokens, _compile_keywords)
+    if not initial:
         _log("topic compiled to an empty query after sanitizing")
         return {"items": [], "error": ERR_EMPTY_QUERY}
+    # Build relaxations from tokens that actually fit within MAX_QUERY_CHARS
+    # so long topics do not repeat identical char-truncated queries.
+    candidates = _relaxations(initial.split())
     result: Dict[str, Any] = {"items": []}
+    seen: set[str] = set()
     for attempt, candidate in enumerate(candidates):
         compiled = _fit(candidate, _compile_keywords)
-        if not compiled:
+        if not compiled or compiled in seen:
             continue
+        seen.add(compiled)
         if attempt > 0:
             _log(f"topic: no posts; loosening the keyword AND ({compiled})")
-        result = _run_search(
+        result, stop_relaxing = _run_search_with_status(
             token, compiled, from_date, to_date, count,
             topic=query, id_prefix="XAPI", label="topic", deadline=deadline,
             **({"cancel": cancel} if cancel is not None else {}),
         )
-        if result.get("items") or result.get("error"):
+        if stop_relaxing:
             return result
     return result
 
