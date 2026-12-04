@@ -1112,15 +1112,17 @@ _GITHUB_OUTCOME_LABELS = {
 }
 
 
-def github_search_status(candidate: Candidate) -> str:
-    """Label only the displayed submission; related evidence may have a different outcome."""
+def github_search_item(candidate: Candidate) -> SourceItem | None:
+    """Return the issue or PR whose URL the report actually cites."""
     if candidate.source != "github" or not candidate.url:
-        return ""
-    item = next((entry for entry in candidate.source_items
-                 if entry.source == "github" and entry.url == candidate.url), None)
-    if item is None:
-        return ""
-    outcome = (item.metadata or {}).get("github_search_outcome")
+        return None
+    return next((item for item in candidate.source_items
+                 if item.source == "github" and item.url == candidate.url
+                 and isinstance((item.metadata or {}).get("github_search_outcome"), dict)), None)
+
+
+def github_search_status(item: SourceItem | None) -> str:
+    outcome = (item.metadata or {}).get("github_search_outcome") if item else None
     if not isinstance(outcome, dict):
         return ""
     state = outcome.get("state")
@@ -1132,14 +1134,31 @@ def github_search_status(candidate: Candidate) -> str:
 
 
 def _agent_summary(candidate: Candidate) -> str:
-    primary = candidate_primary_item(candidate)
+    search_item = github_search_item(candidate)
+    primary = search_item or candidate_primary_item(candidate)
     summary = (
         candidate.snippet
         or (primary.snippet if primary else "")
         or candidate.explanation
         or (primary.body if primary else "")
     )
-    status = github_search_status(candidate)
+    if search_item:
+        body = search_item.metadata.get("github_search_body")
+        comments = search_item.metadata.get("top_comments")
+        if isinstance(body, str) and isinstance(comments, (list, tuple)):
+            discussion = []
+            for comment in comments[:3]:
+                if not isinstance(comment, dict):
+                    continue
+                excerpt = str(comment.get("excerpt") or "").strip()
+                if not excerpt:
+                    continue
+                author = " ".join(str(comment.get("author") or "").split())
+                label = f"Comment by {author}" if author else "Comment"
+                discussion.append(f"{label}: {excerpt}")
+            if discussion:
+                summary = "\n".join(part for part in [body, *discussion] if part)
+    status = github_search_status(search_item)
     if status and summary:
         return f"{status}. {summary}"
     return status or summary

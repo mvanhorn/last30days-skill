@@ -104,6 +104,7 @@ def source_item_key(
 # top-N), the copy that won a comment slot must survive de-duplication.
 _ENRICHMENT_KEYS = (
     "top_comments",
+    "github_search_body",
     "comment_insights",
     "transcript_highlights",
     "transcript_snippet",
