@@ -3221,6 +3221,7 @@ def _render_candidate(
     primary = schema.candidate_primary_item(candidate)
     detail_parts = [
         _format_date(primary),
+        schema.github_search_status(candidate),
         _format_actor(primary),
         _format_engagement(primary),
         f"score:{candidate.final_score:.0f}",

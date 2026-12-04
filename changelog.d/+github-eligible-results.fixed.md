@@ -1,1 +1,1 @@
-GitHub issue and pull request searches now fill the result limit with matches for the research topic and date window.
+GitHub issue and pull request searches fill the result limit with matches for the research topic and date window. Results identify issues, merged PRs and proposals closed without a merge as of the requested date.

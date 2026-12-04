@@ -514,6 +514,30 @@ def search_github(
     return envelope
 
 
+def _search_outcome(item: dict, cutoff: str) -> dict[str, str]:
+    """What the GitHub row establishes about this issue or PR by the UTC cutoff."""
+    closed_on = _parse_date(item.get("closed_at")) if item.get("state") == "closed" else None
+    if cutoff and closed_on and closed_on > cutoff:
+        closed_on = None
+    if "pull_request" not in item:
+        return {"state": "issue_closed", "date": closed_on} if closed_on else {"state": "issue"}
+
+    pr = item["pull_request"]
+    if isinstance(pr, dict) and "merged_at" in pr:
+        merged_on = _parse_date(pr["merged_at"])
+        if merged_on:
+            if not cutoff or merged_on <= cutoff:
+                return {"state": "merged", "date": merged_on}
+            return {"state": "unmerged", "date": cutoff}
+        if pr["merged_at"] is None:
+            if closed_on:
+                return {"state": "closed_unmerged", "date": closed_on}
+            # A null describes the response. It cannot predict a future merge
+            # or establish whether the PR was open before a close/reopen.
+            return {"state": "no_merge_recorded"}
+    return {"state": "pull_request"}
+
+
 def parse_github_response(
     response: Dict[str, Any],
     topic: Optional[str] = None,
@@ -583,6 +607,7 @@ def parse_github_response(
             "metadata": {
                 "labels": labels,
                 "state": state,
+                "github_search_outcome": _search_outcome(item, to_date),
                 "comment_count": comment_count,
                 "reactions": reactions_total,
                 "is_pr": is_pr,

@@ -1101,14 +1101,48 @@ def without_sources(report: Report, excluded_sources: set[str]) -> Report:
 DISCOVERY_EXPORT_SCHEMA_VERSION = "1.1"
 
 
+_GITHUB_OUTCOME_LABELS = {
+    "merged": "PR merged",
+    "closed_unmerged": "PR closed unmerged",
+    "unmerged": "PR unmerged as of",
+    "no_merge_recorded": "PR with no recorded merge",
+    "issue_closed": "Issue closed",
+    "issue": "Issue",
+    "pull_request": "Pull request",
+}
+
+
+def github_search_status(candidate: Candidate) -> str:
+    """Label only the displayed submission; related evidence may have a different outcome."""
+    if candidate.source != "github" or not candidate.url:
+        return ""
+    item = next((entry for entry in candidate.source_items
+                 if entry.source == "github" and entry.url == candidate.url), None)
+    if item is None:
+        return ""
+    outcome = (item.metadata or {}).get("github_search_outcome")
+    if not isinstance(outcome, dict):
+        return ""
+    state = outcome.get("state")
+    label = _GITHUB_OUTCOME_LABELS.get(state) if isinstance(state, str) else None
+    if not label or state in ("issue", "pull_request", "no_merge_recorded"):
+        return label or ""
+    when = dates.parse_date(outcome.get("date"))
+    return f"{label} {when.date()}" if when else ""
+
+
 def _agent_summary(candidate: Candidate) -> str:
     primary = candidate_primary_item(candidate)
-    return (
+    summary = (
         candidate.snippet
         or (primary.snippet if primary else "")
         or candidate.explanation
         or (primary.body if primary else "")
     )
+    status = github_search_status(candidate)
+    if status and summary:
+        return f"{status}. {summary}"
+    return status or summary
 
 
 def _agent_engagement(candidate: Candidate) -> dict[str, float | int]:
