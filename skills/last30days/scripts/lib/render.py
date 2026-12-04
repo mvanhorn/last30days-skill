@@ -3218,9 +3218,11 @@ def _render_candidate(
     *,
     digest_urls: Collection[str] = (),
 ) -> list[str]:
-    primary = schema.candidate_primary_item(candidate)
+    search_item = schema.github_search_item(candidate)
+    primary = search_item or schema.candidate_primary_item(candidate)
     detail_parts = [
         _format_date(primary),
+        schema.github_search_status(search_item),
         _format_actor(primary),
         _format_engagement(primary),
         f"score:{candidate.final_score:.0f}",
@@ -3264,27 +3266,37 @@ def _render_candidate(
     in_digest = bool(
         primary and primary.source == "jobs" and candidate.url in digest_urls
     )
-    if candidate.snippet and not in_digest:
+    comments = _top_comments_list(primary)
+    evidence = candidate.snippet
+    if search_item and comments:
+        body = search_item.metadata.get("github_search_body")
+        if isinstance(body, str):
+            evidence = body
+    if evidence and not in_digest:
         lines.append(
-            f"   - Evidence: {_format_untrusted_evidence(candidate.snippet, 360)}"
+            f"   - Evidence: {_format_untrusted_evidence(evidence, 360)}"
+        )
+    if review := schema.github_review_evidence(search_item):
+        label, excerpt, url = review
+        lines.append(
+            f"   - {_safe_title(label)}: {_format_untrusted_evidence(excerpt, 300)} — {_markdown_url_link(url)}"
         )
     comment_source = _comment_source(primary) if primary else None
-    for tc in _top_comments_list(primary):
+    for tc in comments:
         excerpt = str(tc.get("excerpt") or tc.get("body") or tc.get("text") or "")
         vote_label = _vote_label_for(comment_source) if comment_source else "upvotes"
         attribution = _comment_attribution(comment_source, tc.get("author"))
         vote_part = _format_vote_part(tc.get("score", ""), vote_label)
-        # HN comment lines carry their own link: the candidate URL above is
-        # the article, not where the quote was said.
-        hn_link = (
+        # Link feedback to its discussion, separately from the submission above.
+        comment_link = (
             _sanitize_url_for_single_line_output(_comment_link(primary, tc))
-            if primary is not None and primary.source == "hackernews"
+            if primary is not None and (primary.source == "hackernews" or search_item is not None)
             else ""
         )
         lines.append(
             f"   - {attribution}{vote_part}: "
             f"{_format_untrusted_evidence(excerpt.strip(), 240)}"
-            + (f" — {hn_link}" if hn_link else "")
+            + (f" — {comment_link}" if comment_link else "")
         )
     for post in _digg_posts_for(primary):
         lines.append(f"   - {_format_digg_quote(post)}")

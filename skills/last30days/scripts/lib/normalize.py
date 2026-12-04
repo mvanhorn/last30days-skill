@@ -1288,7 +1288,9 @@ def _normalize_github(
             "is_pr": metadata.get("is_pr", False),
             "date_is_snapshot": bool(metadata.get("date_is_snapshot")),
             **{key: metadata[key] for key in ("repo_counts_observed_at", "repo_counts_observed_on") if metadata.get(key)},
-            **({"repo_description": metadata["repo_description"]} if "repo_description" in metadata else {}),
+            **{key: metadata[key] for key in ("repo_description", "github_search_outcome", "github_review", "github_merge_actor")
+               if key in metadata},
+            **({"github_search_body": snippet_text[:400]} if "github_search_outcome" in metadata else {}),
         },
     )
 
