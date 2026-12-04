@@ -31,7 +31,11 @@ def _fake_json(url, **kwargs):
             merged = "is:merged" in query
             return {
                 "total_count": 3 if merged else 8,
-                "items": [{"html_url": "https://github.com/other/ext/pull/1"}] if merged else [],
+                "items": [
+                    {"html_url": "https://github.com/other/ext/pull/1"},
+                    {"html_url": "https://github.com/alice/own/pull/2"},
+                    {"html_url": "https://github.com/alice/own/pull/3"},
+                ] if merged else [],
             }
         return {"total_count": 1, "items": [{
             "title": "Real issue", "comments": 9, "reactions": {"total_count": 5},
