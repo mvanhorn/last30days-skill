@@ -456,12 +456,11 @@ def search_github(
                     continue
                 seen_ids.add(item_id)
                 merged.append(item)
-        # Both sub-queries are reaction-sorted; the merge is not, so re-sort
-        # before truncating or the second query's tail would outrank the
-        # first query's head.
+        # Keep both pages in reaction order. The parser applies the depth
+        # limit once it knows which results match the topic and date window.
         merged.sort(key=lambda i: (i.get("reactions") or {}).get("total_count", 0),
                     reverse=True)
-        data = {"items": merged[:count]} if merged else None
+        data = {"items": merged} if merged else None
         if failed_qualifiers:
             partition_failure = (
                 f"GitHub partition(s) failed: {', '.join(failed_qualifiers)}"
@@ -542,12 +541,15 @@ def parse_github_response(
 
     items: List[Dict[str, Any]] = []
     off_topic = 0
-    for i, item in enumerate(raw_items[:count]):
+    for i, item in enumerate(raw_items):
         html_url = item.get("html_url", "")
         repo = _parse_repo_from_url(html_url)
         title = item.get("title", "")
         if not _clears_topical_floor(floor_topic, title, repo):
             off_topic += 1
+            continue
+        date = _parse_date(item.get("created_at"))
+        if from_date and to_date and date is not None and not (from_date <= date <= to_date):
             continue
         body_text = item.get("body") or ""
         reactions_total = item.get("reactions", {}).get("total_count", 0) if isinstance(item.get("reactions"), dict) else 0
@@ -566,7 +568,7 @@ def parse_github_response(
             "id": f"GH{i + 1}",
             "title": title,
             "url": html_url,
-            "date": _parse_date(item.get("created_at")),
+            "date": date,
             "author": author,
             "source": "github",
             "score": reactions_total,
@@ -586,19 +588,14 @@ def parse_github_response(
                 "is_pr": is_pr,
             },
         })
+        if len(items) == count:
+            break
 
     if off_topic:
         _log(
-            f"Dropped {off_topic} of {off_topic + len(items)} results not about "
+            f"Dropped {off_topic} of {i + 1} results not about "
             f"'{_truncate_diagnostic(floor_topic)}'"
         )
-
-    # Date filter
-    if from_date and to_date:
-        items = [
-            item for item in items
-            if item.get("date") is None or (from_date <= item["date"] <= to_date)
-        ]
 
     items.sort(key=lambda x: x.get("relevance", 0), reverse=True)
     return items
