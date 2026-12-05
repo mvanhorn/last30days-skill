@@ -2483,10 +2483,10 @@ def is_shortform_oss_available(
     a discovery source: the keyless floor, or on a native-search host the
     host's own search through --shortform-urls.
     """
-    from . import youtube_yt
+    from . import shortform_envelope, youtube_yt
     if not youtube_yt.is_ytdlp_installed():
         return False
-    return bool(shortform_discovery_sources(config, kind))
+    return bool(shortform_envelope.from_config(config) or shortform_discovery_sources(config, kind))
 
 
 def is_tiktok_available(config: dict[str, Any]) -> bool:

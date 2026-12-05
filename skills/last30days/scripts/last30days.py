@@ -4828,8 +4828,9 @@ def _main(
     except ValueError as exc:
         sys.stderr.write(f"[last30days] {exc}\n")
         return 2
-    config['_web_backend_override'] = args.web_backend
-    config['_web_backend_origin'] = web_backend_origin
+    if web_backend_origin == "--web-backend":
+        config['_web_backend_override'] = args.web_backend
+        config['_web_backend_origin'] = web_backend_origin
     if args.no_research_persistence:
         config["_no_research_persistence"] = True
     if args.perplexity_search_type is not None:
@@ -5356,8 +5357,9 @@ def _main(
                 load_secret_stores=True,
             )
         )
-        config['_web_backend_override'] = args.web_backend
-        config['_web_backend_origin'] = web_backend_origin
+        if web_backend_origin == "--web-backend":
+            config['_web_backend_override'] = args.web_backend
+            config['_web_backend_origin'] = web_backend_origin
         if args.no_research_persistence:
             config["_no_research_persistence"] = True
         if args.perplexity_search_type is not None:
