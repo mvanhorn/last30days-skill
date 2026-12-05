@@ -2300,6 +2300,7 @@ _SECRET_CONFIG_VARS = KEY_PRESENCE_VARS + (
 # connector lane signal join them: both are non-secret switches that
 # change every X conclusion, so a cached report must not outlive them.
 _FINGERPRINT_PIN_VARS = (
+    env.WEB_BACKEND_PIN_VAR,
     env.X_BACKEND_PIN_VAR,
     env.REDDIT_BACKEND_PIN_VAR,
     env.YOUTUBE_BACKEND_PIN_VAR,
@@ -2381,6 +2382,7 @@ def _config_fingerprint(config: Dict[str, Any]) -> str:
         "hosted_endpoint_state": hosted_endpoint_state,
         "corpus_dirs": permission_preflight._configured_corpus_dirs(config),
         "pins": {var: str(config.get(var) or "") for var in _FINGERPRINT_PIN_VARS},
+        "web_backend_override": str(config.get("_web_backend_override") or ""),
         "include_sources": str(config.get("INCLUDE_SOURCES") or ""),
         "exclude_sources": str(config.get("EXCLUDE_SOURCES") or ""),
         "trustpilot_no_browser": _cfg_or_env(trustpilot.NO_BROWSER_ENV),

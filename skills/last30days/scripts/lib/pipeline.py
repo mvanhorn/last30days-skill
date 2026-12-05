@@ -2892,7 +2892,7 @@ def run(
     mock: bool = False,
     x_handle: str | None = None,
     x_related: list[str] | None = None,
-    web_backend: str = "auto",
+    web_backend: str | None = None,
     external_plan: dict | None = None,
     subreddits: list[str] | None = None,
     tiktok_hashtags: list[str] | None = None,
@@ -2919,6 +2919,8 @@ def run(
     # endpoints, lane budgets) from the caller's dict so concurrent callers
     # (comparison fan-out, discovery enrichment) never race or leak state.
     config = dict(config)
+    web_backend = env.web_backend(config, web_backend)
+    config['_web_backend_override'] = web_backend
     if external_plan is not None:
         planner.validate_external_plan(external_plan)
         config = with_plan_source_omissions(config, external_plan)

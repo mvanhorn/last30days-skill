@@ -60,6 +60,8 @@ For a supported hosted request, announce the hosted backend without listing loca
 
 **Perplexity search type:** pass `--perplexity-search-type fast` (or `web`) only when the user asks for Perplexity Fast Search or a specific Perplexity search type; never add it on your own initiative or because a key is configured. It changes only direct Perplexity Search API and Agent `web_search` requests, does not enable the Perplexity source (add the source only if the user also asked for Perplexity), and needs a direct `PERPLEXITY_API_KEY`; OpenRouter Sonar ignores it.
 
+**Persistent web choice:** Consult `doctor --cached --json` and its `sources.web.pinned` before selecting host web search. If it is true, do not dispatch host WebSearch for resolution or supplements; let the engine use the selected backend and use the no-host-search planning path. A `none` pin disables this web-search lane. An explicit per-run `--web-backend` overrides the persistent choice; pass it to `doctor` too. Do not read credential files to determine the preference.
+
 **Perplexity source:** use only when requested (including Deep Research or paid grounded synthesis) or enabled in `INCLUDE_SOURCES`/`--search`. Prefer `PERPLEXITY_API_KEY`. In direct mode, `agent` (default, deprecated alias `sonar`) forces `web_search`, its only tool, for citations, with bounded steps and local instructions. `search` returns raw rows and `both` combines them. `OPENROUTER_API_KEY` uses one synchronous Sonar call in every mode. Use `LAST30DAYS_PERPLEXITY_AGENT_PRESET` only with a direct key at the user's request. Cap at one whole-topic subquery per command across competitors. Skip thin-source retries.
 
 `--deep-research` requires one normal positional topic. Exclude discovery, drill, cached-only, competitor, and vs modes. Use one paid background `high` preset with a direct key, or synchronous `perplexity/sonar-deep-research` with OpenRouter. A local timeout can leave the remote job running. Report safe model and response metadata. Keep headers and raw tool traces private.
@@ -130,7 +132,7 @@ Known keyword-trap classes and how to handle each:
 - Pattern: Any non-Latin character, including mixed-script queries.
 - Risk: English-dominant Reddit, Hacker News, GitHub, and Polymarket may miss entity matches.
 - Required steps:
-  1. **Leave `--web-backend` unset unless the user requested a backend.** Configured API priority: Brave, Exa, Serper, Parallel. Without a search API key, use the host's native web search when available; otherwise retain the engine's keyless floor. Never force `--web-backend brave` for non-Latin text; explicit Brave requires a resolved `BRAVE_API_KEY`.
+  1. **Leave `--web-backend` unset unless the user requested a backend.** This honors `LAST30DAYS_WEB_BACKEND` if configured; otherwise configured API priority is Brave, Exa, Serper, Parallel. Without a search API key or a persistent pin, use the host's native web search when available; otherwise retain the engine's keyless floor. Never force `--web-backend brave` for non-Latin text; explicit Brave requires a resolved `BRAVE_API_KEY`.
   2. Skip `--subreddits` unless a known English-speaking or bilingual community covers the topic. Avoid generic communities.
   3. In Resolved, state the language, web search in that language, and possible English-source coverage gaps. Name a backend only if the engine or host reports it available.
   4. Flag missing X/Twitter and YouTube as the highest-value sources for deeper coverage.

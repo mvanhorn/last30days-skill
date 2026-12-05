@@ -1002,7 +1002,7 @@ def build_parser() -> argparse.ArgumentParser:
             "single-topic runs only."
         ),
     )
-    parser.add_argument("--web-backend", default="auto",
+    parser.add_argument("--web-backend", default=None,
                         choices=["auto", "brave", "exa", "serper", "parallel", "parallel-mcp", "keyless", "none"],
                         help="Web search backend (default: auto; parallel-mcp explicitly opts into the "
                              "anonymous hosted MCP; keyless forces the zero-key floor)")
@@ -4643,7 +4643,7 @@ def _unsupported_hosted_options(args: argparse.Namespace) -> list[str]:
         ("--no-x-handle", args.no_x_handle is not None),
         ("--x-related", args.x_related is not None),
         ("--search", args.search is not None),
-        ("--web-backend", args.web_backend != "auto"),
+        ("--web-backend", args.web_backend not in (None, "auto")),
         ("--hiring-signals", args.hiring_signals),
         ("--company", args.company is not None),
         ("--ticker", args.ticker is not None),
@@ -4820,6 +4820,14 @@ def _main(
         and _will_tentatively_use_hosted_api(args, topic)
     )
     config = env.get_config(policy=config_policy)
+    web_backend_origin = "--web-backend" if args.web_backend is not None else env.WEB_BACKEND_PIN_VAR
+    try:
+        args.web_backend = env.web_backend(config, args.web_backend)
+    except ValueError as exc:
+        sys.stderr.write(f"[last30days] {exc}\n")
+        return 2
+    config['_web_backend_override'] = args.web_backend
+    config['_web_backend_origin'] = web_backend_origin
     if args.no_research_persistence:
         config["_no_research_persistence"] = True
     if args.perplexity_search_type is not None:
@@ -5346,6 +5354,8 @@ def _main(
                 load_secret_stores=True,
             )
         )
+        config['_web_backend_override'] = args.web_backend
+        config['_web_backend_origin'] = web_backend_origin
         if args.no_research_persistence:
             config["_no_research_persistence"] = True
         if args.perplexity_search_type is not None:
