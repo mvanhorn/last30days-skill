@@ -641,6 +641,16 @@ These redirect the request that carries the provider's `Authorization: Bearer <k
 
 ## Web search backend priority
 
+Set the non-secret `LAST30DAYS_WEB_BACKEND` in the environment or a trusted
+project or global `.env` to persist a web-search choice. Accepted values are
+`auto`, `brave`, `exa`, `serper`, `parallel`, `parallel-mcp`, `keyless`, and
+`none`. Process environment takes precedence over project config, then global
+config. An explicit `--web-backend` overrides the setting for that run,
+including `--web-backend=auto`. Unknown values are errors. A pinned provider
+does not fall back to a different paid provider on errors. The pin also
+applies to entity/competitor discovery and optional short-form discovery;
+other independent source lanes can still use their own configured services.
+
 The search-source preference ladder, strict best-to-floor:
 
 1. **Host web search** - whatever web-search capability the agent session already has: built-in search, a deferred web-search tool that must be loaded first, or an installed connector such as Brave, Firecrawl, Exa, Serper, or another provider. Best results; used automatically on hosts that have it. A failed lookup for one specific tool name is not fatal when another web-search capability is available. Signalled to the engine via `LAST30DAYS_NATIVE_SEARCH=1` (the skill sets this for you when your agent session has web search) so the engine does not run a worse search underneath it.
@@ -656,7 +666,7 @@ Relevant env vars:
 | `LAST30DAYS_SEARXNG_URL=<base-url>` | Optional. A SearXNG instance used as the keyless-search fallback rung when both DuckDuckGo and Startpage return nothing. |
 | `LAST30DAYS_TRUSTPILOT_NO_BROWSER=1` | Optional. A truthy value skips the entire Trustpilot source, including retrieval with a warm session, so automated/headless runs (cron, CI, the eval harness) never call the CLI. A research run does not open a browser either way; this also skips the session check. |
 
-**Exa entity lookups.** When `EXA_API_KEY` is set, two entity-shaped calls use Exa even if Brave (or another backend) won the general web ladder above: an official-site search in Exa's `company` index after Wikidata names no company (a person's, programming language's, or OS's own domain is kept; competitor discovery still uses keyword SERPs for those topics, but a product company named after its app keeps company peers), and competitor discovery through Exa's `company` category once the topic has resolved as a company. Those calls omit `startPublishedDate` / `endPublishedDate` because Exa rejects date filters on `company` and `people` (https://exa.ai/docs/reference/search). Last-30-days news still uses the uncategorized dated path with highlights (https://exa.ai/docs/search/best-practices). Keyless and Brave-only runs are unchanged.
+**Exa entity lookups.** In `auto` mode, when `EXA_API_KEY` is set, two entity-shaped calls use Exa even if Brave (or another backend) won the general web ladder above: an official-site search in Exa's `company` index after Wikidata names no company (a person's, programming language's, or OS's own domain is kept; competitor discovery still uses keyword SERPs for those topics, but a product company named after its app keeps company peers), and competitor discovery through Exa's `company` category once the topic has resolved as a company. These Exa calls are skipped when a different web backend is pinned. Those calls omit `startPublishedDate` / `endPublishedDate` because Exa rejects date filters on `company` and `people` (https://exa.ai/docs/reference/search). Last-30-days news still uses the uncategorized dated path with highlights (https://exa.ai/docs/search/best-practices). Keyless and Brave-only runs are unchanged.
 
 Privacy note: the keyless floor sends your query to DuckDuckGo and, when earlier searches return nothing, to Startpage and your configured SearXNG instance. It is intended for public research; results may be cached snapshots. Automatic selection skips this floor when native search or a paid backend is available; an explicit `--web-backend=keyless` overrides that selection.
 
@@ -844,7 +854,7 @@ Every live run writes its JSON result to `~/.config/last30days/doctor-cache.json
 | `LAST30DAYS_NO_REPORT_CHECKLIST` | Truthy (`1`/`true`/`yes`/`on`): `--emit=compact` stdout ends at the canonical boundary, without the `## Before you write the report` format checklist the command line otherwise prints after it. For the same callers: the MCP `research` tool sets it on every run. Process environment only. |
 | `LAST30DAYS_X_API_OPT_IN` | Truthy (`1`/`true`/`yes`/`on`): appends `xapi` to the tail of the default unpinned X backend chain as a paid fallback so an explicitly configured `X_BEARER_TOKEN` activates without overriding `LAST30DAYS_X_BACKEND` pins, and can spend X API credits when higher-priority routes (`AUTH_TOKEN`+`CT0`, `XAI_API_KEY`, `xurl`, `XQUIK_API_KEY`) are unavailable, fail, or return no results. Set by the MCP server when `X_BEARER_TOKEN` is supplied via MCP `user_config`. Process environment only. |
 
-Web search has **no** env pin — pin it per-run with `--web-backend=<name>` only (see [Web search backend priority](#web-search-backend-priority)).
+Set `LAST30DAYS_WEB_BACKEND` to persist a web backend, or use `--web-backend=<name>` to override it for one run (see [Web search backend priority](#web-search-backend-priority)).
 
 ### Strict exit for degraded runs
 

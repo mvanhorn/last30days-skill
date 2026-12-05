@@ -14,7 +14,7 @@ from html.parser import HTMLParser
 from typing import Optional
 from urllib.parse import urlsplit
 
-from . import categories, dates, grounding, http, log, public_host
+from . import categories, dates, env, grounding, http, log, public_host
 
 MAX_SUBS = 10
 
@@ -72,6 +72,11 @@ def _merge_category_peers(topic: str, subreddits: list[str]) -> tuple[list[str],
 
 def _has_backend(config: dict) -> bool:
     """Require a configured search API; the keyless floor is not peer discovery."""
+    selected = env.web_backend(config)
+    if selected == "none":
+        return False
+    if selected != "auto":
+        return True
     return grounding.configured_backend(config) is not None
 
 

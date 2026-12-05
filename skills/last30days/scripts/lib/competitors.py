@@ -16,7 +16,7 @@ import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from . import company_resolve, dates, grounding, log
+from . import company_resolve, dates, env, grounding, log
 from .resolve import _has_backend
 
 # Peer cap vs total vs-entity cap (main + peers).
@@ -320,7 +320,7 @@ def discover_competitors(
 
     exa_names: list[str] = []
     exa_key = grounding.exa_api_key(config)
-    if exa_key and _topic_is_company(config, is_company):
+    if exa_key and env.web_backend(config) in ("auto", "exa") and _topic_is_company(config, is_company):
         exa_names = _exa_competitors(topic, count, exa_key)
         if len(exa_names) >= count:
             _log(

@@ -307,6 +307,24 @@ def discover_urls(
     used = "none"
     q = discovery_query(kind, query)
 
+    # An explicit choice applies to this optional discovery path too. Do not
+    # fall through to another (possibly paid) provider when it fails.
+    from . import env
+    selected = env.web_backend(config)
+    if selected != "auto":
+        if selected == "none" or _stopped(deadline, cancel):
+            return [], "none"
+        from . import grounding
+        try:
+            items, _ = grounding.web_search(
+                q, ("1970-01-01", "2099-12-31"), config,
+                backend=selected, deadline_monotonic=deadline, cancel=cancel,
+            )
+            _collect(kind, (item.get("url", "") for item in items), urls, count)
+        except Exception as e:
+            _log(kind, f"{selected} discovery error: {e}")
+        return urls[:count], selected if urls else "none"
+
     searxng = (config.get("LAST30DAYS_SEARXNG_URL") or "").strip()
     if searxng and not _stopped(deadline, cancel):
         try:

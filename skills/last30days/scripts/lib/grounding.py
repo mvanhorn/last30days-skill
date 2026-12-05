@@ -507,13 +507,14 @@ def web_search(
     query: str,
     date_range: tuple[str, str],
     config: dict,
-    backend: str = "auto",
+    backend: str | None = None,
     *,
     include_news: bool = False,
     deadline_monotonic: float | None = None,
     cancel: threading.Event | None = None,
 ) -> tuple[list[dict], dict]:
     """Run web search with the specified or auto-detected backend."""
+    backend = env.web_backend(config, backend)
     if backend != "auto":
         return _web_search_with(
             backend,
