@@ -2010,6 +2010,8 @@ def _cache_research_options(
         name: getattr(args, name, None) for name in names
         if not supplied_only or name in getattr(args, "_explicit_options", ())
     }
+    if "web_backend" in options:
+        options["web_backend"] = env.web_backend(config or {}, options["web_backend"])
     if not supplied_only or "email" in getattr(args, "_explicit_options", ()):
         # The person anchor counts toward the cache match, but the address is
         # stored only as a hash.

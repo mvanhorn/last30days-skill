@@ -158,3 +158,11 @@ def test_cli_passes_explicit_auto_override_to_doctor(monkeypatch):
 def test_shortform_availability_reports_missing_pinned_api_key():
     assert env.shortform_discovery_sources({"LAST30DAYS_WEB_BACKEND": "exa"}) == []
     assert env.shortform_discovery_sources({"LAST30DAYS_WEB_BACKEND": "parallel-mcp"}) == ["parallel-mcp"]
+
+
+def test_cache_default_matches_auto_and_records_persistent_preference():
+    import last30days as cli
+
+    args = cli.build_parser().parse_args([])
+    assert cli._cache_research_options(args)["web_backend"] == "auto"
+    assert cli._cache_research_options(args, {"LAST30DAYS_WEB_BACKEND": "parallel-mcp"})["web_backend"] == "parallel-mcp"
