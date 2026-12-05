@@ -123,14 +123,15 @@ def test_fallback_is_skipped_when_extra_budget_is_denied(monkeypatch):
 
 
 def test_tiny_deadline_keeps_a_nonzero_curl_timeout(monkeypatch):
-    import time
-
     fake_request = _FakeRequest()
     popen_calls = _install(monkeypatch, fake_request, _Proc(("page\n200").encode()))
     monkeypatch.setenv(http.REDDIT_CURL_FALLBACK_VAR, "1")
+    # The 10 ms budget is relative to this fixed clock, so a busy runner
+    # cannot expire it before the mocked Popen is reached.
+    monkeypatch.setattr(http.time, "monotonic", lambda: 0.0)
     http.reddit_session_get(
         URL + "&case=tiny", f"reddit_session={COOKIE}",
-        deadline_monotonic=time.monotonic() + 0.01,
+        deadline_monotonic=0.01,
     )
     assert popen_calls[0][popen_calls[0].index("--max-time") + 1] == "0.1"
 
