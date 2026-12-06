@@ -639,8 +639,8 @@ def _run_search_with_status(
     """Full-archive search with fallback; returns ``(result, stop_relaxing)``.
 
     ``stop_relaxing`` is True when retrying with looser keywords cannot help
-    (e.g. an API error, an exhausted deadline before starting, or a date window
-    that predates the recent-search floor).
+    (e.g. an API error, an exhausted deadline before starting, a truncated
+    window or response, or any matching items).
     """
     start, end = _window(from_date, to_date)
     params = {
@@ -700,7 +700,7 @@ def _run_search_with_status(
     result: Dict[str, Any] = {"items": items}
     if warnings:
         result["warning"] = "; ".join(warnings)
-    return result, bool(items or response.get("truncated"))
+    return result, bool(items or warnings)
 
 
 # ---------------------------------------------------------------------------

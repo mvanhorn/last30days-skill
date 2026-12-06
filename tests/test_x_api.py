@@ -427,6 +427,15 @@ class TestRequestShape:
         assert result == {"items": [], "warning": x_api.TRUNCATION_DETAIL}
         assert get_mock.call_count == 1
 
+    def test_truncated_recent_fallback_empty_stops_without_relaxation(self, get_mock, fixed_now):
+        get_mock.side_effect = [
+            _http_error(403, body='{"reason":"client-not-enrolled"}'),
+            _v2([]),
+        ]
+        result = x_api.search_x(DUMMY_TOKEN, "quiet multi word topic", FROM, TO, depth="quick")
+        assert result == {"items": [], "warning": x_api.TRUNCATION_DETAIL}
+        assert get_mock.call_count == 2
+
 
 # ---------------------------------------------------------------------------
 # 403 enrollment fallback (KTD4)
