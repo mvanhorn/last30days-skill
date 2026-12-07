@@ -78,6 +78,8 @@ class QueryPlan:
     polymarket_hints: dict[str, Any] | None = None
     # The run's own stories, which the jobs lane searches each board for.
     jobs_queries: list[str] = field(default_factory=list)
+    # Optional YouTube podcast channel handles/IDs for targeted episode inspection.
+    podcast_channels: list[str] = field(default_factory=list)
     # A person run: the identity gate fails closed even with no anchors.
     person_run: bool = False
 
@@ -619,6 +621,7 @@ def query_plan_from_dict(payload: dict[str, Any]) -> QueryPlan:
         person_identity_anchors=list(payload.get("person_identity_anchors") or []),
         polymarket_hints=copy.deepcopy(payload.get("polymarket_hints")),
         jobs_queries=list(payload.get("jobs_queries") or []),
+        podcast_channels=list(payload.get("podcast_channels") or []),
         person_run=bool(payload.get("person_run", False)),
     )
 
@@ -1128,8 +1131,10 @@ def _agent_engagement(candidate: Candidate) -> dict[str, float | int]:
 
 _HEADLINE_ENGAGEMENT_FIELDS_BY_SOURCE = {
     "digg": ("postCount",),
+    "podcasts": ("views",),
     "reddit": ("score",),
     "stocktwits": ("likes", "reshares"),
+    "youtube": ("views",),
 }
 
 

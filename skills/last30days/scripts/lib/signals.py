@@ -18,6 +18,7 @@ SOURCE_QUALITY = {
     "v2ex": 0.72,
     "juejin": 0.75,
     "youtube": 0.85,
+    "podcasts": 0.88,
     "digg": 0.85,
     "arxiv": 0.9,
     "techmeme": 0.85,
@@ -146,6 +147,7 @@ _VOTE_LOG_REFERENCE: dict[str, float] = {
     "hackernews": 6.2,   # ~log1p(500)
     "devto":      3.0,   # ~log1p(20) direct replies; the API has no comment likes
     "youtube":    10.3,  # ~log1p(30000)
+    "podcasts":   10.3,  # ~log1p(30000)
     "tiktok":     10.3,  # ~log1p(30000)
     "instagram":  9.2,   # ~log1p(10000)
     "x":          9.2,   # ~log1p(10000)
@@ -316,7 +318,7 @@ def _generic_engagement(item: schema.SourceItem) -> float | None:
 def engagement_raw(item: schema.SourceItem) -> float | None:
     if item.source == "reddit":
         return _reddit_engagement(item)
-    if item.source == "youtube":
+    if item.source in ("youtube", "podcasts"):
         return _youtube_engagement(item)
     if item.source == "tiktok":
         return _tiktok_engagement(item)
@@ -408,7 +410,7 @@ _NO_ENGAGEMENT_SCORE_SOURCES = frozenset({
 # views, ~100k likes, ~3k comments: 0.45*14.9 + 0.32*11.5 + 0.13*8.0 = 11.4).
 # Resulting scores: 117 views/1 like ~3, 655 views/17 likes ~17, 133k views/
 # 8.4k likes ~70, 726k views/13k likes ~85, 1M+ views ~90-100.
-_VIEW_ENGAGEMENT_SOURCES = frozenset({"youtube", "tiktok", "instagram"})
+_VIEW_ENGAGEMENT_SOURCES = frozenset({"youtube", "podcasts", "tiktok", "instagram"})
 _VIEW_ENGAGEMENT_LOG_FLOOR = 2.1
 _VIEW_ENGAGEMENT_LOG_REFERENCE = 11.5
 
