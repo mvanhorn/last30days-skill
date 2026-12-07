@@ -43,7 +43,7 @@ import last30days as cli
 
 # Source names the engine can emit in available_sources today (v3.10.0).
 KNOWN_SOURCE_NAMES = {
-    "reddit", "x", "youtube", "tiktok", "instagram", "hackernews", "bluesky",
+    "reddit", "x", "youtube", "podcasts", "tiktok", "instagram", "hackernews", "bluesky",
     "truthsocial", "polymarket", "grounding", "xiaohongshu", "github",
     "perplexity", "threads", "pinterest", "digg", "jobs", "linkedin",
     "arxiv", "techmeme", "news_rss", "stocktwits", "trustpilot", "dripstack",
