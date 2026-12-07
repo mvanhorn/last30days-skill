@@ -344,5 +344,32 @@ class CompetitorDiscoveryTests(unittest.TestCase):
         exa.assert_called_once()
         web.assert_not_called()
 
+class NullSnippetTest(unittest.TestCase):
+    def test_null_title_or_snippet_contributes_no_text(self):
+        serp = [
+            {"title": "Anthropic", "snippet": None, "url": "https://example.test/1"},
+            {"title": "Mistral AI", "snippet": None, "url": "https://example.test/2"},
+            {"title": "Cohere", "snippet": None, "url": "https://example.test/3"},
+        ]
+        self.assertEqual(
+            competitors._extract_peer_entities(serp, "open models", limit=3),
+            ["Anthropic", "Mistral AI", "Cohere"],
+        )
+
+    def test_null_title_still_reads_snippet(self):
+        serp = [
+            {
+                "title": None,
+                "snippet": "Anthropic and Mistral AI lead the open models space.",
+                "url": "https://example.test/1",
+            },
+            {"title": "Cohere", "snippet": None, "url": "https://example.test/2"},
+        ]
+        self.assertEqual(
+            competitors._extract_peer_entities(serp, "open models", limit=3),
+            ["Anthropic", "Mistral AI", "Cohere"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -4735,13 +4735,16 @@ def _main(
         return person_exit
 
     original_topic = topic
-    requested_window = (
-        dates.get_date_range(
-            30 if args.lookback_days is None else args.lookback_days,
-            as_of_date=args.as_of_date,
+    try:
+        requested_window = (
+            dates.get_date_range(
+                30 if args.lookback_days is None else args.lookback_days,
+                as_of_date=args.as_of_date,
+            )
+            if not args.cached_report or args.lookback_days is not None or args.as_of_date is not None else None
         )
-        if not args.cached_report or args.lookback_days is not None or args.as_of_date is not None else None
-    )
+    except ValueError as exc:
+        parser.error(str(exc))
     command_topic = "" if args.research_only or args.cached_report else topic.lower()
     _validate_extra_argv(parser, command_topic, extra_argv)
     if args.resolve_save_dir:

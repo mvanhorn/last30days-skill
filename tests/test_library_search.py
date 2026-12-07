@@ -43,6 +43,36 @@ def _write_report(
     return path
 
 
+@pytest.mark.parametrize(("headline", "query"), [
+    ("Résumé writing", "résumé"),
+    ("Résumé writing", "re\u0301sume\u0301"),
+    ("Re\u0301sume\u0301 writing", "résumé"),
+    ("Việt Nam", "Vie\u0323\u0302t Nam"),
+    ("Vie\u0323\u0302t Nam", "Việt Nam"),
+    ("क़लम", "क़लम"),
+    ("\u1100\u1161\u11a8", "\u1100\u1161\u11a8"),
+])
+def test_search_matches_accented_and_non_latin_words(tmp_path, headline, query):
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    _write_report(
+        memory,
+        name="hiring.md",
+        topic="Hiring",
+        date="2026-07-01",
+        headline=headline,
+        evidence="Applicants are updating their documents.",
+    )
+    db_path = tmp_path / "library.db"
+    library_index.sync_library(memory, tmp_path / "briefs", db_path=db_path)
+
+    matches = library_index.search(query, db_path=db_path, store_db_path=tmp_path / "store.db")
+    assert [match.topic for match in matches] == ["Hiring"]
+    assert not library_index.search(
+        query + " nonexistent", db_path=db_path, store_db_path=tmp_path / "store.db",
+    )
+
+
 def test_index_search_relevance_and_incremental_edit_delete_rename(tmp_path):
     memory = tmp_path / "memory"
     memory.mkdir()
@@ -100,6 +130,30 @@ def test_index_search_relevance_and_incremental_edit_delete_rename(tmp_path):
     assert pruned.removed == 2
     with sqlite3.connect(db_path) as conn:
         assert conn.execute("SELECT COUNT(*) FROM library_documents").fetchone()[0] == 1
+
+
+def test_search_keeps_same_day_briefs_with_the_same_headline(tmp_path):
+    paths = [
+        _write_report(
+            tmp_path,
+            name=f"transit-raw-{days}d.md",
+            topic="Transit",
+            date="2026-07-01",
+            headline="Transit service expands",
+            evidence=f"Transit changes over the last {days} days.",
+        )
+        for days in (7, 30)
+    ]
+
+    matches, _ = library_index.sync_and_search(
+        "Transit",
+        memory_dir=tmp_path,
+        briefs_dir=tmp_path / "briefs",
+        db_path=tmp_path / "library.db",
+        store_db_path=tmp_path / "missing-store.db",
+    )
+
+    assert sorted(match.source_path for match in matches) == sorted(map(str, paths))
 
 
 def test_search_merges_dated_store_sightings(tmp_path, monkeypatch):

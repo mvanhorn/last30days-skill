@@ -52,6 +52,9 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/skills/last30days/scripts
         run: uv run python -m unittest tests.test_subproc -v
 
+      - name: Check installed CLI discovery on Windows
+        run: uv run pytest tests/test_health_probe_taxonomy.py tests/test_windows_printing_press_path.py
+
   eval:
     runs-on: ubuntu-latest
     permissions:

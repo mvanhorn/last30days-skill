@@ -22,7 +22,8 @@ PROSE_LABELS = [
 # The invitation closes a report, so it runs to the end of the text. Reports
 # saved before the closing "Just ask." line was dropped stop at that line.
 INVITATION_PATTERN = re.compile(
-    r"^(?:---\nI'm now an expert|I've compared ).*?(?:Just ask\.$|\Z)",
+    r"^(?:---\nI'm now an expert|I've compared [^\n]*\. Some things you could ask:)"
+    r".*?(?:Just ask\.$|\Z)",
     re.MULTILINE | re.DOTALL,
 )
 EVIDENCE_BLOCK_PATTERN = re.compile(r"<!-- EVIDENCE FOR SYNTHESIS.*?<!-- END EVIDENCE FOR SYNTHESIS -->", re.DOTALL)

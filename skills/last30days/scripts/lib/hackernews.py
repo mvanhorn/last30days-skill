@@ -67,11 +67,9 @@ def _unix_to_date(ts: int) -> str:
 
 def _strip_html(text: str) -> str:
     """Strip HTML tags and decode entities from HN comment text."""
-    import re
-    text = html.unescape(text)
     text = re.sub(r'<p>', '\n', text)
     text = re.sub(r'<[^>]+>', '', text)
-    return text.strip()
+    return html.unescape(text).strip()
 
 
 def _story_hits(response: Any) -> list[dict[str, Any]]:
