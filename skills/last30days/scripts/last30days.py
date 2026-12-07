@@ -1020,6 +1020,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--tiktok-hashtags", help="Comma-separated TikTok hashtags without # (e.g., tella,screenrecording)")
     parser.add_argument("--tiktok-creators", help="Comma-separated TikTok creator handles (e.g., TellaHQ,taborplace)")
     parser.add_argument("--ig-creators", help="Comma-separated Instagram creator handles (e.g., tella.tv,laborstories)")
+    parser.add_argument("--podcast-channels", help="Comma-separated YouTube podcast @handles or UC channel IDs for targeted episode inspection (max 3, single-topic runs only)")
     parser.add_argument(
         "--days",
         "--lookback-days",
@@ -1999,7 +2000,7 @@ def _cache_research_options(
         "search", "quick", "deep", "mock", "web_backend", "perplexity_search_type",
         "hiring_signals", "x_handle", "x_related", "official_site", "no_x_handle",
         "subreddits", "dedicated_subreddits", "devto_tags", "tiktok_hashtags",
-        "tiktok_creators", "ig_creators", "max_results", "max_per_source",
+        "tiktok_creators", "ig_creators", "podcast_channels", "max_results", "max_per_source",
         "max_source_fetches", "auto_resolve", "github_user", "github_repo", "ticker",
         "company", "jobs_board",
         "trustpilot_domain", "amazon_query", "meta_ads_page", "telegram_sources",
@@ -4654,6 +4655,7 @@ def _unsupported_hosted_options(args: argparse.Namespace) -> list[str]:
         ("--tiktok-hashtags", args.tiktok_hashtags is not None),
         ("--tiktok-creators", args.tiktok_creators is not None),
         ("--ig-creators", args.ig_creators is not None),
+        ("--podcast-channels", args.podcast_channels is not None),
         ("--github-user", args.github_user is not None),
         ("--github-repo", args.github_repo is not None),
         ("--employer", args.employer is not None),
@@ -5506,6 +5508,44 @@ def _main(
         config["_devto_tags"] = cli_devto_tags
         if requested_sources is not None and "devto" not in requested_sources:
             requested_sources = [*requested_sources, "devto"]
+    if args.podcast_channels is not None:
+        from lib import podcasts as _podcasts
+        if not topic:
+            sys.stderr.write("[last30days] --podcast-channels requires a research topic.\n")
+            return 2
+        if _comparison_requested(args, topic):
+            sys.stderr.write(
+                "[last30days] --podcast-channels applies to a single-topic run; "
+                "omit it on comparison or --competitors runs.\n"
+            )
+            return 2
+        valid_pod_ch, invalid_pod_ch = _podcasts.parse_podcast_channels(
+            args.podcast_channels, cap=_podcasts.MAX_PODCAST_CHANNELS,
+        )
+        if invalid_pod_ch:
+            sys.stderr.write(
+                "[last30days] --podcast-channels received invalid YouTube handle/channel ID(s): "
+                + ", ".join(invalid_pod_ch)
+                + "\n"
+            )
+            return 2
+        excluded_for_pod = env.exclude_sources(config)
+        if "podcasts" in excluded_for_pod:
+            sys.stderr.write(
+                "[last30days] --podcast-channels ignored: podcasts is excluded via EXCLUDE_SOURCES.\n"
+            )
+        elif (
+            "youtube" in excluded_for_pod
+            and (requested_sources is None or "podcasts" not in requested_sources)
+        ):
+            sys.stderr.write(
+                "[last30days] --podcast-channels ignored: podcasts is suppressed by "
+                "EXCLUDE_SOURCES=youtube (pass --search podcasts to override).\n"
+            )
+        elif valid_pod_ch:
+            config["_podcast_channels"] = valid_pod_ch
+            if requested_sources is not None and "podcasts" not in requested_sources:
+                requested_sources = [*requested_sources, "podcasts"]
     # Host-fetched X envelope: validated before diagnose so a present
     # envelope plans X in (available_sources) and a bad one fails closed here.
     x_posts_envelope: x_envelope.Envelope | None = None
@@ -6414,6 +6454,7 @@ def _main(
         or args.auto_resolve
         or args.tiktok_creators
         or args.ig_creators
+        or args.podcast_channels
     )
     report.artifacts["pre_research_flags_present"] = pre_research_flags_present
 

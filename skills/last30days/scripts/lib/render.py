@@ -239,6 +239,7 @@ def render_discovery(report: schema.DiscoveryReport) -> str:
 SOURCE_LABELS = {
     "reddit": "Reddit",
     "youtube": "YouTube",
+    "podcasts": "Podcasts",
     "tiktok": "TikTok",
     "instagram": "Instagram",
     "grounding": "Web",
@@ -2066,6 +2067,7 @@ def render_full(report: schema.Report, save_path: str | None = None) -> str:
         "reddit",
         "x",
         "youtube",
+        "podcasts",
         "tiktok",
         "instagram",
         "threads",
@@ -3219,9 +3221,15 @@ def _render_candidate(
     digest_urls: Collection[str] = (),
 ) -> list[str]:
     primary = schema.candidate_primary_item(candidate)
+    duration_label = None
+    if primary and primary.source == "podcasts":
+        raw_dur = (primary.metadata or {}).get("duration_seconds")
+        if _is_finite_number(raw_dur) and int(raw_dur) >= 60:
+            duration_label = f"{int(raw_dur) // 60}m"
     detail_parts = [
         _format_date(primary),
         _format_actor(primary),
+        duration_label,
         _format_engagement(primary),
         f"score:{candidate.final_score:.0f}",
     ]
@@ -3291,13 +3299,37 @@ def _render_candidate(
     insight = _comment_insight(primary)
     if insight:
         lines.append(f"   - Insight: {_format_untrusted_evidence(insight, 220)}")
-    highlights = _transcript_highlights(primary)
-    if highlights:
+    ts_highlights = _timestamped_highlights(primary)
+    if ts_highlights:
         lines.append(
-            "   - Highlights (auto-generated transcript; may contain transcription errors):"
+            "   - Highlights (timestamped transcript; may contain transcription errors):"
         )
-        for hl in highlights:
-            lines.append(f'     - "{_format_untrusted_evidence(hl, 200)}"')
+        for entry in ts_highlights:
+            ts_label = _format_timestamp_mmss(entry.get("start_seconds"))
+            safe_url = _validated_youtube_timestamp_url(str(entry.get("url") or ""), "")
+            # ``ts_label`` is engine-formatted digits/colons only; gate link
+            # emission through ``_markdown_url_link`` so untrusted URLs never
+            # become active Markdown links.
+            if safe_url and _markdown_url_link(safe_url).startswith("["):
+                ts_part = f"[{ts_label}]({safe_url})"
+            else:
+                ts_part = f"[{ts_label}]"
+            chapter = _safe_title(str(entry.get("chapter") or ""))
+            if entry.get("chapter_only"):
+                label = chapter or _safe_title(str(entry.get("text") or ""))
+                lines.append(f"     - {ts_part} chapter: {label}")
+            else:
+                chapter_part = f" ({chapter})" if chapter else ""
+                excerpt_text = _format_untrusted_evidence(str(entry.get("text") or ""), 200)
+                lines.append(f'     - {ts_part}{chapter_part}: "{excerpt_text}"')
+    else:
+        highlights = _transcript_highlights(primary)
+        if highlights:
+            lines.append(
+                "   - Highlights (auto-generated transcript; may contain transcription errors):"
+            )
+            for hl in highlights:
+                lines.append(f'     - "{_format_untrusted_evidence(hl, 200)}"')
     return lines
 
 
@@ -3867,6 +3899,13 @@ _FOOTER_SOURCES: list[tuple[str, str, str, str, list[tuple[str, str]]]] = [
         "video",
         [("views", "views")],
     ),  # transcripts appended below in _build_source_footer_lines
+    (
+        "podcasts",
+        "🎙️",
+        "Podcasts",
+        "episode",
+        [("views", "views")],
+    ),  # transcripts appended below in _build_source_footer_lines
     ("tiktok", "🎵", "TikTok", "video", [("views", "views"), ("likes", "likes")]),
     ("instagram", "📸", "Instagram", "reel", [("views", "views"), ("likes", "likes")]),
     ("threads", "🧵", "Threads", "post", [("likes", "likes"), ("replies", "replies")]),
@@ -4099,12 +4138,16 @@ def _build_source_footer_lines(
         # (typically caused by a stale yt-dlp binary) is visible at the conclusion
         # surface. Hiding zero converts a problem signal into an absence; the very
         # case that needs to be loud is the one previously omitted from the footer.
-        if source_key == "youtube":
+        if source_key in ("youtube", "podcasts"):
             with_transcripts = sum(
                 1
                 for it in items
                 if (
-                    it.metadata.get("transcript_highlights")
+                    any(
+                        isinstance(h, dict) and not h.get("chapter_only")
+                        for h in (it.metadata.get("timestamped_highlights") or [])
+                    )
+                    or it.metadata.get("transcript_highlights")
                     or it.metadata.get("transcript_snippet")
                 )
             )
@@ -4808,6 +4851,7 @@ ENGAGEMENT_DISPLAY: dict[str, list[tuple[str, str]]] = {
     "reddit": [("score", "pts"), ("num_comments", "cmt")],
     "x": [("likes", "likes"), ("reposts", "rt"), ("replies", "re")],
     "youtube": [("views", "views"), ("likes", "likes"), ("comments", "cmt")],
+    "podcasts": [("views", "views"), ("likes", "likes"), ("comments", "cmt")],
     "tiktok": [("views", "views"), ("likes", "likes"), ("comments", "cmt")],
     "instagram": [("views", "views"), ("likes", "likes"), ("comments", "cmt")],
     "threads": [("likes", "likes"), ("replies", "re")],
@@ -4936,6 +4980,7 @@ def _top_actor_summary(
         "reddit": "communities",
         "grounding": "domains",
         "youtube": "channels",
+        "podcasts": "shows",
         "hackernews": "domains",
     }.get(source, "voices")
     if source in _STATS_VOICE_HANDLE_SOURCES:
@@ -5097,7 +5142,7 @@ def _raw_actor(item: schema.SourceItem) -> str | None:
         return f"r/{item.container}"
     if item.source in {"x", "bluesky", "truthsocial"} and item.author:
         return f"@{item.author.lstrip('@')}"
-    if item.source == "youtube" and item.author:
+    if item.source in ("youtube", "podcasts") and item.author:
         return item.author
     if item.container and item.container != "Polymarket":
         return item.container
@@ -5147,6 +5192,7 @@ def _format_explanation(candidate: schema.Candidate) -> str | None:
 _TOP_COMMENT_MIN_SCORE: dict[str, int] = {
     "reddit": 10,
     "youtube": 50,
+    "podcasts": 50,
     "tiktok": 500,
     "instagram": 5,
     # Zero, not a tuned floor: the Algolia items endpoint returns points=null
@@ -5168,6 +5214,7 @@ _TOP_COMMENT_VOTE_LABEL: dict[str, str] = {
     "devto": "replies",
     "juejin": "likes",
     "youtube": "likes",
+    "podcasts": "likes",
     "tiktok": "likes",
     "instagram": "likes",
 }
@@ -5355,12 +5402,58 @@ def _format_digg_quote(post: dict, body_limit: int = 200) -> str:
 
 
 def _transcript_highlights(item: schema.SourceItem | None) -> list[str]:
-    if not item or item.source != "youtube":
+    if not item or item.source not in ("youtube", "podcasts"):
         return []
     raw = (item.metadata or {}).get("transcript_highlights")
     if not isinstance(raw, (list, tuple)):
         return []
     return [hl for hl in raw if isinstance(hl, str) and hl.strip()][:5]
+
+
+def _format_timestamp_mmss(seconds: object) -> str:
+    """Format nonnegative seconds as MM:SS or H:MM:SS."""
+    if not _is_finite_number(seconds):
+        return "0:00"
+    total = max(0, int(seconds))
+    hours, rem = divmod(total, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes}:{secs:02d}"
+
+
+def _validated_youtube_timestamp_url(raw_url: str, fallback: str) -> str:
+    """Return a sanitized https YouTube watch URL, or ``fallback`` when untrusted."""
+    candidate = _sanitize_url_for_single_line_output(raw_url or "").strip()
+    if candidate:
+        parsed = urlparse(candidate)
+        host = (parsed.hostname or "").lower()
+        if (
+            parsed.scheme == "https"
+            and host in ("youtube.com", "www.youtube.com", "m.youtube.com")
+            and parsed.path == "/watch"
+        ):
+            return candidate
+    return _sanitize_url_for_single_line_output(fallback or "").strip()
+
+
+def _timestamped_highlights(item: schema.SourceItem | None) -> list[dict]:
+    if not item or item.source != "podcasts":
+        return []
+    raw = (item.metadata or {}).get("timestamped_highlights")
+    if not isinstance(raw, (list, tuple)):
+        return []
+    out: list[dict] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        text = str(entry.get("text") or "").strip()
+        if not text:
+            continue
+        out.append(entry)
+        if len(out) >= 5:
+            break
+    return out
 
 
 def _source_label(source: str) -> str:
@@ -5545,8 +5638,9 @@ _QUOTABLE_POST_SOURCES = frozenset(
 # transcript highlight, a reel's or TikTok's spoken caption) joins the pool as
 # a ``said`` entry beside the comments on it. One per item, the extractor's
 # best, and only from a video with as many likes as a standalone post needs.
-_QUOTABLE_CONTENT_SOURCES = frozenset({"youtube", "tiktok", "instagram"})
+_QUOTABLE_CONTENT_SOURCES = frozenset({"youtube", "podcasts", "tiktok", "instagram"})
 _QUOTE_POOL_CONTENT_PER_ITEM = 1
+_QUOTE_POOL_PODCAST_MIN_VIEWS = 500
 # Short-form spoken captions run long sentences together.
 _SHORTFORM_HIGHLIGHT_MAX_WORDS = 70
 # A source author that only names the platform is no author to quote.
@@ -5559,8 +5653,8 @@ _PLACEHOLDER_POST_AUTHORS = frozenset({"linkedin"})
 # clusters are not the pool and keep their own per-source floors.
 _QUOTE_POOL_VOTE_COUNTING_SOURCES = frozenset(
     {
-        "instagram", "tiktok", "youtube", "x", "reddit", "threads", "bluesky",
-        "linkedin", "github",
+        "instagram", "tiktok", "youtube", "podcasts", "x", "reddit", "threads",
+        "bluesky", "linkedin", "github",
     }
 )
 _QUOTE_POOL_MIN_VOTES = 1
@@ -5693,6 +5787,12 @@ def _post_likes(item: schema.SourceItem):
     engagement = item.engagement if isinstance(item.engagement, dict) else {}
     likes = engagement.get("likes")
     return likes if _is_finite_number(likes) else None
+
+
+def _post_views(item: schema.SourceItem):
+    engagement = item.engagement if isinstance(item.engagement, dict) else {}
+    views = engagement.get("views")
+    return views if _is_finite_number(views) else None
 
 
 def _render_subject_posts(
@@ -6078,9 +6178,38 @@ def _clean_spoken(text: str) -> str:
 
 
 def _content_quotes(item: schema.SourceItem, topic: str) -> list[str]:
-    """Lines said in a video, best first: YouTube's transcript highlights, or
-    highlights drawn from a reel's or TikTok's spoken caption."""
+    """Lines said in a video or podcast, best first: YouTube/podcast transcript
+    highlights, or highlights drawn from a reel's or TikTok's spoken caption."""
+    return [text for text, _url in _content_quote_entries(item, topic)]
+
+
+def _content_quote_entries(item: schema.SourceItem, topic: str) -> list[tuple[str, str]]:
+    """``(text, url)`` pairs said in a video or podcast, best first."""
     metadata = item.metadata if isinstance(item.metadata, dict) else {}
+    fallback_url = item.url or ""
+    if item.source == "podcasts":
+        raw_ts = metadata.get("timestamped_highlights")
+        if isinstance(raw_ts, (list, tuple)):
+            entries: list[tuple[str, str]] = []
+            for entry in raw_ts:
+                if not isinstance(entry, dict) or entry.get("chapter_only"):
+                    continue
+                cleaned = _clean_spoken(entry.get("text") or "")
+                if not cleaned:
+                    continue
+                quote_url = _validated_youtube_timestamp_url(
+                    str(entry.get("url") or ""), fallback_url
+                )
+                entries.append((cleaned, quote_url))
+            if entries:
+                return entries
+        raw_hl = metadata.get("transcript_highlights")
+        lines = list(raw_hl) if isinstance(raw_hl, (list, tuple)) else []
+        return [
+            (_clean_spoken(line), fallback_url)
+            for line in lines
+            if isinstance(line, str) and line.strip()
+        ]
     if item.source == "youtube":
         raw_hl = metadata.get("transcript_highlights")
         lines = list(raw_hl) if isinstance(raw_hl, (list, tuple)) else []
@@ -6094,7 +6223,11 @@ def _content_quotes(item: schema.SourceItem, topic: str) -> list[str]:
         lines = youtube_yt.extract_transcript_highlights(
             spoken, topic, max_words=_SHORTFORM_HIGHLIGHT_MAX_WORDS
         )
-    return [_clean_spoken(line) for line in lines if isinstance(line, str) and line.strip()]
+    return [
+        (_clean_spoken(line), fallback_url)
+        for line in lines
+        if isinstance(line, str) and line.strip()
+    ]
 
 
 def _quote_pool_has_vote(source: str, score) -> bool:
@@ -6437,25 +6570,35 @@ def _render_top_comments(
             author_key = (item.author or "").strip().lstrip("@").lower()
             likes = _post_likes(item)
             text = (item.body or item.title or "").strip()
-            if (
-                item.source in _QUOTABLE_CONTENT_SOURCES
-                and (likes or 0) >= _QUOTE_POOL_POST_MIN_LIKES
-            ):
-                said = [
-                    body
-                    for body in (
-                        _quote_text(line, _QUOTE_TEXT_LIMIT)
-                        for line in _content_quotes(item, report.topic or "")
-                    )
-                    if _quotable(body)
-                ]
-                for body in said[:_QUOTE_POOL_CONTENT_PER_ITEM]:
-                    rows.append({
-                        "position": None, "cand": cand, "item": item, "funny": funny,
-                        "author": item.author, "score": int(likes),
-                        "vote_label": "likes", "body": body,
-                        "url": item.url or cand.url, "said": True,
-                    })
+            if item.source in _QUOTABLE_CONTENT_SOURCES:
+                views = _post_views(item) if item.source == "podcasts" else None
+                if (likes or 0) >= _QUOTE_POOL_POST_MIN_LIKES:
+                    content_score: int | None = int(likes)
+                    content_vote_label = "likes"
+                elif (
+                    item.source == "podcasts"
+                    and (views or 0) >= _QUOTE_POOL_PODCAST_MIN_VIEWS
+                ):
+                    content_score = int(views)
+                    content_vote_label = "views"
+                else:
+                    content_score = None
+                    content_vote_label = ""
+                if content_score is not None:
+                    said_entries: list[tuple[str, str]] = []
+                    for line, quote_url in _content_quote_entries(
+                        item, report.topic or ""
+                    ):
+                        body = _quote_text(line, _QUOTE_TEXT_LIMIT)
+                        if _quotable(body):
+                            said_entries.append((body, quote_url or item.url or cand.url))
+                    for body, quote_url in said_entries[:_QUOTE_POOL_CONTENT_PER_ITEM]:
+                        rows.append({
+                            "position": None, "cand": cand, "item": item, "funny": funny,
+                            "author": item.author, "score": content_score,
+                            "vote_label": content_vote_label, "body": body,
+                            "url": quote_url, "said": True,
+                        })
             if (
                 item.source in _QUOTABLE_POST_SOURCES
                 and author_key

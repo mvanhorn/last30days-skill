@@ -66,6 +66,7 @@ from . import (
     person,
     pinterest,
     planner,
+    podcasts,
     polymarket,
     providers,
     query,
@@ -132,6 +133,7 @@ SEARCH_ALIAS = {
     "xhs": "xiaohongshu",
     "meta": "meta_ads",
     "meta-ads": "meta_ads",
+    "podcast": "podcasts",
     "xquik": "x",  # xquik is a backend of the single "x" source, not its own source
 }
 
@@ -146,7 +148,7 @@ SEARCH_ALIAS = {
 MAX_SOURCE_FETCHES: dict[str, int] = {
     "x": 2, "jobs": 1, "linkedin": 1, "stocktwits": 1, "trustpilot": 1, "amazon": 1,
     "telegram": 1, "meta_ads": 1, "devto": 1, "v2ex": 1,
-    "juejin": 1,
+    "juejin": 1, "podcasts": 1,
 }
 
 # Sources whose thin result is their normal success state, so the "<3 items"
@@ -158,7 +160,7 @@ MAX_SOURCE_FETCHES: dict[str, int] = {
 #   meta_ads resolves one advertiser page per run, so a brand that genuinely
 #   ran two creatives this month is complete; a retry would re-resolve the
 #   page and re-spend the discovery credit.
-THIN_RETRY_EXEMPT: frozenset[str] = frozenset({"trustpilot", "perplexity", "meta_ads"})
+THIN_RETRY_EXEMPT: frozenset[str] = frozenset({"trustpilot", "perplexity", "meta_ads", "podcasts"})
 
 # Stream-artifact keys promoted to named top-level report artifacts. A stream
 # artifact only ever reaches the report as an anonymous entry in the grounding
@@ -754,6 +756,7 @@ MOCK_AVAILABLE_SOURCES = [
     "reddit",
     "x",
     "youtube",
+    "podcasts",
     "tiktok",
     "instagram",
     "hackernews",
@@ -906,6 +909,18 @@ def available_sources(
                 available.append("x")
         if has_ytdlp or env.is_youtube_sc_available(config):
             available.append("youtube")
+        # Podcasts requires yt-dlp (no ScrapeCreators chain). EXCLUDE_SOURCES=youtube
+        # also suppresses podcasts unless explicitly requested via --search podcasts,
+        # and Discovery Stage 2 internal subruns skip podcasts unless explicitly requested.
+        podcasts_requested = bool(requested_sources and "podcasts" in requested_sources)
+        youtube_excluded = "youtube" in _excluded_sources(config)
+        internal_pod_suppressed = bool(config.get("_suppress_podcasts_internal"))
+        if (
+            has_ytdlp
+            and (podcasts_requested or not youtube_excluded)
+            and (podcasts_requested or not internal_pod_suppressed)
+        ):
+            available.append("podcasts")
     available.extend(["hackernews", "polymarket"])
     # StockTwits is gated to ticker/crypto topics only (flag set in run()).
     if config.get("_financial_topic"):
@@ -1709,6 +1724,8 @@ def enrich_nominations(
         worker_config = dict(config)
         worker_config["_enrich_cancel"] = cancel
         worker_config["_research_deadline"] = deadline
+        if not (requested_sources and "podcasts" in normalize_requested_sources(requested_sources or [])):
+            worker_config["_suppress_podcasts_internal"] = True
         _check_research(worker_config)
         return run(
             topic=nomination.name,
@@ -1733,6 +1750,7 @@ def enrich_nominations(
     # internal_subrun passes write nothing to disk (no save, no library sync,
     # no store), and every fetch layer inside run() carries its own timeout.
     youtube_yt.reset_search_cache()
+    podcasts.reset_search_cache()
     enriched: dict[str, EnrichedTopic] = {}
     results_queue: queue.Queue[tuple[Nomination, schema.Report | None, Exception | None]] = queue.Queue()
     slots = threading.Semaphore(max(1, max_workers))
@@ -2933,6 +2951,7 @@ def run(
     # parallel entity sub-runs can still share in-run hits.
     if not internal_subrun:
         youtube_yt.reset_search_cache()
+        podcasts.reset_search_cache()
     settings = _resolve_depth_settings(depth, config)
     requested_sources = normalize_requested_sources(requested_sources)
     local_corpus_drill = config.get("_drill_mode") and requested_sources == ["corpus"]
@@ -3571,9 +3590,23 @@ def run(
         stream_deadline = min(stream_deadline, finalization_cutoff)
     stream_config = dict(config)
     stream_config["_research_deadline"] = stream_deadline
+    cli_pod_channels = list(config.get("_podcast_channels") or [])
+    plan_pod_channels = list(getattr(plan, "podcast_channels", None) or [])
+    merged_pod_channels, _ = podcasts.parse_podcast_channels(
+        [*cli_pod_channels, *plan_pod_channels],
+        cap=podcasts.MAX_PODCAST_CHANNELS,
+    )
+    if merged_pod_channels:
+        stream_config["_podcast_channels"] = merged_pod_channels
+    stream_config["_podcast_person_run"] = bool(getattr(plan, "person_run", False))
+    stream_config["_podcast_has_anchors"] = bool(plan.person_identity_anchors)
+    stream_config["_podcast_person_employer"] = (
+        getattr(person_ctx, "employer_name", None) if person_ctx is not None else None
+    )
     batches = [(futures, stream_config, stream_deadline, False)]
     background_futures = {}
     with contextlib.ExitStack() as stack:
+        stack.enter_context(podcasts.vtt_fast_fail_scope())
         executor = stack.enter_context(_abandoning_executor(max_workers=max_workers))
         for subquery in plan.subqueries:
             for source in subquery.sources:
@@ -3593,6 +3626,18 @@ def run(
                         state=schema.NO_RESULTS,
                         attempted=False,
                         detail=JOBS_PAST_WINDOW_SKIP,
+                    )
+                    continue
+                if (
+                    source == "podcasts"
+                    and getattr(plan, "person_run", False)
+                    and not plan.person_identity_anchors
+                ):
+                    bundle.source_status["podcasts"] = schema.SourceOutcome(
+                        source="podcasts",
+                        state=schema.NO_RESULTS,
+                        attempted=False,
+                        detail="skipped: person run has no identity anchors",
                     )
                     continue
                 # Enforce per-source fetch cap. A CLI override (issue #716) raises
@@ -4111,6 +4156,13 @@ def run(
                 _log_prune_drop("x", len(stream), len(filtered), scope="per-query stream")
                 bundle.items_by_source_and_query[key] = filtered
 
+    # Pre-finalization cross-source video_id ownership dedup: when both youtube
+    # and podcasts return the same YouTube video, podcasts owns it (merging any
+    # YouTube comments/transcripts/max engagement) and youtube drops it BEFORE
+    # _finalize_items_by_source so youtube never wastes backfill_transcripts
+    # slots, double-counts footer stats, or fakes multi-source corroboration.
+    _dedupe_youtube_and_podcasts(bundle)
+
     # Finalize after the deferred floor so the report's per-source view and the
     # source_status counts describe the same post-floor evidence set fusion sees.
     finalization_deadline = _finalization_deadline(config, run_started)
@@ -4565,6 +4617,11 @@ def merge_drill_report(
                 unrelated_index = unrelated_poly_idless_url_indexes.get(cand_norm_url)
         if unrelated_index is not None:
             existing_unrelated = unrelated_candidates[unrelated_index]
+            if candidate.source == "podcasts" and existing_unrelated.source == "youtube":
+                _merge_youtube_into_podcast_candidate(candidate, existing_unrelated)
+            elif candidate.source == "youtube" and existing_unrelated.source == "podcasts":
+                _merge_youtube_into_podcast_candidate(existing_unrelated, candidate)
+                continue
             candidate.candidate_id = existing_unrelated.candidate_id
             candidate.cluster_id = existing_unrelated.cluster_id
             unrelated_candidates[unrelated_index] = candidate
@@ -4604,6 +4661,22 @@ def merge_drill_report(
                 _disambiguate_candidate_id(candidate, cand_eid, reserved_ids)
             used_candidate_ids.add(candidate.candidate_id)
             focused_candidates.append(candidate)
+        else:
+            cand_vid = fusion.youtube_video_id_from_url(candidate.url or "")
+            for idx_fc, existing_fc in enumerate(focused_candidates):
+                existing_vid = fusion.youtube_video_id_from_url(existing_fc.url or "")
+                same_video = bool(cand_vid and existing_vid and cand_vid == existing_vid)
+                same_id = existing_fc.candidate_id == candidate.candidate_id
+                if not (same_video or same_id):
+                    continue
+                if existing_fc.source == "podcasts" and candidate.source == "youtube":
+                    _merge_youtube_into_podcast_candidate(existing_fc, candidate)
+                    break
+                if existing_fc.source == "youtube" and candidate.source == "podcasts":
+                    _merge_youtube_into_podcast_candidate(candidate, existing_fc)
+                    candidate.candidate_id = existing_fc.candidate_id
+                    focused_candidates[idx_fc] = candidate
+                    break
 
     primary_cluster = matched_clusters[0]
     for candidate in focused_candidates:
@@ -4659,6 +4732,7 @@ def merge_drill_report(
         new_item_count += max(0, len(combined) - len(old_unique))
         merged_items[source] = combined
     merged.items_by_source = merged_items
+    _dedupe_drill_youtube_and_podcasts(merged)
 
     merged.generated_at = drill_report.generated_at
     merged.query_plan = drill_report.query_plan
@@ -5033,6 +5107,206 @@ def _normalize_score_dedupe(
     for item in normalized:
         item.snippet = snippet.extract_best_snippet(item, prepared_query)
     return normalized
+
+
+def _item_youtube_video_id(item: schema.SourceItem) -> str | None:
+    vid = fusion.youtube_video_id_from_url(item.url or "")
+    if vid:
+        return vid
+    meta_vid = (item.metadata or {}).get("video_id")
+    if isinstance(meta_vid, str) and meta_vid.strip():
+        return meta_vid.strip()
+    return None
+
+
+def _merge_youtube_into_podcast_item(
+    pod_item: schema.SourceItem,
+    yt_item: schema.SourceItem,
+) -> schema.SourceItem:
+    merged = fusion.merge_source_items(pod_item, yt_item)
+    merged.source = "podcasts"
+    if pod_item.url:
+        merged.url = pod_item.url
+    if pod_item.snippet:
+        merged.snippet = pod_item.snippet
+    return merged
+
+
+def _dedupe_youtube_and_podcasts(bundle: schema.RetrievalBundle) -> None:
+    """Resolve cross-source YouTube/Podcasts video_id collisions before finalization.
+
+    When both youtube and podcasts return the same YouTube video, podcasts owns
+    it (merging any YouTube comments, transcript fallback, and max engagement),
+    and the video is removed from youtube streams and items_by_source before
+    _finalize_items_by_source so YouTube never wastes backfill_transcripts slots,
+    double-counts footer stats, or creates fake multi-source corroboration.
+    """
+    pod_items = list(bundle.items_by_source.get("podcasts") or [])
+    if not pod_items:
+        return
+
+    pod_by_vid: dict[str, schema.SourceItem] = {}
+    for item in pod_items:
+        vid = _item_youtube_video_id(item)
+        if vid and vid not in pod_by_vid:
+            pod_by_vid[vid] = item
+    if not pod_by_vid:
+        return
+
+    # Collect all YouTube items matching a podcasts-owned video_id across both
+    # items_by_source and per-query streams, merging enrichment onto podcasts.
+    yt_before = list(bundle.items_by_source.get("youtube") or [])
+    promoted_vids: set[str] = set()
+    for yt_item in yt_before:
+        vid = _item_youtube_video_id(yt_item)
+        if vid and vid in pod_by_vid:
+            pod_by_vid[vid] = _merge_youtube_into_podcast_item(pod_by_vid[vid], yt_item)
+            promoted_vids.add(vid)
+    for key, stream in list(bundle.items_by_source_and_query.items()):
+        if key[1] != "youtube":
+            continue
+        kept_stream: list[schema.SourceItem] = []
+        for yt_item in stream:
+            vid = _item_youtube_video_id(yt_item)
+            if vid and vid in pod_by_vid:
+                pod_by_vid[vid] = _merge_youtube_into_podcast_item(pod_by_vid[vid], yt_item)
+                promoted_vids.add(vid)
+            else:
+                kept_stream.append(yt_item)
+        bundle.items_by_source_and_query[key] = kept_stream
+
+    if not promoted_vids:
+        return
+
+    # Write merged podcasts items back to items_by_source and per-query streams.
+    bundle.items_by_source["podcasts"] = [
+        pod_by_vid.get(_item_youtube_video_id(it) or "", it) for it in pod_items
+    ]
+    for key, stream in list(bundle.items_by_source_and_query.items()):
+        if key[1] == "podcasts":
+            bundle.items_by_source_and_query[key] = [
+                pod_by_vid.get(_item_youtube_video_id(it) or "", it) for it in stream
+            ]
+
+    # Drop claimed videos from youtube items_by_source.
+    if yt_before:
+        yt_after = [it for it in yt_before if (_item_youtube_video_id(it) or "") not in pod_by_vid]
+        bundle.items_by_source["youtube"] = yt_after
+        if not yt_after:
+            prev_outcome = bundle.source_status.get("youtube")
+            if prev_outcome is None or prev_outcome.state == health.OK:
+                bundle.source_status["youtube"] = schema.SourceOutcome(
+                    source="youtube",
+                    state=schema.NO_RESULTS,
+                    attempted=True,
+                    items_returned=0,
+                    detail=f"{len(promoted_vids)} video(s) promoted to Podcasts",
+                )
+
+
+def _merge_youtube_into_podcast_candidate(
+    owner: schema.Candidate,
+    yt_cand: schema.Candidate,
+) -> None:
+    """Merge YouTube candidate enrichment and score floor into a podcast candidate."""
+    if owner.source_items:
+        pod_si = owner.source_items[0]
+        for yt_si in yt_cand.source_items:
+            pod_si = _merge_youtube_into_podcast_item(pod_si, yt_si)
+        owner.source_items[0] = pod_si
+    elif yt_cand.source_items:
+        owner.source_items = list(yt_cand.source_items)
+    owner.rrf_score = max(owner.rrf_score, yt_cand.rrf_score)
+    owner.final_score = max(owner.final_score, yt_cand.final_score)
+    owner.source = "podcasts"
+    owner.sources = [
+        s for s in dict.fromkeys(["podcasts", *(owner.sources or []), *(yt_cand.sources or [])])
+        if s != "youtube"
+    ]
+
+
+def _dedupe_drill_youtube_and_podcasts(merged: schema.Report) -> None:
+    """Candidate- and item-level YouTube/Podcasts dedup after a --drill merge."""
+    pod_items = list(merged.items_by_source.get("podcasts") or [])
+    pod_item_by_vid: dict[str, schema.SourceItem] = {}
+    for item in pod_items:
+        vid = _item_youtube_video_id(item)
+        if vid and vid not in pod_item_by_vid:
+            pod_item_by_vid[vid] = item
+
+    # Also index podcast candidates by video_id.
+    pod_cand_by_vid: dict[str, schema.Candidate] = {}
+    for cand in merged.ranked_candidates:
+        if cand.source == "podcasts" or "podcasts" in (cand.sources or []):
+            vid = fusion.youtube_video_id_from_url(cand.url or "")
+            if not vid:
+                for si in cand.source_items:
+                    vid = _item_youtube_video_id(si)
+                    if vid:
+                        break
+            if vid and vid not in pod_cand_by_vid:
+                pod_cand_by_vid[vid] = cand
+
+    owned_vids = set(pod_item_by_vid) | set(pod_cand_by_vid)
+    if not owned_vids:
+        return
+
+    # Deduplicate items_by_source["youtube"] -> merge into podcasts.
+    yt_items = list(merged.items_by_source.get("youtube") or [])
+    if yt_items:
+        kept_yt: list[schema.SourceItem] = []
+        for yt_item in yt_items:
+            vid = _item_youtube_video_id(yt_item)
+            if vid and vid in owned_vids:
+                if vid in pod_item_by_vid:
+                    pod_item_by_vid[vid] = _merge_youtube_into_podcast_item(pod_item_by_vid[vid], yt_item)
+            else:
+                kept_yt.append(yt_item)
+        merged.items_by_source["youtube"] = kept_yt
+        if pod_items:
+            merged.items_by_source["podcasts"] = [
+                pod_item_by_vid.get(_item_youtube_video_id(it) or "", it) for it in pod_items
+            ]
+
+    # Candidate-level dedup: podcasts wins, merges youtube source_items, max(rrf_score).
+    dropped_cand_ids: dict[str, str] = {}
+    kept_candidates: list[schema.Candidate] = []
+    for cand in merged.ranked_candidates:
+        vid = fusion.youtube_video_id_from_url(cand.url or "")
+        if not vid:
+            for si in cand.source_items:
+                vid = _item_youtube_video_id(si)
+                if vid:
+                    break
+        owner = pod_cand_by_vid.get(vid) if vid else None
+        if owner is not None and cand is not owner and cand.source == "youtube":
+            _merge_youtube_into_podcast_candidate(owner, cand)
+            dropped_cand_ids[cand.candidate_id] = owner.candidate_id
+            continue
+        kept_candidates.append(cand)
+
+    if dropped_cand_ids:
+        merged.ranked_candidates = kept_candidates
+    cand_by_id = {c.candidate_id: c for c in merged.ranked_candidates}
+    for cluster in merged.clusters:
+        if dropped_cand_ids:
+            new_ids: list[str] = []
+            for cid in cluster.candidate_ids:
+                mapped = dropped_cand_ids.get(cid, cid)
+                if mapped in cand_by_id and mapped not in new_ids:
+                    new_ids.append(mapped)
+            cluster.candidate_ids = new_ids
+            cluster.representative_ids = new_ids[:3]
+        cluster.sources = sorted({
+            src
+            for cid in cluster.candidate_ids
+            if cid in cand_by_id
+            for src in schema.candidate_sources(cand_by_id[cid])
+        })
+        if len(cluster.sources) == 1:
+            cluster.uncertainty = "single-source"
+        elif len(cluster.sources) > 1 and cluster.uncertainty == "single-source":
+            cluster.uncertainty = None
 
 
 def _finalize_items_by_source(
@@ -8111,7 +8385,7 @@ def _key_youtube_fixture_by_entity_count(
     # Only comparison runs carry the count, so fixtures already recorded for
     # single-topic runs keep their original keys.
     entity_count = _comparison_entity_count(config)
-    if source == "youtube" and entity_count > 1:
+    if source in ("youtube", "podcasts") and entity_count > 1:
         request["comparison_entity_count"] = entity_count
 
 
@@ -8970,6 +9244,74 @@ def _retrieve_stream_impl(
                 cacheable=_clean_stream_result,
                 cancel=config.get("_enrich_cancel"),
             )
+    if source == "podcasts":
+        pod_query = raw_topic or subquery.search_query
+        has_ytdlp, ssh_host = _resolve_ytdlp(config)
+        pod_channels = tuple(config.get("_podcast_channels") or ())
+        person_run = bool(config.get("_podcast_person_run"))
+        has_anchors = bool(config.get("_podcast_has_anchors", True))
+        person_employer = config.get("_podcast_person_employer")
+        entity_count = _comparison_entity_count(config)
+
+        def _fetch_podcasts_stream() -> tuple[list[dict], dict]:
+            cancel = config.get("_enrich_cancel")
+            deadline = _research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS)
+            return_deadline = deadline - youtube_yt._LANE_RETURN_MARGIN_SECONDS
+            with youtube_yt.sc_spend_until(
+                lambda: _research_stopped(config),
+                cancel=cancel,
+                deadline=deadline,
+                return_deadline=return_deadline,
+            ):
+                res = podcasts.search_podcasts(
+                    pod_query,
+                    from_date,
+                    to_date,
+                    depth=depth,
+                    freshness_mode=freshness_mode,
+                    channels=pod_channels or None,
+                    entity_count=entity_count,
+                    person_run=person_run,
+                    person_employer=person_employer,
+                    has_person_anchors=has_anchors,
+                )
+            items = list(res.get("items") or [])
+            meta = dict(res.get("meta") or {})
+            err = res.get("error")
+            artifact: dict[str, Any] = {"podcasts_meta": meta}
+            if err and not items:
+                state = youtube_yt.classify_run_failure(err)
+                artifact["_error"] = err
+                artifact["_outcome"] = {"state": state, "detail": err}
+            elif meta.get("blocked") and items:
+                artifact["_outcome"] = {
+                    "state": schema.PARTIAL,
+                    "detail": "YouTube bot-check/rate-limit hit mid-run; kept partial podcast episodes",
+                }
+            elif meta.get("partial_vtt") and items:
+                artifact["_outcome"] = {
+                    "state": schema.PARTIAL,
+                    "detail": "Direct VTT caption fetches failed; kept chapter/description highlights",
+                }
+            elif not items and meta.get("reason"):
+                artifact["_outcome"] = {
+                    "state": schema.NO_RESULTS,
+                    "detail": str(meta["reason"]),
+                }
+            return items, artifact
+
+        with youtube_yt.ssh_host_scope(ssh_host):
+            return fetch_memo.fetch_once(
+                (
+                    "podcasts", pod_query, from_date, to_date, depth, freshness_mode,
+                    has_ytdlp, ssh_host, pod_channels, entity_count, person_run,
+                    person_employer or "",
+                ),
+                _fetch_podcasts_stream,
+                timeout=_memo_wait_seconds(config),
+                cacheable=_clean_stream_result,
+                cancel=config.get("_enrich_cancel"),
+            )
     if source == "tiktok":
         # Use raw_topic so expand_tiktok_queries() generates diverse variants
         # from the original user topic, not the planner's narrowed search_query.
@@ -9549,6 +9891,40 @@ def _mock_stream_results(source: str, subquery: schema.SubQuery) -> tuple[list[d
                 "date": dates.get_date_range(7)[0],
                 "relevance": 0.88,
                 "why_relevant": "Brave web search",
+            }
+        ],
+        "podcasts": [
+            {
+                "video_id": f"mockpod{slug[:7]}",
+                "title": f"{subquery.search_query} deep-dive podcast",
+                "url": f"https://www.youtube.com/watch?v=mockpod{slug[:7]}",
+                "channel_name": "Example Podcast",
+                "date": dates.get_date_range(3)[0],
+                "duration": 3600,
+                "chapters": [
+                    {
+                        "title": f"{subquery.search_query} strategy",
+                        "start_seconds": 600,
+                        "end_seconds": 1200,
+                        "url": f"https://www.youtube.com/watch?v=mockpod{slug[:7]}&t=600s",
+                    }
+                ],
+                "engagement": {"views": 42000, "likes": 1500, "comments": 140},
+                "snippet": f"[10:00 - {subquery.search_query} strategy] Long-form discussion on {subquery.search_query}.",
+                "transcript_snippet": f"Long-form discussion on {subquery.search_query} and what comes next.",
+                "transcript_highlights": [f"Long-form discussion on {subquery.search_query} and what comes next."],
+                "timestamped_highlights": [
+                    {
+                        "text": f"Long-form discussion on {subquery.search_query} and what comes next.",
+                        "start_seconds": 600,
+                        "timestamp": "10:00",
+                        "chapter": f"{subquery.search_query} strategy",
+                        "url": f"https://www.youtube.com/watch?v=mockpod{slug[:7]}&t=600s",
+                    }
+                ],
+                "has_transcript": True,
+                "relevance": 0.85,
+                "why_relevant": "Mock Podcast result",
             }
         ],
         "digg": [
