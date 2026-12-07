@@ -2489,6 +2489,8 @@ def _parse_include_sources(config: dict[str, Any]) -> set[str]:
 _EXCLUDE_SOURCE_ALIASES: dict[str, tuple[str, ...]] = {
     'web': ('grounding',),
     'grounding': ('web',),
+    'podcast': ('podcasts',),
+    'podcasts': ('podcast',),
 }
 
 
