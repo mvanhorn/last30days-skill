@@ -145,7 +145,7 @@ CITATION RULE: Meet higher-priority host/tool requirements and user instructions
 CITATION PRIORITY (most to least preferred). Examples are shown in plain-label shape. Use `[label](url)` on a hidden-link host or whenever higher-priority host/tool requirements or user instructions require links:
 1. @handles from X - `per @handle` (these prove the tool's unique value)
 2. r/subreddits from Reddit - `per r/subreddit`
-3. YouTube channels - `per channel name on YouTube` (transcript-backed insights)
+3. YouTube channels / Podcasts - `per channel or show name on YouTube/Podcasts` (timestamped `&t=Ns` transcript quotes)
 4. TikTok creators - `per @creator on TikTok` (viral/trending signal)
 5. Instagram creators - `per @creator on Instagram` (influencer/creator signal)
 6. HN discussions - `per HN` or `per hn/username` (developer community signal)
