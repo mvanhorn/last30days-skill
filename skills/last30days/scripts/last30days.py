@@ -5534,6 +5534,14 @@ def _main(
             sys.stderr.write(
                 "[last30days] --podcast-channels ignored: podcasts is excluded via EXCLUDE_SOURCES.\n"
             )
+        elif (
+            "youtube" in excluded_for_pod
+            and (requested_sources is None or "podcasts" not in requested_sources)
+        ):
+            sys.stderr.write(
+                "[last30days] --podcast-channels ignored: podcasts is suppressed by "
+                "EXCLUDE_SOURCES=youtube (pass --search podcasts to override).\n"
+            )
         elif valid_pod_ch:
             config["_podcast_channels"] = valid_pod_ch
             if requested_sources is not None and "podcasts" not in requested_sources:

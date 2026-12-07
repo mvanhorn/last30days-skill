@@ -259,3 +259,176 @@ class TestCliPodcastChannelsPlumbing:
         rc_bad = last30days.main()
         assert rc_bad == 2
         assert "invalid YouTube handle" in capsys.readouterr().err
+
+
+
+def test_person_run_forwards_employer_name_to_podcasts(monkeypatch):
+    from lib import person
+
+    captured: dict = {}
+
+    def fake_search(topic, from_date, to_date, **kwargs):
+        captured["topic"] = topic
+        captured.update(kwargs)
+        return {"items": [], "error": None, "meta": {}}
+
+    monkeypatch.setattr(pipeline.podcasts, "search_podcasts", fake_search)
+    monkeypatch.setattr(pipeline, "_has_ytdlp", lambda _cfg=None: True)
+    person_ctx = person.PersonContext(
+        full_name="Jane Doe",
+        employer_name="Acme",
+        employer_domain="acme.com",
+        anchors=["Acme"],
+    )
+    plan = {
+        "intent": "concept",
+        "freshness_mode": "balanced_recent",
+        "cluster_mode": "none",
+        "person_run": True,
+        "person_identity_anchors": ["Acme"],
+        "subqueries": [
+            {
+                "label": "primary",
+                "search_query": "Jane Doe Acme",
+                "ranking_query": "What has Jane Doe of Acme said recently?",
+                "sources": ["podcasts"],
+                "weight": 1.0,
+            }
+        ],
+        "source_weights": {"podcasts": 1.0},
+    }
+    pipeline.run(
+        topic="Jane Doe",
+        config={"_person": person_ctx},
+        depth="default",
+        requested_sources=["podcasts"],
+        mock=False,
+        external_plan=plan,
+        web_backend="none",
+        save_dir="",
+    )
+    assert captured.get("person_run") is True
+    assert captured.get("person_employer") == "Acme"
+    queries = pipeline.podcasts.build_podcast_queries(
+        "Jane Doe", person_run=True, person_employer="Acme"
+    )
+    assert queries[0].lower() == '"jane doe" acme podcast or interview'
+
+
+def test_merge_drill_report_merges_youtube_comments_on_canonical_id_collision():
+    vid = "dQw4w9WgXcQ"
+    canonical_id = f"https://youtube.com/watch?v={vid}"
+    yt_si = schema.SourceItem(
+        item_id=vid,
+        source="youtube",
+        title="Show",
+        body="B",
+        url=f"https://www.youtube.com/watch?v={vid}",
+        engagement={"views": 50000, "likes": 1200},
+        metadata={
+            "video_id": vid,
+            "top_comments": [{"author": "@fan", "score": 300, "excerpt": "Great episode"}],
+        },
+    )
+    pod_si = schema.SourceItem(
+        item_id=vid,
+        source="podcasts",
+        title="Show",
+        body="B",
+        url=f"https://www.youtube.com/watch?v={vid}",
+        engagement={"views": 50000, "likes": 1200},
+        metadata={
+            "video_id": vid,
+            "chapters": [{"title": "Topic", "start_seconds": 60}],
+        },
+    )
+    yt_cand = schema.Candidate(
+        candidate_id=canonical_id,
+        item_id=vid,
+        source="youtube",
+        sources=["youtube"],
+        title="Show",
+        url=yt_si.url,
+        snippet="yt",
+        subquery_labels=["sq1"],
+        native_ranks={"sq1:youtube": 1},
+        local_relevance=0.8,
+        freshness=90,
+        engagement=70,
+        source_quality=0.85,
+        rrf_score=0.04,
+        final_score=80.0,
+        cluster_id="c1",
+        source_items=[yt_si],
+    )
+    pod_cand = schema.Candidate(
+        candidate_id=canonical_id,
+        item_id=vid,
+        source="podcasts",
+        sources=["podcasts"],
+        title="Show",
+        url=pod_si.url,
+        snippet="pod",
+        subquery_labels=["sq2"],
+        native_ranks={"sq2:podcasts": 1},
+        local_relevance=0.85,
+        freshness=90,
+        engagement=68,
+        source_quality=0.88,
+        rrf_score=0.03,
+        final_score=75.0,
+        cluster_id="c1",
+        source_items=[pod_si],
+    )
+    base_cluster = schema.Cluster(
+        cluster_id="c1",
+        title="Show",
+        candidate_ids=[canonical_id],
+        representative_ids=[canonical_id],
+        sources=["youtube"],
+        score=80.0,
+        uncertainty="single-source",
+    )
+    base_report = schema.Report(
+        topic="Apple",
+        range_from="2026-11-06",
+        range_to="2026-12-06",
+        generated_at="2026-12-06T00:00:00Z",
+        provider_runtime=None,
+        query_plan=schema.QueryPlan("concept", "balanced_recent", "story", "Apple", [], {}),
+        clusters=[base_cluster],
+        ranked_candidates=[yt_cand],
+        items_by_source={"youtube": [yt_si]},
+        errors_by_source={},
+    )
+    drill_report = schema.Report(
+        topic="Apple",
+        range_from="2026-11-06",
+        range_to="2026-12-06",
+        generated_at="2026-12-06T00:00:00Z",
+        provider_runtime=None,
+        query_plan=schema.QueryPlan("concept", "balanced_recent", "story", "Apple", [], {}),
+        clusters=[
+            schema.Cluster(
+                cluster_id="d1",
+                title="Show",
+                candidate_ids=[canonical_id],
+                representative_ids=[canonical_id],
+                sources=["podcasts"],
+                score=75.0,
+                uncertainty="single-source",
+            )
+        ],
+        ranked_candidates=[pod_cand],
+        items_by_source={"podcasts": [pod_si]},
+        errors_by_source={},
+    )
+    merged = pipeline.merge_drill_report(base_report, drill_report, [base_cluster], target="1")
+    assert len(merged.ranked_candidates) == 1
+    surv = merged.ranked_candidates[0]
+    assert surv.source == "podcasts"
+    assert surv.sources == ["podcasts"]
+    assert len(surv.source_items[0].metadata["top_comments"]) == 1
+    assert merged.items_by_source.get("youtube", []) == []
+    assert merged.clusters[0].sources == ["podcasts"]
+    assert merged.clusters[0].uncertainty == "single-source"

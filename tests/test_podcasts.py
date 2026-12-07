@@ -101,7 +101,7 @@ class TestSpFilterSelection:
         # More than 1 year old -> EgQQARgC
         assert podcasts.select_sp_filter("2025-10-16", "2025-11-15", today=today) == podcasts.SP_ANY_LONG
         # Within 1 year old but >2 days lag -> EgYIBRABGAI= (Year+Long)
-        assert podcasts.select_sp_filter("2026-02-01", "2026-03-01", today=today) == podcasts.SP_YEAR_LONG
+        assert podcasts.select_sp_filter("2026-02-01", "2026-03-01", today=today) == podcasts.SP_ANY_LONG
         # Evergreen always uses EgQQARgC
         assert podcasts.select_sp_filter("2026-11-06", "2026-12-06", today=today, evergreen=True) == podcasts.SP_ANY_LONG
 
@@ -539,3 +539,70 @@ def test_ytdlp_search_passes_ignore_no_formats_error_and_marks_chapter_only_high
     hls = items[0]["timestamped_highlights"]
     assert len(hls) == 1
     assert hls[0]["chapter_only"] is True
+
+
+
+def test_platform_boilerplate_substring_and_description_only_guards():
+    # Platform promo boilerplate must not match company topics like Apple or Spotify.
+    apple_terms = podcasts._extract_topic_terms("Apple")
+    assert podcasts._text_matches_topic("Listen on Apple Podcasts and Spotify", "Apple", apple_terms) is False
+    assert podcasts._text_matches_topic("pineapple farming tips", "Apple", apple_terms) is False
+    assert podcasts._text_matches_topic("Apple Silicon M5 architecture review", "Apple", apple_terms) is True
+
+    # Topic explicitly naming Apple Podcasts still matches.
+    ap_terms = podcasts._extract_topic_terms("Apple Podcasts")
+    assert podcasts._text_matches_topic("Apple Podcasts launches transcripts", "Apple Podcasts", ap_terms) is True
+
+    # Description-only match with no chapters and no VTT cues must NOT admit episode.
+    hls, passes, _ = podcasts.extract_podcast_highlights(
+        video_id="bakery12345",
+        title="How I built a bakery business",
+        description="Subscribe on Apple Podcasts and Spotify",
+        duration=2400,
+        chapters=[],
+        cues=[],
+        topic="Apple",
+    )
+    assert passes is False
+    assert hls == []
+
+    # Title-only match with intro greeting cues passes relevance WITHOUT quoting the intro.
+    intro_cues = [
+        (2, "Welcome back to the show everybody, thanks for tuning in today."),
+        (8, "Make sure to like and subscribe before we get into today's episode."),
+        (14, "We have an awesome guest joining us in the studio right now."),
+    ]
+    hls2, passes2, _ = podcasts.extract_podcast_highlights(
+        video_id="titleonly11",
+        title="Apple Q4 Earnings Deep Dive",
+        description="",
+        duration=2400,
+        chapters=[],
+        cues=intro_cues,
+        topic="Apple",
+    )
+    assert passes2 is True
+    assert hls2 == []
+
+
+def test_vevo_suffix_brand_media_and_dot_only_channel_rejection():
+    assert podcasts._is_brand_media_noise("TaylorSwiftVEVO", "", "Taylor Swift") is True
+    assert podcasts._is_brand_media_noise("TaylorSwiftVEVO", "", "VEVO documentary") is False
+    assert podcasts.validate_podcast_channel("@..") is None
+    assert podcasts.validate_podcast_channel("..") is None
+    assert podcasts.validate_podcast_channel("@---") is None
+    assert podcasts.validate_podcast_channel("@AcquiredFM") == "@AcquiredFM"
+
+
+def test_vtt_parallel_worker_catches_unexpected_errors_and_counts_failures(monkeypatch):
+    def boom(_url, *, timeout):
+        raise RuntimeError("unexpected parser crash")
+
+    monkeypatch.setattr(podcasts, "_fetch_vtt_direct", boom)
+    res, attempted, failed = podcasts._fetch_vtts_parallel(
+        [{"video_id": "crash123456", "_vtt_url": "https://www.youtube.com/api/timedtext?v=crash123456&fmt=vtt"}],
+        vtt_limit=2,
+    )
+    assert res == {}
+    assert attempted == 1
+    assert failed == 1

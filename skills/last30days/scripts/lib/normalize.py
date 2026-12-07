@@ -163,8 +163,13 @@ def normalize_source_items(
     # that rescue. Recent modes (strict_recent / balanced_recent) get no
     # rescue: years-old videos on a recent topic are noise, not evidence.
     if freshness_mode == "evergreen_ok" and source in ("youtube", "podcasts") and normalized:
+        pool = (
+            [item for item in normalized if not item.published_at or item.published_at <= to_date]
+            if source == "podcasts"
+            else normalized
+        )
         transcribed = [
-            item for item in normalized if str(item.snippet or "").strip()
+            item for item in pool if str(item.snippet or "").strip()
         ]
         if transcribed:
             if require_date:
@@ -172,9 +177,14 @@ def normalize_source_items(
                 return dated or transcribed
             return transcribed
     if freshness_mode == "evergreen_ok" and source in ("youtube", "podcasts"):
+        pool = (
+            [item for item in normalized if not item.published_at or item.published_at <= to_date]
+            if source == "podcasts"
+            else normalized
+        )
         if require_date:
-            return [item for item in normalized if item.published_at]
-        return normalized
+            return [item for item in pool if item.published_at]
+        return pool
     if source == "podcasts" and normalized:
         # Anchored person runs may supply explicit evergreen Long fallback episodes
         # already bounded to upload_date <= to_date by the adapter.

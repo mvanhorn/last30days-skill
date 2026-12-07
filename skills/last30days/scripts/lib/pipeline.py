@@ -3601,11 +3601,12 @@ def run(
     stream_config["_podcast_person_run"] = bool(getattr(plan, "person_run", False))
     stream_config["_podcast_has_anchors"] = bool(plan.person_identity_anchors)
     stream_config["_podcast_person_employer"] = (
-        getattr(person_ctx, "employer", None) if person_ctx is not None else None
+        getattr(person_ctx, "employer_name", None) if person_ctx is not None else None
     )
     batches = [(futures, stream_config, stream_deadline, False)]
     background_futures = {}
     with contextlib.ExitStack() as stack:
+        stack.enter_context(podcasts.vtt_fast_fail_scope())
         executor = stack.enter_context(_abandoning_executor(max_workers=max_workers))
         for subquery in plan.subqueries:
             for source in subquery.sources:
@@ -4616,6 +4617,11 @@ def merge_drill_report(
                 unrelated_index = unrelated_poly_idless_url_indexes.get(cand_norm_url)
         if unrelated_index is not None:
             existing_unrelated = unrelated_candidates[unrelated_index]
+            if candidate.source == "podcasts" and existing_unrelated.source == "youtube":
+                _merge_youtube_into_podcast_candidate(candidate, existing_unrelated)
+            elif candidate.source == "youtube" and existing_unrelated.source == "podcasts":
+                _merge_youtube_into_podcast_candidate(existing_unrelated, candidate)
+                continue
             candidate.candidate_id = existing_unrelated.candidate_id
             candidate.cluster_id = existing_unrelated.cluster_id
             unrelated_candidates[unrelated_index] = candidate
@@ -4655,6 +4661,22 @@ def merge_drill_report(
                 _disambiguate_candidate_id(candidate, cand_eid, reserved_ids)
             used_candidate_ids.add(candidate.candidate_id)
             focused_candidates.append(candidate)
+        else:
+            cand_vid = fusion.youtube_video_id_from_url(candidate.url or "")
+            for idx_fc, existing_fc in enumerate(focused_candidates):
+                existing_vid = fusion.youtube_video_id_from_url(existing_fc.url or "")
+                same_video = bool(cand_vid and existing_vid and cand_vid == existing_vid)
+                same_id = existing_fc.candidate_id == candidate.candidate_id
+                if not (same_video or same_id):
+                    continue
+                if existing_fc.source == "podcasts" and candidate.source == "youtube":
+                    _merge_youtube_into_podcast_candidate(existing_fc, candidate)
+                    break
+                if existing_fc.source == "youtube" and candidate.source == "podcasts":
+                    _merge_youtube_into_podcast_candidate(candidate, existing_fc)
+                    candidate.candidate_id = existing_fc.candidate_id
+                    focused_candidates[idx_fc] = candidate
+                    break
 
     primary_cluster = matched_clusters[0]
     for candidate in focused_candidates:
@@ -5182,6 +5204,27 @@ def _dedupe_youtube_and_podcasts(bundle: schema.RetrievalBundle) -> None:
                 )
 
 
+def _merge_youtube_into_podcast_candidate(
+    owner: schema.Candidate,
+    yt_cand: schema.Candidate,
+) -> None:
+    """Merge YouTube candidate enrichment and score floor into a podcast candidate."""
+    if owner.source_items:
+        pod_si = owner.source_items[0]
+        for yt_si in yt_cand.source_items:
+            pod_si = _merge_youtube_into_podcast_item(pod_si, yt_si)
+        owner.source_items[0] = pod_si
+    elif yt_cand.source_items:
+        owner.source_items = list(yt_cand.source_items)
+    owner.rrf_score = max(owner.rrf_score, yt_cand.rrf_score)
+    owner.final_score = max(owner.final_score, yt_cand.final_score)
+    owner.source = "podcasts"
+    owner.sources = [
+        s for s in dict.fromkeys(["podcasts", *(owner.sources or []), *(yt_cand.sources or [])])
+        if s != "youtube"
+    ]
+
+
 def _dedupe_drill_youtube_and_podcasts(merged: schema.Report) -> None:
     """Candidate- and item-level YouTube/Podcasts dedup after a --drill merge."""
     pod_items = list(merged.items_by_source.get("podcasts") or [])
@@ -5237,19 +5280,7 @@ def _dedupe_drill_youtube_and_podcasts(merged: schema.Report) -> None:
                     break
         owner = pod_cand_by_vid.get(vid) if vid else None
         if owner is not None and cand is not owner and cand.source == "youtube":
-            # Merge YouTube source_items enrichment into owning podcast candidate.
-            if owner.source_items:
-                pod_si = owner.source_items[0]
-                for yt_si in cand.source_items:
-                    pod_si = _merge_youtube_into_podcast_item(pod_si, yt_si)
-                owner.source_items[0] = pod_si
-            owner.rrf_score = max(owner.rrf_score, cand.rrf_score)
-            owner.final_score = max(owner.final_score, cand.final_score)
-            owner.source = "podcasts"
-            owner.sources = [
-                s for s in dict.fromkeys(["podcasts", *(owner.sources or []), *(cand.sources or [])])
-                if s != "youtube"
-            ]
+            _merge_youtube_into_podcast_candidate(owner, cand)
             dropped_cand_ids[cand.candidate_id] = owner.candidate_id
             continue
         kept_candidates.append(cand)
@@ -5273,6 +5304,10 @@ def _dedupe_drill_youtube_and_podcasts(merged: schema.Report) -> None:
             if cid in cand_by_id
             for src in schema.candidate_sources(cand_by_id[cid])
         })
+        if len(cluster.sources) == 1:
+            cluster.uncertainty = "single-source"
+        elif len(cluster.sources) > 1 and cluster.uncertainty == "single-source":
+            cluster.uncertainty = None
 
 
 def _finalize_items_by_source(

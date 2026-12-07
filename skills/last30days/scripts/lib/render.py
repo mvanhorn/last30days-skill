@@ -3315,9 +3315,13 @@ def _render_candidate(
             else:
                 ts_part = f"[{ts_label}]"
             chapter = _safe_title(str(entry.get("chapter") or ""))
-            chapter_part = f" ({chapter})" if chapter else ""
-            excerpt_text = _format_untrusted_evidence(str(entry.get("text") or ""), 200)
-            lines.append(f'     - {ts_part}{chapter_part}: "{excerpt_text}"')
+            if entry.get("chapter_only"):
+                label = chapter or _safe_title(str(entry.get("text") or ""))
+                lines.append(f"     - {ts_part} chapter: {label}")
+            else:
+                chapter_part = f" ({chapter})" if chapter else ""
+                excerpt_text = _format_untrusted_evidence(str(entry.get("text") or ""), 200)
+                lines.append(f'     - {ts_part}{chapter_part}: "{excerpt_text}"')
     else:
         highlights = _transcript_highlights(primary)
         if highlights:

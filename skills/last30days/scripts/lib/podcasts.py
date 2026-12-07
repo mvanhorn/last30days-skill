@@ -89,13 +89,13 @@ _vtt_fast_fail: contextvars.ContextVar[Optional[_VttFastFail]] = contextvars.Con
 _search_cache: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
 _search_cache_lock = threading.Lock()
 
-# Strict channel validation: YouTube @handle or UC... channel ID only.
-_CHANNEL_HANDLE_RE = re.compile(r"^@[A-Za-z0-9._-]{1,100}$")
+# Strict channel validation: YouTube @handle (must include >=1 alphanumeric) or UC... channel ID only.
+_CHANNEL_HANDLE_RE = re.compile(r"^@(?=[A-Za-z0-9._-]*[A-Za-z0-9])[A-Za-z0-9._-]{1,100}$")
 _CHANNEL_ID_RE = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
 
 # Brand-media divisions that emit >20m artist/music interviews and pollute company queries.
-# Matched by exact normalized channel name or known channel ID; overridden when the
-# user's topic explicitly names that division or host.
+# Matched by exact normalized channel name (plus <Artist>VEVO suffix) or known channel ID;
+# overridden when the user's topic explicitly names that division or host.
 _BRAND_MEDIA_CHANNEL_NAMES = frozenset({
     "apple music",
     "beats 1",
@@ -106,9 +106,7 @@ _BRAND_MEDIA_CHANNEL_NAMES = frozenset({
 })
 _BRAND_MEDIA_CHANNEL_IDS = frozenset({
     "UC-9-kyTW8ZkZNDHQJ6FgpwQ",  # YouTube Music topic
-    "UC_6gQ2n0lA2zZ8jN9G0R7Tw",  # Apple Music (legacy ID)
-    "UCE_M8A5yxnLfW0KghEeajjw",  # Apple (official product channel - not Apple Music)
-}) - frozenset({"UCE_M8A5yxnLfW0KghEeajjw"})
+})
 
 _BRAND_MEDIA_OVERRIDE_HINTS: Dict[str, Tuple[str, ...]] = {
     "apple music": ("apple music", "zane lowe", "beats 1"),
@@ -157,13 +155,21 @@ def reset_search_cache() -> None:
 
 
 @contextlib.contextmanager
-def _vtt_fast_fail_scope() -> Iterator[_VttFastFail]:
+def vtt_fast_fail_scope() -> Iterator[_VttFastFail]:
+    """Share one 429 fast-fail state across podcast fetches in a run."""
+    existing = _vtt_fast_fail.get()
+    if existing is not None:
+        yield existing
+        return
     state = _VttFastFail()
     token = _vtt_fast_fail.set(state)
     try:
         yield state
     finally:
         _vtt_fast_fail.reset(token)
+
+
+_vtt_fast_fail_scope = vtt_fast_fail_scope
 
 
 def validate_podcast_channel(raw: str) -> Optional[str]:
@@ -253,8 +259,6 @@ def select_sp_filter(
     ref_today = today or _dt.datetime.now(_dt.timezone.utc).date()
     end_lag = (ref_today - end).days
     if end_lag > _UPLOAD_FILTER_MAX_END_LAG_DAYS:
-        if (ref_today - start).days <= 366:
-            return SP_YEAR_LONG
         return SP_ANY_LONG
     span = max(0, (ref_today - start).days)
     for max_days, sp in _LONG_UPLOAD_DATE_FILTERS:
@@ -313,30 +317,54 @@ def _extract_topic_terms(topic: str) -> List[str]:
     return terms or [cleaned]
 
 
+_PLATFORM_BOILERPLATE_PHRASES: Tuple[Tuple[str, re.Pattern[str]], ...] = (
+    ("apple podcasts", re.compile(r"\bapple\s+podcasts?\b", re.IGNORECASE)),
+    ("google podcasts", re.compile(r"\bgoogle\s+podcasts?\b", re.IGNORECASE)),
+    ("youtube music", re.compile(r"\byoutube\s+music\b", re.IGNORECASE)),
+    ("amazon music", re.compile(r"\bamazon\s+music\b", re.IGNORECASE)),
+    ("spotify", re.compile(r"\b(?:listen|subscribe|follow|rate|find\s+us|available)\s+(?:to\s+us\s+)?on\s+spotify\b", re.IGNORECASE)),
+)
+_LISTEN_ON_BOILERPLATE_RE = re.compile(
+    r"\b(?:listen|subscribe|follow|rate(?:\s+and\s+review)?|find\s+us|available)"
+    r"\s+(?:to\s+us\s+|now\s+)?on\s+"
+    r"(?:apple\s+podcasts?|spotify|google\s+podcasts?|amazon\s+music|youtube\s+music|pocket\s+casts|overcast)"
+    r"(?:\s*(?:,|and|or|/|\|)\s*(?:apple\s+podcasts?|spotify|google\s+podcasts?|amazon\s+music|youtube\s+music|pocket\s+casts|overcast))*",
+    re.IGNORECASE,
+)
+
+
+def _strip_platform_boilerplate(text: str, topic: str) -> str:
+    """Remove podcast-directory promo boilerplate unless the topic itself names it."""
+    if not text:
+        return ""
+    topic_low = (topic or "").lower()
+    cleaned = _LISTEN_ON_BOILERPLATE_RE.sub(" ", text)
+    for phrase, pat in _PLATFORM_BOILERPLATE_PHRASES:
+        if phrase not in topic_low:
+            cleaned = pat.sub(" ", cleaned)
+    return cleaned
+
+
+def _word_match(token: str, text_lower: str) -> bool:
+    return re.search(rf"(?<!\w){re.escape(token)}(?!\w)", text_lower) is not None
+
+
 def _text_matches_topic(text: str, topic: str, terms: Sequence[str]) -> bool:
     if not text or not terms:
         return False
-    low = text.lower()
-    if len(terms) > 1 and terms[0] in low:
+    scrubbed = _strip_platform_boilerplate(text, topic)
+    low = scrubbed.lower()
+    if len(terms) > 1 and _word_match(terms[0], low):
         return True
-    # Single-word topic or fallback token match with word boundary on short tokens.
     sig_tokens = [t for t in terms if " " not in t]
     if not sig_tokens:
-        return terms[0] in low
+        return _word_match(terms[0], low)
     if len(sig_tokens) == 1:
-        tok = sig_tokens[0]
-        if len(tok) <= 4:
-            return re.search(rf"\b{re.escape(tok)}\b", low) is not None
-        return tok in low
-    # For multi-word topics, require head token + at least half of significant tokens
-    # (or strong token_overlap_relevance).
-    hits = sum(
-        1 for tok in sig_tokens
-        if (re.search(rf"\b{re.escape(tok)}\b", low) is not None if len(tok) <= 4 else tok in low)
-    )
+        return _word_match(sig_tokens[0], low)
+    hits = sum(1 for tok in sig_tokens if _word_match(tok, low))
     if hits >= max(2, (len(sig_tokens) + 1) // 2):
         return True
-    return token_overlap_relevance(topic, text) >= 0.45
+    return token_overlap_relevance(topic, scrubbed) >= 0.45
 
 
 def _is_brand_media_noise(channel_name: str, channel_id: str, topic: str) -> bool:
@@ -345,8 +373,12 @@ def _is_brand_media_noise(channel_name: str, channel_id: str, topic: str) -> boo
     topic_low = (topic or "").lower()
 
     if channel_id and channel_id in _BRAND_MEDIA_CHANNEL_IDS:
-        # Allow if topic names the division explicitly.
         if chan_low and chan_low in topic_low:
+            return False
+        return True
+
+    if chan_low == "vevo" or chan_low.endswith("vevo"):
+        if "vevo" in topic_low:
             return False
         return True
 
@@ -609,16 +641,13 @@ def extract_podcast_highlights(
     clusters = _best_mention_clusters(vtt_hits)
     best_cluster_mentions = clusters[0][0] if clusters else 0
 
-    # 3. Title match (excluding brand-media channel name leakage if identical).
+    # 3. Title match (relevance bar: title, chapter, or >=2 clustered non-sponsor VTT mentions).
     title_matches = _text_matches_topic(title, topic, terms)
-    desc_matches = _text_matches_topic(description, topic, terms) if description else False
 
-    # Relevance bar: title match, chapter match, or >=2 clustered non-sponsor VTT mentions.
     passes_bar = (
         title_matches
         or bool(matched_chapters)
         or best_cluster_mentions >= MIN_CLUSTERED_VTT_MENTIONS
-        or (not cues and not chapters and desc_matches)
     )
     if not passes_bar:
         return [], False, best_cluster_mentions
@@ -687,27 +716,6 @@ def extract_podcast_highlights(
             "chapter": enclosing_ch,
             "url": build_timestamp_url(video_id, start_sec, duration),
         })
-
-    # If title matched and VTT exists without direct topic cue matches (e.g. pronouns),
-    # pick the first substantive non-sponsor segment past intro (or chapter 1).
-    if not highlights and title_matches and cues:
-        non_sponsor = [
-            (i, s, t) for i, (s, t) in enumerate(cues)
-            if not _in_intervals(s, sponsor_spans) and len(t) >= 25
-        ]
-        if non_sponsor:
-            pick_idx, _, _ = non_sponsor[min(2, len(non_sponsor) - 1)]
-            start_sec, quote_text = _collect_excerpt_around(cues, pick_idx)
-            if quote_text:
-                cap = int(duration) if duration and duration > 0 else MAX_TIMESTAMP_FALLBACK_SECONDS
-                start_sec = max(0, min(start_sec, cap))
-                highlights.append({
-                    "text": quote_text,
-                    "start_seconds": start_sec,
-                    "timestamp": _format_timestamp(start_sec),
-                    "chapter": "",
-                    "url": build_timestamp_url(video_id, start_sec, duration),
-                })
 
     return highlights, True, best_cluster_mentions
 
@@ -816,6 +824,10 @@ def _fetch_vtts_parallel(
                     results[vid] = text
                 else:
                     failures.append(vid)
+        except Exception as exc:
+            _log(f"Unexpected podcast VTT worker error for {vid}: {exc}")
+            with lock:
+                failures.append(vid)
         finally:
             _VTT_FETCH_SLOTS.release()
 
@@ -832,7 +844,13 @@ def _fetch_vtts_parallel(
         rem = max(0.0, join_until - time.monotonic())
         t.join(timeout=rem)
 
-    return results, len(targets), len(failures)
+    with lock:
+        done_ids = set(results) | set(failures)
+        abandoned = sum(1 for vid, _ in targets if vid not in done_ids)
+        failed_total = len(failures) + abandoned
+        out_results = dict(results)
+
+    return out_results, len(targets), failed_total
 
 
 def _parse_video_json(video: Dict[str, Any]) -> Optional[Dict[str, Any]]:

@@ -375,3 +375,5 @@ def test_chapter_only_highlights_excluded_from_quote_pool_and_transcript_count()
     rendered = render.render_compact(_report([chapter_only_pod, spoken_pod], topic="OpenClaw"))
     assert "1/2 with transcripts" in rendered
     assert "How I AI on Podcasts" not in rendered
+    assert "[2:26](https://www.youtube.com/watch?v=chaponly111&t=146s) chapter: Why OpenClaw" in rendered
+    assert '"Why OpenClaw"' not in rendered
