@@ -672,3 +672,17 @@ def test_sponsor_chapters_and_adjacent_sponsor_cues_never_become_evidence():
     assert hls2
     assert "AcmeVPN" not in hls2[0]["text"]
     assert "SAVE50" not in hls2[0]["text"]
+
+    # Real advertising discussion chapter ("Meta ads revenue") must NOT be dropped as a sponsor break.
+    hls3, passes3, _ = podcasts.extract_podcast_highlights(
+        video_id="metaads1111",
+        title="Q4 Earnings Roundtable",
+        description="",
+        duration=2400,
+        chapters=[{"title": "Meta ads revenue", "start_seconds": 900, "end_seconds": 1200}],
+        cues=[],
+        topic="Meta",
+    )
+    assert passes3 is True
+    assert len(hls3) == 1
+    assert hls3[0]["chapter"] == "Meta ads revenue"

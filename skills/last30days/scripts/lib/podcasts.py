@@ -129,7 +129,8 @@ _SPONSOR_RE = re.compile(
     re.IGNORECASE,
 )
 _SPONSOR_CHAPTER_RE = re.compile(
-    r"\b(?:sponsors?|ad\s*reads?|ads|promo|partner\s+message)\b",
+    r"\b(?:sponsors?|ad\s*reads?|ad\s*breaks?|promo\s*code|partner\s+message)\b"
+    r"|^\s*(?:ads|ad\s*spot|promo)\s*$",
     re.IGNORECASE,
 )
 
