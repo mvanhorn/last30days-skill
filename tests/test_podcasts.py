@@ -526,6 +526,7 @@ def test_ytdlp_search_passes_ignore_no_formats_error_and_marks_chapter_only_high
         captured_cmds.append(list(cmd))
         return subproc.SubprocResult(returncode=0, stdout=json.dumps(video) + "\n", stderr="")
 
+    monkeypatch.setattr(youtube_yt, "is_ytdlp_installed", lambda: True)
     monkeypatch.setattr(youtube_yt, "_run_ytdlp", fake_run)
     res = podcasts.search_podcasts(
         "OpenClaw", "2026-11-06", "2026-12-06", depth="default"
@@ -606,3 +607,68 @@ def test_vtt_parallel_worker_catches_unexpected_errors_and_counts_failures(monke
     assert res == {}
     assert attempted == 1
     assert failed == 1
+
+
+
+def test_chapter_without_captions_in_range_never_quotes_opening_intro():
+    cues = [
+        (5, "Welcome back everyone, today we are starting with studio announcements."),
+        (12, "Before we begin, check out our newsletter and live tour dates."),
+    ]
+    chapters = [
+        {"title": "Intro", "start_seconds": 0, "end_seconds": 60},
+        {"title": "Apple Silicon Deep Dive", "start_seconds": 1200, "end_seconds": 1800},
+    ]
+    hls, passes, _ = podcasts.extract_podcast_highlights(
+        video_id="chapgap1111",
+        title="Weekly Tech Show",
+        description="",
+        duration=2400,
+        chapters=chapters,
+        cues=cues,
+        topic="Apple Silicon",
+    )
+    assert passes is True
+    assert len(hls) == 1
+    assert hls[0].get("chapter_only") is True
+    assert "studio announcements" not in hls[0]["text"]
+    assert hls[0]["start_seconds"] == 1200
+
+
+def test_sponsor_chapters_and_adjacent_sponsor_cues_never_become_evidence():
+    # Sponsor chapter must not admit an otherwise off-topic episode.
+    sponsor_cues = [
+        (600, "This episode is brought to you by Stripe. Use promo code POD20 for 20 percent off."),
+        (615, "Stripe makes billing easy for modern startups."),
+    ]
+    hls, passes, _ = podcasts.extract_podcast_highlights(
+        video_id="spons111111",
+        title="Gardening Tips Weekly",
+        description="",
+        duration=2400,
+        chapters=[{"title": "Stripe sponsor", "start_seconds": 600, "end_seconds": 660}],
+        cues=sponsor_cues,
+        topic="Stripe",
+    )
+    assert passes is False
+    assert hls == []
+
+    # Adjacent sponsor cue after valid topic mentions must be filtered out of the joined excerpt.
+    mixed_cues = [
+        (200, "Stripe just shipped its new usage billing API for AI agents."),
+        (210, "Teams migrating to Stripe billing cut metering code in half."),
+        (255, "This episode is brought to you by AcmeVPN, use promo code SAVE50 today."),
+    ]
+    hls2, passes2, _ = podcasts.extract_podcast_highlights(
+        video_id="spons222222",
+        title="Payments Engineering",
+        description="",
+        duration=2400,
+        chapters=[],
+        cues=mixed_cues,
+        topic="Stripe",
+    )
+    assert passes2 is True
+    assert hls2
+    assert "AcmeVPN" not in hls2[0]["text"]
+    assert "SAVE50" not in hls2[0]["text"]

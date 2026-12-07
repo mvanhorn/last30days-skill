@@ -5285,22 +5285,21 @@ def _dedupe_drill_youtube_and_podcasts(merged: schema.Report) -> None:
             continue
         kept_candidates.append(cand)
 
-    if not dropped_cand_ids:
-        return
-
-    merged.ranked_candidates = kept_candidates
-    cand_by_id = {c.candidate_id: c for c in kept_candidates}
+    if dropped_cand_ids:
+        merged.ranked_candidates = kept_candidates
+    cand_by_id = {c.candidate_id: c for c in merged.ranked_candidates}
     for cluster in merged.clusters:
-        new_ids: list[str] = []
-        for cid in cluster.candidate_ids:
-            mapped = dropped_cand_ids.get(cid, cid)
-            if mapped in cand_by_id and mapped not in new_ids:
-                new_ids.append(mapped)
-        cluster.candidate_ids = new_ids
-        cluster.representative_ids = new_ids[:3]
+        if dropped_cand_ids:
+            new_ids: list[str] = []
+            for cid in cluster.candidate_ids:
+                mapped = dropped_cand_ids.get(cid, cid)
+                if mapped in cand_by_id and mapped not in new_ids:
+                    new_ids.append(mapped)
+            cluster.candidate_ids = new_ids
+            cluster.representative_ids = new_ids[:3]
         cluster.sources = sorted({
             src
-            for cid in new_ids
+            for cid in cluster.candidate_ids
             if cid in cand_by_id
             for src in schema.candidate_sources(cand_by_id[cid])
         })

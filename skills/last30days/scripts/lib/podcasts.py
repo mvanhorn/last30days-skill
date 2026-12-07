@@ -128,6 +128,10 @@ _SPONSOR_RE = re.compile(
     r"special offer for our listeners|go to [a-z0-9-]+\.(?:com|io|co)/)\b",
     re.IGNORECASE,
 )
+_SPONSOR_CHAPTER_RE = re.compile(
+    r"\b(?:sponsors?|ad\s*reads?|ads|promo|partner\s+message)\b",
+    re.IGNORECASE,
+)
 
 # Stopwords excluded when deriving entity/topic tokens for podcast mention matching.
 _TOPIC_STOPWORDS = frozenset({
@@ -545,24 +549,40 @@ def _collect_excerpt_around(
     *,
     start_sec: Optional[int] = None,
     end_sec: Optional[int] = None,
+    sponsor_spans: Sequence[Tuple[int, int]] = (),
 ) -> Tuple[int, str]:
     """Assemble a clean 1-2 sentence quote around ``center_index`` or within a chapter span."""
     if not cues:
         return 0, ""
     if start_sec is not None:
         window_end = end_sec if end_sec is not None else start_sec + 75
-        span_cues = [(s, t) for s, t in cues if start_sec <= s <= min(window_end, start_sec + 90)]
+        span_cues = [
+            (s, t)
+            for s, t in cues
+            if start_sec <= s <= min(window_end, start_sec + 90)
+            and not _in_intervals(s, sponsor_spans)
+        ]
         if span_cues:
             joined = " ".join(t for _, t in span_cues[:8])
             return span_cues[0][0], _clean_quote(joined)
-    # Back up ~5-10 seconds to catch the start of the sentence.
+        # Never fall through to opening captions when a chapter span has no usable cues.
+        return start_sec, ""
+    # Back up ~5-10 seconds to catch the start of the sentence without crossing sponsor windows.
     target_sec = cues[center_index][0]
     lo = center_index
-    while lo > 0 and target_sec - cues[lo - 1][0] <= 10 and (center_index - lo) < 3:
+    while (
+        lo > 0
+        and target_sec - cues[lo - 1][0] <= 10
+        and (center_index - lo) < 3
+        and not _in_intervals(cues[lo - 1][0], sponsor_spans)
+    ):
         lo -= 1
     hi = min(len(cues), center_index + 6)
-    joined = " ".join(t for _, t in cues[lo:hi])
-    return cues[lo][0], _clean_quote(joined)
+    chosen = [(s, t) for s, t in cues[lo:hi] if not _in_intervals(s, sponsor_spans)]
+    if not chosen:
+        return target_sec, ""
+    joined = " ".join(t for _, t in chosen)
+    return chosen[0][0], _clean_quote(joined)
 
 
 def _find_clustered_vtt_mentions(
@@ -627,14 +647,29 @@ def extract_podcast_highlights(
     terms = _extract_topic_terms(topic)
     sponsor_spans = _sponsor_intervals(cues)
 
-    # 1. Check chapters for topic matches.
+    # 1. Check chapters for topic matches (excluding sponsor-read chapters/windows).
     matched_chapters: List[Dict[str, Any]] = []
+    topic_allows_sponsor = bool(_SPONSOR_CHAPTER_RE.search(topic or ""))
     for ch in chapters:
         ch_title = str(ch.get("title") or "").strip()
         if not ch_title:
             continue
-        if _text_matches_topic(ch_title, topic, terms):
-            matched_chapters.append(ch)
+        if not topic_allows_sponsor and (
+            _SPONSOR_RE.search(ch_title) or _SPONSOR_CHAPTER_RE.search(ch_title)
+        ):
+            continue
+        if not _text_matches_topic(ch_title, topic, terms):
+            continue
+        ch_start = int(ch.get("start_seconds") or 0)
+        raw_end = ch.get("end_seconds")
+        ch_end = int(raw_end) if isinstance(raw_end, (int, float)) else ch_start + 90
+        if cues and sponsor_spans:
+            ch_cues = [(s, t) for s, t in cues if ch_start <= s <= min(ch_end, ch_start + 90)]
+            if ch_cues and all(_in_intervals(s, sponsor_spans) for s, _ in ch_cues):
+                continue
+            if not ch_cues and _in_intervals(ch_start, sponsor_spans):
+                continue
+        matched_chapters.append(ch)
 
     # 2. Check VTT cues for non-sponsor topic mentions.
     vtt_hits = _find_clustered_vtt_mentions(cues, topic, terms, sponsor_spans)
@@ -672,8 +707,11 @@ def extract_podcast_highlights(
         chapter_only = False
         if cues:
             _, quote_text = _collect_excerpt_around(
-                cues, 0, start_sec=start_sec,
+                cues,
+                0,
+                start_sec=start_sec,
                 end_sec=int(raw_end) if isinstance(raw_end, (int, float)) else None,
+                sponsor_spans=sponsor_spans,
             )
         if not quote_text:
             quote_text = _clean_quote(ch_title)
@@ -693,7 +731,9 @@ def extract_podcast_highlights(
     for _, cue_idx, _ in clusters:
         if len(highlights) >= MAX_HIGHLIGHTS_PER_EPISODE:
             break
-        start_sec, quote_text = _collect_excerpt_around(cues, cue_idx)
+        start_sec, quote_text = _collect_excerpt_around(
+            cues, cue_idx, sponsor_spans=sponsor_spans
+        )
         if not quote_text:
             continue
         cap = int(duration) if duration and duration > 0 else MAX_TIMESTAMP_FALLBACK_SECONDS

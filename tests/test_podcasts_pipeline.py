@@ -273,6 +273,7 @@ def test_person_run_forwards_employer_name_to_podcasts(monkeypatch):
         return {"items": [], "error": None, "meta": {}}
 
     monkeypatch.setattr(pipeline.podcasts, "search_podcasts", fake_search)
+    monkeypatch.setattr(pipeline, "_resolve_ytdlp", lambda _cfg=None: (True, None))
     monkeypatch.setattr(pipeline, "_has_ytdlp", lambda _cfg=None: True)
     person_ctx = person.PersonContext(
         full_name="Jane Doe",
@@ -432,3 +433,154 @@ def test_merge_drill_report_merges_youtube_comments_on_canonical_id_collision():
     assert merged.items_by_source.get("youtube", []) == []
     assert merged.clusters[0].sources == ["podcasts"]
     assert merged.clusters[0].uncertainty == "single-source"
+
+
+
+def test_merge_drill_report_refreshes_unrelated_cluster_sources_after_inplace_replacement():
+    vid_unrel = "unrel123456"
+    canonical_unrel = f"https://youtube.com/watch?v={vid_unrel}"
+    yt_unrel_si = schema.SourceItem(
+        item_id=vid_unrel,
+        source="youtube",
+        title="Unrelated Show",
+        body="B",
+        url=f"https://www.youtube.com/watch?v={vid_unrel}",
+        engagement={"views": 20000},
+        metadata={
+            "video_id": vid_unrel,
+            "top_comments": [{"author": "@u1", "score": 120, "excerpt": "Nice breakdown"}],
+        },
+    )
+    pod_unrel_si = schema.SourceItem(
+        item_id=vid_unrel,
+        source="podcasts",
+        title="Unrelated Show",
+        body="B",
+        url=f"https://www.youtube.com/watch?v={vid_unrel}",
+        engagement={"views": 20000},
+        metadata={"video_id": vid_unrel},
+    )
+    other_si = schema.SourceItem(
+        item_id="focused-1",
+        source="reddit",
+        title="Focused Topic",
+        body="Body",
+        url="https://reddit.com/r/tech/comments/abc/focused",
+        engagement={"score": 100},
+    )
+    focused_cand = schema.Candidate(
+        candidate_id="focused-1",
+        item_id="focused-1",
+        source="reddit",
+        sources=["reddit"],
+        title="Focused Topic",
+        url=other_si.url,
+        snippet="s",
+        subquery_labels=["sq1"],
+        native_ranks={"sq1:reddit": 1},
+        local_relevance=0.9,
+        freshness=90,
+        engagement=60,
+        source_quality=0.8,
+        rrf_score=0.05,
+        final_score=85.0,
+        cluster_id="c-focused",
+        source_items=[other_si],
+    )
+    yt_unrel_cand = schema.Candidate(
+        candidate_id=canonical_unrel,
+        item_id=vid_unrel,
+        source="youtube",
+        sources=["youtube"],
+        title="Unrelated Show",
+        url=yt_unrel_si.url,
+        snippet="yt",
+        subquery_labels=["sq1"],
+        native_ranks={"sq1:youtube": 1},
+        local_relevance=0.8,
+        freshness=90,
+        engagement=60,
+        source_quality=0.85,
+        rrf_score=0.03,
+        final_score=70.0,
+        cluster_id="c-unrel",
+        source_items=[yt_unrel_si],
+    )
+    pod_unrel_cand = schema.Candidate(
+        candidate_id=canonical_unrel,
+        item_id=vid_unrel,
+        source="podcasts",
+        sources=["podcasts"],
+        title="Unrelated Show",
+        url=pod_unrel_si.url,
+        snippet="pod",
+        subquery_labels=["sq2"],
+        native_ranks={"sq2:podcasts": 1},
+        local_relevance=0.85,
+        freshness=90,
+        engagement=60,
+        source_quality=0.88,
+        rrf_score=0.04,
+        final_score=75.0,
+        cluster_id="d1",
+        source_items=[pod_unrel_si],
+    )
+    c_focused = schema.Cluster(
+        cluster_id="c-focused",
+        title="Focused Topic",
+        candidate_ids=["focused-1"],
+        representative_ids=["focused-1"],
+        sources=["reddit"],
+        score=85.0,
+        uncertainty="single-source",
+    )
+    c_unrel = schema.Cluster(
+        cluster_id="c-unrel",
+        title="Unrelated Show",
+        candidate_ids=[canonical_unrel],
+        representative_ids=[canonical_unrel],
+        sources=["youtube"],
+        score=70.0,
+        uncertainty="single-source",
+    )
+    base_report = schema.Report(
+        topic="Apple",
+        range_from="2026-11-06",
+        range_to="2026-12-06",
+        generated_at="2026-12-06T00:00:00Z",
+        provider_runtime=None,
+        query_plan=schema.QueryPlan("concept", "balanced_recent", "story", "Apple", [], {}),
+        clusters=[c_focused, c_unrel],
+        ranked_candidates=[focused_cand, yt_unrel_cand],
+        items_by_source={"reddit": [other_si], "youtube": [yt_unrel_si]},
+        errors_by_source={},
+    )
+    drill_report = schema.Report(
+        topic="Apple",
+        range_from="2026-11-06",
+        range_to="2026-12-06",
+        generated_at="2026-12-06T00:00:00Z",
+        provider_runtime=None,
+        query_plan=schema.QueryPlan("concept", "balanced_recent", "story", "Apple", [], {}),
+        clusters=[
+            schema.Cluster(
+                cluster_id="d1",
+                title="Unrelated Show",
+                candidate_ids=[canonical_unrel],
+                representative_ids=[canonical_unrel],
+                sources=["podcasts"],
+                score=75.0,
+                uncertainty="single-source",
+            )
+        ],
+        ranked_candidates=[pod_unrel_cand],
+        items_by_source={"podcasts": [pod_unrel_si]},
+        errors_by_source={},
+    )
+    merged = pipeline.merge_drill_report(base_report, drill_report, [c_focused], target="1")
+    unrel_cluster = next(c for c in merged.clusters if c.cluster_id == "c-unrel")
+    assert unrel_cluster.sources == ["podcasts"]
+    assert unrel_cluster.uncertainty == "single-source"
+    unrel_cand = next(c for c in merged.ranked_candidates if c.candidate_id == canonical_unrel)
+    assert unrel_cand.source == "podcasts"
+    assert len(unrel_cand.source_items[0].metadata["top_comments"]) == 1
