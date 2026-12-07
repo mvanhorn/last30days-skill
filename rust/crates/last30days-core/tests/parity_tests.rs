@@ -418,10 +418,7 @@ fn signals_annotate_stream_orders_relevant_above_noise() {
         30,
     )
     .unwrap();
-    assert_eq!(
-        ranked[0].index, 1,
-        "relevant item must rank first"
-    );
+    assert_eq!(ranked[0].index, 1, "relevant item must rank first");
 }
 
 #[test]
@@ -440,8 +437,12 @@ fn signals_podcasts_matches_python_parity() {
         "Cooking Pasta From Scratch",
         "Unrelated culinary episode with huge viewership.",
     );
-    pod_off_topic_viral.engagement.insert("views".to_owned(), 500_000.0);
-    pod_off_topic_viral.engagement.insert("likes".to_owned(), 20_000.0);
+    pod_off_topic_viral
+        .engagement
+        .insert("views".to_owned(), 500_000.0);
+    pod_off_topic_viral
+        .engagement
+        .insert("likes".to_owned(), 20_000.0);
 
     let ranked = annotate_stream(
         &[pod_off_topic_viral, pod_on_topic],
@@ -451,7 +452,10 @@ fn signals_podcasts_matches_python_parity() {
         30,
     )
     .unwrap();
-    assert_eq!(ranked[0].index, 1, "on-topic podcast must outrank off-topic viral podcast");
+    assert_eq!(
+        ranked[0].index, 1,
+        "on-topic podcast must outrank off-topic viral podcast"
+    );
     approx_eq(ranked[0].source_quality, 0.88, 1e-9);
     assert!(
         ranked[0].engagement_score.unwrap_or(0) > 0,
