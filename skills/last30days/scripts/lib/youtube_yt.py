@@ -335,6 +335,17 @@ def _youtube_block_scope() -> Iterator["_YouTubeBlock"]:
         _youtube_block.reset(token)
 
 
+@contextlib.contextmanager
+def isolated_youtube_block_scope() -> Iterator["_YouTubeBlock"]:
+    """Always own a fresh yt-dlp block flag isolated from any outer YouTube scope."""
+    block = _YouTubeBlock()
+    token = _youtube_block.set(block)
+    try:
+        yield block
+    finally:
+        _youtube_block.reset(token)
+
+
 def _note_youtube_block(detail: str) -> None:
     block = _youtube_block.get()
     if block is not None:
