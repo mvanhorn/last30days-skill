@@ -4139,7 +4139,10 @@ def _build_source_footer_lines(
                 1
                 for it in items
                 if (
-                    it.metadata.get("timestamped_highlights")
+                    any(
+                        isinstance(h, dict) and not h.get("chapter_only")
+                        for h in (it.metadata.get("timestamped_highlights") or [])
+                    )
                     or it.metadata.get("transcript_highlights")
                     or it.metadata.get("transcript_snippet")
                 )
@@ -6185,7 +6188,7 @@ def _content_quote_entries(item: schema.SourceItem, topic: str) -> list[tuple[st
         if isinstance(raw_ts, (list, tuple)):
             entries: list[tuple[str, str]] = []
             for entry in raw_ts:
-                if not isinstance(entry, dict):
+                if not isinstance(entry, dict) or entry.get("chapter_only"):
                     continue
                 cleaned = _clean_spoken(entry.get("text") or "")
                 if not cleaned:

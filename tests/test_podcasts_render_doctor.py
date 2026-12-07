@@ -339,3 +339,39 @@ def test_ui_registers_podcasts_metadata():
     assert ui.SOURCE_COMPLETION_META["podcasts"][0] == "Podcasts"
     assert ui.SOURCE_COMPLETION_META["podcasts"][1] == "episode"
     assert ui.SOURCE_COMPLETION_META["podcasts"][2] == "episodes"
+
+
+
+def test_chapter_only_highlights_excluded_from_quote_pool_and_transcript_count():
+    chapter_only_pod = _podcast_item(
+        video_id="chaponly111",
+        author="How I AI",
+        likes=74,
+        views=8100,
+        timestamped_highlights=[
+            {
+                "start_seconds": 146,
+                "chapter": "Why OpenClaw",
+                "text": "Why OpenClaw",
+                "url": "https://www.youtube.com/watch?v=chaponly111&t=146s",
+                "chapter_only": True,
+            }
+        ],
+    )
+    spoken_pod = _podcast_item(
+        video_id="spoken22222",
+        author="OpenClaw",
+        likes=50,
+        views=3000,
+        timestamped_highlights=[
+            {
+                "start_seconds": 600,
+                "chapter": "Local Runtime",
+                "text": "Keeping the entire agent runtime local avoids vendor lock-in completely.",
+                "url": "https://www.youtube.com/watch?v=spoken22222&t=600s",
+            }
+        ],
+    )
+    rendered = render.render_compact(_report([chapter_only_pod, spoken_pod], topic="OpenClaw"))
+    assert "1/2 with transcripts" in rendered
+    assert "How I AI on Podcasts" not in rendered

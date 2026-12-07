@@ -584,7 +584,11 @@ def _normalize_podcasts(
         str(h) for h in (item.get("transcript_highlights") or []) if isinstance(h, str) and h.strip()
     ]
     if not plain_highlights and ts_highlights:
-        plain_highlights = [str(h.get("text") or "").strip() for h in ts_highlights if h.get("text")]
+        plain_highlights = [
+            str(h.get("text") or "").strip()
+            for h in ts_highlights
+            if h.get("text") and not h.get("chapter_only")
+        ]
 
     snippet_text = str(item.get("snippet") or "").strip()
     if not snippet_text and ts_highlights:

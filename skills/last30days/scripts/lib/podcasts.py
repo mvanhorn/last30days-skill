@@ -640,6 +640,7 @@ def extract_podcast_highlights(
         seen_buckets.add(bucket)
         ch_title = str(ch.get("title") or "").strip()
         quote_text = ""
+        chapter_only = False
         if cues:
             _, quote_text = _collect_excerpt_around(
                 cues, 0, start_sec=start_sec,
@@ -647,13 +648,17 @@ def extract_podcast_highlights(
             )
         if not quote_text:
             quote_text = _clean_quote(ch_title)
-        highlights.append({
+            chapter_only = True
+        hl_entry: Dict[str, Any] = {
             "text": quote_text,
             "start_seconds": start_sec,
             "timestamp": _format_timestamp(start_sec),
             "chapter": ch_title,
             "url": build_timestamp_url(video_id, start_sec, duration),
-        })
+        }
+        if chapter_only:
+            hl_entry["chapter_only"] = True
+        highlights.append(hl_entry)
 
     # Fill remaining slots from clustered non-sponsor VTT mentions.
     for _, cue_idx, _ in clusters:
@@ -915,6 +920,8 @@ def _run_results_search(
         "yt-dlp",
         "--ignore-config",
         "--no-cookies-from-browser",
+        "--ignore-errors",
+        "--ignore-no-formats-error",
         "--playlist-end",
         str(count),
         "--dump-json",
@@ -983,6 +990,8 @@ def _inspect_channels_two_stage(
             "yt-dlp",
             "--ignore-config",
             "--no-cookies-from-browser",
+            "--ignore-errors",
+            "--ignore-no-formats-error",
             "--flat-playlist",
             "--playlist-end",
             str(CHANNEL_FLAT_PLAYLIST_END),
@@ -1036,6 +1045,8 @@ def _inspect_channels_two_stage(
                 "yt-dlp",
                 "--ignore-config",
                 "--no-cookies-from-browser",
+                "--ignore-errors",
+                "--ignore-no-formats-error",
                 "--dump-json",
                 "--no-warnings",
                 "--no-download",
@@ -1237,7 +1248,11 @@ def search_podcasts(
             if not passes:
                 continue
 
-            plain_highlights = [h["text"] for h in ts_highlights if h.get("text")]
+            plain_highlights = [
+                h["text"]
+                for h in ts_highlights
+                if h.get("text") and not h.get("chapter_only")
+            ]
             snippet_parts: List[str] = []
             if ts_highlights:
                 top_h = ts_highlights[0]

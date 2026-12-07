@@ -15,6 +15,12 @@ import pytest
 from lib import podcasts, subproc, youtube_yt
 
 
+@pytest.fixture(autouse=True)
+def _no_podcasts_network():
+    """Adapter tests stub yt-dlp directly and exercise search_podcasts."""
+    yield
+
+
 def _make_video(
     video_id: str = "abc123XYZ01",
     *,
@@ -499,3 +505,37 @@ class TestSearchPodcastsEndToEnd:
         assert len(flat_cmds) == 1
         assert "--" in flat_cmds[0]
         assert flat_cmds[0][-1] == "https://www.youtube.com/@AcquiredFM/videos"
+
+
+
+def test_ytdlp_search_passes_ignore_no_formats_error_and_marks_chapter_only_highlights(monkeypatch):
+    captured_cmds: list[list[str]] = []
+    video = {
+        "id": "chaponly111",
+        "title": "AI Agents Deep Dive",
+        "channel": "Tech Pod",
+        "channel_id": "UC1234567890123456789012",
+        "upload_date": "20261201",
+        "duration": 2400,
+        "view_count": 15000,
+        "like_count": 300,
+        "chapters": [{"title": "Why OpenClaw", "start_time": 146, "end_time": 420}],
+    }
+
+    def fake_run(cmd, **_kwargs):
+        captured_cmds.append(list(cmd))
+        return subproc.SubprocResult(returncode=0, stdout=json.dumps(video) + "\n", stderr="")
+
+    monkeypatch.setattr(youtube_yt, "_run_ytdlp", fake_run)
+    res = podcasts.search_podcasts(
+        "OpenClaw", "2026-11-06", "2026-12-06", depth="default"
+    )
+    assert res.get("error") is None
+    assert captured_cmds
+    assert "--ignore-errors" in captured_cmds[0]
+    assert "--ignore-no-formats-error" in captured_cmds[0]
+    items = res["items"]
+    assert len(items) == 1
+    hls = items[0]["timestamped_highlights"]
+    assert len(hls) == 1
+    assert hls[0]["chapter_only"] is True
