@@ -1,6 +1,6 @@
 ---
 name: last30days
-version: "4.8.1"
+version: "4.9.0"
 description: "Research the last 30 days; doctor diagnoses broken sources."
 argument-hint: 'last30days nvidia earnings reaction | last30days AI video tools | last30days what users want in react'
 allowed-tools: Bash, Read, Write, AskUserQuestion, WebSearch
@@ -72,7 +72,7 @@ metadata:
 ---
 
 
-# last30days v4.8.1: Research Any Topic from the Last 30 Days
+# last30days v4.9.0: Research Any Topic from the Last 30 Days
 
 ## Skill contract
 
@@ -143,7 +143,7 @@ It prints `1`, `REDDIT_OFFER` or `FIRST_RUN_DETECTED`, reading only the global f
 - `REDDIT_OFFER`: setup is complete; take the Reddit session offer route, then the original route.
 - `FIRST_RUN_DETECTED`: read the setup-wizard reference through its root gate immediately. That section decides first-run from **every credential source**. A missing `.env` alone is not a first run. If setup is unnecessary, continue silently. If it is required, complete the applicable flow before topic research, subject to its Research Continuation Override.
 
-**Onboarding consent is model-led and host-split.** The noninteractive setup subprocess cannot ask permission. Ask before browser-cookie reads, and preserve refusal; a skip or no answer is never consent. Non-modal hosts relay the engine welcome verbatim. All three host flows offer the ScrapeCreators signup on first run.
+**Onboarding consent is model-led and host-split.** The noninteractive setup subprocess cannot ask permission. Ask before browser-cookie reads, and preserve refusal; a skip or no answer is never consent. Setup and repair never load raw key, token, or cookie values into model context: checks inspect names/flags only, cookies stay in engine memory, and saved keys use masked `0600` writes. Non-modal hosts relay the engine welcome verbatim. All three host flows offer the ScrapeCreators signup on first run.
 
 If a topic is waiting and the user declines X/browser access or chooses Skip, research it now with the cookie-free sources; never repeat the X question. After the findings, resume the deferred ScrapeCreators offer (and source opt-in if a key is saved) **in the same run**. Skip the first-topic picker when a topic was supplied. Discovery stays discovery after onboarding, never ordinary topic research.
 
@@ -195,7 +195,7 @@ Pass plans on stdin using `--plan -` and a quoted heredoc delimiter that does no
 
 **LAW 8 post-synthesis self-check:** First preserve all citations required by governing instructions. On hidden-link hosts, add missing known `[name](url)` links. On visible-URL hosts, replace links with plain labels only when optional. Regenerate at most once. The final checklist supplements this check; it never replaces it. Never remove a required citation to satisfy LAW 1.
 
-**LAW 9 - QUOTE THE COMMUNITY; NEVER NARRATE THE TOOLING.** When `## Top Community Comments` or `## Best Takes` holds comments or `said` lines the nothing-solid floor kept, the report's best six quotes, verbatim or translated, each get a quote line (synthesis PULLED QUOTE); others may be quoted inline, attributed. Do not create a separate Comments section. Weigh high-vote reactions as substantive signal. Link sources in the paragraph, URLs verbatim; apply governing citations and LAW 8. Never narrate engine mechanics, name collisions, noisy columns, or internal failures in the deliverable. Present supported facts about the subject; engine health belongs in diagnostics.
+**LAW 9 - QUOTE THE COMMUNITY; NEVER NARRATE THE TOOLING.** When `## Top Community Comments` or `## Best Takes` holds comments or `said` lines the nothing-solid floor kept, the report's best six quotes, verbatim or translated, each get a quote line (synthesis PULLED QUOTE); others may be quoted inline, attributed. Do not create a separate Comments section. Weigh high-vote reactions as substantive signal. Link sources in the paragraph, URLs verbatim; apply governing citations and LAW 8. Keep internal mechanics (ranking scores, column names, query retries) out of the prose. Present supported facts, qualify partial or missing source coverage per the rules above, and direct troubleshooting to doctor.
 
 **LAW 10 - FIRST-PARTY POSTS ARE FIRST-CLASS EVIDENCE; READ THE INTERACTION TAG.** For person topics, weigh the subject's own `from:{handle}` posts (`## Posts by @handle`) as primary signal; quote the standout ones. Do not substitute third-party coverage for the subject's available voice. `interaction:→@handle` denotes the subject's reply/mention and is a relationship signal even at near-zero engagement; repeated personal interactions matter beyond counts. Describe what the interaction shows without narrating tags or scoring mechanisms. With `## Person Profile`: call the person quiet only on `LinkedIn: checked` with no in-window posts, else name the unchecked sources; use no fact from an item that misses their identity; if identity is uncertain, say so.
 
@@ -221,32 +221,26 @@ If one regeneration cannot satisfy a data-backed check, display the best support
 
 HTML/export intent includes `--emit=html`, `--emit:html`, `--html`, or a natural-language request for an HTML brief or shareable file. These are skill intent signals, not the full Python CLI contract. Classify this intent before submitting fresh research. Apply the runbook's hosted API gate and read the HTML reference through the root gate before finishing.
 
-Follow the HTML reference exactly: local file first, absolute path, open locally when supported and implied, and its concise handoff for an HTML deliverable. Never re-research to render cached findings. Never upload/publish without an explicit hosted-sharing request and disclosure that the link may be public/indexed unless protected. Never add debug/data-quality warnings to a shareable artifact or improvise a save path.
+Follow the HTML reference exactly: local file first, absolute path, open locally when supported and implied, and its concise handoff for an HTML deliverable. Never re-research to render cached findings. Never upload/publish without an explicit hosted-sharing request and disclosure that the link may be public/indexed unless protected. Keep raw debug logs out of shareable HTML (coverage qualifications stay in the synthesis) and never improvise a save path.
 
 After the response and required citations, stop and wait unless governing instructions require continuation. Resume any deferred same-run onboarding first. Do not continue research after the invitation. Claim a saved artifact only when the engine emitted a path; an empty save directory disables saving and its pointer.
 
 ## Security & Permissions
 
 **What this skill does:**
-- Sends search queries to ScrapeCreators API (`api.scrapecreators.com`) for TikTok and Instagram search. With SCRAPECREATORS_API_KEY set, Reddit queries also go there when the free path returns fewer than 5 items (one backfill per distinct query, window and subreddit set per run, roughly 10 calls at default depth), which spends credits; `LAST30DAYS_REDDIT_SC_MIN_ITEMS=0` limits that to empty runs (see also `LAST30DAYS_REDDIT_BACKEND`)
-- Legacy: Sends search queries to OpenAI's Responses API (`api.openai.com`) for Reddit discovery (fallback if no SCRAPECREATORS_API_KEY)
+- Sends TikTok/Instagram search, YouTube backfill below floor (default 3; `LAST30DAYS_YT_SC_MIN_ITEMS=0` empty-only) and transcripts, and Reddit backfill when free search returns <5 items (~10 calls/run; `LAST30DAYS_REDDIT_SC_MIN_ITEMS=0` empty-only; see `LAST30DAYS_REDDIT_BACKEND`) to ScrapeCreators (`api.scrapecreators.com`; 10,000 free calls, then PAYG)
+- Legacy Reddit fallback: OpenAI Responses API (`api.openai.com`) if no `SCRAPECREATORS_API_KEY`
 - Sends search queries to X/Twitter via the official X API v2 (`api.x.com`, app-only bearer from `X_BEARER_TOKEN`, sent only in the Authorization header; the engine's default X path on a Grok Bot host next to xAI's API), optional user-provided `AUTH_TOKEN`/`CT0` env vars, explicit browser-cookie opt-in (`FROM_BROWSER` or setup consent), xAI's API (`api.x.ai`), Xquik's API (`xquik.com`), or the official X API v2 via xurl CLI (when installed and authenticated)
 - Accepts host `.json` envelopes as untrusted input: `--x-posts` (posts from the host's X connector; rows validated, citation URLs rebuilt from post ids; no X backend is called) and `--reddit-threads` (thread URLs or ids only; the engine rehydrates each)
-- Sends search queries, free and without auth, to Algolia HN Search (`hn.algolia.com`) and Polymarket Gamma (`gamma-api.polymarket.com`)
-- dev.to API only on `--devto-tags`/`INCLUDE_SOURCES=devto`
-- V2EX only on `INCLUDE_SOURCES=v2ex`/`--search v2ex`: queries to SOV2EX (`www.sov2ex.com`), replies from `www.v2ex.com`
-- Juejin API (`api.juejin.cn`) only on `INCLUDE_SOURCES=juejin`/`--search juejin`
-- Person runs (`--employer`, `--linkedin`, `--email`) fetch the employer's public pages; with `DEEPLINE_API_KEY` they send the name, employer, and any supplied LinkedIn URL or email to Deepline (`code.deepline.com`), which spends credits
+- Free keyless search: Algolia HN (`hn.algolia.com`), Polymarket Gamma (`gamma-api.polymarket.com`), public `reddit.com` threads, and local `yt-dlp` for YouTube
+- dev.to API only on `--devto-tags`/`INCLUDE_SOURCES=devto`; V2EX (`www.sov2ex.com`, `www.v2ex.com`) only on `v2ex`; Juejin (`api.juejin.cn`) only on `juejin`
+- Person runs (`--employer`, `--linkedin`, `--email`) fetch employer public pages; with `DEEPLINE_API_KEY` they send name, employer, and supplied LinkedIn URL or email to Deepline (`code.deepline.com`), spending credits
 - Sends the topic text to Wikidata (`www.wikidata.org`, no key) when it looks like a company or person's name; when installed, `yahoo-finance-pp-cli` sends Yahoo Finance a ticker and, to confirm it, the company name; company runs send USPTO patent search (`ppubs.uspto.gov`, no key) the company name
-- Runs `yt-dlp` locally for YouTube search and transcripts (no API key, public data)
-- Sends TikTok/Instagram search, YouTube search backfill below the configured floor (default 3; `LAST30DAYS_YT_SC_MIN_ITEMS=0` means empty-only), and transcripts to ScrapeCreators (`api.scrapecreators.com`); keyed calls spend credits (10,000 free, then PAYG).
-- Optionally sends search queries to Brave Search, Parallel AI, Perplexity (`api.perplexity.ai`), or OpenRouter APIs for web search / synthesis
-- Fetches public Reddit thread data from `reddit.com` for engagement metrics
+- Optional web-search/synthesis APIs: Brave, Parallel AI, Perplexity (`api.perplexity.ai`), OpenRouter
 - Reads the `reddit_session` cookie only with its own consent (`REDDIT_BROWSER_CONSENT=true`), sending it only to `reddit.com`; never on Grok Bot, hosted or scheduled runs
-- Stores research findings in local SQLite database (watchlist mode only)
-- Saves research briefings as .md files to `LAST30DAYS_MEMORY_DIR` (defaults to `~/Documents/Last30Days`)
-- Generates a local `index.html`, Atom `feed.xml`, and rendered brief pages from saved research on a library feed request
-- Publishes the library, feed, and referenced briefs to `ht-ml.app` only after explicit opt-in; hosted pages are public unless the user chooses password protection
+- Stores research findings in local SQLite (watchlist/store/discovery) and builds local library `index.html` and Atom `feed.xml` on request
+- Saves research briefings as `.md` files to `LAST30DAYS_MEMORY_DIR` (defaults to `~/Documents/Last30Days`); Claude Code plugin installs wire a local-only `Stop` hook (`capture_brief_hook.py`; `LAST30DAYS_AUTO_CAPTURE=off` disables) and other hosts add hooks only on explicit `setup --install-hooks`
+- Publishes the library, feed, and referenced briefs to `ht-ml.app` only after explicit opt-in; hosted pages are public unless password protected
 - Provides `--preflight` as an opt-in permission inspector (config source, planned writes, available sources); it does not read browser-cookie values, write files, or run live research. Do not run it as a required first-run step.
 
 **What this skill does NOT do:**

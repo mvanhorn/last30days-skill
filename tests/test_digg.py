@@ -116,7 +116,7 @@ def test_parse_response_happy_path():
     ids = [i["id"] for i in items]
     assert ids == ["aaa", "bbb", "ccc"]
     for item in items:
-        assert item["url"].startswith("https://di.gg/ai/")
+        assert item["url"].startswith("https://digg.com/ai/")
         assert item["engagement"]["postCount"] == 5
         assert item["engagement"]["uniqueAuthors"] == 3
         assert item["engagement"]["rank"] in (1, 4, 12)
@@ -816,7 +816,7 @@ def test_cli_2026_10_1_answer_parses_to_the_same_items(monkeypatch):
         {
             "id": "ljvbajl5",
             "title": "OpenAI announces claimed AI proofs in math, computer science and physics",
-            "url": "https://di.gg/ai/ljvbajl5",
+            "url": "https://digg.com/ai/ljvbajl5",
             "tldr": "OpenAI says its claimed refutation of the Exponential Time Hypothesis was formalized in Lean and made public.",
             "author": "",
             "date": "2026-10-26",
@@ -829,7 +829,7 @@ def test_cli_2026_10_1_answer_parses_to_the_same_items(monkeypatch):
         {
             "id": "g7fcfxf4",
             "title": "Hidden recording device found in OpenAI office; employee fired and charged",
-            "url": "https://di.gg/ai/g7fcfxf4",
+            "url": "https://digg.com/ai/g7fcfxf4",
             "tldr": "OpenAI says its models helped identify the employee who planted the device; the FBI made an arrest.",
             "author": "",
             "date": "2026-10-13",
@@ -842,7 +842,7 @@ def test_cli_2026_10_1_answer_parses_to_the_same_items(monkeypatch):
         {
             "id": "x7hzsqzf",
             "title": "OpenAI red-team agents reportedly exchanged synthetic secrets through processor-cache timing",
-            "url": "https://di.gg/ai/x7hzsqzf",
+            "url": "https://digg.com/ai/x7hzsqzf",
             "tldr": "OpenAI reported hardware side channels; AndrewCurran_ quoted its account of agents passing synthetic secrets between virtual machines.",
             "author": "",
             "date": "2026-10-23",
@@ -862,7 +862,7 @@ def test_cli_2026_10_1_answer_normalizes_to_the_same_source_item(monkeypatch):
     item = digg.parse_digg_response(_CLI_2026_10_1_ANSWER, query="openai")[0]
     source_item = normalize._normalize_digg("digg", item, 0, "2026-10-12", "2026-11-11")
     assert source_item.item_id == "ljvbajl5"
-    assert source_item.url == "https://di.gg/ai/ljvbajl5"
+    assert source_item.url == "https://digg.com/ai/ljvbajl5"
     assert source_item.published_at == "2026-10-26"
     assert source_item.engagement == {
         "postCount": 127,
@@ -1124,9 +1124,9 @@ def test_old_cli_answer_yields_the_same_items_plus_the_upgrade_note(monkeypatch)
     items = digg.parse_digg_response(out, query="openai", from_date="2026-10-12")
     assert items == digg.parse_digg_response(_CLI_2026_10_1_ANSWER, query="openai")
     assert [i["url"] for i in items] == [
-        "https://di.gg/ai/ljvbajl5",
-        "https://di.gg/ai/g7fcfxf4",
-        "https://di.gg/ai/x7hzsqzf",
+        "https://digg.com/ai/ljvbajl5",
+        "https://digg.com/ai/g7fcfxf4",
+        "https://digg.com/ai/x7hzsqzf",
     ]
     note = digg.upgrade_note(out)
     assert note is not None

@@ -244,8 +244,8 @@ _FALLBACK_PRESCRIPTIONS: Dict[str, Tuple[str, str]] = {
         "reinstall ffmpeg (https://ffmpeg.org/download.html); the current binary won't run",
     ),
     "grok": (
-        "install the Grok CLI: npm install -g @xai-official/grok (or the installer at https://x.ai/cli/install.sh), then run `grok login`",
-        "reinstall the Grok CLI: npm install -g @xai-official/grok@latest (or the installer at https://x.ai/cli/install.sh); the current binary won't run",
+        "install the Grok CLI: npm install -g @xai-official/grok (see https://docs.grok.com/ for other install options), then run `grok login`",
+        "reinstall the Grok CLI: npm install -g @xai-official/grok@latest (see https://docs.grok.com/ for other install options); the current binary won't run",
     ),
 }
 
@@ -469,13 +469,10 @@ def path_edit_prescription(directory: str, name: str) -> str:
 
 
 def installer_bin_dirs() -> List[Path]:
-    """Installer-managed bin dirs shared with setup_wizard's Digg candidates.
+    """Printing Press install directories shared by setup and doctor.
 
-    Single source of truth for where installers drop binaries: the Printing
-    Press library default (~/.local/bin), Go bins, and — on Windows — the
-    managed %LOCALAPPDATA%/Programs/PrintingPress/bin dir.
-    ``setup_wizard._digg_bin_candidate_paths`` derives its Digg-specific
-    paths from this list; keep the two in lockstep by editing only here.
+    Includes the library default (~/.local/bin), Go bins and the managed
+    %LOCALAPPDATA%/Programs/PrintingPress/bin directory on Windows.
     """
     home = Path.home()
     dirs = [home / ".local" / "bin"]
@@ -501,15 +498,40 @@ def _off_path_candidate_dirs() -> List[Path]:
     return dirs
 
 
-def _off_path_binary(name: str) -> Optional[Path]:
-    """Return an executable for ``name`` in a known dir that PATH misses."""
-    names = [name, f"{name}.exe"] if os.name == "nt" else [name]
-    for directory in _off_path_candidate_dirs():
-        for candidate_name in names:
-            candidate = directory / candidate_name
-            if candidate.is_file() and os.access(candidate, os.X_OK):
+def find_installed_binary(name: str, directories: Iterable[Path]) -> Optional[Path]:
+    """Look for a native helper in the supplied installation directories."""
+    filenames = (f"{name}.exe", name) if os.name == "nt" else (name,)
+    for directory in directories:
+        for filename in filenames:
+            candidate = directory / filename
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
                 return candidate
     return None
+
+
+def windows_npm_launcher(name: str) -> Optional[Path]:
+    """Find npm's .cmd shim in a Windows global prefix without running npm."""
+    if os.name != "nt":
+        return None
+    prefix = os.environ.get("NPM_CONFIG_PREFIX")
+    appdata = os.environ.get("APPDATA")
+    directories = [Path(prefix)] if prefix else []
+    if appdata:
+        directories.append(Path(appdata) / "npm")
+    for directory in directories:
+        candidate = directory / f"{name}.cmd"
+        if directory.is_absolute() and os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def _off_path_binary(name: str) -> Optional[Path]:
+    """Return an executable for ``name`` in a known dir that PATH misses."""
+    if name == "grok":
+        launcher = windows_npm_launcher(name)
+        if launcher is not None:
+            return launcher
+    return find_installed_binary(name, _off_path_candidate_dirs())
 
 
 def _path_hint(directory: Path) -> str:

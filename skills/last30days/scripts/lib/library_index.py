@@ -8,6 +8,7 @@ import os
 import re
 import sqlite3
 import stat
+import unicodedata
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import date
@@ -24,7 +25,9 @@ DEFAULT_STORE_DB = library.DEFAULT_BRIEFS_DIR.parent / "research.db"
 INDEX_FINGERPRINT_VERSION = "last30days-library-index/v3"
 LIBRARY_CONTEXT_START = "<!-- last30days:library-context:start -->"
 LIBRARY_CONTEXT_END = "<!-- last30days:library-context:end -->"
-_TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
+# Keep combining diacritics attached to their word so SQLite's unicode61
+# tokenizer sees the same spelling on the query and indexing paths.
+_TOKEN = re.compile(r"[^\W_](?:[^\W_]|[\u0300-\u036f])*")
 _MARKED_LIBRARY_CONTEXT = re.compile(
     rf"^{re.escape(LIBRARY_CONTEXT_START)}\s*$.*?"
     rf"^{re.escape(LIBRARY_CONTEXT_END)}\s*$\n?",
@@ -670,8 +673,18 @@ def _search_store_sightings(
 
 
 def _fts_expression(query: str) -> str:
-    tokens = _TOKEN.findall(query)
-    return " AND ".join(f'"{token.replace(chr(34), chr(34) * 2)}"' for token in tokens)
+    terms = []
+    for word in _TOKEN.findall(query):
+        # unicode61 can index a multi-accent letter and its decomposed form
+        # differently. Include both spellings without rewriting other words.
+        decomposed = unicodedata.normalize("NFD", word)
+        if re.search(r"[\u0300-\u036f]", decomposed):
+            forms = dict.fromkeys((word, unicodedata.normalize("NFC", word), decomposed))
+        else:
+            forms = (word,)
+        quoted = [f'"{form}"' for form in forms]
+        terms.append(quoted[0] if len(quoted) == 1 else "(" + " OR ".join(quoted) + ")")
+    return " AND ".join(terms)
 
 
 def _fingerprint(content: str) -> str:
@@ -800,7 +813,7 @@ def _merge_ranked_matches(
 
 
 def _dedupe_matches(matches: list[LibrarySearchMatch]) -> list[LibrarySearchMatch]:
-    seen: set[tuple[str, date, str, str]] = set()
+    seen: set[tuple[str, date, str, str, str]] = set()
     kept: list[LibrarySearchMatch] = []
     for match in matches:
         key = (
@@ -808,6 +821,7 @@ def _dedupe_matches(matches: list[LibrarySearchMatch]) -> list[LibrarySearchMatc
             match.published_date,
             match.headline.casefold(),
             match.source_kind,
+            match.source_path,
         )
         if key not in seen:
             seen.add(key)

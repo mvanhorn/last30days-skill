@@ -2,11 +2,13 @@
 
 import io
 import urllib.parse
+from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
-from lib import github, normalize, render, schema
+from lib import dedupe, fusion, github, normalize, render, schema, signals
 
 START, END = "2026-10-01", "2026-10-25"
 
@@ -46,11 +48,9 @@ def _fake_json(url, **kwargs):
 
 
 @pytest.fixture(autouse=True)
-def _offline_github():
-    with patch.object(github, "_fetch_json", side_effect=_fake_json), patch.object(
-        github.http, "open_request", side_effect=lambda *a, **k: io.BytesIO(b"README")
-    ):
-        yield
+def _offline_github(monkeypatch):
+    monkeypatch.setattr(github, "_fetch_json", _fake_json)
+    monkeypatch.setattr(github.http, "open_request", lambda *a, **kw: io.BytesIO(b"README"))
 
 
 def _person_item(label):
@@ -73,17 +73,260 @@ def _person_item(label):
     ids=["recent-push", "own-repo", "external-repo", "velocity", "project"],
 )
 def test_collector_counters_are_not_comments(collect, key, count):
-    item = collect()
+    observed = "2026-11-03"
+    received = datetime(2026, 11, 3, 9, 21, 5, tzinfo=timezone.utc)
+    with patch.object(github, "datetime", wraps=datetime) as clock, patch.object(
+        github.dates, "get_date_range", return_value=(observed, observed)
+    ):
+        clock.now.return_value = received
+        item = collect()
     assert item["engagement"][key] == count
     assert "comments" not in item["engagement"]
     assert item["metadata"].get("comment_count", 0) == 0
-    assert normalize._normalize_github("github", item, 0, START, END).engagement[key] == count
+    card = normalize._normalize_github("github", item, 0, START, END)
+    assert card.engagement[key] == count
+    if "stars" in card.engagement:
+        assert item["metadata"]["repo_counts_observed_at"] == received.isoformat()
+        assert card.metadata["repo_counts_observed_at"] == received.isoformat()
+        assert f"Repository counts observed {observed} UTC" in card.snippet
+    else:
+        assert "repo_counts_observed_at" not in card.metadata
+
+
+def test_project_description_survives_normalization_for_local_ranking():
+    [raw] = github.search_github_project(["alice/own"], START, END, token="dummy-token")
+    card = normalize._normalize_github("github", raw, 0, START, END)
+    assert card.metadata["repo_description"] == "Repo description"
+
+
+@pytest.mark.parametrize("mode", ["project", "own-repo", "recent-push"])
+def test_repo_cards_label_the_combined_open_issue_and_pr_count(mode):
+    if mode == "project":
+        [item] = github.search_github_project(["alice/own"], START, END, token="dummy-token")
+    elif mode == "recent-push":
+        [item] = github._person_recent_pushes(
+            "alice", START, END, github.PERSON_DEPTH_LIMITS["default"], "dummy-token",
+        )
+    else:
+        item = _person_item("own-repo")
+    assert "17 open issues/PRs" in item["snippet"]
+    if mode != "recent-push":
+        assert "17 open issues/PRs" in item["title"]
+
+
+@pytest.mark.parametrize("fields, expected", [
+    ({}, {}),
+    ({"stargazers_count": 0, "open_issues_count": 0}, {"stars": 0, "open_issues": 0}),
+    ({"stargazers_count": None, "open_issues_count": 7}, {"open_issues": 7}),
+    ({"stargazers_count": 3, "open_issues_count": False}, {"stars": 3}),
+    ({"stargazers_count": -1, "open_issues_count": "5"}, {}),
+])
+def test_repository_cards_publish_only_measured_counters(monkeypatch, fields, expected):
+    def fetch(url, **kwargs):
+        data = _fake_json(url, **kwargs)
+        path = urllib.parse.urlsplit(url).path
+        if path == "/search/repositories":
+            return {"items": [{"full_name": "alice/own", **fields}]}
+        if path in ("/repos/alice/own", "/repos/other/ext"):
+            return {"visibility": "public", **fields}
+        return data
+
+    monkeypatch.setattr(github, "_fetch_json", fetch)
+    [project] = github.search_github_project(["alice/own"], START, END, token="dummy-token")
+    [pushed] = github._person_recent_pushes("alice", START, END, github.PERSON_DEPTH_LIMITS["quick"], "dummy-token")
+    cards = github.search_github_person("alice", START, END, token="dummy-token")
+    for raw in [project, pushed, *(card for card in cards if "velocity" not in card["metadata"]["labels"])]:
+        external = "external-repo" in raw["metadata"]["labels"]
+        counters = dict(expected)
+        if external:
+            counters.pop("open_issues", None)
+        card = normalize._normalize_github("github", raw, 0, START, END)
+        assert card.engagement == {**counters, **({"contributed_prs": 1} if external else {})}
+        assert signals.is_repo_snapshot(card) and signals.engagement_score(card) is None
+        assert bool(card.metadata.get("repo_counts_observed_at")) == bool(counters)
+        assert ("Repository counts observed" in card.snippet) == bool(counters)
+        assert (f"{counters['stars']} stars" if "stars" in counters else "stars unavailable") in card.snippet
+        if not external:
+            assert (f"{counters['open_issues']} open issues/PRs" if "open_issues" in counters
+                    else "open issue/PR count unavailable") in card.snippet
+        if "stars" not in counters:
+            assert raw.get("score") is None and raw["metadata"].get("reactions") is None
+            assert "0 stars" not in card.body + card.why_relevant
+    assert project["metadata"].get("github_stars", {}) == (
+        {"alice/own": expected["stars"]} if "stars" in expected else {}
+    )
+
+
+def test_missing_repository_response_preserves_public_activity(monkeypatch):
+    def fetch(url, **kwargs):
+        path = urllib.parse.urlsplit(url).path
+        if path in ("/repos/alice/own", "/repos/other/ext"):
+            return None
+        return _fake_json(url, **kwargs)
+
+    monkeypatch.setattr(github, "_fetch_json", fetch)
+    contributed = _person_item("external-repo")
+    assert contributed["engagement"] == {"contributed_prs": 1}
+    assert contributed["container"] == "other/ext" and "stars unavailable" in contributed["snippet"]
+
+    def empty_pr_search(url, **kwargs):
+        if "/search/issues?" in url:
+            return {"items": [], "total_count": 0}
+        return fetch(url, **kwargs)
+
+    monkeypatch.setattr(github, "_fetch_json", empty_pr_search)
+    [raw] = github.search_github_person("alice", START, END, token="dummy-token")
+    [event] = normalize.normalize_source_items("github", [raw], START, END)
+    assert event.engagement == {}
+    assert event.published_at == "2026-10-20" and "@alice pushed alice/own" in event.title
+    assert "repo_counts_observed_at" not in event.metadata and "0 stars" not in event.body
+
+
+@pytest.mark.parametrize("value, measured", [(None, False), (False, False), (-1, False), (0, True)])
+def test_missing_stars_cannot_become_a_verified_or_replayed_claim(monkeypatch, value, measured):
+    response = {"visibility": "public", "stargazers_count": value}
+    monkeypatch.setattr(github, "_fetch_json", lambda *args, **kw: response)
+    monkeypatch.setattr(github.http, "request", lambda *args, **kw: response)
+    monkeypatch.setattr(github, "_resolve_token", lambda *args: "dummy-token")
+    candidate = SimpleNamespace(url="https://github.com/alice/own", title="Repo", evidence="Public project", metadata={})
+    recorded = {}
+    assert github.enrich_candidates_with_stars([candidate], collect_map=recorded) == int(measured)
+    assert recorded == ({"alice/own": 0} if measured else {})
+    assert github.apply_star_map([candidate], {"alice/own": value}) == int(measured)
+    assert ("live: 0 stars" in candidate.evidence) == measured
+    if measured:
+        assert github.refetch_datum(None, "alice/own")["value"] == 0
+    else:
+        with pytest.raises(KeyError):
+            github.refetch_datum(None, "alice/own")
 
 
 def _item(item_id, engagement, url="https://github.com/alice/own"):
     return schema.SourceItem(
         item_id=item_id, source="github", title="t", body="", url=url, engagement=engagement,
     )
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("include_issues", [True, False])
+def test_repeated_repo_keeps_one_observation_and_independent_activity(reverse, include_issues):
+    older = _item("older", {"stars": 120, "open_issues": 5, "contributed_prs": 4})
+    older.metadata = {"repo_counts_observed_at": "2026-11-04T08:30:00Z", "date_is_snapshot": True,
+                      "top_comments": [{"excerpt": "A previous comment"}]}
+    older.title = older.snippet = older.body = "Earlier measurement: 120 stars and five open issues and PRs"
+    older.published_at = "2026-10-02"
+    newer = _item("newer", {"stars": 100}, url="https://github.com/alice/own/")
+    if include_issues:
+        newer.engagement["open_issues"] = 17
+    newer.title = newer.snippet = newer.body = "Later measurement: 100 stars"
+    newer.published_at = "2026-10-25"
+    newer.metadata = {"repo_counts_observed_at": "2026-11-04T09:30:00Z", "date_is_snapshot": False}
+
+    [merged] = dedupe.dedupe_items([newer, older] if reverse else [older, newer])
+    assert merged.engagement == {**newer.engagement, "contributed_prs": 4}
+    assert merged.metadata["repo_counts_observed_at"] == newer.metadata["repo_counts_observed_at"]
+    assert (merged.title, merged.body, merged.snippet) == (newer.title, newer.body, newer.snippet)
+    assert merged.published_at == newer.published_at and not merged.metadata["date_is_snapshot"]
+    assert merged.metadata["top_comments"] == older.metadata["top_comments"]
+    assert older.engagement["stars"] == 120 and "top_comments" not in newer.metadata
+
+    plan = schema.QueryPlan(
+        raw_topic="repo", intent="general", freshness_mode="balanced_recent", cluster_mode="story",
+        subqueries=[schema.SubQuery(label=label, search_query="repo", ranking_query="repo", sources=["github"])
+                    for label in ("a", "b")], source_weights={"github": 1.0},
+    )
+    rows = [newer, older] if reverse else [older, newer]
+    [candidate] = fusion.weighted_rrf({("a", "github"): rows[:1], ("b", "github"): rows[1:]}, plan, pool_limit=2)
+    assert (candidate.title, candidate.snippet) == (newer.title, newer.snippet)
+    assert schema.candidate_primary_item(candidate).engagement == merged.engagement
+
+
+def test_day_only_and_legacy_repository_snapshots_remain_coherent():
+    legacy = _item("legacy", {"stars": 10, "open_issues": 8})
+    dated = _item("dated", {"stars": 0, "open_issues": 0})
+    dated.metadata = {"repo_counts_observed_on": "2026-11-03"}
+    for pair in ([legacy, dated], [dated, legacy]):
+        [merged] = dedupe.dedupe_items(pair)
+        assert merged.engagement == dated.engagement and merged.metadata == dated.metadata
+    dated.metadata.clear()
+    [merged] = dedupe.dedupe_items([dated, legacy])
+    assert merged.engagement == dated.engagement and not merged.metadata
+
+
+def test_failed_enrichment_of_same_push_does_not_replace_measured_copy():
+    missing = _item("unmeasured", {})
+    observed = _item("measured", {"stars": 0, "open_issues": 0})
+    for item in (missing, observed):
+        item.metadata = {"labels": ["person-profile", "recent-push"]}
+        item.published_at = END
+    missing.body = missing.snippet = "Push with a long description and stars unavailable"
+    observed.body = observed.snippet = "Push with 0 stars"
+    observed.metadata["repo_counts_observed_at"] = "2026-10-25T18:00:00Z"
+    for pair in ([missing, observed], [observed, missing]):
+        [merged] = dedupe.dedupe_items(pair)
+        assert (merged.engagement, merged.metadata, merged.snippet) == (
+            observed.engagement, observed.metadata, observed.snippet,
+        )
+
+
+def test_old_repository_counts_cannot_subtract_from_other_cards():
+    good = _item("one", {"stars": 2, "open_issues": 7})
+    bad = _item("two", {"stars": 2, "open_issues": -3}, "https://github.com/other/two")
+    for item in (good, bad):
+        item.metadata["labels"] = ["project-mode"]
+    payload = {
+        "topic": "projects", "range_from": START, "range_to": END, "generated_at": END,
+        "provider_runtime": {"reasoning_provider": "local", "planner_model": "fixture", "rerank_model": "fixture"},
+        "query_plan": {"intent": "product", "freshness_mode": "balanced_recent", "cluster_mode": "none", "raw_topic": "projects"},
+        "items_by_source": {"github": [schema.to_dict(good), schema.to_dict(bad)]},
+    }
+    report = schema.report_from_dict(payload)
+    [one, two] = report.items_by_source["github"]
+    assert one.engagement == good.engagement and two.engagement == {"stars": 2}
+    assert payload["items_by_source"]["github"][1]["engagement"]["open_issues"] == -3
+    [line] = render._build_source_footer_lines(report)
+    assert "7 open issues/PRs" in line and "open issues/PRs measured on 1 of 2 repository cards" in line
+    assert render._aggregate_engagement("github", [one, two]) == "4stars, 7open"
+
+
+@pytest.mark.parametrize("invalid", [False, -1, 1.25, "NaN", "missing"])
+def test_old_invalid_star_enrichments_preserve_measured_siblings(invalid):
+    payload = {"candidate_id": "C1", "item_id": "G1", "source": "reddit", "title": "Projects",
+               "metadata": {"github_stars": {"a/b": invalid, "c/d": 0, "e/f": 27}}}
+    cached = schema.candidate_from_dict(payload)
+    assert cached.metadata["github_stars"] == {"c/d": 0, "e/f": 27}
+    assert "a/b" in payload["metadata"]["github_stars"]
+    item = schema.to_dict(_item("G1", {"stars": invalid, "contributed_prs": 1}))
+    item["metadata"] = {"repo_counts_observed_on": END}
+    restored = schema.source_item_from_dict(item)
+    assert restored.engagement == {"contributed_prs": 1} and not schema.github_repo_count_time(restored)
+
+
+def test_loading_older_whole_count_encodings_keeps_their_evidence():
+    raw = schema.to_dict(_item("G1", {"stars": "7.00", "open_issues": 0.0}))
+    raw["metadata"] = {"repo_counts_observed_on": END}
+    item = schema.source_item_from_dict(raw)
+    assert item.engagement == raw["engagement"] and schema.github_repo_count_time(item)
+    raw.update(source="reddit", engagement={"score": -3})
+    assert schema.source_item_from_dict(raw).engagement == {"score": -3}
+
+
+def test_recorded_star_enrichment_accepts_saved_count_encodings_without_loosening_live_reads(monkeypatch):
+    candidate = SimpleNamespace(url="https://github.com/example/tool", title="Tool", metadata={})
+    stamp = "2026-11-22T12:00:00Z"
+    assert github.apply_star_map([candidate], {"example/tool": {"stars": "7.00", "observed_at": stamp}}) == 1
+    assert candidate.metadata["github_stars"]["example/tool"] == 7
+    assert candidate.metadata["github_stars_observed_at"]["example/tool"] == stamp
+    assert github.apply_star_map([candidate], {"example/tool": "0.0"}) == 1
+    assert candidate.metadata["github_stars"]["example/tool"] == 0
+    assert "example/tool" not in candidate.metadata["github_stars_observed_at"]
+
+    raw = {"visibility": "public", "stargazers_count": "7.00"}
+    assert "stars" not in github._repo_metadata(raw, stamp)
+    monkeypatch.setattr(github, "_resolve_token", lambda: None)
+    monkeypatch.setattr(github.http, "request", lambda *args, **kwargs: raw)
+    with pytest.raises(KeyError):
+        github.refetch_datum(None, "example/tool")
 
 
 def test_footer_labels_each_counter_and_keeps_real_comments():
