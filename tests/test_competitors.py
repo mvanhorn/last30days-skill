@@ -281,6 +281,17 @@ class CompetitorDiscoveryTests(unittest.TestCase):
         ]
         self.assertEqual(self._run(rows, "Acme", 3), ["Beacon", "Cedar"])
 
+    def test_single_comparison_naming_the_topic_keeps_unrelated_groups_out(self):
+        unrelated = [
+            {"title": "Jupiter vs Saturn", "url": "https://one.example.com/planets"},
+            {"title": "Jupiter vs Neptune", "url": "https://two.example.org/planets"},
+            {"title": "Ruby vs Emerald", "url": "https://three.example.edu/gems"},
+        ]
+        for url in ("https://four.example.net/tools", ""):
+            with self.subTest(url=url):
+                direct = {"title": "Acme vs Beacon", "url": url}
+                self.assertEqual(self._run([*unrelated, direct], "Acme", 3), ["Beacon"])
+
     def test_alternatives_for_an_audience_does_not_name_the_audience_as_a_peer(self):
         rows = [
             {"title": "Acme vs Beacon", "url": "https://one.example.com/compare"},

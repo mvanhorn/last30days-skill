@@ -410,44 +410,42 @@ def _corroborated_titles(
     headline_hosts: dict[str, set[str]] = defaultdict(set)
     for index, (item, host) in enumerate(zip(items, hosts)):
         title = item.get("title")
-        if not host:
-            continue
         snippet = item.get("snippet")
-        if isinstance(snippet, str):
+        if host and isinstance(snippet, str):
             fields.append((host, {_peer_spelling(p, aliases).lower() for p in _CAPITALIZED_PHRASE.findall(snippet)}))
         if not isinstance(title, str):
             continue
         names = list(dict.fromkeys(_peer_spelling(name, aliases) for name in _comparison_title_names(title)))
+        if len({name.lower() for name in names}) >= 2:
+            comparisons[index] = names
+        if not host:
+            continue
+        for name in comparisons.get(index, ()):
+            publishers[name.lower()].add(host)
         headline = {_peer_spelling(p, aliases).lower() for p in _CAPITALIZED_PHRASE.findall(title)}
         headline.update(name.lower() for name in names)
         fields.append((host, headline))
         for key in headline:
             headline_hosts[key].add(host)
-        if len({name.lower() for name in names}) >= 2:
-            comparisons[index] = names
-            for name in names:
-                publishers[name.lower()].add(host)
     shared = {name for name, sources in publishers.items() if len(sources) > 1}
     topic_words = name_key(topic).split()
     category = bool(
         topic_words and topic_words[-1] in _CATEGORY_ENDINGS
         and " ".join(topic_words) not in publishers and " ".join(topic_words[:-1]) not in publishers
     )
-    verified = {}
+    # A single direct comparison can identify the subject before a second site confirms it.
+    related = _connected_comparisons(comparisons, "".join(topic_words))
+    confirmed = {}
     for index, names in comparisons.items():
+        if related and index not in related:
+            confirmed[index] = []
+            continue
+        if not hosts[index]:
+            continue
         sides = {name.lower() for name in names}
         if sides.isdisjoint(shared) and not any(
             host != hosts[index] and len(sides & names_in_field) >= 2 for host, names_in_field in fields
         ):
-            continue
-        verified[index] = names
-
-    related = _connected_comparisons(verified, "".join(topic_words))
-    confirmed = {}
-    for index, names in verified.items():
-        if related and index not in related:
-            # A corroborated comparison about a different subject cannot supply peers.
-            confirmed[index] = []
             continue
         peers = [
             name for name in names
