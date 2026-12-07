@@ -118,7 +118,7 @@ PREFLIGHT_CREDENTIALS_KEYS = {
     # Computed inside permission_preflight from config, never surfaced through
     # diagnose.providers (whose key set above stays frozen).
     "x_bearer", "x_cookies", "brave", "exa", "serper", "parallel", "bluesky",
-    "truthsocial", "apify", "xquik", "brightdata", "groq", "deepline",
+    "truthsocial", "apify", "xquik", "twitterapi", "brightdata", "groq", "deepline",
     "hosted_api", "publish_password",
 }
 PREFLIGHT_NETWORK_KEYS = {

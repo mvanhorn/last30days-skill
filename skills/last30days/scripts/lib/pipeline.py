@@ -93,6 +93,7 @@ from . import (
     topic_shape,
     truthsocial,
     trustpilot,
+    twitterapi_io,
     v2ex,
     x_api,
     x_envelope,
@@ -135,6 +136,7 @@ SEARCH_ALIAS = {
     "meta-ads": "meta_ads",
     "podcast": "podcasts",
     "xquik": "x",  # xquik is a backend of the single "x" source, not its own source
+    "twitterapi": "x",  # likewise a backend of the single "x" source
 }
 
 # trustpilot is capped at 1: every subquery would use the identical company
@@ -234,7 +236,7 @@ def _x_lane_deadline(config: dict[str, Any], seconds: float) -> float:
     an explicit X budget raised the stream wait. The supplemental handle lanes
     start after the main collection, so left on ``_research_deadline`` alone
     their own budget can outlive that cutoff: a 200s X stream that uses most of
-    the window leaves a fresh 150s lane (grok and the bird/xapi/xquik lanes
+    the window leaves a fresh 150s lane (grok and the bird/xapi/xquik/twitterapi lanes
     share that constant) running past the host's finalization deadline. Clamp
     every supplemental lane to the recorded cutoff, and keep the previous
     behaviour when no cutoff was recorded.
@@ -1075,7 +1077,7 @@ def available_sources(
     ):
         if telegram.is_telegram_configured(config):
             available.append("telegram")
-    # xquik is a backend of the single "x" source (see env.x_backend_chain),
+    # xquik and twitterapi are backends of the single "x" source (see env.x_backend_chain),
     # not a separate parallel source — registered via the "x" entry above.
     if exclude:
         available = [s for s in available if s not in exclude]
@@ -7052,7 +7054,7 @@ def _run_supplemental_searches(
         return
 
     # Convert SourceItems to dicts for entity_extract. All X items (whatever
-    # backend fetched them — bird, xai, xurl, xquik) land under the single "x"
+    # backend fetched them — bird, xai, xurl, xquik, twitterapi) land under the single "x"
     # slug, so this reads the whole X corpus.
     x_dicts = [
         {"author_handle": item.author or "", "text": item.body or ""}
@@ -7145,18 +7147,18 @@ def _run_supplemental_searches(
         return
 
     # Pick the X handle-search backend: the first handle-capable backend in the
-    # chain (grok, bird, xapi, or xquik). These supplemental from:/mentions lanes are
+    # chain (grok, bird, xapi, xquik, or twitterapi). These supplemental from:/mentions lanes are
     # complementary to the topic search, so when the topic primary can't run
     # them (xai/xurl have no handle-lane implementation) but a capable backend
     # is available, use it rather than skipping Phase 2. bird scrapes X GraphQL
-    # with the user's browser cookies; xquik runs the same lanes over its REST
-    # API. All items land under the single "x" slug.
+    # with the user's browser cookies; xquik and twitterapi run the same lanes
+    # over their REST APIs. All items land under the single "x" slug.
     x_slug = "x"
 
     def _record_handle_lane_failures(lane: str, failures: list[str]) -> bool:
         """Surface handle-lane failures the adapter would otherwise swallow.
 
-        bird and xquik report a per-handle failure by returning no items, so an
+        bird, xquik and twitterapi report a per-handle failure by returning no items, so an
         empty lane is indistinguishable from a subject who simply did not post.
         Left unrecorded, the run reports the X source as a clean zero and the
         report states as fact that nothing was posted.
@@ -7171,9 +7173,9 @@ def _run_supplemental_searches(
         detail = "; ".join(failures[:3])
         if len(failures) > 3:
             detail += f" (+{len(failures) - 3} more)"
-        # Only xquik reports an auth-shaped handle-lane failure; bird's are all
-        # transport (timeout / spawn / exit / JSON). Match the two phrases
-        # xquik._execute_search actually emits rather than adding a fifth
+        # Only xquik and twitterapi report an auth-shaped handle-lane failure;
+        # bird's are all transport (timeout / spawn / exit / JSON). Match the two
+        # phrases their _execute_search functions actually emit rather than adding a fifth
         # copy of this repo's auth-marker vocabulary.
         lowered = detail.lower()
         if "auth failed" in lowered or "key unpaid" in lowered:
@@ -7191,7 +7193,7 @@ def _run_supplemental_searches(
     pinned = runtime.x_search_backend
     if pinned:
         chain = [pinned] + [b for b in chain if b != pinned]
-    primary = next((b for b in chain if b in ("grok", "bird", "xapi", "xquik")), None)
+    primary = next((b for b in chain if b in ("grok", "bird", "xapi", "xquik", "twitterapi")), None)
 
     # Name lane (posts naming the subject in plain text, no @-mention) is
     # grok-only for now: it needs phrase-quoting and negation operators the
@@ -7337,6 +7339,25 @@ def _run_supplemental_searches(
             items = xquik.search_mentions(
                 hs, from_date, to_date, topic=topic, count_per=count,
                 token=xquik_token, failure_out=failures, deadline=supplemental_deadline, cancel=cancel,
+            )
+            return items, _record_handle_lane_failures("ABOUT", failures)
+    elif primary == "twitterapi":
+        twitterapi_token = env.get_twitterapi_token(config)
+
+        def _from_lane(hs: list, count: int, and_topic: bool = False) -> tuple[list, bool]:
+            # twitterapi_io.search_handles doesn't support and_topic yet
+            failures: list[str] = []
+            items = twitterapi_io.search_handles(
+                hs, topic, from_date, to_date, count_per=count, token=twitterapi_token,
+                failure_out=failures, deadline=supplemental_deadline, cancel=cancel,
+            )
+            return items, _record_handle_lane_failures("FROM", failures)
+
+        def _about_lane(hs: list, count: int) -> tuple[list, bool]:
+            failures: list[str] = []
+            items = twitterapi_io.search_mentions(
+                hs, from_date, to_date, topic=topic, count_per=count,
+                token=twitterapi_token, failure_out=failures, deadline=supplemental_deadline, cancel=cancel,
             )
             return items, _record_handle_lane_failures("ABOUT", failures)
     else:
@@ -7804,7 +7825,7 @@ def _fetch_x_backend(backend, query, from_date, to_date, depth, config, warnings
     failures (Bird's skipped optional retries or xapi's recent-search window
     truncation) so the X branch can surface them as run artifacts.
     ``deadline`` is the chain's shared ``time.monotonic()`` budget; backends
-    that accept one (bird/grok/xai/xurl/xquik/xapi) clamp their waits to the
+    that accept one (bird/grok/xai/xurl/xquik/twitterapi/xapi) clamp their waits to the
     time left.
 
     Backends are tried in priority order by the caller (env.x_backend_chain);
@@ -7844,6 +7865,12 @@ def _fetch_x_backend(backend, query, from_date, to_date, depth, config, warnings
     elif backend == "xquik":
         result = xquik.search_xquik(query, from_date, to_date, depth=depth, token=env.get_xquik_token(config), deadline=deadline, cancel=cancel)
         items = xquik.parse_xquik_response(result)
+    elif backend == "twitterapi":
+        result = twitterapi_io.search_twitterapi(
+            query, from_date, to_date, depth=depth, token=env.get_twitterapi_token(config),
+            deadline=deadline, cancel=cancel,
+        )
+        items = twitterapi_io.parse_twitterapi_response(result)
     elif backend == "xapi":
         result = x_api.search_x(config.get("X_BEARER_TOKEN") or "", query, from_date, to_date, depth=depth, deadline=deadline, cancel=cancel)
         items = result.get("items", []) if isinstance(result, dict) else []
