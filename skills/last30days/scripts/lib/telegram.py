@@ -265,8 +265,9 @@ def _fetch_channel_posts(
             break
 
         page_all_old = True
-        for idx, raw_post in enumerate(posts):
-            parsed = _parse_post(raw_post, channel, topic, len(items) + idx)
+        for raw_post in posts:
+            # ``items`` grows as posts are added, so its length is the feed rank.
+            parsed = _parse_post(raw_post, channel, topic, len(items))
             items.append(parsed)
             if parsed["date"] and parsed["date"] >= from_date:
                 page_all_old = False

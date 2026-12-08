@@ -294,6 +294,43 @@ def test_topic_relevance_scoring(monkeypatch):
     assert ai_item["relevance"] > cook_item["relevance"]
 
 
+def test_feed_rank_follows_post_order_across_pages(monkeypatch):
+    """Otherwise equal posts keep the channel's newest-first order."""
+    posts = [
+        {
+            "id": str(100 - n),
+            "url": f"https://t.me/testchannel/{100 - n}",
+            "text": "AI agents update",
+            "published_at": "2026-08-20T10:00:00+00:00",
+            "view_count": 100,
+            "reaction_count": 10,
+        }
+        for n in range(30)
+    ]
+
+    def mock_get(url, **kwargs):
+        second_page = bool(kwargs["params"].get("cursor"))
+        return {
+            "success": True,
+            "channel": MOCK_CHANNEL,
+            "posts": posts[15:] if second_page else posts[:15],
+            "cursor": "85",
+            "has_more": not second_page,
+        }
+
+    monkeypatch.setattr(telegram.http, "get", mock_get)
+
+    result = telegram.search_telegram(
+        "AI agents",
+        "2026-08-01",
+        "2026-08-21",
+        token="test-key",
+        config={"TELEGRAM_SOURCES": "testchannel"},
+    )
+
+    assert [item["id"] for item in result["items"]] == [post["id"] for post in posts]
+
+
 def test_depth_page_caps():
     assert telegram.DEPTH_PAGE_CAPS["quick"] == 1
     assert telegram.DEPTH_PAGE_CAPS["default"] == 3
