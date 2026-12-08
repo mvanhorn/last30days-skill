@@ -13,6 +13,11 @@ GENERIC_HANDLES = {
     "verified", "jack", "sundarpichai",
 }
 
+# An X mention: 1-15 ASCII letters, digits or underscores. The bounds keep out
+# emails (hello@gmail.com) and fediverse addresses (@dev@mastodon.social), and
+# end the handle where unspaced text follows it (@handleさん).
+_X_MENTION = re.compile(r"(?<![A-Za-z0-9_])@([A-Za-z0-9_]{1,15})(?![A-Za-z0-9_@])")
+
 ENTITY_STOPWORDS = frozenset({
     "the", "a", "an", "to", "for", "how", "is", "in", "of", "on", "and",
     "with", "from", "by", "at", "this", "that", "it", "what", "are", "do",
@@ -103,7 +108,7 @@ def _extract_x_handles(x_items: List[Dict[str, Any]]) -> List[str]:
 
         # @mentions in text
         text = item.get("text", "")
-        mentions = re.findall(r'@(\w{1,15})', text)
+        mentions = _X_MENTION.findall(text)
         for mention in mentions:
             mention_lower = mention.lower()
             if mention_lower not in GENERIC_HANDLES:

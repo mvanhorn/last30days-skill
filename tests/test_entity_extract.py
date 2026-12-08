@@ -19,6 +19,25 @@ class TestExtractXHandles(unittest.TestCase):
         self.assertIn("airesearcher", result)
         self.assertIn("mldev", result)
 
+    def test_mentions_skip_emails_and_fediverse_addresses(self):
+        items = [{"text": "Write to hello@gmail.com or follow @dev@mastodon.social"}]
+        result = entity_extract._extract_x_handles(items)
+        self.assertEqual(result, [])
+
+    def test_mention_ends_where_the_handle_ends(self):
+        items = [
+            {"text": "@airesearcherさんの新しい記事"},
+            {"text": "最新情報は@airesearcherから"},
+            {"text": ".@airesearcher/@mldev shipped it"},
+        ]
+        result = entity_extract._extract_x_handles(items)
+        self.assertEqual(result, ["airesearcher", "mldev"])
+
+    def test_mention_longer_than_a_handle_is_not_cut_to_fit(self):
+        items = [{"text": "@sixteen_letters_ is not an X handle"}]
+        result = entity_extract._extract_x_handles(items)
+        self.assertEqual(result, [])
+
     def test_generic_handles_filtered(self):
         items = [
             {"author_handle": "@openai", "text": ""},
