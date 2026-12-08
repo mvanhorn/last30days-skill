@@ -156,6 +156,61 @@ class TestVttSelectionAndParsing:
         assert podcasts.build_timestamp_url("abc123XYZ01", -50, duration=3000) == "https://www.youtube.com/watch?v=abc123XYZ01&t=0s"
         assert podcasts.build_timestamp_url("abc123XYZ01", 9999, duration=3000) == "https://www.youtube.com/watch?v=abc123XYZ01&t=3000s"
 
+    @pytest.mark.parametrize("second_mention", [False, True])
+    def test_rolling_two_line_captions_do_not_inflate_topic_mentions(self, second_mention):
+        vtt = """WEBVTT
+
+00:00:10.000 --> 00:00:12.000
+Today we discuss hardware.
+Apple added a new chip.
+
+00:00:12.000 --> 00:00:14.000
+Apple added a new chip.
+Then we covered laptops.
+
+00:00:14.000 --> 00:00:16.000
+Then we covered laptops.
+We finished with gaming news.
+"""
+        if second_mention:
+            vtt += """
+00:00:25.000 --> 00:00:28.000
+Apple also improved battery life.
+"""
+        cues = podcasts.parse_vtt_cues(vtt)
+        assert cues[:3] == [
+            (10, "Today we discuss hardware. Apple added a new chip."),
+            (12, "Then we covered laptops."),
+            (14, "We finished with gaming news."),
+        ]
+        _, passes, mentions = podcasts.extract_podcast_highlights(
+            video_id="abc123XYZ01",
+            title="Weekly tech roundup",
+            description="",
+            duration=2400,
+            chapters=[],
+            cues=cues,
+            topic="Apple",
+        )
+        assert mentions == (2 if second_mention else 1)
+        assert passes is second_mention
+
+    def test_repeated_line_after_caption_gap_is_a_separate_mention(self):
+        cues = podcasts.parse_vtt_cues("""WEBVTT
+
+00:00:10.000 --> 00:00:12.000
+Today we discuss hardware.
+Apple added a new chip.
+
+00:01:00.000 --> 00:01:04.000
+Apple added a new chip.
+Now we discuss its performance.
+""")
+        assert cues == [
+            (10, "Today we discuss hardware. Apple added a new chip."),
+            (60, "Apple added a new chip. Now we discuss its performance."),
+        ]
+
 
 class TestNoiseSponsorAndHighlightExtraction:
     def test_apple_music_noise_dropped_for_apple_but_allowed_for_apple_music_or_zane_lowe(self):

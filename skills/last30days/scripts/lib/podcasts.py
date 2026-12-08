@@ -460,6 +460,8 @@ def parse_vtt_cues(vtt_text: str) -> List[Tuple[int, str]]:
         return []
     cues: List[Tuple[int, str]] = []
     prev_text = ""
+    prev_parts: List[str] = []
+    prev_end = 0
     lines = vtt_text.replace("\r\n", "\n").split("\n")
     idx = 0
     n = len(lines)
@@ -486,10 +488,13 @@ def parse_vtt_cues(vtt_text: str) -> List[Tuple[int, str]]:
             idx += 1
         if not cue_parts:
             continue
-        # YouTube rolling captions repeat the previous line at the top of the next cue.
-        if prev_text and cue_parts[0] == prev_text:
-            cue_parts = cue_parts[1:]
-        text = " ".join(cue_parts).strip()
+        # Rolling captions can carry several trailing lines from the previous cue.
+        overlap = min(len(prev_parts), len(cue_parts)) if start_sec <= prev_end else 0
+        while overlap and prev_parts[-overlap:] != cue_parts[:overlap]:
+            overlap -= 1
+        prev_parts = cue_parts
+        prev_end = _parse_vtt_seconds(match.group(5), match.group(6), match.group(7), match.group(8))
+        text = " ".join(cue_parts[overlap:]).strip()
         if not text:
             continue
         if prev_text and text == prev_text:
