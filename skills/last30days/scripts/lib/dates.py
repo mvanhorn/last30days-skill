@@ -261,4 +261,4 @@ def recency_score(
     if age >= max_days:
         return 0
 
-    return int(100 * (1 - age / max_days))
+    return 100 * (max_days - age) // max_days
