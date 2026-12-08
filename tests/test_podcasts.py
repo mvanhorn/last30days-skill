@@ -195,20 +195,25 @@ Apple also improved battery life.
         assert mentions == (2 if second_mention else 1)
         assert passes is second_mention
 
-    def test_repeated_line_after_caption_gap_is_a_separate_mention(self):
-        cues = podcasts.parse_vtt_cues("""WEBVTT
+    @pytest.mark.parametrize(("next_start", "timestamp"), [
+        ("00:01:00.000", 60),
+        ("00:00:12.400", 12),
+        ("00:00:12.900", 13),
+    ])
+    def test_repeated_line_after_caption_gap_is_a_separate_mention(self, next_start, timestamp):
+        cues = podcasts.parse_vtt_cues(f"""WEBVTT
 
-00:00:10.000 --> 00:00:12.000
+00:00:10.000 --> 00:00:12.100
 Today we discuss hardware.
 Apple added a new chip.
 
-00:01:00.000 --> 00:01:04.000
+{next_start} --> 00:01:04.000
 Apple added a new chip.
 Now we discuss its performance.
 """)
         assert cues == [
             (10, "Today we discuss hardware. Apple added a new chip."),
-            (60, "Apple added a new chip. Now we discuss its performance."),
+            (timestamp, "Apple added a new chip. Now we discuss its performance."),
         ]
 
 
