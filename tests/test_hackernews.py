@@ -451,6 +451,30 @@ def test_parse_hackernews_response_prefix_filtering():
     assert items[0]["id"] == "1"
 
 
+def test_parse_hackernews_response_preserves_story_body_matches():
+    body_match = {
+        **create_mock_hit(object_id="body", title="Ask HN: What is your database stack?"),
+        "story_text": "<p>We use <b>Postgres</b> &amp; Redis for our application.</p>",
+    }
+    unrelated = {
+        **create_mock_hit(object_id="unrelated", title="Ask HN: What are you building?", author="postgres"),
+        "story_text": "<p>A new email service.</p>",
+    }
+    title_match = {
+        **create_mock_hit(object_id="title", title="Postgres release notes"),
+        "story_text": None,
+    }
+
+    items = hackernews.parse_hackernews_response(
+        {"hits": [body_match, unrelated, title_match]}, query="postgres",
+    )
+
+    assert [item["id"] for item in items] == ["body", "title"]
+    assert items[0]["text"] == "We use Postgres & Redis for our application."
+    assert items[1]["text"] == ""
+    assert body_match["story_text"].startswith("<p>")
+
+
 def test_parse_hackernews_response_empty_response():
     """Test handling of empty response."""
     response = {"hits": []}

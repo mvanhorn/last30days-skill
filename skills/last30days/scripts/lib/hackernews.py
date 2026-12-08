@@ -305,6 +305,10 @@ def parse_hackernews_response(response: Dict[str, Any], query: str = "") -> List
         hits = [
             h for h in hits
             if _title_matches_query(h.get("title", ""), query, h.get("author", ""))
+            or (
+                isinstance(h.get("story_text"), str)
+                and _title_matches_query(_strip_html(h["story_text"]), query)
+            )
         ]
         dropped = before - len(hits)
         if dropped:
@@ -313,6 +317,8 @@ def parse_hackernews_response(response: Dict[str, Any], query: str = "") -> List
 
     for i, hit in enumerate(hits):
         object_id = hit.get("objectID", "")
+        story_text = hit.get("story_text")
+        text = _strip_html(story_text) if isinstance(story_text, str) else ""
         points = _story_count(hit.get("points"))
         num_comments = _story_count(hit.get("num_comments"))
         created_at_i = hit.get("created_at_i")
@@ -332,7 +338,7 @@ def parse_hackernews_response(response: Dict[str, Any], query: str = "") -> List
         rank_score = max(0.3, 1.0 - (i * 0.02))  # 1.0 -> 0.3 over 35 items
         engagement_boost = min(0.2, math.log1p(points) / 40)
         if query:
-            content_score = token_overlap_relevance(query, hit.get("title", ""))
+            content_score = token_overlap_relevance(query, f"{hit.get('title', '')} {text}")
             relevance = min(1.0, 0.6 * rank_score + 0.4 * content_score + engagement_boost)
         else:
             relevance = min(1.0, rank_score * 0.7 + engagement_boost + 0.1)
@@ -340,6 +346,7 @@ def parse_hackernews_response(response: Dict[str, Any], query: str = "") -> List
         items.append({
             "id": object_id,
             "title": hit.get("title", ""),
+            "text": text,
             "url": article_url,
             "hn_url": hn_url,
             "author": hit.get("author", ""),
