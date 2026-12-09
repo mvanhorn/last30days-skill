@@ -636,11 +636,21 @@ def _search_store_sightings(
                           fs.source_url, fs.engagement_score, bm25(findings_fts) AS rank
                    FROM findings_fts
                    JOIN findings f ON f.id = findings_fts.rowid
-                   JOIN finding_sightings fs ON fs.finding_id = f.id
+                   -- One row per finding (its latest sighting) so LIMIT counts
+                   -- findings, not the runs that re-saw them.
+                   JOIN finding_sightings fs ON fs.id = (
+                       SELECT latest.id
+                       FROM finding_sightings latest
+                       JOIN research_runs lr ON lr.id = latest.run_id
+                       WHERE latest.finding_id = f.id
+                             AND lr.status IN ('completed', 'degraded')
+                             AND latest.source != 'corpus'
+                       ORDER BY lr.run_date DESC, latest.id DESC
+                       LIMIT 1
+                   )
                    JOIN research_runs rr ON rr.id = fs.run_id
                    JOIN topics t ON t.id = fs.topic_id
-                   WHERE findings_fts MATCH ? AND rr.status IN ('completed', 'degraded')
-                         AND fs.source != 'corpus' AND f.dismissed = 0
+                   WHERE findings_fts MATCH ? AND f.dismissed = 0
                    ORDER BY rank, rr.run_date DESC
                    LIMIT ?""",
                 (expression, limit),
