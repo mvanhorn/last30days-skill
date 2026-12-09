@@ -802,7 +802,10 @@ def _youtube_record(config):
     # Comment *text* is free via yt-dlp, so this caveat only fires when yt-dlp
     # is absent and the legacy ScrapeCreators path is the only one left. Never
     # prescribe a paid key for something the installed toolchain already does.
-    if not env.is_youtube_comments_available(config):
+    # An explicit EXCLUDE_SOURCES=youtube_comments opt-out needs no setup.
+    if not env.is_youtube_comments_available(config) and not _is_excluded(
+        "youtube_comments", env.exclude_sources(config)
+    ):
         notes.append(
             "comment text needs yt-dlp (free) or a ScrapeCreators key "
             "+ youtube_comments opt-in"

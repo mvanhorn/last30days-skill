@@ -821,6 +821,18 @@ class YoutubeCommentsFixLine(unittest.TestCase):
         note = record["note"].lower()
         self.assertNotIn("comment text needs", note)
 
+    def test_no_comment_setup_when_comments_opted_out(self):
+        """yt-dlp installed and EXCLUDE_SOURCES=youtube_comments -> the user
+        turned comments off on purpose, so there is nothing to set up: no
+        comment caveat and no signup fix."""
+        record = _build(
+            {"EXCLUDE_SOURCES": "youtube_comments"},
+            probe_map={"yt-dlp": health.OK},
+        )["sources"]["youtube"]
+        self.assertEqual("ok", record["status"])
+        self.assertNotIn("comment text needs", (record.get("note") or "").lower())
+        self.assertFalse(record.get("fix"), "an explicit opt-out needs no fix")
+
     def test_comment_caveat_fires_when_ytdlp_absent_but_sc_backs_youtube(self):
         """No yt-dlp, but an SC key keeps YouTube itself alive. Comments then
         still need the youtube_comments opt-in, so the caveat must surface —
