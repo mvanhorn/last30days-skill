@@ -162,14 +162,32 @@ def test_chatgpt_work_compatibility_is_documented():
     assert "Not officially supported" in readme
     assert "safety scan" in readme.lower()
     
+    # All translated READMEs must mirror the substantive warning (AGENTS.md rule)
+    translation_suffixes = [
+        "fr", "de", "es", "pt-BR", "ja", "zh-CN",
+        "ar", "fa", "tr", "vi", "ru", "uk",
+    ]
+    for suffix in translation_suffixes:
+        text = (ROOT / f"README.{suffix}.md").read_text(encoding="utf-8")
+        assert "ChatGPT Work" in text, f"README.{suffix}.md missing ChatGPT Work warning"
+        assert "skill did not pass the safety scan" in text, (
+            f"README.{suffix}.md missing safety-scan wording"
+        )
+    
     # CONFIGURATION.md should have a dedicated section
     assert "### ChatGPT Work" in config
     assert "Not officially supported" in config
     assert "safety scanner rejects" in config.lower()
     assert "browser-cookie extraction" in config.lower()
     
-    # SKILL.md Security section should note the limitation
+    # SKILL.md Security section should note the limitation with an
+    # absolute repository link (CONFIGURATION.md is not in the installed skill)
     security_section = skill[skill.index("## Security & Permissions"):]
     assert "ChatGPT Work" in security_section
     assert "not officially supported" in security_section.lower()
     assert "safety scanner" in security_section.lower()
+    assert (
+        "https://github.com/mvanhorn/last30days-skill/blob/main/CONFIGURATION.md#chatgpt-work"
+        in security_section
+    )
+    assert "see CONFIGURATION.md §" not in security_section

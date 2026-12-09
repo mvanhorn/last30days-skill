@@ -154,6 +154,8 @@ v4 は、企業が発表する前にその動きを読み取り、すべての�
 | **Claude Desktop** | [お使いのプラットフォーム向けの `.mcpb` をダウンロード](https://github.com/mvanhorn/last30days-skill/releases/latest)し、Settings > Extensions にドラッグ | ダウンロードし直して新しいバンドルをドラッグ |
 | **OpenClaw** | `clawhub install last30days-official` | `clawhub update last30days-official` |
 
+**ChatGPT Work:** 公式にはサポートされていません。ChatGPT Work の安全スキャナーは、エンジンに X/Twitter 検索用のブラウザクッキー抽出コード（ユーザーの明示的な同意を伴う）が含まれているため、「skill did not pass the safety scan」とスキルを拒否します。これは既知の互換性の制限です。詳細は [CONFIGURATION.md](CONFIGURATION.md#chatgpt-work) を参照してください。上記のサポート済みプラットフォームのいずれかをご利用ください。
+
 ### Claude Code(推奨)
 
 ```

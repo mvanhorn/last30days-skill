@@ -154,6 +154,8 @@ Este README descreve o código-fonte atual; sua versão instalada pode ser difer
 | **Claude Desktop** | [Baixe o `.mcpb` da sua plataforma](https://github.com/mvanhorn/last30days-skill/releases/latest) e arraste para Settings > Extensions | Baixar de novo e arrastar o novo pacote |
 | **OpenClaw** | `clawhub install last30days-official` | `clawhub update last30days-official` |
 
+**ChatGPT Work:** Não é oficialmente suportado. O scanner de segurança do ChatGPT Work rejeita a skill com "skill did not pass the safety scan" porque o mecanismo inclui código de extração de cookies do navegador para a pesquisa no X/Twitter (com consentimento explícito do usuário). Esta é uma limitação de compatibilidade conhecida — consulte [CONFIGURATION.md](CONFIGURATION.md#chatgpt-work) para detalhes. Use uma das superfícies suportadas acima.
+
 ### Claude Code (recomendado)
 
 ```

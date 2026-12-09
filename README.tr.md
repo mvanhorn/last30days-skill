@@ -154,6 +154,8 @@ Bu README güncel kaynak ağacını anlatır; kurulu sürümünüz farklı olabi
 | **Claude Desktop** | [Platformunuzun `.mcpb` dosyasını indirin](https://github.com/mvanhorn/last30days-skill/releases/latest) ve Settings > Extensions alanına sürükleyin | Yeni paketi indirip sürükleyin |
 | **OpenClaw** | `clawhub install last30days-official` | `clawhub update last30days-official` |
 
+**ChatGPT Work:** Resmî olarak desteklenmiyor. ChatGPT Work'un güvenlik tarayıcısı, motor X/Twitter araması için tarayıcı çerez çıkarma kodu içerdiği için (kullanıcının açık onayıyla) beceriyi "skill did not pass the safety scan" ile reddediyor. Bu bilinen bir uyumluluk sınırlamasıdır — ayrıntılar için [CONFIGURATION.md](CONFIGURATION.md#chatgpt-work) bölümüne bakın. Bunun yerine yukarıdaki desteklenen yüzeylerden birini kullanın.
+
 ### Claude Code (önerilen)
 
 ```

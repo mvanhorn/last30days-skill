@@ -254,7 +254,7 @@ After the response and required citations, stop and wait unless governing instru
 - TikTok and Instagram prefer SCRAPECREATORS_API_KEY (10,000 free calls, then PAYG), else `yt-dlp` on public pages found by web search; `LAST30DAYS_REDDIT_BACKEND=scrapecreators` makes it Reddit's primary path.
 - Agent hosts invoke the slash-command skill contract; if `--agent` appears in the user's slash-command arguments, treat it as skill-level mode guidance, not a Python CLI flag.
 
-**ChatGPT Work note:** Installation in ChatGPT Work is not officially supported. ChatGPT Work's safety scanner rejects the skill with "skill did not pass the safety scan" because the engine includes browser-cookie extraction code for X/Twitter search (with explicit user consent). This is a known compatibility limitation — see CONFIGURATION.md § ChatGPT Work for details. Use Claude Code, Codex, Cursor, Gemini CLI, or other Agent Skills hosts instead.
+**ChatGPT Work note:** Installation in ChatGPT Work is not officially supported. ChatGPT Work's safety scanner rejects the skill with "skill did not pass the safety scan" because the engine includes browser-cookie extraction code for X/Twitter search (with explicit user consent). This is a known compatibility limitation — see [CONFIGURATION.md § ChatGPT Work](https://github.com/mvanhorn/last30days-skill/blob/main/CONFIGURATION.md#chatgpt-work) for details. Use Claude Code, Codex, Cursor, Gemini CLI, or other Agent Skills hosts instead.
 
 **Bundled scripts:** `scripts/last30days.py` (main research engine), the search, enrichment, and rendering modules in its `lib` folder, and the vendored X search client in `lib/vendor/bird-search` (MIT licensed)
 
