@@ -149,3 +149,27 @@ def test_skill_md_avoids_failure_suppression_wording_and_states_setup_credential
     assert "internal failures in the deliverable" not in skill
     assert "Never add debug/data-quality warnings" not in skill
     assert "never load raw key, token, or cookie values into model context" in skill
+
+
+def test_chatgpt_work_compatibility_is_documented():
+    """ChatGPT Work is not officially supported due to safety scanner rejecting cookie extraction."""
+    readme = README.read_text(encoding="utf-8")
+    config = CONFIGURATION.read_text(encoding="utf-8")
+    skill = SKILL_MD.read_text(encoding="utf-8")
+    
+    # README should note ChatGPT Work is not supported
+    assert "ChatGPT Work" in readme
+    assert "Not officially supported" in readme
+    assert "safety scan" in readme.lower()
+    
+    # CONFIGURATION.md should have a dedicated section
+    assert "### ChatGPT Work" in config
+    assert "Not officially supported" in config
+    assert "safety scanner rejects" in config.lower()
+    assert "browser-cookie extraction" in config.lower()
+    
+    # SKILL.md Security section should note the limitation
+    security_section = skill[skill.index("## Security & Permissions"):]
+    assert "ChatGPT Work" in security_section
+    assert "not officially supported" in security_section.lower()
+    assert "safety scanner" in security_section.lower()
