@@ -657,6 +657,7 @@ def test_quote_pool_keeps_hacker_news_comments_with_no_or_zero_points():
 @pytest.mark.parametrize("topic", [
     "best noise cancelling headphones", "Top AI coding agents", "what are the best CRMs for startups",
     "what vector database should I use", "recommended standing desks",
+    "laptop recommendations", "recommendations for headphones",
 ])
 def test_recommendation_run_checklist_leaves_out_story_quote_and_headline_lines(monkeypatch, topic):
     report = _mixed_pool_report()
@@ -673,6 +674,7 @@ def test_recommendation_run_checklist_leaves_out_story_quote_and_headline_lines(
 @pytest.mark.parametrize(("topic", "intent"), [
     ("Kanye West", "general"),
     ("Sundar Pichai best moments", "opinion"),
+    ("TikTok recommendation algorithm", "concept"),
     # A name that opens "Top" or "Best", under a plan that says it is news.
     ("Top Gun Maverick sequel news", "breaking_news"),
     ("Best Buy earnings", "factual"),
