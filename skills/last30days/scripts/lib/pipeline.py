@@ -92,6 +92,7 @@ from . import (
     tiktok,
     topic_shape,
     truthsocial,
+    treg,
     trustpilot,
     v2ex,
     x_api,
@@ -1000,8 +1001,8 @@ def available_sources(
     # consent pattern as Perplexity). Unlike tiktok/instagram, which are
     # offered during SKILL.md Step 0 onboarding, LinkedIn is power-user-only
     # and must not silently activate for existing SCRAPECREATORS_API_KEY
-    # holders.
-    if config.get("SCRAPECREATORS_API_KEY") and (
+    # holders. TREG_API_KEY runs it when no ScrapeCreators key is set.
+    if (config.get("SCRAPECREATORS_API_KEY") or treg.is_available(config)) and (
         "linkedin" in include_sources or (requested_sources and "linkedin" in requested_sources)
     ):
         available.append("linkedin")
@@ -9476,6 +9477,21 @@ def _retrieve_stream_impl(
             )
     if source == "linkedin":
         token = config.get("SCRAPECREATORS_API_KEY", "")
+        if not token and treg.is_available(config):
+            # No ScrapeCreators key: the same search and author enrichment on treg.
+            li_deadline = time.monotonic() + linkedin.SEARCH_BUDGET_SECONDS
+            result = linkedin.search_linkedin_treg(
+                subquery.search_query, from_date, to_date, config,
+                deadline_monotonic=li_deadline,
+            )
+            items = linkedin.parse_linkedin_response(
+                result, from_date=from_date, to_date=to_date
+            )
+            items += linkedin.enrich_author_posts_treg(
+                items, raw_topic or topic, config, from_date=from_date, to_date=to_date,
+                deadline_monotonic=li_deadline,
+            )
+            return items, _result_outcome_artifact(source, result)
         result = linkedin.search_linkedin(
             subquery.search_query,
             from_date,

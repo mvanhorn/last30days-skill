@@ -487,5 +487,315 @@ class TestLinkedinPlanner(unittest.TestCase):
         )
 
 
+# --- treg backend -----------------------------------------------------------
+#
+# HTTP is mocked at urllib.request.urlopen, as in tests/test_treg.py. The
+# fixtures under tests/fixtures/treg are fictional people and URLs.
+
+import datetime as _dt  # noqa: E402
+import json as _json  # noqa: E402
+import urllib.error as _urlerror  # noqa: E402
+import urllib.request as _urlrequest  # noqa: E402
+from io import BytesIO as _BytesIO  # noqa: E402
+from pathlib import Path as _Path  # noqa: E402
+
+import pytest  # noqa: E402
+
+from lib import linkedin as _linkedin  # noqa: E402
+from lib import normalize as _normalize  # noqa: E402
+from lib import signals as _signals  # noqa: E402
+
+_FIXTURES = _Path(__file__).resolve().parent / "fixtures" / "treg"
+_FROM, _TO = "2026-11-09", "2026-12-09"
+_TREG_CONFIG = {"TREG_API_KEY": "treg-test-token", "INCLUDE_SOURCES": "linkedin"}
+
+_PERSON_POSTS = {
+    "output": {},
+    "raw": {
+        "elements": [
+            {
+                "id": "7600000000000000021",
+                "linkedinUrl": "https://www.linkedin.com/posts/noor-castellanos-example_activity-21",
+                "content": "What our platform team learned from a year of weekly releases.",
+                "postedAt": {"timestamp": 1764600000000, "date": "2025-12-01T14:40:00.000Z"},
+                "author": {"publicIdentifier": "noor-castellanos-example", "name": "Noor Castellanos"},
+                "engagement": {"likes": 88, "comments": 9, "shares": 4},
+            },
+            {
+                "id": "7600000000000000022",
+                "linkedinUrl": "https://www.linkedin.com/pulse/weekly-releases-noor-castellanos-example",
+                "content": "Weekly releases, a field guide.",
+                "postedAt": {"timestamp": 1796292000000, "date": "2026-12-03T10:00:00.000Z"},
+                "author": {"publicIdentifier": "noor-castellanos-example", "name": "Noor Castellanos"},
+                "engagement": {"likes": 120, "comments": 14, "shares": 6},
+            },
+            {
+                "id": "7600000000000000023",
+                "linkedinUrl": "https://www.linkedin.com/posts/someone-else-example_activity-23",
+                "content": "A reshared post.",
+                "postedAt": {"timestamp": 1796292000000, "date": "2026-12-03T10:00:00.000Z"},
+                "author": {"publicIdentifier": "someone-else-example", "name": "Someone Else"},
+                "repostedBy": {"name": "Noor Castellanos"},
+            },
+        ],
+        "status": 200,
+    },
+    "_treg": {"provider": "harvestapi", "charged_micro": 2000},
+}
+
+
+def _fixture(name):
+    return _json.loads((_FIXTURES / name).read_text())
+
+
+def _http_402():
+    return _urlerror.HTTPError("https://treg.to", 402, "fixture", hdrs={}, fp=_BytesIO(b"{}"))
+
+
+class _Resp:
+    def __init__(self, payload):
+        self.status = 200
+        self._body = _json.dumps(payload).encode("utf-8")
+        self.headers = {}
+
+    def read(self, size=-1):
+        return self._body
+
+    def geturl(self):
+        return ""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class _Transport:
+    def __init__(self, *steps):
+        self.steps = list(steps)
+        self.requests = []
+
+    def __call__(self, req, timeout=None):
+        self.requests.append({
+            "url": req.full_url,
+            "body": _json.loads(req.data.decode("utf-8")) if req.data else None,
+        })
+        step = self.steps.pop(0) if self.steps else {"output": {"data": {"posts": []}}}
+        if isinstance(step, BaseException):
+            raise step
+        return _Resp(step)
+
+
+@pytest.fixture
+def treg_transport(monkeypatch):
+    def install(*steps):
+        fake = _Transport(*steps)
+        monkeypatch.setattr(_urlrequest, "urlopen", fake)
+        return fake
+
+    return install
+
+
+def _treg_items(topic="Figma", config=None):
+    config = dict(config or _TREG_CONFIG)
+    result = _linkedin.search_linkedin_treg(topic, _FROM, _TO, config)
+    return result, _linkedin.parse_linkedin_response(result, from_date=_FROM, to_date=_TO)
+
+
+def test_treg_rows_become_items_with_author_url_date_and_engagement(treg_transport):
+    fake = treg_transport(_fixture("linkedin_search_figma.json"))
+
+    result, items = _treg_items()
+
+    assert fake.requests[0]["url"] == "https://treg.to/call/anyapi.linkedin.search.posts"
+    assert fake.requests[0]["body"]["query"] == "Figma"
+    assert "error" not in result
+    by_id = {item["id"]: item for item in items}
+    top = by_id["7600000000000000001"]
+    assert top["author"] == "Priya Halvorsen"
+    assert top["author_url"] == "https://www.linkedin.com/in/priya-halvorsen-example"
+    assert top["url"].startswith("https://www.linkedin.com/posts/priya-halvorsen-example_")
+    assert top["date"] == "2026-12-02"
+    assert top["engagement"]["likes"] == 1667
+    assert top["engagement"]["comments"] == 100
+    assert top["is_article"] is False
+    article = by_id["7600000000000000002"]
+    assert article["is_article"] is True
+    assert article["relevance"] > top["relevance"]
+
+
+def test_treg_out_of_window_post_is_dropped_by_date_filter(treg_transport):
+    treg_transport(_fixture("linkedin_search_figma.json"))
+
+    result, _ = _treg_items()
+    raw = _linkedin.parse_linkedin_response(result)  # no window: the parser keeps all
+    assert "7600000000000000004" in {item["id"] for item in raw}
+
+    normalized = _normalize.normalize_source_items("linkedin", raw, _FROM, _TO)
+    kept = _normalize.filter_by_date_range(normalized, _FROM, _TO)
+    urls = {item.url for item in kept}
+    assert not any("rafael-osei-example" in url for url in urls)
+    assert any("priya-halvorsen-example" in url for url in urls)
+
+
+def test_treg_off_topic_row_scores_below_related_row(treg_transport):
+    treg_transport(_fixture("linkedin_search_figma.json"))
+
+    _, items = _treg_items()
+    normalized = _normalize.normalize_source_items("linkedin", items, _FROM, _TO)
+    scored = _signals.annotate_stream(normalized, "Figma", "balanced_recent", reference_date=_TO)
+    relevance = {item.url: item.local_relevance for item in scored}
+    related = next(v for k, v in relevance.items() if "priya-halvorsen-example" in k)
+    off_topic = next(v for k, v in relevance.items() if "lena-marchetti-example" in k)
+    assert off_topic < related
+
+
+@pytest.mark.parametrize(
+    "from_date, expected",
+    [
+        ("2026-12-09", "last-day"),
+        ("2026-12-03", "last-week"),
+        ("2026-11-09", "last-month"),
+        ("2026-08-01", "last-year"),
+    ],
+)
+def test_treg_date_posted_covers_the_window(from_date, expected):
+    today = _dt.date(2026, 12, 9)
+    assert _linkedin.treg_date_posted(from_date, "2026-12-09", today=today) == expected
+
+
+def test_treg_search_sends_the_window_bucket(treg_transport, monkeypatch):
+    fake = treg_transport(_fixture("linkedin_search_figma.json"))
+    monkeypatch.setattr(_linkedin, "treg_date_posted", lambda f, t: "last-week")
+
+    _treg_items()
+
+    assert fake.requests[0]["body"] == {"query": "Figma", "datePosted": "last-week"}
+
+
+def test_treg_402_ends_lane_as_payment_required(treg_transport):
+    from lib import pipeline, schema
+
+    treg_transport(_http_402())
+
+    result, items = _treg_items()
+
+    assert items == []
+    assert result["posts"] == []
+    outcome = pipeline._result_outcome_artifact("linkedin", result)["_source_outcome"]
+    assert outcome["state"] == schema.PAYMENT_REQUIRED
+
+
+def test_treg_author_matching_topic_reads_their_posts_once(treg_transport):
+    config = dict(_TREG_CONFIG)
+    fake = treg_transport(_fixture("linkedin_search_person.json"), _PERSON_POSTS)
+
+    result = _linkedin.search_linkedin_treg("Noor Castellanos", _FROM, _TO, config)
+    items = _linkedin.parse_linkedin_response(result, from_date=_FROM, to_date=_TO)
+    extra = _linkedin.enrich_author_posts_treg(items, "Noor Castellanos", config, _FROM, _TO)
+
+    posts_calls = [r for r in fake.requests if r["url"].endswith("/treg.linkedin.user.posts")]
+    assert len(posts_calls) == 1
+    assert posts_calls[0]["body"] == {"linkedin_handle": "noor-castellanos-example"}
+    # The old post and the reshare are dropped; the in-window /pulse/ post is an article.
+    assert [item["url"] for item in extra] == [
+        "https://www.linkedin.com/pulse/weekly-releases-noor-castellanos-example"
+    ]
+    assert extra[0]["is_article"] is True
+    assert extra[0]["author"] == "Noor Castellanos"
+    assert extra[0]["engagement"] == {"likes": 120, "comments": 14, "reposts": 6}
+
+
+def test_treg_no_author_match_makes_no_posts_call(treg_transport):
+    config = dict(_TREG_CONFIG)
+    fake = treg_transport(_fixture("linkedin_search_figma.json"))
+
+    result = _linkedin.search_linkedin_treg("Figma", _FROM, _TO, config)
+    items = _linkedin.parse_linkedin_response(result, from_date=_FROM, to_date=_TO)
+    extra = _linkedin.enrich_author_posts_treg(items, "Figma", config, _FROM, _TO)
+
+    assert extra == []
+    assert len(fake.requests) == 1
+
+
+def _retrieve_linkedin(config, topic="Figma"):
+    from lib import pipeline, schema
+
+    subquery = schema.SubQuery(
+        label="primary", search_query=topic, ranking_query=topic, sources=["linkedin"],
+    )
+    return pipeline._retrieve_stream(
+        topic=topic,
+        subquery=subquery,
+        source="linkedin",
+        config=config,
+        depth="default",
+        date_range=(_FROM, _TO),
+        runtime=schema.ProviderRuntime(
+            reasoning_provider="mock", planner_model="mock", rerank_model="mock",
+        ),
+        mock=False,
+        raw_topic=topic,
+    )
+
+
+def test_pipeline_runs_linkedin_on_treg_without_scrapecreators(treg_transport):
+    fake = treg_transport(_fixture("linkedin_search_figma.json"))
+
+    items, artifact = _retrieve_linkedin(dict(_TREG_CONFIG))
+
+    assert [r["url"] for r in fake.requests] == ["https://treg.to/call/anyapi.linkedin.search.posts"]
+    assert {item["author"] for item in items} >= {"Priya Halvorsen", "Tomas Ekwueme"}
+    assert artifact == {}
+
+
+def test_pipeline_treg_402_is_payment_required_not_an_exception(treg_transport):
+    from lib import schema
+
+    treg_transport(_http_402())
+
+    items, artifact = _retrieve_linkedin(dict(_TREG_CONFIG))
+
+    assert items == []
+    assert artifact["_source_outcome"]["state"] == schema.PAYMENT_REQUIRED
+
+
+def test_pipeline_prefers_scrapecreators_when_its_key_is_set(treg_transport):
+    fake = treg_transport()
+    config = dict(_TREG_CONFIG, SCRAPECREATORS_API_KEY="dummy-sc-key")
+
+    with mock.patch("lib.linkedin.search_linkedin", return_value={"posts": []}) as sc_search, \
+            mock.patch("lib.linkedin.enrich_articles", return_value=[]):
+        items, _ = _retrieve_linkedin(config)
+
+    assert sc_search.call_count == 1
+    assert items == []
+    assert fake.requests == []
+
+
+def test_available_sources_gate_accepts_treg_key():
+    from lib import pipeline
+
+    assert "linkedin" in pipeline.available_sources(dict(_TREG_CONFIG))
+    assert "linkedin" not in pipeline.available_sources({"TREG_API_KEY": "treg-test-token"})
+    assert "linkedin" not in pipeline.available_sources({"INCLUDE_SOURCES": "linkedin"})
+
+
+def test_doctor_reports_treg_backend_ready():
+    from lib import doctor
+
+    record = doctor._linkedin_record(dict(_TREG_CONFIG))
+    assert record["status"] == "ok"
+    assert record["active_backend"] == "treg"
+    assert doctor._linkedin_record({"TREG_API_KEY": "treg-test-token"})["status"] == "opt-in"
+    both = doctor._linkedin_record(
+        {"SCRAPECREATORS_API_KEY": "dummy-sc-key", "TREG_API_KEY": "treg-test-token",
+         "INCLUDE_SOURCES": "linkedin"}
+    )
+    assert both["status"] == "ok"
+    assert both["active_backend"] is None
+
+
 if __name__ == "__main__":
     unittest.main()

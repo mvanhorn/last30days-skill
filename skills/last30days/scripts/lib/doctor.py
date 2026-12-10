@@ -69,6 +69,7 @@ from . import (
     proxy,
     reddit_health,
     rust_accel,
+    treg,
     trustpilot,
     x_api,
 )
@@ -1243,7 +1244,20 @@ def _meta_ads_record(config):
 def _linkedin_record(config):
     requires = "SCRAPECREATORS_API_KEY + INCLUDE_SOURCES=linkedin"
     if not config.get("SCRAPECREATORS_API_KEY"):
-        return _record(status="unconfigured", requires=requires, fix=_sc_fix())
+        if not treg.is_available(config):
+            return _record(status="unconfigured", requires=requires, fix=_sc_fix())
+        # The pipeline runs LinkedIn on treg when only TREG_API_KEY is set.
+        requires = "TREG_API_KEY + INCLUDE_SOURCES=linkedin"
+        if "linkedin" in env.include_sources(config):
+            return _record(
+                status=health.OK, requires=requires, active_backend="treg",
+                note="will use: treg (no ScrapeCreators key set)",
+            )
+        return _record(
+            status="opt-in", requires=requires, active_backend="treg",
+            fix="add linkedin to INCLUDE_SOURCES (or request it via --search linkedin)",
+            note="treg key present; power-user opt-in, never auto-activates",
+        )
     if "linkedin" in env.include_sources(config):
         return _record(status=health.OK, requires=requires)
     return _record(
