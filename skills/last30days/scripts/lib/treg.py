@@ -74,9 +74,9 @@ DEFAULT_CAPS: Dict[str, int] = {
 }
 _PER_ENTITY = frozenset({AMAZON_SEARCH, AMAZON_REVIEWS, LINKEDIN_SEARCH, POSTS})
 
-# Amazon review pulls above about 13 switch the provider to a slower source
-# that takes minutes, well past the Amazon lane deadline.
-MAX_REVIEW_LIMIT = 10
+# The reviews tool takes ``limit`` up to 100 at one fixed price; 50 answers in
+# about 3s live and matches what the Bright Data lane pulled per product.
+MAX_REVIEW_LIMIT = 50
 
 ATTEMPT_TIMEOUT_SECONDS = 30.0
 MIN_ATTEMPT_SECONDS = 5.0
