@@ -195,6 +195,16 @@ def test_amazon_reviews_send_asin_and_cap_the_limit(transport):
     assert result["data"][0]["rating"] == 5.0
 
 
+def test_amazon_search_sends_keywords_for_the_us_store(transport):
+    fake = transport({"rows": [{"asin": "B0CNY1YVDD", "title": "Air Fryer"}]})
+
+    result = _client().amazon_search("air fryer", deadline_monotonic=_deadline())
+
+    assert fake.requests[0]["url"] == "https://treg.to/call/crawl4ai.amazon.search.products"
+    assert fake.requests[0]["body"] == {"keywords": "air fryer", "country": "us"}
+    assert result["data"][0]["asin"] == "B0CNY1YVDD"
+
+
 def test_linkedin_search_reads_anyapi_posts(transport):
     fake = transport({"output": {"data": {"posts": [{"id": "1", "text": "hello"}]}, "found": True}})
 

@@ -204,7 +204,7 @@ class TregClient:
     def amazon_search(self, keyword: str, *, deadline_monotonic: Optional[float]) -> Dict[str, Any]:
         """Search amazon.com products. ``data`` is the provider row list."""
         return self.call(
-            AMAZON_SEARCH, {"q": keyword}, deadline_monotonic=deadline_monotonic,
+            AMAZON_SEARCH, {"keywords": keyword, "country": "us"}, deadline_monotonic=deadline_monotonic,
             extract=lambda body: _rows(body),
         )
 
