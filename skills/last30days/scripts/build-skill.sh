@@ -27,7 +27,9 @@ git archive --format=zip --prefix=last30days/ --output="$ARCHIVE" HEAD:skills/la
   ':(exclude)scripts/build-skill.sh' \
   ':(exclude)scripts/compare.sh' \
   ':(exclude)scripts/evaluate_search_quality.py' \
+  ':(exclude)scripts/reddit_canary.py' \
   ':(exclude)scripts/verify_v3.py' \
+  ':(exclude)scripts/x_lane_parity.py' \
   ':(exclude,glob)scripts/test[-_]*'
 
 ENTRIES=$(unzip -Z1 "$ARCHIVE")

@@ -662,8 +662,6 @@ def test_root_skillignore_and_clawhubignore_stay_in_parity_with_dev_exclusions()
         "skills/last30days/agents/",
         "skills/last30days/scripts/reddit_canary.py",
         "skills/last30days/scripts/x_lane_parity.py",
-        "skills/last30days/scripts/setup-keychain.sh",
-        "skills/last30days/scripts/setup-pass.sh",
     }
     assert required_root <= skillignore
 
@@ -691,6 +689,9 @@ def test_skill_dir_skillignore_reconciles_non_runtime_scripts_and_keeps_runtime(
         "scripts/watchlist.py",
         "scripts/store.py",
         "scripts/briefing.py",
+        "scripts/setup-keychain.sh",
+        "scripts/setup-pass.sh",
+        "scripts/lib/vendor/",
     ):
         assert runtime_entry not in skill_entries
         assert f"skills/last30days/{runtime_entry}" not in root_entries
