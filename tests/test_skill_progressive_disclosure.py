@@ -160,10 +160,13 @@ def test_skill_archive_keeps_runtime_without_development_assets(packaged_skill):
         assert len(files) <= 200
         assert "last30days/scripts/lib/vendor/bird-search/bird-search.mjs" in files
         assert "last30days/scripts/watchlist.py" in files
-        assert not any(path.startswith("last30days/assets/") for path in files)
+        assert not any(path.startswith(("last30days/assets/", "last30days/agents/")) for path in files)
         assert files.isdisjoint(
             f"last30days/scripts/{name}"
-            for name in ("compare.sh", "verify_v3.py", "test_device_auth.py", "test-v1-vs-v2.sh")
+            for name in (
+                "build-skill.sh", "compare.sh", "evaluate_search_quality.py", "verify_v3.py",
+                "test_device_auth.py", "test-v1-vs-v2.sh",
+            )
         )
 
 

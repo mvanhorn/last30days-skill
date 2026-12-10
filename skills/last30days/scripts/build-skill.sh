@@ -23,7 +23,10 @@ ARCHIVE="$STAGING/last30days.skill"
 trap 'rm -f -- "$ARCHIVE"; rmdir -- "$STAGING"' EXIT
 git archive --format=zip --prefix=last30days/ --output="$ARCHIVE" HEAD:skills/last30days \
   ':(exclude)assets' \
+  ':(exclude)agents' \
+  ':(exclude)scripts/build-skill.sh' \
   ':(exclude)scripts/compare.sh' \
+  ':(exclude)scripts/evaluate_search_quality.py' \
   ':(exclude)scripts/verify_v3.py' \
   ':(exclude,glob)scripts/test[-_]*'
 
