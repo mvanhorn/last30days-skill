@@ -2272,14 +2272,6 @@ def refetch_datum(item: Any, datum_key: str) -> dict[str, Any]:
     market_non_binary: set[str] = set()
     market_end_dates: dict[str, str] = {}
     for m in all_dict_markets:
-        is_live_open = (
-            event_open
-            and m.get("active", True)
-            and not m.get("closed", False)
-            and _safe_float(m.get("liquidity")) > 0
-        )
-        if not is_live_open and not m.get("closed", False):
-            continue
         clean_mid = _market_id(m)
         if not clean_mid or all_mid_counts.get(clean_mid) != 1:
             continue
@@ -2290,6 +2282,14 @@ def refetch_datum(item: Any, datum_key: str) -> dict[str, Any]:
         ]
         if not (len(raw_m_outcomes) == 2 and set(raw_m_outcomes) == {"yes", "no"}):
             market_non_binary.add(clean_mid)
+        is_live_open = (
+            event_open
+            and m.get("active", True)
+            and not m.get("closed", False)
+            and _safe_float(m.get("liquidity")) > 0
+        )
+        if not is_live_open and not m.get("closed", False):
+            continue
         pairs = _parse_outcome_prices(m)
         if is_live_open or (not has_active and m.get("closed", False) and pairs):
             raw_end = m.get("endDate")
@@ -2490,7 +2490,7 @@ def refetch_datum(item: Any, datum_key: str) -> dict[str, Any]:
     elif datum_key == "end_date" and lead_mid:
         if lead_mid in market_end_dates:
             value = market_end_dates[lead_mid]
-        elif has_matched_market or not has_outcome_mids:
+        elif lead_explicit or has_matched_market or not has_outcome_mids:
             value = None
         else:
             value = values.get("end_date")

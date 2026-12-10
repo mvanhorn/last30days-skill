@@ -589,7 +589,7 @@ def _lookup_cached_datum(
             return _clone_cached_datum(
                 cached_datum, cached_datum.market_end_dates[claim.lead_market_id]
             )
-        if claim.has_matched_market or not claim.has_outcome_market_ids:
+        if claim.lead_market_explicit or claim.has_matched_market or not claim.has_outcome_market_ids:
             return None
     values = cached_datum.values
     legacy_values = cached_datum.legacy_values

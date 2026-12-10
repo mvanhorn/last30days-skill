@@ -2140,4 +2140,61 @@ def test_legacy_saved_report_without_lead_market_id_uses_matched_market_id_safel
     assert verdicts
     assert all(v.verdict == "current" for v in verdicts), [(v.verdict, v.detail) for v in verdicts]
 
+    # When the matched non-binary child drops to zero liquidity in a legacy report
+    # without lead_market_id, neither refetch_datum nor cached verify_report may
+    # fall back to Ravens' sibling "O 11.5" / "U 11.5" quotes.
+    matched_mid = rams_item.metadata["matched_market"]["market_id"]
+    for m in win_totals["markets"]:
+        if polymarket._market_id(m) == matched_mid:
+            m["liquidity"] = "0"
+    with pytest.raises(polymarket.DatumNotFound):
+        polymarket.refetch_datum(rams_item, "O 11.5")
+    verdicts_zero_liq = freshness.verify_report(_report(rams_item))
+    assert verdicts_zero_liq
+    assert all(v.verdict == "unsupported" for v in verdicts_zero_liq), [
+        (v.verdict, v.detail) for v in verdicts_zero_liq
+    ]
+
+
+def test_unmatched_multi_market_yes_no_lead_end_date_fails_closed_on_zero_liquidity(monkeypatch):
+    """Unmatched multi-market Yes/No reports save both lead_market_id and outcome_market_ids;
+    if lead_market loses liquidity or closes while a sibling stays open, end_date must
+    fail closed as unsupported rather than reading the open sibling's endDate."""
+    import copy
+    import json
+    from pathlib import Path
+    from lib import normalize
+
+    events_path = Path(__file__).parent / "fixtures" / "polymarket" / "regression" / "events.json"
+    raw_events = json.loads(events_path.read_text(encoding="utf-8"))
+    btc_event = copy.deepcopy(raw_events["36173"])
+    # Give top_market (highest volume, un-matched lead) a distinct endDate from its sibling
+    btc_event["markets"][0]["endDate"] = "2027-01-01T00:00:00Z"
+    btc_event["markets"][1]["endDate"] = "2027-07-01T00:00:00Z"
+
+    monkeypatch.setattr(polymarket.http, "request", lambda *_a, **_k: copy.deepcopy(btc_event))
+    parsed = polymarket.parse_polymarket_response({"events": [btc_event]})
+    assert len(parsed) == 1
+    item = normalize.normalize_source_items("polymarket", parsed, "2026-10-01", "2026-12-09")[0]
+    assert item.metadata.get("lead_market_id")
+    assert item.metadata.get("outcome_market_ids")
+    assert "matched_market" not in item.metadata
+
+    lead_mid = item.metadata["lead_market_id"]
+    saved_end = item.metadata["end_date"]
+    for m in btc_event["markets"]:
+        if str(m.get("id")) == lead_mid:
+            m["liquidity"] = "0"
+
+    with pytest.raises(polymarket.DatumNotFound):
+        polymarket.refetch_datum(item, "end_date")
+    verdicts = freshness.verify_report(_report(item))
+    end_verdicts = [v for v in verdicts if saved_end in str(v)]
+    assert len(end_verdicts) == 1
+    assert end_verdicts[0].verdict == "unsupported"
+    # Open sibling outcome claims with outcome_market_ids still verify normally via cached snapshot
+    sibling_verdicts = [v for v in verdicts if saved_end not in str(v) and v.verdict == "current"]
+    assert sibling_verdicts
+
+
 
