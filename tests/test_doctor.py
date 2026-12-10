@@ -2114,6 +2114,10 @@ class HostFingerprintAndCache(unittest.TestCase):
         base = doctor._config_fingerprint({})
         self.assertNotEqual(base, doctor._config_fingerprint({"LAST30DAYS_HOST": "grok-bot"}))
         self.assertNotEqual(base, doctor._config_fingerprint({"LAST30DAYS_X_HOST_LANE": "1"}))
+        self.assertNotEqual(
+            doctor._config_fingerprint({"LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.com"}),
+            doctor._config_fingerprint({"LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.co.uk"}),
+        )
         self.assertNotEqual(base, doctor._config_fingerprint({"X_BEARER_TOKEN": "dummy-x-bearer-secret-000"}))
         self.assertIn("X_BEARER_TOKEN", doctor.KEY_PRESENCE_VARS)
         self.assertIn("X_BEARER_TOKEN", doctor._SECRET_CONFIG_VARS)

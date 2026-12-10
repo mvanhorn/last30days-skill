@@ -255,6 +255,41 @@ def test_5xx_is_retried_once_then_succeeds(transport):
     assert result["status"] == "ok"
 
 
+def test_5xx_is_not_retried_after_the_run_stopped(transport):
+    fake = transport(_http_error(502), {"rows": []})
+    client = _client()
+    first_attempt = client._attempt
+
+    def attempt_then_stop(*args, **kwargs):
+        outcome = first_attempt(*args, **kwargs)
+        client.stopped = "out of credits"
+        return outcome
+
+    client._attempt = attempt_then_stop
+    result = client.amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())
+
+    assert len(fake.requests) == 1
+    assert result["status"] != "ok"
+
+
+@pytest.mark.parametrize(
+    ("read", "raw"),
+    [("get_profile", {"status": 200}), ("get_posts", {"status": 200})],
+)
+def test_person_reply_missing_its_field_is_an_error(transport, read, raw):
+    transport(_routed(raw))
+    result = getattr(_client(), read)(HANDLE, deadline_monotonic=_deadline())
+    assert result["status"] == "error"
+    assert result["data"] is None
+
+
+def test_person_posts_reply_with_an_empty_list_is_ok(transport):
+    transport(_routed({"elements": [], "status": 200}))
+    result = _client().get_posts(HANDLE, deadline_monotonic=_deadline())
+    assert result["status"] == "ok"
+    assert result["data"]["posts"] == []
+
+
 def test_client_timeout_is_not_retried(transport):
     fake = transport(TimeoutError("timed out"), {"rows": []})
     result = _client().amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())

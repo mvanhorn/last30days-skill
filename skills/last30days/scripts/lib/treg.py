@@ -234,14 +234,14 @@ class TregClient:
         """Read a profile. ``data`` is ``deepline.parse_profile`` output."""
         return self.call(
             PROFILE, {"linkedin_handle": handle}, deadline_monotonic=deadline_monotonic,
-            headers=_PERSON_ROUTE_HEADERS, extract=_person(deepline.parse_profile),
+            headers=_PERSON_ROUTE_HEADERS, extract=_person(deepline.parse_profile, "element", dict),
         )
 
     def get_posts(self, handle: str, *, deadline_monotonic: Optional[float]) -> Dict[str, Any]:
         """Read a profile's recent posts. ``data`` is ``deepline.parse_posts`` output."""
         return self.call(
             POSTS, {"linkedin_handle": handle}, deadline_monotonic=deadline_monotonic,
-            headers=_PERSON_ROUTE_HEADERS, extract=_person(deepline.parse_posts),
+            headers=_PERSON_ROUTE_HEADERS, extract=_person(deepline.parse_posts, "elements", list),
         )
 
     def search_people(self, full_name: str, *, deadline_monotonic: Optional[float]) -> Dict[str, Any]:
@@ -299,7 +299,7 @@ class TregClient:
 
         outcome: Dict[str, Any] = _result(ERROR)
         for attempt in range(2):
-            if attempt and not _time_for_attempt(deadline_monotonic):
+            if attempt and (self.stopped or not _time_for_attempt(deadline_monotonic)):
                 break
             outcome, retry = self._attempt(url, body, params, request_headers, deadline_monotonic, sensitive)
             if not retry:
@@ -392,10 +392,17 @@ def _linkedin_posts(response: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
     return [post for post in posts if isinstance(post, dict)]
 
 
-def _person(parse: Callable[[Dict[str, Any]], Dict[str, Any]]):
+def _person(parse: Callable[[Dict[str, Any]], Dict[str, Any]], field: str, kind: type):
+    """Extract a person read, refusing a reply whose ``field`` is missing.
+
+    A missing field would parse as an empty profile or no posts and read as
+    success; an explicit empty posts list is still a real answer.
+    """
     def extract(response: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         wrapped = _wrap_raw(response)
-        return parse(wrapped) if wrapped is not None else None
+        if wrapped is None or not isinstance(wrapped["result"]["data"].get(field), kind):
+            return None
+        return parse(wrapped)
     return extract
 
 
