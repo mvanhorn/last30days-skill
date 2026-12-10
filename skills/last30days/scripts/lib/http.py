@@ -164,6 +164,7 @@ _CROSS_ORIGIN_AUTH_HEADERS = frozenset(
         "x-csrf-token",
         "x-goog-api-key",
         "x-subscription-token",
+        "x-treg-token",
     }
 )
 
