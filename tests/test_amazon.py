@@ -1385,3 +1385,20 @@ class TestTregBylineTitles:
         )
         targets = amazon.select_enrichment_targets(products, limit=3, keyword="Bentgo lunch box")
         assert len(targets) == 3
+
+    def test_slug_without_the_brand_gets_the_brand_prefixed(self):
+        record = amazon.treg_search_record(self._row(
+            "Cosori", "https://www.amazon.com/TurboBlaze-Premium-Fryer-Ceramic/dp/B0CHRS3L2R",
+        ))
+        assert record["brand"] == "Cosori"
+        assert record["name"] == "Cosori TurboBlaze Premium Fryer Ceramic"
+
+    def test_spelled_out_trademark_is_dropped(self):
+        record = amazon.treg_search_record(self._row(
+            "Dash", "https://www.amazon.com/Tasti-CrispTM-Electric-Fryer-Compact/dp/B0BCVLBN8F",
+        ))
+        assert record["name"] == "Dash Tasti Crisp Electric Fryer Compact"
+
+    def test_malformed_url_does_not_raise(self):
+        record = amazon.treg_search_record(self._row("Bentgo", "https://[broken"))
+        assert record["name"] == "Bentgo"

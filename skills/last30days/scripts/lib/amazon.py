@@ -407,11 +407,16 @@ def _norm(text: str) -> str:
 
 def _slug_name(url: Any) -> str:
     """The listing name from an Amazon product URL slug, or ""."""
-    path = urlparse(str(url or "")).path
+    try:
+        path = urlparse(str(url or "")).path
+    except ValueError:
+        return ""
     match = re.match(r"^/([^/]+)/dp/", path)
     if not match:
         return ""
     words = unquote(match.group(1)).replace("®", "").replace("™", "")
+    # A trademark sign the slug spelled out ("Tasti-CrispTM").
+    words = re.sub(r"(?<=[a-z])TM\b", "", words)
     name = " ".join(w for w in words.split("-") if w)
     # Slugs flatten "5-Compartment" to "5 Compartment"; rejoin a count
     # with its noun so the footer handle is not clipped to a bare digit.
@@ -433,8 +438,12 @@ def treg_search_record(row: Dict[str, Any]) -> Dict[str, Any]:
     # to one footer name and one review target. The product URL's slug still
     # carries the listing name, so read the name from there and keep the
     # byline as the brand.
-    if slug and len(slug) > len(title) and _norm(slug).startswith(_norm(title)):
-        name, brand = slug, title
+    # A byline is a short title the slug says more than. Some slugs carry
+    # the brand ("Bentgo-Leak-Proof-..."), others start at the product line
+    # ("TurboBlaze-Premium-..." under "Cosori"); prefix the brand onto those.
+    if slug and title and len(title.split()) <= 3 and len(slug.split()) > len(title.split()):
+        name = slug if _norm(slug).startswith(_norm(title)) else f"{title} {slug}"
+        brand = title
     record: Dict[str, Any] = {
         "asin": row.get("asin"),
         "url": row.get("url"),
