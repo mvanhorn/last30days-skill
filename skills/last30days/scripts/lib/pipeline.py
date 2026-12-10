@@ -1022,13 +1022,14 @@ def available_sources(
         )
     ):
         available.append("trustpilot")
-    # Amazon: opt-in additive source, dual-gated. The Bright Data CLI must be
-    # on the agent subprocess PATH and carry a credential signal, AND the run
-    # must ask for it -- the model per-run via --search, or the user durably
-    # via INCLUDE_SOURCES=amazon. Never inferred from topic shape: the engine
-    # misroutes most shopping phrasings, and auto-firing would spend a CLI
+    # Amazon: opt-in additive source, dual-gated. A backend must be ready (the
+    # Bright Data CLI on the agent subprocess PATH with a credential signal,
+    # or else TREG_API_KEY on the amazon.com storefront), AND the run must ask
+    # for it -- the model per-run via --search, or the user durably via
+    # INCLUDE_SOURCES=amazon. Never inferred from topic shape: the engine
+    # misroutes most shopping phrasings, and auto-firing would spend a key
     # owner's credits on runs that have nothing to do with products.
-    if brightdata.is_available(config) and (
+    if amazon.backend(config) is not None and (
         "amazon" in include_sources or (requested_sources and "amazon" in requested_sources)
     ):
         available.append("amazon")
@@ -2701,6 +2702,10 @@ def diagnose(
         "has_github": bool(config.get("GITHUB_TOKEN") or which("gh")),
         "brightdata_installed": brightdata_status["brightdata_installed"],
         "brightdata_authenticated": brightdata_status["brightdata_authenticated"],
+        # Which backend would serve the amazon source: "brightdata" when its
+        # CLI is ready, else "treg" when TREG_API_KEY is set and the store is
+        # amazon.com, else None. Opt-in is reported by available_sources.
+        "amazon_backend": amazon.backend(config),
         # Fresh browser session or a cached company record: the host resolves
         # a --trustpilot-domain only then. Local reads; never opens a browser.
         "trustpilot_can_run": (
@@ -3557,6 +3562,11 @@ def run(
     # lane's time budget for this topic (see ``_jobs_lane_budget``).
     # It goes into a copy, so the caller's config is left as it was.
     config = {**config, "_jobs_lane": {}}
+    if "amazon" in available:
+        # Pick the Amazon backend once, before the config is copied per
+        # stream, so retrieval, thin retry and finalize agree and a treg run
+        # shares one capped client.
+        amazon.run_backend(config)
     if not jobs_past_window and "jobs" in available and any(
         "jobs" in subquery.sources for subquery in plan.subqueries
     ):
@@ -5474,6 +5484,7 @@ def _finalize_items_by_source(
                     keyword=str((config or {}).get("_amazon_query") or "").strip() or topic,
                     elapsed=max(0.0, time.monotonic() - run_started),
                     deadline=finalization_deadline,
+                    backend=amazon.run_backend(config),
                 )
                 http.fixture_source_record(enrichment_request, schema.to_dict(items))
             else:
@@ -9627,8 +9638,15 @@ def _retrieve_stream_impl(
             str((config or {}).get("_amazon_query") or "").strip()
             or raw_topic or topic or subquery.search_query
         )
-        domain = str((config or {}).get("LAST30DAYS_AMAZON_DOMAIN") or amazon.DEFAULT_DOMAIN)
-        result = amazon.search_products(keyword, domain=domain, config=config)
+        domain = amazon.configured_domain(config)
+        amazon_backend = amazon.run_backend(config)
+        if amazon_backend == amazon.TREG:
+            result = amazon.search_products_treg(
+                keyword, config=config,
+                deadline_monotonic=(config or {}).get("_research_deadline"),
+            )
+        else:
+            result = amazon.search_products(keyword, domain=domain, config=config)
         products = amazon.parse_search_response(result, keyword, domain=domain)
         artifact = _result_outcome_artifact(source, result)
 
@@ -9651,6 +9669,7 @@ def _retrieve_stream_impl(
             config=config,
             elapsed=elapsed,
             keyword=keyword,
+            backend=amazon_backend,
         )
 
         # Record PARTIAL status if review lane was skipped or all pulls dropped

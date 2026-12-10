@@ -70,6 +70,8 @@ DIAGNOSE_TOP_KEYS = {
     "has_github",
     "brightdata_installed",
     "brightdata_authenticated",
+    # Added deliberately: which backend serves Amazon (brightdata, treg, or null).
+    "amazon_backend",
     "trustpilot_can_run",
     "x_pending_browser_auth",
     "available_sources",
@@ -200,6 +202,28 @@ class DiagnoseShapeCompat(unittest.TestCase):
     def test_top_level_key_set_is_frozen_with_keys_configured(self):
         payload = self._diagnose(FAKE_KEYED_CONFIG)
         self.assertEqual(DIAGNOSE_TOP_KEYS, set(payload.keys()))
+
+    def test_amazon_backend_names_the_serving_backend(self):
+        treg_key = {"TREG_API_KEY": "dummy-treg-secret-000"}
+        cases = (
+            ("bright data ready", True, {}, "brightdata"),
+            ("bright data wins over treg", True, treg_key, "brightdata"),
+            ("treg only", False, treg_key, "treg"),
+            ("treg on another store", False,
+             {**treg_key, "LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.co.uk"}, None),
+            ("neither", False, {}, None),
+        )
+        for label, bd_ready, extra, expected in cases:
+            with self.subTest(label):
+                rc, out = _run_cli(
+                    ["--diagnose"],
+                    {**FAKE_KEYLESS_CONFIG, **extra},
+                    extra_patches=(
+                        mock.patch("lib.brightdata.is_available", return_value=bd_ready),
+                    ),
+                )
+                self.assertEqual(0, rc)
+                self.assertEqual(expected, json.loads(out)["amazon_backend"])
 
     def test_nested_shapes_are_frozen(self):
         payload = self._diagnose(FAKE_KEYLESS_CONFIG)

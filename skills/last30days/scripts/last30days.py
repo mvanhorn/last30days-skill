@@ -1114,7 +1114,8 @@ def build_parser() -> argparse.ArgumentParser:
             "(--amazon-query='June Oven'), and a brand searches brand-plus-category "
             "(--amazon-query='Weber grill', not 'Weber' -- a bare brand keyword lands "
             "on an ad-heavy page that can miss the brand's own bestsellers). "
-            "Requires the brightdata CLI on PATH and logged in."
+            "Runs on the brightdata CLI (on PATH and logged in) when it is available, "
+            "else on TREG_API_KEY (amazon.com storefront only)."
         ),
     )
     parser.add_argument(

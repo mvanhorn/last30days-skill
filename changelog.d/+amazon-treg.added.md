@@ -1,0 +1,1 @@
+The opt-in `amazon` source now runs on `TREG_API_KEY` when the Bright Data CLI is unavailable (amazon.com storefront only), with the same product stats, review quotes and rating drift. Bright Data keeps priority when it is ready, and `--diagnose` reports the serving backend as `amazon_backend`.
