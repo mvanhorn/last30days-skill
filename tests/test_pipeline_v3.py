@@ -2796,7 +2796,7 @@ class TestAmazonOnTreg:
         assert items[0]["top_comments"][0]["date"] == "2026-12-04"
         assert not (artifact or {}).get("_source_outcome")
 
-    def test_bright_data_available_runs_bright_data_not_treg(self, treg_http, monkeypatch):
+    def test_treg_key_runs_treg_even_when_bright_data_is_ready(self, treg_http, monkeypatch):
         bd_calls = []
         monkeypatch.setattr(pipeline.brightdata, "is_available", lambda config=None: True)
         monkeypatch.setattr(
@@ -2805,8 +2805,8 @@ class TestAmazonOnTreg:
         )
         requests = treg_http({})
         items, _ = self._retrieve(dict(self.TREG))
-        assert requests == []
-        assert bd_calls == [pipeline.amazon.SEARCH_DATASET]
+        assert bd_calls == []
+        assert requests, "treg served no Amazon call"
         assert items == []
 
     def test_thin_retry_skips_amazon_on_treg_and_shares_the_client(self, monkeypatch):

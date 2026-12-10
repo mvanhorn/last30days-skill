@@ -207,7 +207,9 @@ class DiagnoseShapeCompat(unittest.TestCase):
         treg_key = {"TREG_API_KEY": "dummy-treg-secret-000"}
         cases = (
             ("bright data ready", True, {}, "brightdata"),
-            ("bright data wins over treg", True, treg_key, "brightdata"),
+            ("treg wins over bright data", True, treg_key, "treg"),
+            ("bright data serves the store treg cannot", True,
+             {**treg_key, "LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.co.uk"}, "brightdata"),
             ("treg only", False, treg_key, "treg"),
             ("treg on another store", False,
              {**treg_key, "LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.co.uk"}, None),

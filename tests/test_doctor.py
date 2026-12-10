@@ -2309,13 +2309,20 @@ class AmazonOnTreg(unittest.TestCase):
         self.assertNotEqual("ok", record["status"])
         self.assertIn("amazon.com storefront only", record["note"])
 
-    def test_bright_data_ready_keeps_the_cli_backend(self):
+    def test_treg_key_wins_even_when_bright_data_is_ready(self):
         with _Hermetic(probe_map={"brightdata": health.OK}), \
              mock.patch("lib.brightdata.is_installed", return_value=True), \
              mock.patch("lib.brightdata.has_credentials", return_value=True):
             record = doctor.build_report(
                 {**self.TREG, "INCLUDE_SOURCES": "amazon"}
             )["sources"]["amazon"]
+        self.assertEqual("treg", record["active_backend"])
+
+    def test_bright_data_without_a_treg_key_keeps_the_cli_backend(self):
+        with _Hermetic(probe_map={"brightdata": health.OK}), \
+             mock.patch("lib.brightdata.is_installed", return_value=True), \
+             mock.patch("lib.brightdata.has_credentials", return_value=True):
+            record = doctor.build_report({"INCLUDE_SOURCES": "amazon"})["sources"]["amazon"]
         self.assertEqual("ok", record["status"])
         self.assertNotEqual("treg", record["active_backend"])
         self.assertEqual("brightdata", record["cli"]["name"])

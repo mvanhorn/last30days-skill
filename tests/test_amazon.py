@@ -1108,9 +1108,18 @@ def _http_error(code):
 
 
 class TestTregBackendChoice:
-    def test_bright_data_keeps_priority(self, monkeypatch):
+    def test_treg_takes_priority_over_bright_data(self, monkeypatch):
         monkeypatch.setattr(brightdata, "is_available", lambda config=None: True)
-        assert amazon.backend(_treg_config()) == amazon.BRIGHTDATA
+        assert amazon.backend(_treg_config()) == amazon.TREG
+
+    def test_bright_data_serves_storefronts_treg_cannot(self, monkeypatch):
+        monkeypatch.setattr(brightdata, "is_available", lambda config=None: True)
+        uk = _treg_config(LAST30DAYS_AMAZON_DOMAIN="https://www.amazon.co.uk")
+        assert amazon.backend(uk) == amazon.BRIGHTDATA
+
+    def test_bright_data_serves_without_a_treg_key(self, monkeypatch):
+        monkeypatch.setattr(brightdata, "is_available", lambda config=None: True)
+        assert amazon.backend({}) == amazon.BRIGHTDATA
 
     def test_treg_serves_when_bright_data_is_unavailable(self, monkeypatch):
         monkeypatch.setattr(brightdata, "is_available", lambda config=None: False)
@@ -1332,3 +1341,47 @@ class TestTregEnrichment:
         assert len(item.metadata["top_comments"]) == 10
         assert item.metadata["stats"]["recent_n"] == 5
         assert item.metadata["stats"]["all_time"] == 4.4
+
+
+class TestTregBylineTitles:
+    """treg search rows whose title is only the brand byline."""
+
+    def _row(self, title, url):
+        return {"asin": "B08B115T54", "title": title, "url": url, "rating": 4.7,
+                "reviews": 64710, "price": "$24.99", "sponsored": False}
+
+    def test_byline_title_reads_the_name_from_the_url_slug(self):
+        record = amazon.treg_search_record(self._row(
+            "Bentgo",
+            "https://www.amazon.com/Bentgo-Leak-Proof-5-Compartment-Bento-Style-Lunch/dp/B08B115T54",
+        ))
+        assert record["brand"] == "Bentgo"
+        assert record["name"] == "Bentgo Leak Proof 5-Compartment Bento Style Lunch"
+
+    def test_registered_mark_in_the_slug_is_dropped(self):
+        record = amazon.treg_search_record(self._row(
+            "Bentgo",
+            "https://www.amazon.com/Bentgo%C2%AE-Modern-Leak-Resistant-Compartments/dp/B08R6CMC9H",
+        ))
+        assert record["name"] == "Bentgo Modern Leak Resistant Compartments"
+
+    def test_full_title_is_kept(self):
+        title = "Bentgo Kids Prints Leak-Proof 5-Compartment Bento-Style Kids Lunch Box"
+        record = amazon.treg_search_record(self._row(
+            title, "https://www.amazon.com/Bentgo-Kids-Prints/dp/B097GGRR46",
+        ))
+        assert record["name"] == title
+        assert "brand" not in record
+
+    def test_byline_products_stay_distinct_review_targets(self):
+        slugs = ["Bentgo-Leak-Proof-5-Compartment-Bento-Style-Lunch",
+                 "Bentgo-Modern-Leak-Resistant-Compartments-Dishwasher",
+                 "Bentgo-Stackable-3-Piece-Lunch-Box"]
+        rows = [dict(self._row("Bentgo", f"https://www.amazon.com/{s}/dp/B00000000{i}"),
+                     asin=f"B00000000{i}") for i, s in enumerate(slugs)]
+        products = amazon.parse_search_response(
+            {"records": [amazon.treg_search_record(r) for r in rows]},
+            "Bentgo lunch box", domain="https://www.amazon.com",
+        )
+        targets = amazon.select_enrichment_targets(products, limit=3, keyword="Bentgo lunch box")
+        assert len(targets) == 3
