@@ -8,7 +8,9 @@ and every other source faked at ``_retrieve_stream``, and read the report.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+import json
+from datetime import date, datetime, timedelta
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -268,3 +270,145 @@ def test_a_failed_second_page_keeps_page_one_and_marks_the_read_incomplete():
     profile = report.artifacts["person_profile"]
     assert profile["posts_read"] is False
     assert profile["in_window_posts"] == 1
+
+
+# -- treg ------------------------------------------------------------------------
+
+TREG_URL = "https://www.linkedin.com/in/dana-okafor-nwf"
+TREG_POSTS = "https://treg.to/call/treg.linkedin.user.posts"
+TREG_KEY = {"TREG_API_KEY": "treg-test-token"}
+# Days ago for each fixture post, in fixture order: three in the window (the
+# second a reshare of another member's post), seven older, one past a year.
+FIXTURE_DAYS = [5, 12, 20, 40, 70, 100, 130, 160, 190, 220, 500]
+STORED_POSTS = [
+    {"url": "https://www.linkedin.com/posts/dana-okafor-nwf-stored-1", "date": _days_ago(4),
+     "text": "Kicking off the winter peak plan with the dispatch team.", "is_reshare": False},
+    {"url": "https://www.linkedin.com/posts/dana-okafor-nwf-stored-2", "date": _days_ago(75),
+     "text": "Summer recap from the freight desk.", "is_reshare": False},
+]
+
+
+def _treg_posts_body() -> dict:
+    """The fictional routed treg posts fixture, re-dated relative to today."""
+    body = json.loads(
+        (Path(__file__).parent / "fixtures" / "treg" / "posts_dana_okafor.json").read_text(encoding="utf-8")
+    )
+    for element, days in zip(body["raw"]["elements"], FIXTURE_DAYS, strict=True):
+        day = _days_ago(days)
+        element["postedAt"]["date"] = f"{day}T09:00:00.000Z"
+        element["postedAt"]["timestamp"] = int(
+            datetime.fromisoformat(f"{day}T09:00:00+00:00").timestamp() * 1000
+        )
+    return body
+
+
+def _treg_context(**overrides) -> person.PersonContext:
+    ctx = _context(
+        linkedin_url=TREG_URL, anchors=["Northwind Freight", TREG_URL],
+        match_basis=["LinkedIn URL supplied by user"],
+        profile={"source": "treg", "current_roles": []},
+    )
+    for key, value in overrides.items():
+        setattr(ctx, key, value)
+    return ctx
+
+
+def _treg_http(*, error: http.HTTPError | None = None):
+    calls: list[dict] = []
+
+    def request(method, url, **kwargs):
+        calls.append({"url": url, "json": kwargs.get("json_data"), "headers": kwargs.get("headers")})
+        assert url == TREG_POSTS, url
+        if error is not None:
+            raise error
+        return _treg_posts_body()
+
+    return request, calls
+
+
+def test_treg_reads_posts_first_even_when_the_profile_read_stored_posts():
+    ctx = _treg_context(profile={"source": "scrapecreators", "posts": list(STORED_POSTS)})
+    config = {**TREG_KEY, "SCRAPECREATORS_API_KEY": "sc-key", "DEEPLINE_API_KEY": "dl-key", "_person": ctx}
+    assert pipeline._person_posts_mode(config) == "treg"
+
+
+def test_treg_posts_rank_in_window_and_older_posts_go_to_the_profile_block():
+    ctx = _treg_context()
+    request, calls = _treg_http()
+    report = _run({**TREG_KEY, "_person": ctx}, request=request)
+
+    assert len(calls) == 1
+    assert calls[0]["json"] == {"linkedin_handle": "dana-okafor-nwf"}
+    assert calls[0]["headers"]["X-Treg-Route-Prefer"] == "harvestapi"
+    items = report.items_by_source["linkedin_profile"]
+    assert len(items) == 3
+    assert all(item.author == NAME for item in items)
+    for item in items:
+        assert {"likes", "comments", "shares"} <= set(item.engagement)
+        assert item.engagement["likes"] >= 40
+    reshares = [item for item in items if item.metadata["is_reshare"]]
+    assert [item.url for item in reshares] == [
+        "https://www.linkedin.com/posts/lee-marsh-podcasts_episode-12-activity-7400000000000000001-EfGh",
+    ]
+
+    profile = report.artifacts["person_profile"]
+    older = profile["older_posts"]
+    assert len(older) == pipeline.PERSON_OLDER_POSTS_MAX
+    assert [post["date"] for post in older] == [_days_ago(days) for days in FIXTURE_DAYS[3:9]]
+    assert profile["posts_read"] is True
+    assert profile["in_window_posts"] == 3
+    assert report.source_status["linkedin_profile"].items_returned == 3
+
+
+def test_treg_out_of_credits_without_stored_posts_is_payment_required():
+    ctx = _treg_context()
+    request, _ = _treg_http(error=http.HTTPError("HTTP 402", status_code=402))
+    report = _run({**TREG_KEY, "_person": ctx}, request=request)
+
+    status = report.source_status["linkedin_profile"]
+    assert status.state == "payment-required"
+    assert "treg" in status.detail
+    assert report.artifacts["person_profile"]["posts_read"] is False
+
+
+def test_treg_timeout_is_a_timeout_outcome():
+    ctx = _treg_context()
+    request, calls = _treg_http(error=http.HTTPError("timed out", outcome_state="timeout"))
+    report = _run({**TREG_KEY, "_person": ctx}, request=request)
+
+    assert len(calls) == 1
+    assert report.source_status["linkedin_profile"].state == "timeout"
+
+
+def test_treg_failure_falls_back_to_the_stored_posts_and_says_so():
+    ctx = _treg_context(profile={"source": "scrapecreators", "posts": list(STORED_POSTS)})
+    request, calls = _treg_http(error=http.HTTPError("HTTP 402", status_code=402))
+    report = _run({**TREG_KEY, "SCRAPECREATORS_API_KEY": "sc-key", "_person": ctx}, request=request)
+
+    assert len(calls) == 1
+    assert [i.url for i in report.items_by_source["linkedin_profile"]] == [STORED_POSTS[0]["url"]]
+    status = report.source_status["linkedin_profile"]
+    assert status.state == "ok"
+    assert "treg" in status.detail and "out of credits" in status.detail
+    assert report.artifacts["person_profile"]["posts_read"] is True
+    assert len(report.artifacts["person_profile"]["older_posts"]) == 1
+
+
+def test_deepline_keeps_the_posts_lane_without_a_treg_key():
+    assert pipeline._person_posts_mode({"DEEPLINE_API_KEY": "dl-key", "_person": _treg_context()}) == "deepline"
+
+
+@pytest.mark.parametrize("config", [
+    # A looked-up profile, LinkedIn not opted in.
+    {**TREG_KEY, "DEEPLINE_API_KEY": "dl-key", "_person": _context()},
+    # A supplied URL, but linkedin is excluded.
+    {**TREG_KEY, "DEEPLINE_API_KEY": "dl-key", "EXCLUDE_SOURCES": "linkedin", "_person": _treg_context()},
+])
+def test_treg_posts_need_consent(config):
+    assert pipeline._person_posts_mode(config) == "deepline"
+
+
+def test_opted_in_looked_up_profile_reads_posts_through_treg():
+    config = {**TREG_KEY, "INCLUDE_SOURCES": "linkedin", "_person": _context()}
+    assert pipeline._person_posts_mode(config) == "treg"
+    assert pipeline._person_posts_mode({**TREG_KEY, "_person": _context()}, ["linkedin"]) == "treg"

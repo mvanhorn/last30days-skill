@@ -57,7 +57,7 @@ if os.name == "nt":
 SCRIPT_DIR = Path(__file__).parent.resolve()
 sys.path.insert(0, str(SCRIPT_DIR))
 
-from lib import company_resolve, competitors as competitors_mod, corpus, dates, discovery_handoff, env, fetch_memo, freshness, health, html_render, http, patents, permission_preflight, person, pipeline, proxy, reddit, reddit_arctic, reddit_discover, reddit_envelope, reddit_health, reddit_search, reddit_session, registers, render, report_checklist, schema, shortform_envelope, subproc, ui, web_search_keyless, x_envelope, yahoo_finance
+from lib import company_resolve, competitors as competitors_mod, corpus, dates, discovery_handoff, env, fetch_memo, freshness, health, html_render, http, patents, permission_preflight, person, pipeline, proxy, reddit, reddit_arctic, reddit_discover, reddit_envelope, reddit_health, reddit_search, reddit_session, registers, render, report_checklist, schema, shortform_envelope, subproc, treg, ui, web_search_keyless, x_envelope, yahoo_finance
 from lib.private_files import replace_private_text
 
 atexit.register(subproc.cleanup_children)
@@ -1114,7 +1114,8 @@ def build_parser() -> argparse.ArgumentParser:
             "(--amazon-query='June Oven'), and a brand searches brand-plus-category "
             "(--amazon-query='Weber grill', not 'Weber' -- a bare brand keyword lands "
             "on an ad-heavy page that can miss the brand's own bestsellers). "
-            "Requires the brightdata CLI on PATH and logged in."
+            "Runs on the brightdata CLI (on PATH and logged in) when it is available, "
+            "else on TREG_API_KEY (amazon.com storefront only)."
         ),
     )
     parser.add_argument(
@@ -6207,6 +6208,10 @@ def _main(
             # Snapshot an immutable-by-convention base dict before fan-out
             # spawns worker threads so no thread iterates or mutates a shared
             # config concurrently.
+            # One treg client for the whole comparison, made after the entity
+            # count sets its caps and before the per-entity copies, so every
+            # entity shares those caps and a 402 stops them all.
+            treg.shared(config)
             peer_base_config = dict(config)
             main_run_config = dict(peer_base_config)
 

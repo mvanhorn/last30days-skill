@@ -56,6 +56,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from . import (
+    amazon,
     backends,
     brightdata,
     deepline,
@@ -68,6 +69,7 @@ from . import (
     proxy,
     reddit_health,
     rust_accel,
+    treg,
     trustpilot,
     x_api,
 )
@@ -239,6 +241,7 @@ KEY_PRESENCE_VARS = (
     "XQUIK_API_KEY",
     "X_BEARER_TOKEN",
     "DEEPLINE_API_KEY",
+    "TREG_API_KEY",
     "BRIGHTDATA_API_KEY",
     "BRAVE_API_KEY",
     "EXA_API_KEY",
@@ -1056,14 +1059,55 @@ def _trustpilot_record(config):
     return record
 
 
+def _amazon_on_treg(config) -> bool:
+    """True when treg, not the Bright Data CLI, serves Amazon this setup."""
+    try:
+        return amazon.backend(config) == amazon.TREG
+    except Exception:
+        return False
+
+
+def _cli_not_needed(source: str, config) -> bool:
+    """A CLI dependency a source does not use with its active backend.
+
+    Amazon on treg needs no brightdata binary, so its missing CLI is neither
+    a required-CLI record nor a probe that would read the source as broken.
+    """
+    return source == "amazon" and _amazon_on_treg(config)
+
+
 def _amazon_record(config):
-    """Amazon buyer signals: CLI-gated, auth-gated, AND opt-in-gated.
+    """Amazon buyer signals: backend-gated AND opt-in-gated.
 
     Unlike the other CLI-gated sources, a present binary is not enough --
     the Bright Data CLI owns its own login, AND pipeline.available_sources()
-    requires INCLUDE_SOURCES=amazon (or --search amazon). Report those states
+    requires INCLUDE_SOURCES=amazon (or --search amazon). Without the CLI,
+    TREG_API_KEY serves the amazon.com storefront. Report those states
     separately so doctor and the pipeline agree.
     """
+    if _amazon_on_treg(config):
+        requires = "TREG_API_KEY (amazon.com storefront) + INCLUDE_SOURCES=amazon"
+        detail = "treg serves Amazon (TREG_API_KEY set); the brightdata CLI is not needed"
+        if "amazon" in env.include_sources(config):
+            return _record(
+                status=health.OK, active_backend=amazon.TREG, detail=detail, requires=requires,
+            )
+        return _record(
+            status="opt-in",
+            active_backend=amazon.TREG,
+            fix="add amazon to INCLUDE_SOURCES (or request it via --search amazon)",
+            note="treg key set; opt-in, never auto-activates",
+            detail=detail,
+            requires=requires,
+        )
+    record = _amazon_brightdata_record(config)
+    reason = amazon.treg_unavailable_reason(config)
+    if reason:
+        record["note"] = f"{record['note']}; {reason}" if record.get("note") else reason
+    return record
+
+
+def _amazon_brightdata_record(config):
     probe = health.probe_dependency(brightdata.CLI_BIN)
     requires = f"{brightdata.CLI_BIN} on the agent-subprocess PATH, logged in + INCLUDE_SOURCES=amazon"
     if probe.ok:
@@ -1200,7 +1244,20 @@ def _meta_ads_record(config):
 def _linkedin_record(config):
     requires = "SCRAPECREATORS_API_KEY + INCLUDE_SOURCES=linkedin"
     if not config.get("SCRAPECREATORS_API_KEY"):
-        return _record(status="unconfigured", requires=requires, fix=_sc_fix())
+        if not treg.is_available(config):
+            return _record(status="unconfigured", requires=requires, fix=_sc_fix())
+        # The pipeline runs LinkedIn on treg when only TREG_API_KEY is set.
+        requires = "TREG_API_KEY + INCLUDE_SOURCES=linkedin"
+        if "linkedin" in env.include_sources(config):
+            return _record(
+                status=health.OK, requires=requires, active_backend=amazon.TREG,
+                note="will use: treg (no ScrapeCreators key set)",
+            )
+        return _record(
+            status="opt-in", requires=requires, active_backend=amazon.TREG,
+            fix="add linkedin to INCLUDE_SOURCES (or request it via --search linkedin)",
+            note="treg key present; power-user opt-in, never auto-activates",
+        )
     if "linkedin" in env.include_sources(config):
         return _record(status=health.OK, requires=requires)
     return _record(
@@ -1213,18 +1270,31 @@ def _linkedin_record(config):
 def _deepline_record(config):
     """Person-run lanes (LinkedIn profile and posts, name lookup).
 
-    Uses the run's own availability check, so doctor and a person run agree.
+    Deepline or treg covers them. Uses the run's own availability checks, so
+    doctor and a person run agree.
     """
-    requires = "DEEPLINE_API_KEY; used by person runs only"
-    if not deepline.is_available(config):
+    requires = "DEEPLINE_API_KEY or TREG_API_KEY; used by person runs only"
+    has_deepline = deepline.is_available(config)
+    has_treg = treg.is_available(config)
+    if not has_deepline and not has_treg:
         return _record(
             status="unconfigured", requires=requires,
-            fix="set DEEPLINE_API_KEY to read LinkedIn profiles and posts in person runs",
+            fix="set DEEPLINE_API_KEY or TREG_API_KEY to read LinkedIn profiles and posts in person runs",
         )
-    return _record(
-        status=health.OK, requires=requires,
-        note="key present; paid calls run only for a person run",
-    )
+    if has_deepline and has_treg:
+        note = (
+            "deepline and treg keys present; treg reads the person's posts first, "
+            "Deepline keeps the name lookup; paid calls run only for a person run"
+        )
+    elif has_treg:
+        note = (
+            "treg key present; reads profiles and posts when LinkedIn is opted in "
+            "or a URL is supplied, and looks a profile up only with an employer "
+            "or work email; paid calls run only for a person run"
+        )
+    else:
+        note = "deepline key present; paid calls run only for a person run"
+    return _record(status=health.OK, requires=requires, note=note)
 
 
 def _pinterest_record(config):
@@ -1857,7 +1927,7 @@ def build_report(config: Dict[str, Any]) -> Dict[str, Any]:
     # sharing yt-dlp) do not spawn duplicate probes.
     cli_probes: Dict[str, Any] = {}
     for source, cli_name in CLI_DEPENDENCIES.items():
-        if _is_excluded(source, excluded):
+        if _is_excluded(source, excluded) or _cli_not_needed(source, config):
             continue
         record = sources.get(source)
         if record is None:
@@ -2459,6 +2529,7 @@ def _config_fingerprint(config: Dict[str, Any]) -> str:
         "corpus_dirs": permission_preflight._configured_corpus_dirs(config),
         "pins": {var: str(config.get(var) or "") for var in _FINGERPRINT_PIN_VARS},
         "include_sources": str(config.get("INCLUDE_SOURCES") or ""),
+        "amazon_domain": str(config.get("LAST30DAYS_AMAZON_DOMAIN") or ""),
         "exclude_sources": str(config.get("EXCLUDE_SOURCES") or ""),
         "trustpilot_no_browser": _cfg_or_env(trustpilot.NO_BROWSER_ENV),
         "telegram_sources": _cfg_or_env("TELEGRAM_SOURCES"),
@@ -2928,7 +2999,7 @@ def _probe_sources(config: Dict[str, Any], timeout: int) -> Dict[str, Dict[str, 
     excluded = env.exclude_sources(config)
     names = tuple(
         name for name in _probeable_sources()
-        if not _is_excluded(name, excluded)
+        if not _is_excluded(name, excluded) and not _cli_not_needed(name, config)
     )
     results: Dict[str, Dict[str, Any]] = {}
     cli_lead: Dict[str, str] = {}
@@ -3059,7 +3130,7 @@ def run(
         excluded = env.exclude_sources(config)
         probeable = tuple(
             name for name in _probeable_sources()
-            if not _is_excluded(name, excluded)
+            if not _is_excluded(name, excluded) and not _cli_not_needed(name, config)
         )
         sys.stderr.write(
             f"[last30days] doctor live probe: checking {len(probeable)} free/CLI "

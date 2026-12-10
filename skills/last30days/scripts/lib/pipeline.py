@@ -64,6 +64,7 @@ from . import (
     permission_preflight,
     perplexity,
     person,
+    person_linkedin,
     pinterest,
     planner,
     podcasts,
@@ -91,6 +92,7 @@ from . import (
     threads,
     tiktok,
     topic_shape,
+    treg,
     truthsocial,
     trustpilot,
     v2ex,
@@ -1000,14 +1002,14 @@ def available_sources(
     # consent pattern as Perplexity). Unlike tiktok/instagram, which are
     # offered during SKILL.md Step 0 onboarding, LinkedIn is power-user-only
     # and must not silently activate for existing SCRAPECREATORS_API_KEY
-    # holders.
-    if config.get("SCRAPECREATORS_API_KEY") and (
+    # holders. TREG_API_KEY runs it when no ScrapeCreators key is set.
+    if (config.get("SCRAPECREATORS_API_KEY") or treg.is_available(config)) and (
         "linkedin" in include_sources or (requested_sources and "linkedin" in requested_sources)
     ):
         available.append("linkedin")
     # The person's own LinkedIn posts: a person run only, with a profile read
     # from an anchored URL. Never a keyword search, so no other run gets it.
-    if _person_posts_mode(config):
+    if _person_posts_mode(config, requested_sources):
         available.append(PERSON_POSTS_SOURCE)
     # Trustpilot: opt-in additive source via INCLUDE_SOURCES=trustpilot (same
     # consent pattern as Perplexity/LinkedIn). Off by default -- unlike arXiv and
@@ -1022,13 +1024,14 @@ def available_sources(
         )
     ):
         available.append("trustpilot")
-    # Amazon: opt-in additive source, dual-gated. The Bright Data CLI must be
-    # on the agent subprocess PATH and carry a credential signal, AND the run
-    # must ask for it -- the model per-run via --search, or the user durably
-    # via INCLUDE_SOURCES=amazon. Never inferred from topic shape: the engine
-    # misroutes most shopping phrasings, and auto-firing would spend a CLI
+    # Amazon: opt-in additive source, dual-gated. A backend must be ready (the
+    # Bright Data CLI on the agent subprocess PATH with a credential signal,
+    # or else TREG_API_KEY on the amazon.com storefront), AND the run must ask
+    # for it: the model per-run via --search, or the user durably via
+    # INCLUDE_SOURCES=amazon. Never inferred from topic shape: the engine
+    # misroutes most shopping phrasings, and auto-firing would spend a key
     # owner's credits on runs that have nothing to do with products.
-    if brightdata.is_available(config) and (
+    if amazon.backend(config) is not None and (
         "amazon" in include_sources or (requested_sources and "amazon" in requested_sources)
     ):
         available.append("amazon")
@@ -2701,6 +2704,10 @@ def diagnose(
         "has_github": bool(config.get("GITHUB_TOKEN") or which("gh")),
         "brightdata_installed": brightdata_status["brightdata_installed"],
         "brightdata_authenticated": brightdata_status["brightdata_authenticated"],
+        # Which backend would serve the amazon source: "brightdata" when its
+        # CLI is ready, else "treg" when TREG_API_KEY is set and the store is
+        # amazon.com, else None. Opt-in is reported by available_sources.
+        "amazon_backend": amazon.backend(config),
         # Fresh browser session or a cached company record: the host resolves
         # a --trustpilot-domain only then. Local reads; never opens a browser.
         "trustpilot_can_run": (
@@ -3557,6 +3564,14 @@ def run(
     # lane's time budget for this topic (see ``_jobs_lane_budget``).
     # It goes into a copy, so the caller's config is left as it was.
     config = {**config, "_jobs_lane": {}}
+    # One treg client per run, made before the per-stream and thin-retry
+    # copies, so every lane shares its call caps and its 402 stop.
+    treg.shared(config)
+    if "amazon" in available:
+        # Pick the Amazon backend once, before the config is copied per
+        # stream, so retrieval, thin retry and finalize agree and a treg run
+        # shares one capped client.
+        amazon.run_backend(config)
     if not jobs_past_window and "jobs" in available and any(
         "jobs" in subquery.sources for subquery in plan.subqueries
     ):
@@ -3728,7 +3743,7 @@ def run(
 
         # The person's own LinkedIn posts: one read, in the same executor and
         # under the same deadline as every other stream.
-        person_posts_mode = _person_posts_mode(config)
+        person_posts_mode = _person_posts_mode(config, requested_sources)
         if (
             person_posts_mode
             and not mock
@@ -5474,6 +5489,7 @@ def _finalize_items_by_source(
                     keyword=str((config or {}).get("_amazon_query") or "").strip() or topic,
                     elapsed=max(0.0, time.monotonic() - run_started),
                     deadline=finalization_deadline,
+                    backend=amazon.run_backend(config),
                 )
                 http.fixture_source_record(enrichment_request, schema.to_dict(items))
             else:
@@ -5809,17 +5825,26 @@ _PERSON_POSTS_FAILURE_STATES: dict[str, str] = {
 }
 
 
-def _person_posts_mode(config: dict[str, Any]) -> str | None:
-    """How this run reads the person's posts: "stored", "deepline", or None.
+def _person_posts_mode(
+    config: dict[str, Any], requested_sources: list[str] | None = None,
+) -> str | None:
+    """How this run reads the person's posts: "treg", "stored", "deepline", or None.
 
     Only a person run whose LinkedIn profile was read from an anchored URL
-    qualifies. A ScrapeCreators profile read already returned the posts
-    ("stored"); otherwise a Deepline key reads them ("deepline").
+    qualifies. treg goes first when its key is set and the treg consent rule
+    holds (LinkedIn opted in or the URL supplied, and linkedin not excluded).
+    Otherwise a ScrapeCreators profile read already returned the posts
+    ("stored"), or a Deepline key reads them ("deepline").
     """
     ctx = config.get("_person")
     if ctx is None or ctx.linkedin_status != person.LINKEDIN_CHECKED or not ctx.linkedin_url:
         return None
     profile = ctx.profile or {}
+    if person_linkedin.treg_allowed(
+        ctx, config, requested_sources,
+        supplied=person_linkedin.SUPPLIED_BASIS in ctx.match_basis,
+    ):
+        return "treg"
     if profile.get("source") == "scrapecreators" and profile.get("posts"):
         return "stored"
     if deepline.is_available(config):
@@ -5827,11 +5852,39 @@ def _person_posts_mode(config: dict[str, Any]) -> str | None:
     return None
 
 
-def _read_person_posts(
-    profile_url: str, config: dict[str, Any], from_date: str,
+def _post_read_failure(status: str, detail: str, via: str) -> dict[str, Any]:
+    state = _PERSON_POSTS_FAILURE_STATES.get(status, "error")
+    text = f"LinkedIn posts read{via} failed: {status}"
+    if detail:
+        text += f" ({detail})"
+    return {"state": state, "detail": text}
+
+
+def _read_treg_person_posts(
+    profile_url: str, config: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-    """Up to two pages of the person's posts from Deepline, and the failure that
-    ended the read before any post arrived (None when the read worked)."""
+    """One page of the person's posts from treg (it takes no limit and the
+    run reads no second page), and the failure, or None when it worked."""
+    client = treg.shared(config)
+    if client is None:
+        return [], {"state": schema.SKIPPED_UNCONFIGURED, "detail": "No treg key", "attempted": False}
+    handle = treg.handle_from_url(profile_url)
+    if not handle:
+        return [], {"state": "error", "detail": "LinkedIn posts read via treg failed: no profile handle"}
+    result = client.get_posts(handle, deadline_monotonic=config.get("_research_deadline"))
+    if result["status"] != treg.OK:
+        return [], _post_read_failure(result["status"], result.get("detail") or "", " via treg")
+    return list((result["data"] or {}).get("posts") or []), None
+
+
+def _read_person_posts(
+    profile_url: str, config: dict[str, Any], from_date: str, mode: str = "deepline",
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """The person's posts (one treg page, or up to two Deepline pages), and
+    the failure that ended the read before any post arrived (None when the
+    read worked)."""
+    if mode == "treg":
+        return _read_treg_person_posts(profile_url, config)
     import uuid
 
     client = deepline.from_config(config, uuid.uuid4().hex)
@@ -5850,15 +5903,12 @@ def _read_person_posts(
             pagination_token=token,
         )
         if result["status"] != deepline.OK:
-            state = _PERSON_POSTS_FAILURE_STATES.get(result["status"], "error")
-            detail = f"LinkedIn posts read failed: {result['status']}"
-            if result.get("detail"):
-                detail += f" ({result['detail']})"
+            failure = _post_read_failure(result["status"], result.get("detail") or "", "")
             if posts:
                 # A later page failed: keep the posts already read, but the
                 # read is incomplete, so the count is a floor, not a total.
-                return posts, {"state": state, "detail": detail, "partial": True}
-            return [], {"state": state, "detail": detail}
+                return posts, {**failure, "partial": True}
+            return [], failure
         page = result["data"] or {}
         posts.extend(page.get("posts") or [])
         token = page.get("next_token")
@@ -5935,11 +5985,17 @@ def _fetch_person_posts(
     Never raises: a failure is an outcome, and the generic transient retry
     must not re-run this lane through the keyword-search path.
     """
+    fallback_note = ""
     try:
         if mode == "stored":
             posts, failure = list(stored_posts), None
         else:
-            posts, failure = _read_person_posts(profile_url, config, from_date)
+            posts, failure = _read_person_posts(profile_url, config, from_date, mode)
+            if mode == "treg" and failure is not None and stored_posts:
+                # The ScrapeCreators profile read already holds posts: use
+                # them, and say the treg read failed.
+                fallback_note = f"{failure['detail']}; used the posts from the profile read"
+                posts, failure = list(stored_posts), None
         in_window, older = _split_person_posts(
             posts, author=author, from_date=from_date, to_date=to_date,
             owner_id=profile_url.rstrip("/").rsplit("/", 1)[-1],
@@ -5958,10 +6014,13 @@ def _fetch_person_posts(
     elif not in_window:
         # Like a pinned GitHub user with no activity: recorded, never
         # backfilled with a keyword search for the name.
+        detail = "No LinkedIn posts by the person in the window"
         artifact["_source_outcome"] = {
             "state": schema.NO_RESULTS,
-            "detail": "No LinkedIn posts by the person in the window",
+            "detail": f"{detail}; {fallback_note}" if fallback_note else detail,
         }
+    elif fallback_note:
+        artifact["_source_outcome_detail"] = fallback_note
     log.source_log(
         "LinkedIn profile",
         f"{len(in_window)} post(s) in the window, {len(older)} older",
@@ -7627,6 +7686,9 @@ def _retry_thin_sources(
             if source not in planned_sources:
                 planned_sources.append(source)
     _skip = (skip_sources or set()) | THIN_RETRY_EXEMPT
+    if amazon.run_backend(config) == amazon.TREG:
+        # treg allows one Amazon search per run, so a retry could only fail.
+        _skip = _skip | {"amazon"}
     thin_sources = [
         source
         for source in planned_sources
@@ -9465,6 +9527,24 @@ def _retrieve_stream_impl(
             )
     if source == "linkedin":
         token = config.get("SCRAPECREATORS_API_KEY", "")
+        if not token and treg.is_available(config):
+            # No ScrapeCreators key: the same search and author enrichment on treg.
+            li_deadline = time.monotonic() + linkedin.SEARCH_BUDGET_SECONDS
+            research_deadline = config.get("_research_deadline")
+            if isinstance(research_deadline, (int, float)):
+                li_deadline = min(li_deadline, float(research_deadline))
+            result = linkedin.search_linkedin_treg(
+                subquery.search_query, from_date, to_date, config,
+                deadline_monotonic=li_deadline,
+            )
+            items = linkedin.parse_linkedin_response(
+                result, from_date=from_date, to_date=to_date
+            )
+            items += linkedin.enrich_author_posts_treg(
+                items, raw_topic or topic, config, from_date=from_date, to_date=to_date,
+                deadline_monotonic=li_deadline,
+            )
+            return items, _result_outcome_artifact(source, result)
         result = linkedin.search_linkedin(
             subquery.search_query,
             from_date,
@@ -9627,8 +9707,15 @@ def _retrieve_stream_impl(
             str((config or {}).get("_amazon_query") or "").strip()
             or raw_topic or topic or subquery.search_query
         )
-        domain = str((config or {}).get("LAST30DAYS_AMAZON_DOMAIN") or amazon.DEFAULT_DOMAIN)
-        result = amazon.search_products(keyword, domain=domain, config=config)
+        domain = amazon.configured_domain(config)
+        amazon_backend = amazon.run_backend(config)
+        if amazon_backend == amazon.TREG:
+            result = amazon.search_products_treg(
+                keyword, config=config,
+                deadline_monotonic=(config or {}).get("_research_deadline"),
+            )
+        else:
+            result = amazon.search_products(keyword, domain=domain, config=config)
         products = amazon.parse_search_response(result, keyword, domain=domain)
         artifact = _result_outcome_artifact(source, result)
 
@@ -9651,6 +9738,7 @@ def _retrieve_stream_impl(
             config=config,
             elapsed=elapsed,
             keyword=keyword,
+            backend=amazon_backend,
         )
 
         # Record PARTIAL status if review lane was skipped or all pulls dropped

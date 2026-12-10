@@ -160,10 +160,13 @@ def test_skill_archive_keeps_runtime_without_development_assets(packaged_skill):
         assert len(files) <= 200
         assert "last30days/scripts/lib/vendor/bird-search/bird-search.mjs" in files
         assert "last30days/scripts/watchlist.py" in files
-        assert not any(path.startswith("last30days/assets/") for path in files)
+        assert not any(path.startswith(("last30days/assets/", "last30days/agents/")) for path in files)
         assert files.isdisjoint(
             f"last30days/scripts/{name}"
-            for name in ("compare.sh", "verify_v3.py", "test_device_auth.py", "test-v1-vs-v2.sh")
+            for name in (
+                "build-skill.sh", "compare.sh", "evaluate_search_quality.py", "verify_v3.py",
+                "test_device_auth.py", "test-v1-vs-v2.sh",
+            )
         )
 
 
@@ -202,7 +205,7 @@ def test_skill_archive_accepts_200_files_and_preserves_last_build_when_over_limi
     tmp_path, minimal_package_source,
 ):
     library, commit_and_build = minimal_package_source
-    for index in range(197):
+    for index in range(198):
         (library / f"module_{index}.py").touch()
     (library / "additional_runtime.py").write_text("PACKAGED = True\n", encoding="utf-8")
 
