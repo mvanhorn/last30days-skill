@@ -24,9 +24,11 @@ Field names and quirks below are verified against live payloads pulled
 (``review_posted_date``, ``review_header``, ``badge``) and are repaired
 here rather than downstream.
 
-Backends: Bright Data runs whenever its CLI is available. Otherwise a
-``TREG_API_KEY`` runs the same two stages on treg (amazon.com storefront
-only). treg rows are remapped into the Bright Data record keys, so the
+Backends: a ``TREG_API_KEY`` runs both stages on treg whenever the store
+is amazon.com. Otherwise the Bright Data CLI serves them, which also covers
+the other storefronts. treg wins because Bright Data's review scraper stopped
+answering (live 2026-11-10 and 2026-12-09: every review snapshot timed out
+while treg returned the same ASINs' reviews in under 2s). treg rows are remapped into the Bright Data record keys, so the
 parsers, stats and render below never know which backend answered. The
 backend is picked once per run (``run_backend``), so a treg-only run never
 calls Bright Data, at search time or at finalize.
@@ -39,7 +41,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from . import brightdata, log, treg
 from .relevance import token_overlap_relevance
@@ -106,7 +108,7 @@ def outcome_detail(status: str) -> str:
     return status
 
 
-# Backends. Bright Data keeps priority whenever its CLI is available.
+# Backends. treg has priority whenever it can serve the storefront.
 BRIGHTDATA = "brightdata"
 TREG = "treg"
 
@@ -140,10 +142,10 @@ def backend(config: Optional[Dict[str, Any]]) -> Optional[str]:
     here; the source gate adds that.
     """
     cfg = config or {}
-    if brightdata.is_available(cfg):
-        return BRIGHTDATA
     if treg.is_available(cfg) and treg_supports_domain(configured_domain(cfg)):
         return TREG
+    if brightdata.is_available(cfg):
+        return BRIGHTDATA
     return None
 
 
@@ -399,6 +401,28 @@ def _treg_price(raw: Any) -> Tuple[Optional[float], str]:
     return value, ("USD" if text.startswith("$") else "")
 
 
+def _norm(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", text.lower())
+
+
+def _slug_name(url: Any) -> str:
+    """The listing name from an Amazon product URL slug, or ""."""
+    try:
+        path = urlparse(str(url or "")).path
+    except ValueError:
+        return ""
+    match = re.match(r"^/([^/]+)/dp/", path)
+    if not match:
+        return ""
+    words = unquote(match.group(1)).replace("®", "").replace("™", "")
+    # A trademark sign the slug spelled out ("Tasti-CrispTM").
+    words = re.sub(r"(?<=[a-z])TM\b", "", words)
+    name = " ".join(w for w in words.split("-") if w)
+    # Slugs flatten "5-Compartment" to "5 Compartment"; rejoin a count
+    # with its noun so the footer handle is not clipped to a bare digit.
+    return re.sub(r"\b(\d+) (?=[A-Za-z])", r"\1-", name)
+
+
 def treg_search_record(row: Dict[str, Any]) -> Dict[str, Any]:
     """One treg search row in the Bright Data search-record keys.
 
@@ -406,14 +430,30 @@ def treg_search_record(row: Dict[str, Any]) -> Dict[str, Any]:
     bought-past-month or rank field, so those stay absent.
     """
     price, currency = _treg_price(row.get("price"))
+    title = str(row.get("title") or "").strip()
+    name, brand = title, ""
+    slug = _slug_name(row.get("url"))
+    # treg's search scraper often returns only the brand byline as the title
+    # ("Bentgo" on every row, live 2026-12-09), which collapses every product
+    # to one footer name and one review target. The product URL's slug still
+    # carries the listing name, so read the name from there and keep the
+    # byline as the brand.
+    # A byline is a short title the slug says more than. Some slugs carry
+    # the brand ("Bentgo-Leak-Proof-..."), others start at the product line
+    # ("TurboBlaze-Premium-..." under "Cosori"); prefix the brand onto those.
+    if slug and title and len(title.split()) <= 3 and len(slug.split()) > len(title.split()):
+        name = slug if _norm(slug).startswith(_norm(title)) else f"{title} {slug}"
+        brand = title
     record: Dict[str, Any] = {
         "asin": row.get("asin"),
         "url": row.get("url"),
-        "name": row.get("title"),
+        "name": name or None,
         "rating": row.get("rating"),
         "num_ratings": row.get("reviews"),
         "sponsored": row.get("sponsored"),
     }
+    if brand:
+        record["brand"] = brand
     if price is not None:
         record["final_price"] = price
     if currency:
