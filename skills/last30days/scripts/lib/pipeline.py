@@ -3564,6 +3564,9 @@ def run(
     # lane's time budget for this topic (see ``_jobs_lane_budget``).
     # It goes into a copy, so the caller's config is left as it was.
     config = {**config, "_jobs_lane": {}}
+    # One treg client per run, made before the per-stream and thin-retry
+    # copies, so every lane shares its call caps and its 402 stop.
+    treg.shared(config)
     if "amazon" in available:
         # Pick the Amazon backend once, before the config is copied per
         # stream, so retrieval, thin retry and finalize agree and a treg run
@@ -7683,6 +7686,9 @@ def _retry_thin_sources(
             if source not in planned_sources:
                 planned_sources.append(source)
     _skip = (skip_sources or set()) | THIN_RETRY_EXEMPT
+    if amazon.run_backend(config) == amazon.TREG:
+        # treg allows one Amazon search per run, so a retry could only fail.
+        _skip = _skip | {"amazon"}
     thin_sources = [
         source
         for source in planned_sources
@@ -9524,6 +9530,9 @@ def _retrieve_stream_impl(
         if not token and treg.is_available(config):
             # No ScrapeCreators key: the same search and author enrichment on treg.
             li_deadline = time.monotonic() + linkedin.SEARCH_BUDGET_SECONDS
+            research_deadline = config.get("_research_deadline")
+            if isinstance(research_deadline, (int, float)):
+                li_deadline = min(li_deadline, float(research_deadline))
             result = linkedin.search_linkedin_treg(
                 subquery.search_query, from_date, to_date, config,
                 deadline_monotonic=li_deadline,

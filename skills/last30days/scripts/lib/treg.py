@@ -145,8 +145,9 @@ def handle_from_url(url: Any) -> str:
     parts = [p for p in urlsplit(url.strip()).path.split("/") if p]
     if len(parts) < 2 or parts[0].lower() != "in":
         return ""
-    handle = unquote(parts[1])
-    return handle if _HANDLE_RE.match(handle) else ""
+    if not _HANDLE_RE.match(parts[1]):
+        return ""
+    return unquote(parts[1])
 
 
 def _result(status: str, data: Any = None, detail: str = "") -> Dict[str, Any]:

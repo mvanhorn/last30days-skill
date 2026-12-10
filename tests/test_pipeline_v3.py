@@ -2809,6 +2809,38 @@ class TestAmazonOnTreg:
         assert bd_calls == [pipeline.amazon.SEARCH_DATASET]
         assert items == []
 
+    def test_thin_retry_skips_amazon_on_treg_and_shares_the_client(self, monkeypatch):
+        from lib import treg
+
+        monkeypatch.setattr(pipeline.brightdata, "is_available", lambda config=None: False)
+        config = {**self.TREG, "INCLUDE_SOURCES": "amazon"}
+        client = treg.shared(config)
+        plan = schema.QueryPlan(
+            intent="product", freshness_mode="balanced_recent", cluster_mode="topic",
+            raw_topic="air fryer",
+            subqueries=[schema.SubQuery(
+                label="primary", search_query="air fryer", ranking_query="air fryer",
+                sources=["amazon", "linkedin"],
+            )],
+            source_weights={"amazon": 1.0, "linkedin": 1.0},
+        )
+        seen = []
+
+        def fake_retrieve(**kwargs):
+            seen.append((kwargs["source"], kwargs["config"].get("_treg_client")))
+            return [], {}
+
+        monkeypatch.setattr(pipeline, "_retrieve_stream", fake_retrieve)
+        pipeline._retry_thin_sources(
+            topic="air fryer", bundle=schema.RetrievalBundle(), plan=plan, config=config,
+            depth="default", date_range=("2026-11-09", "2026-12-09"), runtime=None,
+            mock=False, rate_limited_sources=set(), rate_limit_lock=threading.Lock(),
+            settings=pipeline.DEPTH_SETTINGS["default"],
+        )
+
+        assert [source for source, _ in seen] == ["linkedin"]
+        assert seen[0][1] is client
+
     def test_treg_search_error_is_a_failed_outcome(self, treg_http, monkeypatch):
         import io
         import urllib.error

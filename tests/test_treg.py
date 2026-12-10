@@ -337,6 +337,19 @@ def test_comparison_runs_scale_topic_caps_only():
     assert caps[treg.LOOKUP] == 1
 
 
+def test_copies_made_after_the_client_share_its_caps_and_stop(transport):
+    fake = transport(_http_error(402, "{}"))
+    config = {"TREG_API_KEY": "treg-test-token"}
+    treg.shared(config)
+    stream, retry = dict(config), dict(config)
+
+    treg.shared(stream).amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())
+    result = treg.shared(retry).amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())
+
+    assert result["status"] == "out of credits"
+    assert len(fake.requests) == 1
+
+
 def test_shared_client_is_one_per_config():
     config = {"TREG_API_KEY": "treg-test-token"}
     assert treg.shared(config) is treg.shared(config)
@@ -351,6 +364,7 @@ def test_shared_client_is_one_per_config():
     [
         (PROFILE_URL, HANDLE),
         ("https://www.linkedin.com/in/dana-okafor-nwf/", HANDLE),
+        ("https://www.linkedin.com/in/fran%C3%A7ois-dupont-1a2b3c", "fran\u00e7ois-dupont-1a2b3c"),
         ("https://www.linkedin.com/company/northwind-freight", ""),
         ("https://evil.example/in/dana-okafor-nwf", ""),
         (None, ""),
