@@ -70,7 +70,7 @@ DIAGNOSE_TOP_KEYS = {
     "has_github",
     "brightdata_installed",
     "brightdata_authenticated",
-    # Added deliberately: which backend serves Amazon (brightdata, treg, or null).
+    # Which backend serves Amazon (brightdata, treg, or null).
     "amazon_backend",
     "trustpilot_can_run",
     "x_pending_browser_auth",

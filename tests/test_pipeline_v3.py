@@ -2821,7 +2821,7 @@ class TestAmazonOnTreg:
         items, artifact = self._retrieve(dict(self.TREG))
         assert items == []
         outcome = artifact["_source_outcome"]
-        assert outcome["state"] not in (health.OK, health.PARTIAL, health.NO_RESULTS)
+        assert outcome["state"] == health.AUTH_FAILED
         assert "treg amazon search" in outcome["detail"]
 
     def test_treg_review_error_is_partial_and_keeps_products(self, treg_http, monkeypatch):

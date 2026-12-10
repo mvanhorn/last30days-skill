@@ -94,7 +94,6 @@ from . import (
     topic_shape,
     treg,
     truthsocial,
-    treg,
     trustpilot,
     v2ex,
     x_api,
@@ -1028,7 +1027,7 @@ def available_sources(
     # Amazon: opt-in additive source, dual-gated. A backend must be ready (the
     # Bright Data CLI on the agent subprocess PATH with a credential signal,
     # or else TREG_API_KEY on the amazon.com storefront), AND the run must ask
-    # for it -- the model per-run via --search, or the user durably via
+    # for it: the model per-run via --search, or the user durably via
     # INCLUDE_SOURCES=amazon. Never inferred from topic shape: the engine
     # misroutes most shopping phrasings, and auto-firing would spend a key
     # owner's credits on runs that have nothing to do with products.

@@ -1250,11 +1250,11 @@ def _linkedin_record(config):
         requires = "TREG_API_KEY + INCLUDE_SOURCES=linkedin"
         if "linkedin" in env.include_sources(config):
             return _record(
-                status=health.OK, requires=requires, active_backend="treg",
+                status=health.OK, requires=requires, active_backend=amazon.TREG,
                 note="will use: treg (no ScrapeCreators key set)",
             )
         return _record(
-            status="opt-in", requires=requires, active_backend="treg",
+            status="opt-in", requires=requires, active_backend=amazon.TREG,
             fix="add linkedin to INCLUDE_SOURCES (or request it via --search linkedin)",
             note="treg key present; power-user opt-in, never auto-activates",
         )

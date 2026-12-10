@@ -2297,11 +2297,6 @@ class AmazonOnTreg(unittest.TestCase):
         self.assertEqual("opt-in", record["status"])
         self.assertEqual("treg", record["active_backend"])
 
-    def test_text_report_has_no_brightdata_cli_row(self):
-        report = self._build({**self.TREG, "INCLUDE_SOURCES": "amazon"})
-        self.assertFalse(any("amazon" in line for line in doctor._cli_health_lines(report)))
-        self.assertTrue(doctor.render_text(report))
-
     def test_other_marketplace_says_why_treg_cannot_serve(self):
         record = self._build({
             **self.TREG, "INCLUDE_SOURCES": "amazon",

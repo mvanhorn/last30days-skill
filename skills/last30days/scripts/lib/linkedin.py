@@ -721,11 +721,11 @@ def enrich_articles(
 # treg status -> error text that pipeline._result_outcome_artifact classifies
 # (402 -> payment-required, auth -> auth-failed, 429 -> rate-limited).
 _TREG_ERRORS = {
-    "out of credits": "treg out of credits (HTTP 402)",
-    "auth failed": "treg authentication failed",
-    "rate limited": "treg rate limit (HTTP 429)",
-    "timeout": "treg request timed out",
-    "over budget": "treg per-run call cap reached",
+    treg.OUT_OF_CREDITS: "treg out of credits (HTTP 402)",
+    treg.AUTH_FAILED: "treg authentication failed",
+    treg.RATE_LIMITED: "treg rate limit (HTTP 429)",
+    treg.TIMEOUT: "treg request timed out",
+    treg.OVER_BUDGET: "treg per-run call cap reached",
 }
 
 

@@ -205,7 +205,7 @@ class TregClient:
         """Search amazon.com products. ``data`` is the provider row list."""
         return self.call(
             AMAZON_SEARCH, {"keywords": keyword, "country": "us"}, deadline_monotonic=deadline_monotonic,
-            extract=lambda body: _rows(body),
+            extract=_rows,
         )
 
     def amazon_reviews(
@@ -215,7 +215,7 @@ class TregClient:
         body = {"product": asin, "limit": max(1, min(int(limit), MAX_REVIEW_LIMIT))}
         return self.call(
             AMAZON_REVIEWS, body, deadline_monotonic=deadline_monotonic,
-            extract=lambda resp: _rows(resp),
+            extract=_rows,
         )
 
     # -- LinkedIn -------------------------------------------------------
