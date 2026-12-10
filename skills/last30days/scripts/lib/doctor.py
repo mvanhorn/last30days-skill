@@ -1270,18 +1270,31 @@ def _linkedin_record(config):
 def _deepline_record(config):
     """Person-run lanes (LinkedIn profile and posts, name lookup).
 
-    Uses the run's own availability check, so doctor and a person run agree.
+    Deepline or treg covers them. Uses the run's own availability checks, so
+    doctor and a person run agree.
     """
-    requires = "DEEPLINE_API_KEY; used by person runs only"
-    if not deepline.is_available(config):
+    requires = "DEEPLINE_API_KEY or TREG_API_KEY; used by person runs only"
+    has_deepline = deepline.is_available(config)
+    has_treg = treg.is_available(config)
+    if not has_deepline and not has_treg:
         return _record(
             status="unconfigured", requires=requires,
-            fix="set DEEPLINE_API_KEY to read LinkedIn profiles and posts in person runs",
+            fix="set DEEPLINE_API_KEY or TREG_API_KEY to read LinkedIn profiles and posts in person runs",
         )
-    return _record(
-        status=health.OK, requires=requires,
-        note="key present; paid calls run only for a person run",
-    )
+    if has_deepline and has_treg:
+        note = (
+            "deepline and treg keys present; treg reads the person's posts first, "
+            "Deepline keeps the name lookup; paid calls run only for a person run"
+        )
+    elif has_treg:
+        note = (
+            "treg key present; reads profiles and posts when LinkedIn is opted in "
+            "or a URL is supplied, and looks a profile up only with an employer "
+            "or work email; paid calls run only for a person run"
+        )
+    else:
+        note = "deepline key present; paid calls run only for a person run"
+    return _record(status=health.OK, requires=requires, note=note)
 
 
 def _pinterest_record(config):
