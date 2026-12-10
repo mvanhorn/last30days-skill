@@ -64,6 +64,7 @@ from . import (
     permission_preflight,
     perplexity,
     person,
+    person_linkedin,
     pinterest,
     planner,
     podcasts,
@@ -91,6 +92,7 @@ from . import (
     threads,
     tiktok,
     topic_shape,
+    treg,
     truthsocial,
     treg,
     trustpilot,
@@ -1008,7 +1010,7 @@ def available_sources(
         available.append("linkedin")
     # The person's own LinkedIn posts: a person run only, with a profile read
     # from an anchored URL. Never a keyword search, so no other run gets it.
-    if _person_posts_mode(config):
+    if _person_posts_mode(config, requested_sources):
         available.append(PERSON_POSTS_SOURCE)
     # Trustpilot: opt-in additive source via INCLUDE_SOURCES=trustpilot (same
     # consent pattern as Perplexity/LinkedIn). Off by default -- unlike arXiv and
@@ -3739,7 +3741,7 @@ def run(
 
         # The person's own LinkedIn posts: one read, in the same executor and
         # under the same deadline as every other stream.
-        person_posts_mode = _person_posts_mode(config)
+        person_posts_mode = _person_posts_mode(config, requested_sources)
         if (
             person_posts_mode
             and not mock
@@ -5821,17 +5823,26 @@ _PERSON_POSTS_FAILURE_STATES: dict[str, str] = {
 }
 
 
-def _person_posts_mode(config: dict[str, Any]) -> str | None:
-    """How this run reads the person's posts: "stored", "deepline", or None.
+def _person_posts_mode(
+    config: dict[str, Any], requested_sources: list[str] | None = None,
+) -> str | None:
+    """How this run reads the person's posts: "treg", "stored", "deepline", or None.
 
     Only a person run whose LinkedIn profile was read from an anchored URL
-    qualifies. A ScrapeCreators profile read already returned the posts
-    ("stored"); otherwise a Deepline key reads them ("deepline").
+    qualifies. treg goes first when its key is set and the treg consent rule
+    holds (LinkedIn opted in or the URL supplied, and linkedin not excluded).
+    Otherwise a ScrapeCreators profile read already returned the posts
+    ("stored"), or a Deepline key reads them ("deepline").
     """
     ctx = config.get("_person")
     if ctx is None or ctx.linkedin_status != person.LINKEDIN_CHECKED or not ctx.linkedin_url:
         return None
     profile = ctx.profile or {}
+    if person_linkedin.treg_allowed(
+        ctx, config, requested_sources,
+        supplied=person_linkedin.SUPPLIED_BASIS in ctx.match_basis,
+    ):
+        return "treg"
     if profile.get("source") == "scrapecreators" and profile.get("posts"):
         return "stored"
     if deepline.is_available(config):
@@ -5839,11 +5850,39 @@ def _person_posts_mode(config: dict[str, Any]) -> str | None:
     return None
 
 
-def _read_person_posts(
-    profile_url: str, config: dict[str, Any], from_date: str,
+def _post_read_failure(status: str, detail: str, via: str) -> dict[str, Any]:
+    state = _PERSON_POSTS_FAILURE_STATES.get(status, "error")
+    text = f"LinkedIn posts read{via} failed: {status}"
+    if detail:
+        text += f" ({detail})"
+    return {"state": state, "detail": text}
+
+
+def _read_treg_person_posts(
+    profile_url: str, config: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-    """Up to two pages of the person's posts from Deepline, and the failure that
-    ended the read before any post arrived (None when the read worked)."""
+    """One page of the person's posts from treg (it takes no limit and the
+    run reads no second page), and the failure, or None when it worked."""
+    client = treg.shared(config)
+    if client is None:
+        return [], {"state": schema.SKIPPED_UNCONFIGURED, "detail": "No treg key", "attempted": False}
+    handle = treg.handle_from_url(profile_url)
+    if not handle:
+        return [], {"state": "error", "detail": "LinkedIn posts read via treg failed: no profile handle"}
+    result = client.get_posts(handle, deadline_monotonic=config.get("_research_deadline"))
+    if result["status"] != treg.OK:
+        return [], _post_read_failure(result["status"], result.get("detail") or "", " via treg")
+    return list((result["data"] or {}).get("posts") or []), None
+
+
+def _read_person_posts(
+    profile_url: str, config: dict[str, Any], from_date: str, mode: str = "deepline",
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """The person's posts (one treg page, or up to two Deepline pages), and
+    the failure that ended the read before any post arrived (None when the
+    read worked)."""
+    if mode == "treg":
+        return _read_treg_person_posts(profile_url, config)
     import uuid
 
     client = deepline.from_config(config, uuid.uuid4().hex)
@@ -5862,15 +5901,12 @@ def _read_person_posts(
             pagination_token=token,
         )
         if result["status"] != deepline.OK:
-            state = _PERSON_POSTS_FAILURE_STATES.get(result["status"], "error")
-            detail = f"LinkedIn posts read failed: {result['status']}"
-            if result.get("detail"):
-                detail += f" ({result['detail']})"
+            failure = _post_read_failure(result["status"], result.get("detail") or "", "")
             if posts:
                 # A later page failed: keep the posts already read, but the
                 # read is incomplete, so the count is a floor, not a total.
-                return posts, {"state": state, "detail": detail, "partial": True}
-            return [], {"state": state, "detail": detail}
+                return posts, {**failure, "partial": True}
+            return [], failure
         page = result["data"] or {}
         posts.extend(page.get("posts") or [])
         token = page.get("next_token")
@@ -5947,11 +5983,17 @@ def _fetch_person_posts(
     Never raises: a failure is an outcome, and the generic transient retry
     must not re-run this lane through the keyword-search path.
     """
+    fallback_note = ""
     try:
         if mode == "stored":
             posts, failure = list(stored_posts), None
         else:
-            posts, failure = _read_person_posts(profile_url, config, from_date)
+            posts, failure = _read_person_posts(profile_url, config, from_date, mode)
+            if mode == "treg" and failure is not None and stored_posts:
+                # The ScrapeCreators profile read already holds posts: use
+                # them, and say the treg read failed.
+                fallback_note = f"{failure['detail']}; used the posts from the profile read"
+                posts, failure = list(stored_posts), None
         in_window, older = _split_person_posts(
             posts, author=author, from_date=from_date, to_date=to_date,
             owner_id=profile_url.rstrip("/").rsplit("/", 1)[-1],
@@ -5970,10 +6012,13 @@ def _fetch_person_posts(
     elif not in_window:
         # Like a pinned GitHub user with no activity: recorded, never
         # backfilled with a keyword search for the name.
+        detail = "No LinkedIn posts by the person in the window"
         artifact["_source_outcome"] = {
             "state": schema.NO_RESULTS,
-            "detail": "No LinkedIn posts by the person in the window",
+            "detail": f"{detail}; {fallback_note}" if fallback_note else detail,
         }
+    elif fallback_note:
+        artifact["_source_outcome_detail"] = fallback_note
     log.source_log(
         "LinkedIn profile",
         f"{len(in_window)} post(s) in the window, {len(older)} older",
