@@ -247,9 +247,12 @@ class TregClient:
     def search_people(self, full_name: str, *, deadline_monotonic: Optional[float]) -> Dict[str, Any]:
         """Profiles matching a name. ``data`` is a list of
         ``{"url", "name", "text"}`` candidates (text is headline and position)."""
+        # GET with query parameters only: treg rejects a POST, or any
+        # request body, on this endpoint with HTTP 400.
         return self.call(
             LOOKUP, None, params={"search": full_name, "page": 1},
             deadline_monotonic=deadline_monotonic, sensitive=True, extract=_people,
+            method="GET",
         )
 
     # -- transport ------------------------------------------------------
@@ -283,6 +286,7 @@ class TregClient:
         headers: Optional[Dict[str, str]] = None,
         params: Optional[Dict[str, Any]] = None,
         sensitive: bool = False,
+        method: str = "POST",
     ) -> Dict[str, Any]:
         started = time.monotonic()
         if self.key_error or not self.api_key:
@@ -293,7 +297,9 @@ class TregClient:
         if refused is not None:
             return self._finish(endpoint, refused, started)
 
-        request_headers = {"X-Treg-Token": self.api_key, "Content-Type": "application/json"}
+        request_headers = {"X-Treg-Token": self.api_key}
+        if method != "GET":
+            request_headers["Content-Type"] = "application/json"
         request_headers.update(headers or {})
         url = f"{API_BASE}/{endpoint}"
 
@@ -301,7 +307,9 @@ class TregClient:
         for attempt in range(2):
             if attempt and (self.stopped or not _time_for_attempt(deadline_monotonic)):
                 break
-            outcome, retry = self._attempt(url, body, params, request_headers, deadline_monotonic, sensitive)
+            outcome, retry = self._attempt(
+                url, body, params, request_headers, deadline_monotonic, sensitive, method,
+            )
             if not retry:
                 break
         if outcome["status"] != OK:
@@ -318,16 +326,16 @@ class TregClient:
             return self._finish(endpoint, _result(ERROR, detail=detail), started, charged)
         return self._finish(endpoint, _result(OK, data), started, charged)
 
-    def _attempt(self, url, body, params, headers, deadline_monotonic, sensitive):
+    def _attempt(self, url, body, params, headers, deadline_monotonic, sensitive, method="POST"):
         attempt_deadline = time.monotonic() + ATTEMPT_TIMEOUT_SECONDS
         if deadline_monotonic is not None:
             attempt_deadline = min(attempt_deadline, deadline_monotonic)
         try:
             response = http.request(
-                "POST",
+                method,
                 url,
                 headers=dict(headers),
-                json_data=body if body is not None else {},
+                json_data=None if method == "GET" else (body if body is not None else {}),
                 params=params,
                 timeout=ATTEMPT_TIMEOUT_SECONDS,
                 retries=1,
@@ -426,6 +434,10 @@ def _people(response: Dict[str, Any]) -> Optional[List[Dict[str, str]]]:
             position_text = " ".join(
                 str(p.get("companyName") or "") for p in position if isinstance(p, dict)
             )
+        # The live search row carries the title as one string instead
+        # ("Principal Product Manager at Wasabi").
+        if not position_text and isinstance(element.get("position"), str):
+            position_text = element["position"].strip()
         text = " ".join(t for t in (str(element.get("headline") or ""), position_text) if t)
         people.append({"url": url, "name": name, "text": text})
     return people
