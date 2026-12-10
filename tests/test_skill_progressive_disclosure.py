@@ -205,7 +205,7 @@ def test_skill_archive_accepts_200_files_and_preserves_last_build_when_over_limi
     tmp_path, minimal_package_source,
 ):
     library, commit_and_build = minimal_package_source
-    for index in range(197):
+    for index in range(198):
         (library / f"module_{index}.py").touch()
     (library / "additional_runtime.py").write_text("PACKAGED = True\n", encoding="utf-8")
 
