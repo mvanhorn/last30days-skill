@@ -233,6 +233,10 @@ def test_people_search_sends_name_as_query_params_and_parses_candidates(transpor
     result = _client().search_people("Dana Okafor", deadline_monotonic=_deadline())
 
     assert "search=Dana+Okafor" in fake.requests[0]["url"]
+    # treg answers 400 to a POST or any body on this endpoint.
+    assert fake.requests[0]["method"] == "GET"
+    assert fake.requests[0]["body"] is None
+    assert "content-type" not in fake.requests[0]["headers"]
     assert result["status"] == "ok"
     assert result["data"] == [
         {"url": PROFILE_URL, "name": "Dana Okafor", "text": "VP Operations Northwind Freight"}
@@ -440,3 +444,22 @@ def test_env_file_key_is_seen_by_run_and_doctor():
     assert config["TREG_API_KEY"] == "treg-from-dotenv"
     assert treg.is_available(config) is True
     assert "TREG_API_KEY" in doctor.KEY_PRESENCE_VARS
+
+
+def test_people_search_reads_the_live_position_string(transport):
+    transport(
+        {
+            "elements": [
+                {
+                    "name": "Dana Okafor",
+                    "position": "Principal Product Manager at Northwind Freight",
+                    "linkedinUrl": PROFILE_URL,
+                }
+            ]
+        }
+    )
+    result = _client().search_people("Dana Okafor", deadline_monotonic=_deadline())
+    assert result["data"] == [
+        {"url": PROFILE_URL, "name": "Dana Okafor",
+         "text": "Principal Product Manager at Northwind Freight"}
+    ]

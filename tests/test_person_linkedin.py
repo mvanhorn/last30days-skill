@@ -129,6 +129,9 @@ class FakeHTTP:
                 raise http.HTTPError("HTTP 404", status_code=404)
             return copy.deepcopy(self.treg_profiles[handle])
         if url == TREG_LOOKUP:
+            # Live treg answers 400 unless this is a bodiless GET.
+            if method != "GET" or json_data is not None:
+                raise http.HTTPError("HTTP 400", status_code=400)
             return {"elements": self.treg_people, "status": 200}
         raise AssertionError(f"unexpected request to {url}")
 
