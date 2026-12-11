@@ -1266,6 +1266,29 @@ class TestCli:
         assert rc == 2
         assert "x_posts" in err and "--competitors-plan" in err
 
+    def test_same_day_run_accepts_only_posts_on_the_end_date(self, tmp_path):
+        path = _write(tmp_path, _envelope([_call(posts=[_row(1), _row(2)])]))
+        captured = {}
+        rc, _, err = _cli(
+            [TOPIC, "--days=0", "--as-of", _day(2), "--x-posts", path, "--mock"],
+            tmp_path, run=_fake_run_capturing(captured),
+        )
+        assert rc == 0, err
+        envelope = captured["x_posts"]
+        assert [item["date"] for item in envelope.topic_items] == [_day(2)]
+        assert envelope.counters["out-of-window"] == 1
+
+    def test_same_day_comparison_rejects_an_earlier_entity_envelope(self, tmp_path):
+        window = {"from": FROM, "to": _day(2)}
+        path = _write(tmp_path, _envelope([_call(posts=[_row(1)])], topic="acme", window=window))
+        plan = json.dumps({"acme": {"x_posts": path}})
+        rc, _, err = _cli(
+            ["acme vs globex", "--competitors-plan", plan, "--lookback-days=0", "--as-of", _day(1), "--mock"],
+            tmp_path, run=_fake_run_capturing({}),
+        )
+        assert rc == 2
+        assert "ends before the research window starts" in err
+
     @pytest.mark.parametrize("auto_resolve", [False, True])
     def test_per_entity_x_posts_in_competitors_plan(self, tmp_path, auto_resolve):
         acme = _write(tmp_path, _envelope([_call("topic", posts=[_row(0, "a", "acme news")])], topic="acme"), "acme.json")
