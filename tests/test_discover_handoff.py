@@ -10,8 +10,10 @@ and the host-facing digest.
 """
 
 import inspect
+import io
 import json
 import os
+import sys
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -612,6 +614,31 @@ def test_error_unreadable_judgments_path(tmp_path):
     bundle = _write(tmp_path)
     with pytest.raises(handoff.HandoffContractError):
         handoff.read_judgments(tmp_path / "missing.json", bundle)
+
+
+@pytest.mark.parametrize("label,row,reader", [
+    ("judgments", {"id": "n1", "name": "Café 東京", "junk": False, "worthiness": 82}, handoff.read_judgments),
+    ("angles", {"id": "n1", "podcast": "Café 東京?", "x_article": "A host's angle."}, handoff.read_angles),
+])
+def test_host_stdin_and_file_share_the_discovery_contract(tmp_path, monkeypatch, label, row, reader):
+    bundle = _write(tmp_path)
+    path = tmp_path / f"{label}.json"
+    payload = {"bundle_id": bundle.bundle_id, label: [row]}
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    path.write_bytes(data)
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(data), encoding="ascii"))
+    assert reader("-", bundle) == reader(path, bundle)
+    for invalid, message in [
+        (dict(payload, bundle_id="old"), "re-run this same leg"),
+        ({**payload, label: {}}, f'"{label}" list'),
+    ]:
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(invalid)))
+        with pytest.raises(handoff.HandoffContractError, match=message):
+            reader("-", bundle)
+    for raw in (b"\xff", b"{", b"[]", b" " * (1024 * 1024 + 1)):
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw)))
+        with pytest.raises(handoff.HandoffContractError, match="stdin"):
+            reader("-", bundle)
 
 
 def test_error_judgments_top_level_strict(tmp_path):
