@@ -62,12 +62,18 @@ def discovery_engagement_total(item: schema.SourceItem) -> float:
             for field in item.engagement
             if field.lower() not in {"rank", "rank_score", "upvote_ratio", "rating"}
         )
-    return sum(
-        float(item.engagement.get(field) or 0)
-        for field in fields
-        if isinstance(item.engagement.get(field), (int, float))
-        and not isinstance(item.engagement.get(field), bool)
-    )
+    total = 0.0
+    for field in fields:
+        value = item.engagement.get(field)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        try:
+            count = float(value)
+        except OverflowError:
+            continue
+        if math.isfinite(count):
+            total += count
+    return total
 
 
 def engagement_velocity_score(
@@ -144,7 +150,11 @@ def passes_discovery_floor(
     ``source_count`` otherwise. Non-junk topics are unaffected by both
     parameters.
     """
-    if item_count <= 0 or engagement_total < FLOOR_MIN_ENGAGEMENT:
+    if (
+        item_count <= 0
+        or not math.isfinite(engagement_total)
+        or engagement_total < FLOOR_MIN_ENGAGEMENT
+    ):
         return False
     if junk_shape:
         corroboration = seed_source_count if seed_source_count is not None else source_count
