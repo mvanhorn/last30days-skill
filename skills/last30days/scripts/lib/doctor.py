@@ -368,13 +368,9 @@ def _chained_record(source: str, config: Dict[str, Any]) -> Dict[str, Any]:
         return _record(status=health.OK, note=res.summary,
                        requires=active.requires if active else "", **common)
 
-    # Doctor-local (KTD-3): on a host that brings its own web search, the
-    # engine's web lanes (keyless floor or nothing configured) are intentionally
-    # dormant - report that, not an alarming "degraded/keyless". This must run
-    # before the WARN branch, because the keyless floor resolves to WARN and
-    # would otherwise return first. Messaging only; it never touches
-    # env.is_native_search or the engine's keyless-floor runtime behavior.
-    if source == "web":
+    # On a native-search host, only unpinned engine web lanes are dormant.
+    # Check before WARN so the unpinned keyless floor gets the host note.
+    if source == "web" and not res.pinned:
         host_note = _host_native_web_note(config)
         if host_note:
             return _record(

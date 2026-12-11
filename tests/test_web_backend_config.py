@@ -126,6 +126,24 @@ def test_doctor_exposes_effective_pin_to_host():
     assert overridden["pinned"] is False
 
 
+@pytest.mark.parametrize("host_signal", ["LAST30DAYS_NATIVE_SEARCH", "CLAUDECODE"])
+@pytest.mark.parametrize("pin, status", [("keyless", "degraded"), ("exa", "missing")])
+def test_doctor_reports_pinned_web_backend_on_native_search_host(host_signal, pin, status):
+    from lib import doctor
+
+    record = doctor._chained_record("web", {host_signal: "1", "LAST30DAYS_WEB_BACKEND": pin})
+    assert record["pinned"] is True
+    assert record["status"] == status
+    assert "host's own web search serves this run" not in record["note"]
+    if pin == "keyless":
+        assert record["active_backend"] == "keyless"
+        assert "will use: keyless" in record["note"]
+    else:
+        assert record["active_backend"] is None
+        assert record["requires"] == "EXA_API_KEY"
+        assert "EXA_API_KEY" in record["fix"]
+
+
 def test_explicit_keyless_pin_remains_available_on_native_search_host():
     result = backends.resolve("web", {"LAST30DAYS_NATIVE_SEARCH": "1"}, pin="keyless")
     assert result.pinned and result.active_backend == "keyless"
