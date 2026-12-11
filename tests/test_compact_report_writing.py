@@ -748,6 +748,12 @@ def test_ordinary_topics_keep_the_story_quote_line(monkeypatch, topic, intent):
     ("Can you explain recommendations for cold start", "concept", False),
     ("Can you make an explanation of recommendations", "concept", False),
     ("Please generate a tutorial about recommendations", "how_to", False),
+    ("A practical guide to recommendations", "how_to", False),
+    ("A beginner guide to recommendations", "how_to", False),
+    ("An illustrated tutorial for recommendations", "how_to", False),
+    ("Guides to recommendations for new users", "concept", False),
+    ("A guide for recommendations", "how_to", False),
+    ("An explanation for recommendations", "concept", False),
     ("TikTok recommendation algorithm", "concept", False),
     ("what are the best CRMs for startups", "factual", True),
 ])
