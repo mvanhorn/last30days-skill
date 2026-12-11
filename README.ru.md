@@ -154,6 +154,8 @@ v4 узнаёт, что делает компания, ещё до анонса,
 | **Claude Desktop** | [Скачайте `.mcpb` для своей платформы](https://github.com/mvanhorn/last30days-skill/releases/latest) и перетащите в Settings > Extensions | Скачайте и перетащите новый пакет |
 | **OpenClaw** | `clawhub install last30days-official` | `clawhub update last30days-official` |
 
+У проекта пока нет проверенного способа установки в [**ChatGPT Work**](CONFIGURATION.md#chatgpt-work). Один пользователь сообщил об ошибке HTTP 422 (`skill did not pass the safety scan`) при загрузке изменённой копии v3.31.0. Причина неизвестна. Выберите платформу из таблицы выше.
+
 ### Claude Code (рекомендуем)
 
 ```

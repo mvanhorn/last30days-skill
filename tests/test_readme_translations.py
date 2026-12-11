@@ -92,6 +92,15 @@ def test_readme_translation_relative_links_exist() -> None:
             assert (ROOT / target).exists(), f"{path.name}: missing relative link target {target}"
 
 
+def test_every_readme_links_the_chatgpt_work_upload_report() -> None:
+    for path in READMES.values():
+        lines = path.read_text(encoding="utf-8").splitlines()
+        notes = [line for line in lines if "CONFIGURATION.md#chatgpt-work" in line]
+        assert len(notes) == 1, path.name
+        for detail in ("ChatGPT Work", "v3.31.0", "HTTP 422", "skill did not pass the safety scan"):
+            assert detail in notes[0], path.name
+
+
 def test_every_readme_lists_yahoo_finance_as_a_source() -> None:
     for path in READMES.values():
         rows = [

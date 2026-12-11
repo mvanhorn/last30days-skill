@@ -154,6 +154,8 @@ This README describes the current source tree; your installed version may differ
 | **Claude Desktop** | [Download the `.mcpb` for your platform](https://github.com/mvanhorn/last30days-skill/releases/latest) and drag into Settings > Extensions | Re-download and drag the new bundle in |
 | **OpenClaw** | `clawhub install last30days-official` | `clawhub update last30days-official` |
 
+The project has no verified installation method for [**ChatGPT Work**](CONFIGURATION.md#chatgpt-work). A user reported HTTP 422 (`skill did not pass the safety scan`) when uploading a modified copy of v3.31.0. The cause is unknown. Choose a host from the table above.
+
 ### Claude Code (recommended)
 
 ```
