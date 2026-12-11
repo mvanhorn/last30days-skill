@@ -229,6 +229,45 @@ def test_pagination_stops_on_old_page(monkeypatch):
     assert len(result["items"]) == 2
 
 
+def test_pagination_does_not_treat_an_undated_post_as_old(monkeypatch):
+    pages_fetched = []
+
+    def mock_get(url, **kwargs):
+        params = kwargs.get("params", {})
+        cursor = params.get("cursor")
+        pages_fetched.append(cursor)
+        if cursor is None:
+            return {
+                "success": True,
+                "channel": MOCK_CHANNEL,
+                "posts": [
+                    MOCK_POSTS_PAGE2[0],
+                    {**MOCK_POSTS_PAGE1[0], "id": "97", "published_at": None},
+                ],
+                "cursor": "96",
+                "has_more": True,
+            }
+        return {
+            "success": True,
+            "channel": MOCK_CHANNEL,
+            "posts": [{**MOCK_POSTS_PAGE1[0], "id": "96"}],
+            "has_more": False,
+        }
+
+    monkeypatch.setattr(telegram.http, "get", mock_get)
+
+    result = telegram.search_telegram(
+        "AI agents",
+        "2026-08-01",
+        "2026-08-21",
+        token="test-key",
+        config={"TELEGRAM_SOURCES": "testchannel"},
+    )
+
+    assert pages_fetched == [None, "96"]
+    assert [item["id"] for item in result["items"]] == ["96"]
+
+
 def test_date_filtering(monkeypatch):
     def mock_get(url, **kwargs):
         return {

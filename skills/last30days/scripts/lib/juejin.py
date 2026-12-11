@@ -183,7 +183,7 @@ def search_juejin(
         # Pages are only loosely date-ordered, so stop early only once a whole
         # page predates the window.
         if not data.get("has_more") or not data.get("cursor") or (
-            start is not None and created and max(created) < start
+            start is not None and created and all(created) and max(created) < start
         ):
             break
         cursor = str(data["cursor"])
