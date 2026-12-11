@@ -161,6 +161,23 @@ def test_parse_maps_topic_fields():
     assert 0 < item["relevance"] <= 1
 
 
+def test_parse_keeps_valid_topics_when_rows_or_counts_are_malformed():
+    topics = [
+        _hit(1, "Claude Code one", replies="12 replies")["_source"],
+        None,
+        "unavailable",
+        _hit(2, "Claude Code two", replies={"total": 8})["_source"],
+        _hit(3, "Claude Code three", replies=-4)["_source"],
+    ]
+    items = v2ex.parse_v2ex_response({"topics": topics}, query="claude code")
+    assert [item["id"] for item in items] == ["1", "2", "3"]
+    assert [item["engagement"]["replies"] for item in items] == [0, 0, 0]
+
+
+def test_parse_treats_non_list_topics_as_empty():
+    assert v2ex.parse_v2ex_response({"topics": {"id": 1}}) == []
+
+
 def test_normalized_item_uses_v2ex_container():
     [item] = _source_items([_hit(1, "Claude Code 体验", content="claude code 很好用")])
     assert item.source == "v2ex"
@@ -224,6 +241,19 @@ def test_refreshed_reply_count_reaches_the_engagement_score(monkeypatch):
     # Zero replies measure no engagement at all (None), not a zero score.
     assert stale_score is None
     assert item.engagement_score > 0
+
+
+def test_malformed_reply_records_do_not_abort_enrichment(monkeypatch):
+    _install(monkeypatch, FakeApi(replies={"1": [
+        {"member": "unexpected", "content": "坏回复"},
+        {"member": ["unexpected"], "content": "另一条坏回复"},
+        _reply("bob", "claude code 好用"),
+    ]}))
+    items = _source_items([_hit(1, "Claude Code one", replies=0)])
+    v2ex.enrich_source_items(items)
+    assert items[0].title == "Claude Code one"
+    assert items[0].engagement["replies"] == 3
+    assert [c["excerpt"] for c in items[0].metadata["top_comments"]] == ["claude code 好用"]
 
 
 def test_failed_reply_fetch_keeps_the_item(monkeypatch):

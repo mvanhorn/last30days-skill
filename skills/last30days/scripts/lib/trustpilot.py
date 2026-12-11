@@ -54,6 +54,7 @@ import re
 import shutil
 import threading
 import time
+import unicodedata
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
@@ -248,7 +249,15 @@ def _build_info_args(identifier: str) -> List[str]:
 
 def _normalize_name(text: str) -> str:
     """Case/whitespace/punctuation-insensitive brand-name key."""
-    return re.sub(r"[^a-z0-9]", "", (text or "").lower())
+    # NFC unifies canonical spellings without folding full-width forms or
+    # ligatures. Keep marks and non-ASCII symbols that can distinguish brands.
+    name = unicodedata.normalize("NFC", text or "")
+    return "".join(
+        ch for ch in name.lower()
+        if ch.isalnum() or (
+            not ch.isascii() and not ch.isspace() and not unicodedata.category(ch).startswith("P")
+        )
+    )
 
 
 # name->domain results, keyed by normalized topic. Per-topic (NOT a single
@@ -718,7 +727,7 @@ def parse_trustpilot_response(
             "reviewCount": review_count,
             # A live TrustScore is a fact about now. A cached record is dated
             # by its fetch, and undated when the fetch time is unreadable.
-            "date": info.get("_cache_date") if cache_label else dates.get_date_range(1)[0],
+            "date": info.get("_cache_date") if cache_label else dates.get_date_range(1)[1],
             "engagement": engagement,
             "relevance": round(min(1.0, max(0.4, relevance)), 2),
             "why_relevant": why,

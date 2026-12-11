@@ -391,8 +391,25 @@ def _research_topic(
     topic_id = topic["id"]
 
     try:
-        search_queries = json.loads(topic["search_queries"]) if topic.get("search_queries") else None
-        search_term = search_queries[0] if search_queries else topic["name"]
+        search_queries = json.loads(topic["search_queries"]) if topic.get("search_queries") else []
+        if not isinstance(search_queries, list) or any(
+            not isinstance(query, str) or "\0" in query
+            for query in search_queries
+        ):
+            raise ValueError("expected a list of query strings without NUL characters")
+        search_term = next((query.strip() for query in search_queries if query.strip()), topic["name"])
+        search_term.encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        error = f"Invalid saved search queries: {exc}"
+        store.update_run(
+            run_id,
+            status="failed",
+            error_message=error,
+            duration_seconds=time.time() - start_time,
+        )
+        return {"topic": topic["name"], "status": "failed", "error": error}
+
+    try:
         result = subprocess.run(
             [
                 sys.executable,
@@ -417,6 +434,14 @@ def _research_topic(
             timeout=300,
             env={**child_env, envlib.ALLOW_ENGINE_PLAN_VAR: "1"},
         )
+    except (OSError, UnicodeDecodeError) as exc:
+        if unknown_cost_flag is not None and isinstance(exc, UnicodeDecodeError):
+            # The child ran, but we cannot check its stderr usage marker.
+            unknown_cost_flag[0] = True
+        error = f"Research subprocess failed ({type(exc).__name__})"
+        duration = time.time() - start_time
+        store.update_run(run_id, status="failed", error_message=error, duration_seconds=duration)
+        return {"topic": topic["name"], "status": "failed", "error": error, "duration": duration}
     except subprocess.TimeoutExpired as exc:
         if unknown_cost_flag is not None and _has_unknown_cost_marker(exc.stderr, usage_nonce):
             unknown_cost_flag[0] = True
@@ -428,14 +453,6 @@ def _research_topic(
             duration_seconds=duration,
         )
         return {"topic": topic["name"], "status": "failed", "error": "timeout"}
-    except json.JSONDecodeError as exc:
-        store.update_run(
-            run_id,
-            status="failed",
-            error_message=f"Invalid saved search queries: {exc}",
-            duration_seconds=time.time() - start_time,
-        )
-        return {"topic": topic["name"], "status": "failed", "error": f"parse error: {exc}"}
 
     if unknown_cost_flag is not None and _has_unknown_cost_marker(result.stderr, usage_nonce):
         unknown_cost_flag[0] = True

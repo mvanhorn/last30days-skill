@@ -1,9 +1,9 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | Русский
+[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | Русский | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md)
 
 <p align="center">
-  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days: поисковик под управлением ИИ-агента, который ищет у людей, а не у редакторов" />
+  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days: агентный социальный поисковик № 1, который ищет у людей, а не у редакторов" />
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@
   </a>
 </p>
 
-**Поисковик под управлением ИИ-агента. Порядок результатов задают апвоуты, лайки и реальные деньги, а не редакторы.**
+**Агентный социальный поисковик № 1 — порядок результатов задают апвоуты, лайки, просмотры и реальные деньги, а не редакторы.**
 
 Этот README описывает текущий конвейер v4. Спецификация скилла лежит в [skills/last30days/SKILL.md](skills/last30days/SKILL.md). Актуальное поведение команд и настройку задаёт она. Если README с ней расходится, верна спецификация.
 
@@ -275,7 +275,7 @@ git clone https://github.com/mvanhorn/last30days-skill.git
 ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 ```
 
-Благодаря симлинку установка всегда совпадает с рабочей копией. Правки видны сразу, копировать заново не нужно. Для `claude.ai` соберите файл `.skill` из исходников: `bash skills/last30days/scripts/build-skill.sh` создаёт `dist/last30days.skill`.
+Благодаря симлинку установка всегда совпадает с рабочей копией. Правки видны сразу, копировать заново не нужно. Для `claude.ai` соберите файл `.skill` из исходников: `bash skills/last30days/scripts/build-skill.sh` создаёт `dist/last30days.skill`. В Windows выполните `py -3 -I scripts/build_skill.py` в PowerShell.
 
 Reddit (с комментариями), Hacker News, Polymarket и GitHub работают сразу. Если вы ищете компанию, к ним добавляются патентные заявки и страницы вакансий. Конфигурация не нужна. Запустите `/last30days` один раз, и мастер настройки за 30 секунд подключит больше источников, включая бесплатные CLI для arXiv и Techmeme.
 
@@ -324,6 +324,8 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 Две вещи, которые вам, скорее всего, понадобятся в первый же день:
 
 **Куда сохраняются файлы исследований.** По умолчанию `LAST30DAYS_MEMORY_DIR` указывает на `~/Documents/Last30Days/` (Windows: `C:\Users\<you>\Documents\Last30Days\`). Чтобы изменить путь, задайте эту переменную окружения в своей оболочке или передайте `--save-dir <path>` на один запуск. Если результат нужен по точному пути, используйте `--output <file>`; формат задаёт `--emit`. Чтобы разделять несколько вариантов одной темы (например, по клиентам), используйте `--save-suffix=<name>`. Каждый запуск с `--save-dir` создаёт `<slug>-raw[-suffix].md`. Если хотите проверить, какие файлы запишет запуск, не начиная исследования, выполните `python3 skills/last30days/scripts/last30days.py --preflight`.
+
+**Сохранение брифа после каждого хода.** Плагин Claude Code регистрирует хук `Stop` (`.claude-plugin/hooks.json`), который после каждого хода запускает `scripts/capture_brief_hook.py`. Он работает только на вашей машине: если ход заканчивается готовым брифом last30days, хук сохраняет копию в `LAST30DAYS_MEMORY_DIR`, а на других ходах ничего не пишет. Чтобы отключить его, задайте `LAST30DAYS_AUTO_CAPTURE=off`. Другие хосты получают этот хук, только если запустить `setup --install-hooks`.
 
 **Структурированный вывод для агентов и процессов.** Попросите у `/last30days` машиночитаемый JSON, и вы получите стабильный версионированный профиль для агентов. Для прямого использования движка в скриптах или при разработке запустите `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json`; добавляйте `--json-profile=raw`, только если нужен неверсионированный внутренний дамп `Report`. Подробнее — в [справочнике полей экспорта JSON и правилах версионирования](docs/reference/json-export.md).
 

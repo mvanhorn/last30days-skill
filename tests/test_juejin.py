@@ -2,7 +2,9 @@
 
 import datetime
 
-from lib import normalize, pipeline, juejin
+import pytest
+
+from lib import health, juejin, normalize, pipeline
 
 UTC = datetime.timezone.utc
 
@@ -147,6 +149,19 @@ def test_paging_stops_when_a_whole_page_predates_the_window(monkeypatch):
     assert [r["article_id"] for r in result["articles"]] == ["1"]
 
 
+def test_paging_does_not_treat_an_unknown_date_as_old(monkeypatch):
+    undated = _row(2, "Claude Code two", day="2026-07-01")
+    undated["result_model"]["article_info"]["ctime"] = "unknown"
+    pages = [
+        [_row(1, "Claude Code one", day="2026-07-01"), undated],
+        [_row(3, "Claude Code three", day="2026-11-21")],
+    ]
+    api = _install(monkeypatch, FakeApi(pages=pages))
+    result = juejin.search_juejin("claude code", "2026-10-28", "2026-11-27", depth="deep")
+    assert [b["cursor"] for b in _search_calls(api)] == ["0", "1"]
+    assert [r["article_id"] for r in result["articles"]] == ["3"]
+
+
 def test_window_relevance_dedupe_and_engagement_ranking(monkeypatch):
     pages = [
         [
@@ -214,6 +229,37 @@ def test_later_page_failure_keeps_the_pages_fetched(monkeypatch):
     result = juejin.search_juejin("claude code", "2026-10-28", "2026-11-27")
     assert [r["article_id"] for r in result["articles"]] == ["1"]
     assert "error" not in result
+
+
+@pytest.mark.parametrize(("title", "expected_urls", "expected_state"), [
+    ("Claude Code one", ["https://juejin.cn/post/1"], health.PARTIAL),
+    ("Weekend hiking trails", [], health.ERROR),
+])
+def test_malformed_later_page_reports_outcome_for_retained_items(
+    monkeypatch, title, expected_urls, expected_state,
+):
+    from lib import schema
+
+    def request(method, url, headers=None, json_data=None, **kwargs):
+        assert url == juejin.SEARCH_URL
+        if json_data["cursor"] == "0":
+            return {"err_no": 0, "data": [_row(1, title)],
+                    "has_more": True, "cursor": "1"}
+        return {"err_no": 0, "data": {"items": []}}
+
+    monkeypatch.setattr(juejin.http, "request", request)
+    subquery = schema.SubQuery(label="primary", search_query="claude code",
+                               ranking_query="q", sources=["juejin"], weight=1.0)
+    items, artifact = pipeline._retrieve_stream_impl(
+        topic="claude code", subquery=subquery, source="juejin", config={},
+        depth="default", date_range=("2026-10-28", "2026-11-27"),
+        runtime=None, mock=False,
+    )
+    assert [item["url"] for item in items] == expected_urls
+    outcome = artifact["_source_outcome"]
+    assert outcome["state"] == expected_state
+    assert "page 2" in outcome["detail"]
+    assert outcome["attempted"] is True
 
 
 def test_empty_query_makes_no_request(monkeypatch):
@@ -335,6 +381,23 @@ def test_enrichment_targets_top_items_with_comments(monkeypatch):
     assert fetched == ["1", "3", "4"]
     assert [(c["excerpt"], c["score"]) for c in items[0].metadata["top_comments"]] == [("claude code 好用", 3)]
     assert not items[1].metadata.get("top_comments")
+
+
+def test_malformed_comment_records_do_not_abort_enrichment(monkeypatch):
+    malformed_info = {"comment_info": "unexpected", "user_info": {"user_name": "bob"}}
+    malformed_user = _comment("carol", "这条评论不应丢失正文")
+    malformed_user["user_info"] = ["unexpected"]
+    _install(monkeypatch, FakeApi(comments={"1": [
+        malformed_info,
+        malformed_user,
+        _comment("dave", "claude code 好用", likes=3),
+    ]}))
+    items = _source_items([_row(1, "Claude Code one", comments=3)])
+    juejin.enrich_source_items(items)
+    assert items[0].title == "Claude Code one"
+    assert [(c["author"], c["excerpt"]) for c in items[0].metadata["top_comments"]] == [
+        ("dave", "claude code 好用"),
+    ]
 
 
 def test_failed_comment_fetch_keeps_the_item(monkeypatch):

@@ -1,8 +1,7 @@
 """Security regression tests for PR02 (HIGH-223, HIGH-224, HIGH-225, HIGH-226).
 
 Covers:
-- HIGH-223: Private mktemp directory + noclobber + EXIT cleanup for host
-  Reddit/shortform envelopes in skills/last30days/references/research-runbook.md.
+- HIGH-223: Literal stdin for host evidence and private temporary files for X.
 - HIGH-224: Quoted heredoc capture and `--` / `=` separation preventing shell
   command substitution and flag injection in followups.md and library-queue.md.
 - HIGH-225: Release workflow tag validation, refs/tags/ checkout pinning,
@@ -83,191 +82,64 @@ def test_no_predictable_tmp_envelope_paths_in_references() -> None:
         assert "/tmp/l30d-shortform.json" not in text, path.name
 
 
-def test_research_runbook_host_envelopes_use_private_mktemp_noclobber_and_cleanup() -> None:
-    runbook = reference_text("research-runbook")
-    section_2b = runbook.split("**2b. Host Reddit threads.**", 1)[1].split(
-        "**2c. Host TikTok/Instagram URLs.**", 1
-    )[0]
-    section_2c = runbook.split("**2c. Host TikTok/Instagram URLs.**", 1)[1].split(
-        "**3. TikTok hashtags", 1
-    )[0]
-
-    assert 'mktemp -d "${TMPDIR:-/tmp}/last30days-reddit-threads.XXXXXX"' in section_2b
-    assert 'REDDIT_THREADS_DIR=${X_POSTS_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/last30days-reddit-threads.XXXXXX")}' in section_2b
-    assert 'REDDIT_THREADS_FILE="$REDDIT_THREADS_DIR/threads.json"' in section_2b
-    assert (
-        'trap \'rm -rf -- ${X_POSTS_DIR:+"$X_POSTS_DIR"} ${REDDIT_THREADS_DIR:+"$REDDIT_THREADS_DIR"}\' EXIT'
-        in section_2b
-    )
-    assert "cat >| \"$REDDIT_THREADS_FILE\" <<'THREADS_EOF_{NONCE}'" in section_2b
-    assert '--reddit-threads="$REDDIT_THREADS_FILE"' in section_2b
-
-    assert "mktemp -d" in section_2c
-    assert "EXIT" in section_2c
-    assert ">|" in section_2c
-    assert "$REDDIT_THREADS_DIR" in section_2c and "$X_POSTS_DIR" in section_2c
-    assert '--shortform-urls="$SHORTFORM_FILE"' in section_2c
-
-
-@pytest.mark.parametrize("order", ["x_then_reddit", "reddit_then_x"])
-def test_grok_bot_x_and_reddit_threads_traps_clean_up_all_temp_dirs_in_both_orders(
-    tmp_path: Path, order: str
+@pytest.mark.parametrize("order", ["stdin_only", "x_then_stdin", "stdin_then_x"])
+def test_host_evidence_command_keeps_json_literal_and_cleans_only_its_own_files(
+    tmp_path: Path, order: str,
 ) -> None:
     runbook = reference_text("research-runbook")
-    section_2b = runbook.split("**2b. Host Reddit threads.**", 1)[1].split(
-        "**2c. Host TikTok/Instagram URLs.**", 1
-    )[0]
-    reddit_block = _extract_bash_blocks(section_2b)[0]
-    reddit_block = reddit_block.replace("{NONCE}", "Ab12Cd34Ef56")
-    reddit_block = re.sub(
-        r'\{"schema": "last30days-reddit-threads/1".*\}',
-        lambda _: json.dumps(
-            {
-                "schema": "last30days-reddit-threads/1",
-                "topic": "test topic",
-                "threads": [
-                    {"url": "https://www.reddit.com/r/python/comments/abc123/test_post/"}
-                ],
-            }
-        ),
-        reddit_block,
+    command, = [block for block in _extract_bash_blocks(runbook) if "<<'INPUT_EOF'" in block]
+    topic = "Baker's $HOME and `printf quoted` — 東京"
+    plan = {"intent": "product", "topic": topic}
+    thread_url = "https://www.reddit.com/r/python/comments/abc123/test_post/"
+    post_url = "https://www.instagram.com/p/ABC123/"
+    command = (command.replace("{QUERY_PLAN_JSON_FROM_STEP_0.75}", json.dumps(plan))
+               .replace('"{TOPIC}"', json.dumps(topic))
+               .replace("{THREAD_URL}", thread_url).replace("{POST_URL}", post_url))
+    grok = (_extract_bash_blocks(reference_text("grok-bot-x"))[0]
+            .replace("{X_POSTS_NONCE}", "Zy98Xw76Vu54")
+            .replace("{X_POSTS_ENVELOPE_JSON}", json.dumps(
+                {"schema": "last30days-x-posts/1", "topic": topic, "calls": []})))
+    grok += '\ntest -f "$X_POSTS_FILE"\n'
+    snippets = {"stdin_only": [command], "x_then_stdin": [grok, command],
+                "stdin_then_x": [command, grok]}
+
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "last30days.py").write_text(
+        'import json, sys\nprint(json.dumps([sys.argv[1:], json.load(sys.stdin)]))\n',
+        encoding="utf-8",
     )
-
-    grok_block = _extract_bash_blocks(reference_text("grok-bot-x"))[0]
-    grok_block = grok_block.replace("{X_POSTS_NONCE}", "Zy98Xw76Vu54").replace(
-        "{X_POSTS_ENVELOPE_JSON}",
-        json.dumps({"schema": "last30days-x-posts/1", "topic": "test topic", "calls": []}),
-    )
-
-    combined = (
-        grok_block + "\n" + reddit_block
-        if order == "x_then_reddit"
-        else reddit_block + "\n" + grok_block
-    )
-    script = (
-        "set -euo pipefail\n"
-        "set -o noclobber\n"
-        + combined
-        + "\n"
-        + 'test -f "$X_POSTS_FILE"\n'
-        + 'test -f "$REDDIT_THREADS_FILE"\n'
-        + 'printf "X_DIR=%s\\nR_DIR=%s\\n" "$X_POSTS_DIR" "$REDDIT_THREADS_DIR"\n'
-    )
-    result = subprocess.run(
-        ["bash", "-c", script],
-        capture_output=True,
-        text=True,
-        env={**os.environ, "TMPDIR": str(tmp_path)},
-        timeout=30,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-
-    x_dir = Path(re.search(r"^X_DIR=(.+)$", result.stdout, re.MULTILINE).group(1))
-    r_dir = Path(re.search(r"^R_DIR=(.+)$", result.stdout, re.MULTILINE).group(1))
-    assert not x_dir.exists(), f"X_POSTS_DIR leaked for order={order}: {x_dir}"
-    assert not r_dir.exists(), f"REDDIT_THREADS_DIR leaked for order={order}: {r_dir}"
-    assert list(tmp_path.iterdir()) == [], f"Leftover temp dirs in TMPDIR: {list(tmp_path.iterdir())}"
-
-
-def test_grok_bot_x_and_reddit_threads_traps_clean_distinct_dirs_when_prepopulated(
-    tmp_path: Path,
-) -> None:
-    """Even if both directories were created independently, either EXIT trap cleans both."""
-    runbook = reference_text("research-runbook")
-    section_2b = runbook.split("**2b. Host Reddit threads.**", 1)[1].split(
-        "**2c. Host TikTok/Instagram URLs.**", 1
-    )[0]
-    reddit_block = _extract_bash_blocks(section_2b)[0]
-    reddit_trap = next(line for line in reddit_block.splitlines() if line.startswith("trap "))
-    grok_block = _extract_bash_blocks(reference_text("grok-bot-x"))[0]
-    grok_trap = next(line for line in grok_block.splitlines() if line.startswith("trap "))
-
-    for label, trap_line in (("reddit", reddit_trap), ("grok", grok_trap)):
-        dir_a = tmp_path / f"{label}-x"
-        dir_b = tmp_path / f"{label}-reddit"
-        dir_a.mkdir()
-        dir_b.mkdir()
-        (dir_a / "x-posts.json").write_text("{}", encoding="utf-8")
-        (dir_b / "threads.json").write_text("{}", encoding="utf-8")
-        result = subprocess.run(
-            ["bash", "-euo", "pipefail", "-c", trap_line],
-            capture_output=True,
-            text=True,
-            env={
-                **os.environ,
-                "X_POSTS_DIR": str(dir_a),
-                "REDDIT_THREADS_DIR": str(dir_b),
-            },
-            timeout=15,
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
-        assert not dir_a.exists(), f"{label} trap leaked X_POSTS_DIR"
-        assert not dir_b.exists(), f"{label} trap leaked REDDIT_THREADS_DIR"
-
-
-def test_research_runbook_host_threads_snippet_runs_under_noclobber_and_cleans_up(
-    tmp_path: Path,
-) -> None:
-    runbook = reference_text("research-runbook")
-    section_2b = runbook.split("**2b. Host Reddit threads.**", 1)[1].split(
-        "**2c. Host TikTok/Instagram URLs.**", 1
-    )[0]
-    blocks = _extract_bash_blocks(section_2b)
-    assert len(blocks) == 1
-
-    canary = tmp_path / "pwned"
-    hostile_topic = f'topic $(touch "{canary}") `id` $HOME'
-    payload = json.dumps(
-        {
-            "schema": "last30days-reddit-threads/1",
-            "topic": hostile_topic,
-            "threads": [
-                {"url": "https://www.reddit.com/r/python/comments/abc123/test_post/"}
-            ],
-        }
-    )
-    snippet = blocks[0].replace("{NONCE}", "Ab12Cd34Ef56")
-    snippet = re.sub(
-        r'\{"schema": "last30days-reddit-threads/1".*\}',
-        lambda _: payload,
-        snippet,
-    )
-
-    script = (
-        "set -euo pipefail\n"
-        "set -o noclobber\n"
-        + snippet
-        + "\n"
-        + 'printf "DIR=%s\\nFILE=%s\\n" "$REDDIT_THREADS_DIR" "$REDDIT_THREADS_FILE"\n'
-        + f'"{sys.executable}" -c '
-        + "'import sys; sys.path.insert(0, sys.argv[1]); "
-        + "from lib import reddit_envelope; "
-        + "env = reddit_envelope.read(sys.argv[2], sys.argv[3]); "
-        + "assert len(env.refs) == 1 and env.refs[0].post_id == \"abc123\"' "
-        + f'"{SKILL_ROOT / "scripts"}" "$REDDIT_THREADS_FILE" "$HOSTILE_TOPIC"\n'
-    )
-    result = subprocess.run(
-        ["bash", "-c", script],
-        capture_output=True,
-        text=True,
-        env={
-            **os.environ,
-            "TMPDIR": str(tmp_path),
-            "HOSTILE_TOPIC": hostile_topic,
-        },
-        timeout=30,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert not canary.exists()
-
-    dir_match = re.search(r"^DIR=(.+)$", result.stdout, re.MULTILINE)
-    file_match = re.search(r"^FILE=(.+)$", result.stdout, re.MULTILINE)
-    assert dir_match and file_match
-    created_dir = Path(dir_match.group(1))
-    created_file = Path(file_match.group(1))
-    assert created_file.suffix == ".json"
-    assert created_file.parent == created_dir
-    assert not created_dir.exists(), "EXIT trap must remove the temporary directory"
+    work = tmp_path / "temp"
+    work.mkdir()
+    keep = tmp_path / "preexisting"
+    keep.mkdir()
+    (keep / "sentinel").write_text("keep", encoding="utf-8")
+    shell_file = tmp_path / "host.sh"
+    shell_file.write_text("set -euo pipefail\nset -o noclobber\n" + "\n".join(snippets[order]),
+                          encoding="utf-8", newline="\n")
+    env = {
+        **os.environ, "SKILL_DIR": tmp_path.as_posix(),
+        "LAST30DAYS_PYTHON": Path(sys.executable).as_posix(), "RESEARCH_TOPIC": topic,
+        "LAST30DAYS_MEMORY_DIR": "", "TMPDIR": work.as_posix(),
+        "X_POSTS_DIR": keep.as_posix(), "REDDIT_THREADS_DIR": keep.as_posix(),
+        "_L30D_TMP_DIR": keep.as_posix(), "_L30D_TMP_PID": "1",
+    }
+    result = subprocess.run([shutil.which("bash") or "bash", "--noprofile", "--norc", shell_file.as_posix()],
+                            capture_output=True, text=True, env=env, timeout=30)
+    assert result.returncode == 0, result.stderr
+    argv, payload = json.loads(result.stdout)
+    assert argv[0] == topic
+    for flag in ("--plan", "--reddit-threads", "--shortform-urls"):
+        assert argv[argv.index(flag) + 1] == "-"
+    assert payload == {
+        "plan": plan,
+        "reddit_threads": {"schema": "last30days-reddit-threads/1", "topic": topic,
+                           "threads": [{"url": thread_url}]},
+        "shortform_urls": {"schema": "last30days-shortform-urls/1", "topic": topic,
+                           "urls": [{"url": post_url}]},
+    }
+    assert (keep / "sentinel").read_text(encoding="utf-8") == "keep"
+    assert list(work.iterdir()) == []
 
 
 # ---------------------------------------------------------------------------
@@ -636,8 +508,6 @@ def test_root_skillignore_and_clawhubignore_stay_in_parity_with_dev_exclusions()
         "skills/last30days/agents/",
         "skills/last30days/scripts/reddit_canary.py",
         "skills/last30days/scripts/x_lane_parity.py",
-        "skills/last30days/scripts/setup-keychain.sh",
-        "skills/last30days/scripts/setup-pass.sh",
     }
     assert required_root <= skillignore
 
@@ -665,6 +535,9 @@ def test_skill_dir_skillignore_reconciles_non_runtime_scripts_and_keeps_runtime(
         "scripts/watchlist.py",
         "scripts/store.py",
         "scripts/briefing.py",
+        "scripts/setup-keychain.sh",
+        "scripts/setup-pass.sh",
+        "scripts/lib/vendor/",
     ):
         assert runtime_entry not in skill_entries
         assert f"skills/last30days/{runtime_entry}" not in root_entries
