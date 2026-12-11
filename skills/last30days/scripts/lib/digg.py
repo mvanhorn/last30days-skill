@@ -261,19 +261,22 @@ def _parse_first_post_age(age: Optional[str], today: Optional[datetime] = None) 
 
     base = today or _today()
 
+    # The feed's count is unbounded and timedelta raises OverflowError past
+    # ~10^9 days, which would abort the whole Digg source. Cap each unit at the
+    # largest count still inside the 30-day window before doing the arithmetic.
+    unit_caps = {"h": 30 * 24, "d": 30, "w": 30 // 7, "m": 1}
+    cap = unit_caps.get(unit)
+    if cap is None or amount > cap:
+        return None
+
     if unit == "h":
         delta = timedelta(hours=amount)
     elif unit == "d":
         delta = timedelta(days=amount)
     elif unit == "w":
         delta = timedelta(weeks=amount)
-    elif unit == "m":
+    else:  # unit == "m"
         delta = timedelta(days=amount * 30)
-    else:
-        return None
-
-    if delta > timedelta(days=30):
-        return None
 
     point = base - delta
     return point.date().isoformat()
