@@ -391,6 +391,16 @@ fn signals_parse_ymd_days_rejects_noncanonical_dates() {
 }
 
 #[test]
+fn signals_same_day_lookback_scores_the_end_date() {
+    let reference = parse_ymd_days("2026-01-10").expect("reference date");
+    assert_eq!(
+        recency_score_from_days(Some("2026-01-10"), 0, reference),
+        100
+    );
+    assert_eq!(recency_score_from_days(Some("2026-01-09"), 0, reference), 0);
+}
+
+#[test]
 fn signals_recency_floors_the_exact_percentage() {
     let reference = parse_ymd_days("2026-11-30").expect("reference date");
     assert_eq!(

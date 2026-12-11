@@ -634,7 +634,7 @@ RESEARCH_TOPIC=${RESEARCH_TOPIC%$'\n'}
 PLAN_EOF
 ```
 
-For a single topic with host evidence from 2b or 2c, send the plan and evidence in **one** JSON object. Use the matching flag and field for each source with results. Serialize values as JSON and choose a quoted delimiter absent from the data. The example includes both sources; omit either flag and field together when unused. With only one stdin flag, send its ordinary JSON directly as above.
+When 2b or 2c finds URLs, send one JSON object containing the plan and evidence. Include each used source's matching flag and field. Serialize each value as JSON. Choose a quoted delimiter absent from the data. Omit unused flags and fields together. With one stdin flag, send its bare JSON as above.
 
 ```bash
 "${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" "$RESEARCH_TOPIC" --emit=compact --save-dir="${LAST30DAYS_MEMORY_DIR}" --save-suffix=v3 --plan - --reddit-threads - --shortform-urls - <<'INPUT_EOF'
