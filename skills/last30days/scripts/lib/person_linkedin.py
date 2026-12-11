@@ -178,6 +178,10 @@ def _verify(profile: dict, ctx: PersonContext) -> str:
         matched = _role_match(role, ctx)
         if matched:
             return f"profile recent position matches {matched}"
+    if not (profile.get("current_roles") or profile.get("history")):
+        headline = str(profile.get("headline") or "").strip()
+        if headline and _names_run_employer(headline, ctx):
+            return "profile headline matches employer"
     return ""
 
 
@@ -386,15 +390,26 @@ def _names_run_employer(text: str, ctx: PersonContext) -> bool:
     return False
 
 
+def _split_first_last(full_name: str) -> tuple[str, str]:
+    """Split a clean two-token name into (firstName, lastName) for HarvestAPI
+    structured people search; multi-token or initialed names stay on ``search``."""
+    parts = [p for p in str(full_name or "").strip().split() if p]
+    if len(parts) == 2 and all(len(p.strip(".")) >= 2 for p in parts):
+        return parts[0], parts[1]
+    return "", ""
+
+
 def _profile_reads_left(client) -> int:
     return max(0, client.caps.get(treg.PROFILE, 0) - client.calls_made(treg.PROFILE))
 
 
 def _treg_look_up(ctx: PersonContext, config: dict, client, deadline) -> None:
-    """Find the profile with treg: the Exa candidate first, then one name
-    search whose results must name the employer or domain. Every candidate
-    is read and must pass ``_verify``. Runs only with an employer or a work
-    email domain; a personal email alone gives nothing to verify against."""
+    """Find the profile with treg: the Exa candidate first, then a server-side
+    company-filtered name search (``firstName``/``lastName`` + ``keywordsCompany``)
+    when the employer name is known, falling back once to ``search`` if the
+    filtered search returns zero rows. Every candidate is read and must pass
+    ``_verify``. Runs only with an employer or a work email domain; a personal
+    email alone gives nothing to verify against."""
     if not (ctx.employer_name or ctx.employer_domain or ctx.email_domain):
         ctx.set_linkedin_status(person.LINKEDIN_NOT_FOUND)
         return
@@ -428,18 +443,46 @@ def _treg_look_up(ctx: PersonContext, config: dict, client, deadline) -> None:
     # past the cap is never read, and is no failure.
     left = _profile_reads_left(client)
     if left:
-        result = client.search_people(ctx.full_name, deadline_monotonic=deadline)
+        employer_kw = (ctx.employer_name or "").strip()
+        used_company_filter = bool(employer_kw)
+        if used_company_filter:
+            first, last = _split_first_last(ctx.full_name)
+            result = client.search_people(
+                ctx.full_name,
+                deadline_monotonic=deadline,
+                first_name=first or None,
+                last_name=last or None,
+                company_keywords=employer_kw,
+            )
+            if result["status"] == treg.OK and not (result.get("data") or []):
+                used_company_filter = False
+                result = client.search_people(
+                    f"{ctx.full_name} {employer_kw}", deadline_monotonic=deadline,
+                )
+        else:
+            result = client.search_people(ctx.full_name, deadline_monotonic=deadline)
+
         if result["status"] != treg.OK:
             failed = True
         else:
-            candidates: list[str] = []
+            named_candidates: list[str] = []
+            filtered_candidates: list[str] = []
             for row in result["data"] or []:
                 url = _canonical(str(row.get("url") or ""))
-                if (
-                    url and url not in tried and url not in candidates
-                    and _names_run_employer(str(row.get("text") or ""), ctx)
-                ):
-                    candidates.append(url)
+                if not url or url in tried:
+                    continue
+                if _names_run_employer(str(row.get("text") or ""), ctx):
+                    if url not in named_candidates:
+                        named_candidates.append(url)
+                elif used_company_filter and url not in filtered_candidates:
+                    # HarvestAPI already matched keywordsCompany against the
+                    # profile's experience server-side even when the 1-line
+                    # headline omits the company; anchored() still verifies the
+                    # full profile via _verify().
+                    filtered_candidates.append(url)
+            candidates = named_candidates + [
+                u for u in filtered_candidates if u not in named_candidates
+            ]
             for url in candidates[:left]:
                 if anchored(url):
                     return

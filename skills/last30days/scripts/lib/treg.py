@@ -70,7 +70,7 @@ DEFAULT_CAPS: Dict[str, int] = {
     LINKEDIN_SEARCH: 2,
     POSTS: 2,
     PROFILE: 2,
-    LOOKUP: 1,
+    LOOKUP: 2,
 }
 _PER_ENTITY = frozenset({AMAZON_SEARCH, AMAZON_REVIEWS, LINKEDIN_SEARCH, POSTS})
 
@@ -244,13 +244,46 @@ class TregClient:
             headers=_PERSON_ROUTE_HEADERS, extract=_person(deepline.parse_posts, "elements", list),
         )
 
-    def search_people(self, full_name: str, *, deadline_monotonic: Optional[float]) -> Dict[str, Any]:
-        """Profiles matching a name. ``data`` is a list of
-        ``{"url", "name", "text"}`` candidates (text is headline and position)."""
+    def search_people(
+        self,
+        full_name: str = "",
+        *,
+        deadline_monotonic: Optional[float],
+        first_name: Optional[str] = None,
+        last_name: Optional[str] = None,
+        company_keywords: Optional[str] = None,
+        current_company: Optional[str] = None,
+        title: Optional[str] = None,
+        location: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Profiles matching a name and optional HarvestAPI filters.
+
+        ``data`` is a list of ``{"url", "name", "text"}`` candidates (with
+        optional ``"location"`` from ``location.linkedinText``). When
+        ``first_name`` and ``last_name`` are supplied they are sent as
+        ``firstName``/``lastName`` query params; otherwise ``search`` is sent.
+        ``company_keywords`` filters by keywords in company name
+        (``keywordsCompany``); ``current_company`` takes a LinkedIn company ID
+        or company URL (``currentCompany``).
+        """
         # GET with query parameters only: treg rejects a POST, or any
         # request body, on this endpoint with HTTP 400.
+        params: Dict[str, Any] = {"page": 1}
+        if first_name and first_name.strip() and last_name and last_name.strip():
+            params["firstName"] = first_name.strip()
+            params["lastName"] = last_name.strip()
+        elif full_name and full_name.strip():
+            params["search"] = full_name.strip()
+        if company_keywords and company_keywords.strip():
+            params["keywordsCompany"] = company_keywords.strip()
+        if current_company and current_company.strip():
+            params["currentCompany"] = current_company.strip()
+        if title and title.strip():
+            params["title"] = title.strip()
+        if location and location.strip():
+            params["location"] = location.strip()
         return self.call(
-            LOOKUP, None, params={"search": full_name, "page": 1},
+            LOOKUP, None, params=params,
             deadline_monotonic=deadline_monotonic, sensitive=True, extract=_people,
             method="GET",
         )
@@ -361,6 +394,10 @@ class TregClient:
         if state == health.AUTH_FAILED:
             return _result(AUTH_FAILED, detail=detail), False
         if state == health.RATE_LIMITED:
+            body_text = str(getattr(exc, "body", "") or "").lower()
+            if "daily_cap_reached" in body_text or "daily usage limit" in body_text:
+                with self._lock:
+                    self.stopped = RATE_LIMITED
             return _result(RATE_LIMITED, detail=detail), False
         if state == health.TIMEOUT:
             return _result(TIMEOUT, detail=detail), False
@@ -439,7 +476,13 @@ def _people(response: Dict[str, Any]) -> Optional[List[Dict[str, str]]]:
         if not position_text and isinstance(element.get("position"), str):
             position_text = element["position"].strip()
         text = " ".join(t for t in (str(element.get("headline") or ""), position_text) if t)
-        people.append({"url": url, "name": name, "text": text})
+        entry: Dict[str, str] = {"url": url, "name": name, "text": text}
+        loc = element.get("location")
+        if isinstance(loc, dict):
+            loc_text = str(loc.get("linkedinText") or "").strip()
+            if loc_text:
+                entry["location"] = loc_text
+        people.append(entry)
     return people
 
 
