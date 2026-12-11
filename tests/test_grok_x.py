@@ -246,11 +246,12 @@ def test_subprocess_environment_is_minimal(monkeypatch):
     assert "PATH" in seen["env"]
 
 
-def test_resolved_binary_path_is_used_not_bare_name(monkeypatch):
+def test_resolved_binary_path_is_used_not_bare_name(monkeypatch, tmp_path):
     """shutil.which and subprocess.run resolve a bare name differently on
     Windows, so the resolved path must be passed."""
     seen = {}
-    monkeypatch.setattr(grok_x, "binary_path", lambda: "/opt/custom/grok")
+    binary = str(tmp_path.resolve() / "custom" / "grok")
+    monkeypatch.setattr(grok_x, "binary_path", lambda: binary)
 
     def fake_run(cmd, **kwargs):
         seen["cmd"] = cmd
@@ -258,7 +259,7 @@ def test_resolved_binary_path_is_used_not_bare_name(monkeypatch):
 
     monkeypatch.setattr(grok_x.subproc, "run_with_timeout", fake_run)
     grok_x.search_x("steipete", *WINDOW)
-    assert seen["cmd"][0] == "/opt/custom/grok"
+    assert seen["cmd"][0] == binary
 
 
 def test_subprocess_decodes_stdout_as_utf8_not_locale(monkeypatch):
@@ -914,17 +915,19 @@ def test_grok_cli_registers_with_subproc_for_direct_sigterm_cleanup(monkeypatch,
     try:
         deadline = time.monotonic() + 5.0
         child_pid = 0
+        registered = False
         while time.monotonic() < deadline:
             if pid_file.exists():
                 raw = pid_file.read_text(encoding="utf-8").strip()
                 if raw.isdigit():
                     child_pid = int(raw)
-                    break
+                    # The child can write its PID before Popen returns in the parent.
+                    with subproc._child_pids_lock:
+                        registered = child_pid in subproc._child_pids
+                    if registered:
+                        break
             time.sleep(0.02)
         assert child_pid > 0, "fake grok CLI did not start"
-
-        with subproc._child_pids_lock:
-            registered = child_pid in subproc._child_pids
         assert registered, f"grok CLI pid {child_pid} was not registered with subproc"
 
         subproc.cleanup_children(grace=0.5)

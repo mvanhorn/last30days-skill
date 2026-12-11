@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional
 
 import re
 
-from . import http, log
+from . import dates, http, log
 from .query import extract_core_subject
 from .relevance import token_overlap_relevance
 
@@ -305,6 +305,10 @@ def parse_hackernews_response(response: Dict[str, Any], query: str = "") -> List
         hits = [
             h for h in hits
             if _title_matches_query(h.get("title", ""), query, h.get("author", ""))
+            or (
+                isinstance(h.get("story_text"), str)
+                and _title_matches_query(_strip_html(h["story_text"]), query)
+            )
         ]
         dropped = before - len(hits)
         if dropped:
@@ -313,6 +317,8 @@ def parse_hackernews_response(response: Dict[str, Any], query: str = "") -> List
 
     for i, hit in enumerate(hits):
         object_id = hit.get("objectID", "")
+        story_text = hit.get("story_text")
+        text = _strip_html(story_text) if isinstance(story_text, str) else ""
         points = _story_count(hit.get("points"))
         num_comments = _story_count(hit.get("num_comments"))
         created_at_i = hit.get("created_at_i")
@@ -332,7 +338,7 @@ def parse_hackernews_response(response: Dict[str, Any], query: str = "") -> List
         rank_score = max(0.3, 1.0 - (i * 0.02))  # 1.0 -> 0.3 over 35 items
         engagement_boost = min(0.2, math.log1p(points) / 40)
         if query:
-            content_score = token_overlap_relevance(query, hit.get("title", ""))
+            content_score = token_overlap_relevance(query, f"{hit.get('title', '')} {text}")
             relevance = min(1.0, 0.6 * rank_score + 0.4 * content_score + engagement_boost)
         else:
             relevance = min(1.0, rank_score * 0.7 + engagement_boost + 0.1)
@@ -340,6 +346,7 @@ def parse_hackernews_response(response: Dict[str, Any], query: str = "") -> List
         items.append({
             "id": object_id,
             "title": hit.get("title", ""),
+            "text": text,
             "url": article_url,
             "hn_url": hn_url,
             "author": hit.get("author", ""),
@@ -422,7 +429,9 @@ def _order_comments_by_kids(
     return ordered
 
 
-def _fetch_item_comments(object_id: str, max_comments: int = 5) -> Dict[str, Any]:
+def _fetch_item_comments(
+    object_id: str, max_comments: int = 5, *, as_of: Optional[str] = None,
+) -> Dict[str, Any]:
     """Fetch top-level comments for a story from Algolia items endpoint.
 
     Args:
@@ -445,10 +454,15 @@ def _fetch_item_comments(object_id: str, max_comments: int = 5) -> Dict[str, Any
     # Filter to actual comments. Prefer HN's Firebase `kids` order (#1285);
     # Algolia children have null points, so a points sort is a no-op and leaves
     # earliest-posted replies first. Fall back to points only when kids is unavailable.
-    real_comments = [
-        c for c in children
-        if c.get("text") and c.get("author")
-    ]
+    real_comments = []
+    for child in children:
+        if not isinstance(child, dict) or not child.get("text") or not child.get("author"):
+            continue
+        created = dates.parse_date(child.get("created_at")) or dates.parse_date(child.get("created_at_i"))
+        day = created.date().isoformat() if created else None
+        if as_of and (not day or day > as_of):
+            continue
+        real_comments.append({**child, "date": day})
     kids = _fetch_hn_kids(object_id)
     if kids is not None:
         real_comments = _order_comments_by_kids(real_comments, kids)
@@ -469,6 +483,7 @@ def _fetch_item_comments(object_id: str, max_comments: int = 5) -> Dict[str, Any
             "text": excerpt,
             "points": c.get("points"),
             "url": _hn_item_url(comment_id) if comment_id else discussion_url,
+            **({"date": c["date"]} if c["date"] else {}),
         })
         # First sentence as insight
         first_sentence = text.split(". ")[0].split("\n")[0][:200]
@@ -481,6 +496,8 @@ def _fetch_item_comments(object_id: str, max_comments: int = 5) -> Dict[str, Any
 def enrich_top_stories(
     items: List[Dict[str, Any]],
     depth: str = "default",
+    *,
+    to_date: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Fetch comments for top N stories by points.
 
@@ -495,6 +512,7 @@ def enrich_top_stories(
         return items
 
     limit = ENRICH_LIMITS.get(depth, ENRICH_LIMITS["default"])
+    as_of = dates.historical_cutoff(to_date)
 
     # Sort by points to enrich the most popular stories
     by_points = sorted(
@@ -515,6 +533,7 @@ def enrich_top_stories(
                 executor,
                 _fetch_item_comments,
                 items[idx]["id"],
+                as_of=as_of,
             ): idx
             for idx in to_enrich
         }

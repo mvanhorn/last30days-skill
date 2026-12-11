@@ -47,6 +47,9 @@ jobs:
       - name: Set up Python
         run: uv python install 3.12
 
+      - name: Test native skill packaging on Windows
+        run: uv run pytest tests/test_skill_progressive_disclosure.py -k "skill_archive or packaged_runtime"
+
       - name: Run Windows subprocess tests
         env:
           PYTHONPATH: ${{ github.workspace }}/skills/last30days/scripts
@@ -85,7 +88,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.25.5"
           cache-dependency-path: mcp/go.sum

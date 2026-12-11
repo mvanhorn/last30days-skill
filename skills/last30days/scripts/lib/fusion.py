@@ -152,6 +152,9 @@ def source_item_key(
 # top-N), the copy that won a comment slot must survive de-duplication.
 _ENRICHMENT_KEYS = (
     "top_comments",
+    "github_search_body",
+    "github_review",
+    "github_merge_actor",
     "comment_insights",
     "transcript_highlights",
     "transcript_snippet",
@@ -261,6 +264,7 @@ _POLYMARKET_MATCH_BUNDLE_KEYS = (
     "outcome_prices",
     "outcome_questions",
     "outcome_market_ids",
+    "lead_market_id",
     "outcomes_remaining",
     "price_movement",
     "selection_score",

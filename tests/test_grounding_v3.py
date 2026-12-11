@@ -11,6 +11,47 @@ from unittest.mock import patch
 from lib import grounding, parallel_mcp
 
 
+class ProviderPublicationDateTests(unittest.TestCase):
+    def test_brave_web_and_news_use_the_same_utc_cutoff(self):
+        day = "2024-01-16"
+        response = {}
+        for section in ("web", "news"):
+            response[section] = {"results": [
+                {"title": section + " in window", "url": f"https://example.com/{section}/in",
+                 "page_age": "2024-01-15T23:30:00-02:00"},
+                {"title": section + " too late", "url": f"https://example.com/{section}/late",
+                 "page_age": "2024-01-16T23:30:00-02:00"},
+            ]}
+        with patch("lib.grounding.http.request", return_value=response) as request:
+            items, _ = grounding.brave_search("example", (day, day), "fixture", include_news=True)
+        request.assert_called_once()
+        self.assertCountEqual([(row["title"], row["date"]) for row in items],
+                              [("web in window", day), ("news in window", day)])
+
+    def test_publication_timestamps_are_filtered_on_their_utc_day(self):
+        day = "2024-01-15"
+        timestamps = {
+            "early": "2024-01-14T23:55:00-02:00",
+            "late": "2024-01-16T00:10:00+02:00",
+            "before": "2024-01-15T00:10:00+02:00",
+            "after": "2024-01-15T23:55:00-02:00",
+            "date_only": day,
+            "date_prefix": day + " (publication day)",
+        }
+        for search, field in ((grounding.brave_search, "page_age"), (grounding.exa_search, "publishedDate"),
+                              (grounding.parallel_search, "publish_date")):
+            with self.subTest(provider=search.__name__):
+                rows = [{"title": name, "url": "https://example.com/" + name, field: stamp}
+                        for name, stamp in timestamps.items()]
+                response = {"results": rows}
+                if search is grounding.brave_search:
+                    response = {"web": response}
+                with patch("lib.grounding.http.request", return_value=response):
+                    items, _ = search("topic", (day, day), "fixture", count=len(rows))
+                self.assertEqual([(row["title"], row["date"]) for row in items],
+                                 [(label, day) for label in ("early", "late", "date_only", "date_prefix")])
+
+
 class BraveSearchTests(unittest.TestCase):
     def test_brave_search_applies_freshness_and_filters_to_in_range_dated_items(self):
         mock_response = {
@@ -861,12 +902,14 @@ class ParallelMCPRuntimeTests(unittest.TestCase):
         rows = [
             {"url": "https://example.com/old", "publish_date": "2026-07-26"},
             {"url": "https://example.com/future", "publish_date": "2026-08-27"},
+            {"url": "https://example.com/early-offset", "publish_date": "2026-07-27T00:10:00+02:00"},
+            {"url": "https://example.com/late-offset", "publish_date": "2026-08-26T23:55:00-02:00"},
             {"url": "https://example.com/undated"},
             {"url": "https://example.com/invalid-date", "publish_date": "not-a-date"},
             {"url": "https:///missing-host", "publish_date": "2026-08-01"},
             {"url": "https://[invalid", "publish_date": "2026-08-01"},
             {"url": "https://example.com/start", "publish_date": "2026-07-27T12:00:00Z", "excerpts": "Start evidence"},
-            {"url": "https://example.com/end", "publish_date": "2026-08-26", "excerpts": ["End evidence"]},
+            {"url": "https://example.com/end", "publish_date": "2026-08-27T00:10:00+02:00", "excerpts": ["End evidence"]},
             {"url": "https://example.com/extra", "publish_date": "2026-08-01"},
         ]
         responses = [

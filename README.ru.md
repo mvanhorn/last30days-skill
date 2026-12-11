@@ -1,6 +1,6 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | Русский | [Українська](README.uk.md) | [한국어](README.ko.md)
+[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | Русский | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
 
 <p align="center">
   <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days: агентный социальный поисковик № 1, который ищет у людей, а не у редакторов" />
@@ -154,6 +154,8 @@ v4 узнаёт, что делает компания, ещё до анонса,
 | **Claude Desktop** | [Скачайте `.mcpb` для своей платформы](https://github.com/mvanhorn/last30days-skill/releases/latest) и перетащите в Settings > Extensions | Скачайте и перетащите новый пакет |
 | **OpenClaw** | `clawhub install last30days-official` | `clawhub update last30days-official` |
 
+У проекта пока нет проверенного способа установки в [**ChatGPT Work**](CONFIGURATION.md#chatgpt-work). Один пользователь сообщил об ошибке HTTP 422 (`skill did not pass the safety scan`) при загрузке изменённой копии v3.31.0. Причина неизвестна. Выберите платформу из таблицы выше.
+
 ### Claude Code (рекомендуем)
 
 ```
@@ -275,7 +277,7 @@ git clone https://github.com/mvanhorn/last30days-skill.git
 ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 ```
 
-Благодаря симлинку установка всегда совпадает с рабочей копией. Правки видны сразу, копировать заново не нужно. Для `claude.ai` соберите файл `.skill` из исходников: `bash skills/last30days/scripts/build-skill.sh` создаёт `dist/last30days.skill`.
+Благодаря симлинку установка всегда совпадает с рабочей копией. Правки видны сразу, копировать заново не нужно. Для `claude.ai` соберите файл `.skill` из исходников: `bash skills/last30days/scripts/build-skill.sh` создаёт `dist/last30days.skill`. В Windows выполните `py -3 -I scripts/build_skill.py` в PowerShell.
 
 Reddit (с комментариями), Hacker News, Polymarket и GitHub работают сразу. Если вы ищете компанию, к ним добавляются патентные заявки и страницы вакансий. Конфигурация не нужна. Запустите `/last30days` один раз, и мастер настройки за 30 секунд подключит больше источников, включая бесплатные CLI для arXiv и Techmeme.
 

@@ -377,7 +377,7 @@ def render_library_search(
         "",
     ]
     for (topic, published), run_matches in groups.items():
-        lines.extend([f"## {topic} - {published.isoformat()}", ""])
+        lines.extend([f"## {_safe_title(topic)} - {published.isoformat()}", ""])
         for match in run_matches:
             label = "Saved brief" if match.source_kind == "brief" else "Store sighting"
             engagement = ""
@@ -385,7 +385,7 @@ def render_library_search(
                 engagement = (
                     f"; {_format_library_engagement(match.engagement)} engagement"
                 )
-            lines.append(f"- **{label}:** {match.headline}{engagement}")
+            lines.append(f"- **{label}:** {_safe_title(match.headline)}{engagement}")
             if match.snippet and match.snippet != match.headline:
                 lines.append(f"  {match.snippet}")
             location = match.url or match.source_path
@@ -728,16 +728,18 @@ def _coerce_numeric(value: object) -> int | float | None:
     return None
 
 
-def _format_polymarket_pct(price: object) -> str | None:
+def _polymarket_probability(price: object) -> float | None:
     if not _is_finite_number(price):
         return None
-    try:
-        numeric = float(price)
-        scaled = numeric * 100.0
-    except OverflowError:
+    numeric = float(price)
+    return numeric if 0.0 <= numeric <= 1.0 else None
+
+
+def _format_polymarket_pct(price: object) -> str | None:
+    numeric = _polymarket_probability(price)
+    if numeric is None:
         return None
-    if not math.isfinite(scaled):
-        return None
+    scaled = numeric * 100.0
     return f"{scaled:.0f}%" if numeric >= 0.1 else f"{scaled:.1f}%"
 
 
@@ -3220,7 +3222,8 @@ def _render_candidate(
     *,
     digest_urls: Collection[str] = (),
 ) -> list[str]:
-    primary = schema.candidate_primary_item(candidate)
+    search_item = schema.github_search_item(candidate)
+    primary = search_item or schema.candidate_primary_item(candidate)
     duration_label = None
     if primary and primary.source == "podcasts":
         raw_dur = (primary.metadata or {}).get("duration_seconds")
@@ -3228,6 +3231,7 @@ def _render_candidate(
             duration_label = f"{int(raw_dur) // 60}m"
     detail_parts = [
         _format_date(primary),
+        schema.github_search_status(search_item),
         _format_actor(primary),
         duration_label,
         _format_engagement(primary),
@@ -3272,27 +3276,37 @@ def _render_candidate(
     in_digest = bool(
         primary and primary.source == "jobs" and candidate.url in digest_urls
     )
-    if candidate.snippet and not in_digest:
+    comments = _top_comments_list(primary)
+    evidence = candidate.snippet
+    if search_item and comments:
+        body = search_item.metadata.get("github_search_body")
+        if isinstance(body, str):
+            evidence = body
+    if evidence and not in_digest:
         lines.append(
-            f"   - Evidence: {_format_untrusted_evidence(candidate.snippet, 360)}"
+            f"   - Evidence: {_format_untrusted_evidence(evidence, 360)}"
+        )
+    if review := schema.github_review_evidence(search_item):
+        label, excerpt, url = review
+        lines.append(
+            f"   - {_safe_title(label)}: {_format_untrusted_evidence(excerpt, 300)} — {_markdown_url_link(url)}"
         )
     comment_source = _comment_source(primary) if primary else None
-    for tc in _top_comments_list(primary):
+    for tc in comments:
         excerpt = str(tc.get("excerpt") or tc.get("body") or tc.get("text") or "")
         vote_label = _vote_label_for(comment_source) if comment_source else "upvotes"
         attribution = _comment_attribution(comment_source, tc.get("author"))
         vote_part = _format_vote_part(tc.get("score", ""), vote_label)
-        # HN comment lines carry their own link: the candidate URL above is
-        # the article, not where the quote was said.
-        hn_link = (
+        # Link feedback to its discussion, separately from the submission above.
+        comment_link = (
             _sanitize_url_for_single_line_output(_comment_link(primary, tc))
-            if primary is not None and primary.source == "hackernews"
+            if primary is not None and (primary.source == "hackernews" or search_item is not None)
             else ""
         )
         lines.append(
             f"   - {attribution}{vote_part}: "
             f"{_format_untrusted_evidence(excerpt.strip(), 240)}"
-            + (f" — {hn_link}" if hn_link else "")
+            + (f" — {comment_link}" if comment_link else "")
         )
     for post in _digg_posts_for(primary):
         lines.append(f"   - {_format_digg_quote(post)}")
@@ -3416,15 +3430,17 @@ def _polymarket_market_name(question: str, label: object) -> tuple[str, bool]:
         return "", True
     label = ("" if label is None else str(label)).strip()
     label_key = _polymarket_name_key(label)
+    if label_key == "no":
+        return f"{descriptor}: {label}", False
     descriptor_key = _polymarket_name_key(descriptor)
     descriptor_lead = descriptor_key.split()[0] if descriptor_key else ""
 
-    # The label adds nothing when it is empty, a binary Yes/No proxy, a bare
+    # The label adds nothing when it is empty, an affirmative Yes, a bare
     # article ("an"/"the"), the descriptor's leading token, or a copy of the
     # question cut short ("Jensen Huang announced resignation or re").
     if (
         not label_key
-        or label_key in ("yes", "no", "a", "an", "the")
+        or label_key in ("yes", "a", "an", "the")
         or label_key == descriptor_lead
         or descriptor_key.startswith(label_key)
         or _polymarket_name_key(question.rstrip("?")).startswith(label_key)
@@ -3483,10 +3499,10 @@ def _polymarket_headline(item: schema.SourceItem) -> tuple[str, float, str] | No
     if not isinstance(headline, dict):
         return None
     question = str(headline.get("question") or "").strip()
-    price = headline.get("price")
-    if not question or not _is_finite_number(price):
+    price = _polymarket_probability(headline.get("price"))
+    if not question or price is None:
         return None
-    return question, float(price), " ".join(str(headline.get("label") or "").split())
+    return question, price, " ".join(str(headline.get("label") or "").split())
 
 
 def _polymarket_names_topic(item: schema.SourceItem, topic: str) -> bool:
@@ -3960,6 +3976,7 @@ _FOOTER_SOURCES: list[tuple[str, str, str, str, list[tuple[str, str]]]] = [
             ("open_issues", "open issues/PRs"),
             ("total_prs", "total PRs"),
             ("contributed_prs", "contributed PRs"),
+            ("sampled_contributed_prs", "sampled contributed PRs"),
             ("comments", "comments"),
         ],
     ),
@@ -4127,6 +4144,14 @@ def _build_source_footer_lines(
             continue
         parts: list[str] = []
         counted = _on_topic_items(report, items)
+        if source_key == "instagram":
+            kinds = [(item.metadata or {}).get("instagram_media_type", "reel") for item in items]
+            if any(kind in ("photo", "carousel", "video") for kind in kinds):
+                item_word = "post"
+                for kind in ("photo", "carousel", "video", "reel"):
+                    count = kinds.count(kind)
+                    if count:
+                        parts.append(f"{count} {kind}{'s' if count != 1 else ''}")
         for eng_key, word in engagement_fields:
             total = _sum_engagement(counted, eng_key)
             if total > 0 and _is_finite_number(total):
@@ -4872,6 +4897,7 @@ ENGAGEMENT_DISPLAY: dict[str, list[tuple[str, str]]] = {
         ("open_issues", "open"),
         ("total_prs", "PRs"),
         ("contributed_prs", "contrib"),
+        ("sampled_contributed_prs", " sampled PRs"),
         ("comments", "cmt"),
     ],
     "perplexity": [("citations", "cite")],
@@ -5897,7 +5923,7 @@ def _polymarket_odds(item: schema.SourceItem) -> dict | None:
             pair for pair in (raw_outcomes if isinstance(raw_outcomes, (list, tuple)) else [])
             if isinstance(pair, (list, tuple)) and len(pair) == 2
         )
-        if _format_polymarket_pct(price) is not None
+        if _polymarket_probability(price) is not None
     ]
     if not pairs:
         return None
@@ -5942,15 +5968,10 @@ def _polymarket_matched_part(
     matched = metadata.get("matched_market")
     if not isinstance(matched, dict):
         return None
-    price = matched.get("price")
-    if not _is_finite_number(price):
+    price = _polymarket_probability(matched.get("price"))
+    if price is None:
         return None
-    try:
-        scaled_price = float(price) * 100.0
-    except OverflowError:
-        return None
-    if not math.isfinite(scaled_price):
-        return None
+
     def _norm_id(value: object) -> str:
         return " ".join(str(value or "").split()).casefold()
 
@@ -5993,8 +6014,7 @@ def _polymarket_matched_part(
                 if isinstance(entry, dict)
                 and not _ids_present(entry)
                 and not " ".join(str(entry.get("label") or "").split())
-                and _is_finite_number(entry.get("price"))
-                and float(entry.get("price")) == float(price)
+                and _polymarket_probability(entry.get("price")) == price
             ),
             None,
         )
@@ -6014,7 +6034,7 @@ def _polymarket_matched_part(
         return None
     if related:
         label = f"{label} ({relation})"
-    percent = f"{scaled_price:.1f}".removesuffix(".0") + "%"
+    percent = f"{price * 100:.1f}".removesuffix(".0") + "%"
     text = f"{_odds_label(label)} {percent}" if label else percent
     if contender:
         text += f", #{rank} of {size}"
@@ -6054,7 +6074,10 @@ def _polymarket_odds_line(item: schema.SourceItem, window_year: str) -> str:
         if not matched or not subject:
             return ""
         return f"📊 Polymarket · {subject}: {matched[0]}"
-    shown_entries = [entry for entry in odds["parts"][:3] if isinstance(entry, dict)]
+    shown_entries = [
+        entry for entry in odds["parts"][:3]
+        if isinstance(entry, dict) and _polymarket_probability(entry.get("price")) is not None
+    ]
     entries = shown_entries
     parts: list[str] = []
     matched = _polymarket_matched_part(item, shown_entries)

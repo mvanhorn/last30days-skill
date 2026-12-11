@@ -8,7 +8,22 @@ failure signal stays visible in the evidence blocks (## Partial Coverage /
 footer.
 """
 
+import pytest
+
 from lib import health, render, schema
+
+
+def test_mixed_instagram_feed_labels_photos_and_carousels_in_reports():
+    items = [
+        schema.SourceItem(item_id=f"IG{n}", source="instagram", title=kind, body="", url=f"https://www.instagram.com/p/{n}/",
+                          metadata={"instagram_media_type": kind}, engagement={"likes": 3})
+        for n, kind in enumerate(("photo", "carousel", "reel"))
+    ]
+    report = _report(items_by_source={"instagram": items})
+    line = render._build_source_footer_lines(report)[0]
+    assert "3 posts" in line and "1 photo" in line and "1 carousel" in line and "1 reel" in line
+    assert "9 likes" in line and "views" not in line
+    assert line in render.render_for_html(report)
 
 
 def _report(*, items_by_source=None, source_status=None, errors_by_source=None):
@@ -110,6 +125,74 @@ def test_footer_omits_errored_zero_item_source_but_keeps_evidence():
     # ... but its failure is still visible to synthesis in the evidence blocks (R7).
     assert "## Partial Coverage" in text
     assert "A failed source is not evidence of no discussion" in text
+
+
+def test_market_probability_display_requires_unit_interval():
+    assert render._format_polymarket_pct(-0.1) is None
+    assert render._format_polymarket_pct(1.25) is None
+    assert render._format_polymarket_pct(0.0) == "0.0%"
+    assert render._format_polymarket_pct(0.095) == "9.5%"
+    assert render._format_polymarket_pct(1.0) == "100%"
+
+
+def test_invalid_saved_headline_can_fall_back_to_valid_market_odds():
+    item = schema.SourceItem(
+        item_id="market", source="polymarket", title="Will an event happen?",
+        body="", url="https://example.test/market",
+        metadata={"headline": {"question": "Will an event happen?", "price": 1.25},
+                  "outcome_prices": [["Yes", 0.45], ["No", 0.55]]},
+    )
+    entry = render._polymarket_footer_entry(item)
+    assert entry is not None
+    assert entry[1] == "45%"
+
+
+def test_invalid_yes_and_matched_prices_leave_explicit_no_odds():
+    item = schema.SourceItem(
+        item_id="market", source="polymarket", title="Will Nova launch?",
+        body="", url="https://example.test/market",
+        metadata={
+            "headline": {"question": "Will Nova launch?", "price": 1.25},
+            "outcome_prices": [["Yes", 1.25], ["No", 0.55]],
+            "matched_market": {"rank": 1, "price": 1.25, "label": "Nova"},
+        },
+    )
+    text = render.render_compact(_report(items_by_source={"polymarket": [item]}))
+    assert "📊 Polymarket: 1 market │ Nova launch: No 55%" in text
+    assert "📊 Polymarket · Nova launch: No at 55% — https://example.test/market" in text
+
+
+@pytest.mark.parametrize(("price", "expected"), [
+    (-0.1, ""),
+    (1.25, ""),
+    (0, "📊 Polymarket · Winner: Team 0%"),
+    (0.145, "📊 Polymarket · Winner: Team 14.5%"),
+    (1, "📊 Polymarket · Winner: Team 100%"),
+])
+def test_standalone_matched_market_requires_a_probability(price, expected):
+    item = schema.SourceItem(
+        item_id="market", source="polymarket", title="Winner",
+        body="", url="https://example.test/market",
+        metadata={"matched_market": {"rank": 1, "price": price, "label": "Team"}},
+    )
+    assert render._polymarket_odds_line(item, "2026") == expected
+
+
+def test_invalid_saved_odds_cannot_hide_a_valid_matched_price():
+    item = schema.SourceItem(
+        item_id="market", source="polymarket", title="Winner",
+        body="", url="https://example.test/market",
+        metadata={
+            "matched_market": {"rank": 1, "price": 0.145, "label": "Team"},
+            "odds": {"kind": "outcomes", "parts": [
+                {"label": "Team", "price": 1.25},
+                {"label": "Rival", "price": 0.5, "move": [2, "today"]},
+            ]},
+        },
+    )
+    assert render._polymarket_odds_line(item, "2026") == (
+        "📊 Polymarket · Winner: Team 14.5% · Rival at 50% (up 2 pts today)"
+    )
 
 
 def test_footer_preserves_save_path_when_all_sources_empty():

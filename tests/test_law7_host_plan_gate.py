@@ -246,6 +246,83 @@ def test_unreadable_stdin_plan_exits_cleanly(monkeypatch):
     mocks["run"].assert_not_called()
 
 
+@pytest.mark.parametrize("plan_input", ["-", "file"])
+def test_one_stdin_supplies_the_selected_research_inputs(monkeypatch, tmp_path, plan_input):
+    topic = " ".join(TOPIC)
+    document = {
+        "reddit_threads": {"schema": "last30days-reddit-threads/1", "topic": topic,
+                           "threads": [{"id": "abc123"}]},
+        "shortform_urls": {"schema": "last30days-shortform-urls/1", "topic": topic,
+                           "urls": [{"url": "https://www.tiktok.com/@coffee"}]},
+    }
+    if plan_input == "-":
+        document["plan"] = VALID_PLAN
+    else:
+        path = tmp_path / "plan.json"
+        path.write_text(json.dumps(VALID_PLAN), encoding="utf-8")
+        plan_input = str(path)
+    raw = io.BytesIO(json.dumps(document).encode("utf-8"))
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(raw))
+    with mock.patch.object(raw, "read", wraps=raw.read) as read:
+        rc, stderr, mocks = _run_main(monkeypatch, [
+            *TOPIC, "--plan", plan_input, "--reddit-threads", "-", "--shortform-urls", "-",
+            "--search=reddit,tiktok",
+        ])
+    assert rc is None, stderr
+    read.assert_called_once()
+    args = mocks["run"].call_args.kwargs
+    assert args["external_plan"] == VALID_PLAN
+    assert [ref.post_id for ref in args["reddit_threads"].refs] == ["abc123"]
+    assert args["shortform_urls"].accepted == 1
+
+
+@pytest.mark.parametrize("payload,message", [
+    (b"\xff", "UTF-8 JSON"),
+    (b"[]", "expects an object"),
+    (b"{", "UTF-8 JSON"),
+    ({"plan": VALID_PLAN, "unexpected": {}}, "fields for the flags"),
+    ({"plan": {}}, "Invalid --plan schema"),
+    ({"plan": VALID_PLAN}, "object in 'reddit_threads'"),
+    ({"plan": VALID_PLAN, "reddit_threads": "threads.json"}, "object in 'reddit_threads'"),
+    ({"plan": VALID_PLAN, "reddit_threads": {"schema": "other"}}, "schema"),
+    ({"plan": VALID_PLAN, "reddit_threads": {"schema": "last30days-reddit-threads/1",
+                                             "topic": "different"}}, "does not match"),
+    ({"plan": VALID_PLAN, "reddit_threads": {"padding": "a" * (1024 * 1024)}}, "1 MiB limit"),
+    (b" " * (2 * 1024 * 1024 + 1025), "exceeds the size limit"),
+], ids=["encoding", "top-level", "syntax", "extra", "plan", "missing", "path", "schema",
+        "topic", "section-size", "request-size"])
+def test_invalid_combined_stdin_stops_before_retrieval(monkeypatch, payload, message):
+    raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode("utf-8")
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw)))
+    rc, stderr, mocks = _run_main(monkeypatch, [*TOPIC, "--plan", "-", "--reddit-threads", "-"])
+    assert rc == 2
+    assert message in stderr
+    mocks["run"].assert_not_called()
+    mocks["runtime"].assert_not_called()
+
+
+def test_excluded_envelopes_do_not_consume_or_validate_stdin(monkeypatch):
+    stdin = mock.Mock(read=mock.Mock(side_effect=AssertionError("unexpected stdin read")))
+    monkeypatch.setattr(sys, "stdin", stdin)
+    rc, stderr, mocks = _run_main(monkeypatch, [
+        *TOPIC, "--search=hackernews", "--plan", json.dumps(VALID_PLAN),
+        "--reddit-threads", "-", "--shortform-urls", "-",
+    ])
+    assert rc is None, stderr
+    args = mocks["run"].call_args.kwargs
+    assert args["reddit_threads"] is None and args["shortform_urls"] is None
+    stdin.buffer.read.assert_not_called()
+
+
+def test_bare_stdin_remains_valid_when_other_stdin_sources_are_excluded(monkeypatch):
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(VALID_PLAN)))
+    flags = [*TOPIC, "--plan", "-", "--reddit-threads", "-", "--search=hackernews"]
+    rc, stderr, mocks = _run_main(monkeypatch, flags)
+    assert rc is None, stderr
+    assert mocks["run"].call_args.kwargs["external_plan"] == VALID_PLAN
+    assert mocks["run"].call_args.kwargs["reddit_threads"] is None
+
+
 @pytest.mark.parametrize("use_file", [False, True], ids=["inline", "file"])
 def test_existing_plan_inputs_do_not_read_stdin(monkeypatch, tmp_path, use_file):
     raw = json.dumps(VALID_PLAN)

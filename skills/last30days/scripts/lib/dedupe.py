@@ -138,6 +138,9 @@ def _is_url_only_dedupe(
 ) -> bool:
     if item.source == "jobs":
         return True
+    if item.source == "instagram" and (item.metadata or {}).get("instagram_media_type"):
+        # Named feeds can publish different photos and albums with identical captions.
+        return True
     if item.source == "polymarket":
         if (item.metadata or {}).get("matched_market"):
             return True

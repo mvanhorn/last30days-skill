@@ -34,7 +34,7 @@ def run_competitor_cli(
     if isinstance(resolutions, Exception):
         resolver = mock.Mock(side_effect=resolutions)
     else:
-        resolver = mock.Mock(side_effect=lambda topic, _config: (resolutions or {}).get(topic, {}))
+        resolver = mock.Mock(side_effect=lambda topic, _config, **_kwargs: (resolutions or {}).get(topic, {}))
     monkeypatch.setattr(cli.env, "get_config", lambda **_kwargs: config)
     monkeypatch.setattr(cli.env, "CONFIG_DIR", tmp_path / "config")
     monkeypatch.setattr(cli.env, "CONFIG_FILE", tmp_path / "config" / ".env")

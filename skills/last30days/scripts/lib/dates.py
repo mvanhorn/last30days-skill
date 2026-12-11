@@ -70,6 +70,11 @@ def get_date_range(days: int = 30, as_of_date: Optional[str] = None) -> Tuple[st
     return from_date.isoformat(), to_date.isoformat()
 
 
+def historical_cutoff(to_date: Optional[str]) -> Optional[str]:
+    """Only a window ending before the current UTC day needs historical lookup."""
+    return to_date if to_date and to_date < get_date_range(0)[1] else None
+
+
 def _local_now() -> datetime:
     """The reader's clock, with its UTC offset."""
     return datetime.now().astimezone()
@@ -181,6 +186,29 @@ def parse_date(date_str: Optional[str]) -> Optional[datetime]:
         return None
 
 
+def iso_day(value: str | None) -> str | None:
+    """Return the UTC day of an ISO date or timestamp, treating naive values as UTC."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    try:
+        if len(text) == 10:
+            return date.fromisoformat(text).isoformat()
+        dt = datetime.fromisoformat(text)
+        return (dt.astimezone(timezone.utc) if dt.tzinfo else dt).date().isoformat()
+    except (ValueError, OverflowError):
+        return None
+
+
+def provider_publication_day(value: object) -> Optional[str]:
+    """Read the UTC day of a provider timestamp, including legacy date-prefixed labels."""
+    if not isinstance(value, str):
+        return None
+    raw = value.strip()
+    parsed = parse_date(raw) or parse_date(raw[:10])
+    return parsed.date().isoformat() if parsed else None
+
+
 def timestamp_to_date(ts: Optional[float]) -> Optional[str]:
     """Convert Unix timestamp to YYYY-MM-DD string."""
     if ts is None or isinstance(ts, bool):
@@ -201,18 +229,19 @@ def get_date_confidence(date_str: Optional[str], from_date: str, to_date: str) -
     """Determine confidence level for a date.
 
     Args:
-        date_str: The date to check (YYYY-MM-DD or None)
+        date_str: The ISO date or timestamp to check
         from_date: Start of valid range (YYYY-MM-DD)
         to_date: End of valid range (YYYY-MM-DD)
 
     Returns:
         'high', 'med', or 'low'
     """
-    if not date_str:
+    day = iso_day(date_str)
+    if day is None:
         return 'low'
 
     try:
-        dt = datetime.strptime(date_str, "%Y-%m-%d").date()
+        dt = date.fromisoformat(day)
         start = datetime.strptime(from_date, "%Y-%m-%d").date()
         end = datetime.strptime(to_date, "%Y-%m-%d").date()
 
@@ -227,11 +256,12 @@ def days_ago(date_str: Optional[str], reference_date: Optional[str] = None) -> O
     If reference_date is None, use real today for backward compatibility.
     Returns None if date is invalid or missing.
     """
-    if not date_str:
+    day = iso_day(date_str)
+    if day is None:
         return None
 
     try:
-        dt = datetime.strptime(date_str, "%Y-%m-%d").date()
+        dt = date.fromisoformat(day)
         if reference_date:
             today = datetime.strptime(reference_date, "%Y-%m-%d").date()
         else:
@@ -256,9 +286,9 @@ def recency_score(
     if age is None:
         return 0
 
-    if age < 0:
+    if age < 0 or (age == 0 and max_days == 0):
         return 100
     if age >= max_days:
         return 0
 
-    return int(100 * (1 - age / max_days))
+    return 100 * (max_days - age) // max_days

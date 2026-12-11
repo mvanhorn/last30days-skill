@@ -1,6 +1,6 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | 한국어
+[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | 한국어
 
 <p align="center">
   <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - the #1 agentic social search engine that searches people, not editors" />
@@ -154,6 +154,8 @@ v4는 기업이 발표하기 전에 무엇을 준비하는지 읽어 내고, 리
 | **Claude Desktop** | [플랫폼에 맞는 `.mcpb` 다운로드](https://github.com/mvanhorn/last30days-skill/releases/latest) 후 Settings > Extensions로 드래그 | 다시 다운로드해서 새 번들을 드래그 |
 | **OpenClaw** | `clawhub install last30days-official` | `clawhub update last30days-official` |
 
+프로젝트 팀은 [**ChatGPT Work**](CONFIGURATION.md#chatgpt-work)에 이 스킬을 설치하는 방법을 아직 검증하지 못했습니다. 한 사용자가 v3.31.0을 수정해 업로드할 때 HTTP 422 오류(`skill did not pass the safety scan`)가 발생했다고 보고했습니다. 원인은 아직 밝혀지지 않았습니다. 위 표에서 사용할 호스트를 선택하세요.
+
 ### Claude Code (권장)
 
 ```
@@ -275,7 +277,7 @@ git clone https://github.com/mvanhorn/last30days-skill.git
 ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 ```
 
-심볼릭 링크를 쓰면 코드를 고치는 즉시 설치본에도 반영되므로 다시 복사할 필요가 없습니다. `claude.ai`용으로는 소스에서 `.skill` 파일을 빌드하세요: `bash skills/last30days/scripts/build-skill.sh`를 실행하면 `dist/last30days.skill`이 만들어집니다.
+심볼릭 링크를 쓰면 코드를 고치는 즉시 설치본에도 반영되므로 다시 복사할 필요가 없습니다. `claude.ai`용 `.skill` 파일을 소스에서 빌드하려면 `bash skills/last30days/scripts/build-skill.sh`를 실행하세요. 결과 파일은 `dist/last30days.skill`입니다. Windows를 쓴다면 PowerShell에서 `py -3 -I scripts/build_skill.py`를 실행하세요.
 
 Reddit(댓글 포함), Hacker News, Polymarket, GitHub는 바로 쓸 수 있고, 기업을 조사하면 특허 출원과 채용 페이지도 함께 봅니다. 따로 설정할 것이 없습니다. `/last30days`를 한 번 실행하면 설정 마법사가 무료 arXiv, Techmeme CLI를 비롯해 더 많은 소스를 30초 만에 연결해 줍니다.
 
