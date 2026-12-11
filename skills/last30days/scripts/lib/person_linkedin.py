@@ -3,21 +3,28 @@
 Order of trust:
 
 1. A ``--linkedin`` URL the user supplied is an anchor as given. Its profile
-   is read for facts; if its current employer differs from ``--employer``
-   the mismatch is recorded, since people change jobs.
-2. With a Deepline key and an Exa key, an Exa people search on the name and
-   employer (never any part of an email) proposes ``linkedin.com/in/`` URLs.
-   Only results whose text names the employer are read, so a namesake costs
-   nothing.
-3. A Deepline name lookup, by name plus employer, or by the full email when
-   there is no employer.
+   is read for facts (Deepline when keyed, else treg, else ScrapeCreators);
+   if its current employer differs from ``--employer`` the mismatch is
+   recorded, since people change jobs.
+2. With an Exa key, an Exa people search on the name and employer (never any
+   part of an email) proposes ``linkedin.com/in/`` URLs. Only results whose
+   text names the employer are read, so a namesake costs nothing.
+3. A name lookup. With a Deepline key: by name plus employer, or by the full
+   email when there is no employer. Without one, a treg key looks up by name
+   only, and only when the run has an employer or a work email domain; a
+   result is read only when its text names that employer or domain. The two
+   profile reads a run allows are shared with the Exa candidate.
 
 A looked-up URL becomes an anchor only when the profile read shows a current
 or recent position at the employer (by name or company website), or at the
-work email's domain, or when the lookup found it from the email itself. A
-rejected candidate leaves nothing behind. Without a Deepline key the
-ScrapeCreators profile reader can read a supplied URL when LinkedIn is opted
-in or the URL was passed; it never looks a URL up and never reports a role.
+work email's domain, or when the Deepline lookup found it from the email
+itself. A rejected candidate leaves nothing behind. Without a Deepline or
+treg key the ScrapeCreators profile reader can read a supplied URL when
+LinkedIn is opted in or the URL was passed; it never looks a URL up and never
+reports a role.
+
+Every treg read needs consent: LinkedIn opted in or a supplied URL, and
+``EXCLUDE_SOURCES`` not listing linkedin.
 
 Every outcome lands on the ``PersonContext``: ``linkedin_status``,
 ``match_basis`` in plain words, ``linkedin_url``, ``anchors`` and ``profile``.
@@ -31,7 +38,7 @@ from datetime import date
 from typing import Iterable
 from urllib.parse import urlsplit
 
-from . import company_names, deepline, grounding, linkedin, log
+from . import company_names, deepline, env, grounding, linkedin, log, treg
 from . import person
 from .person import PersonContext, normalize_linkedin_url
 
@@ -50,6 +57,9 @@ MAX_EMPLOYER_ANCHORS = 3
 SUPPLIED_BASIS = "LinkedIn URL supplied by user"
 SELF_REPORTED_BASIS = "profile employer is self-reported"
 EMAIL_LOOKUP_BASIS = "LinkedIn profile found by email lookup"
+
+# The profile source name for a treg read.
+TREG_SOURCE = "treg"
 
 
 def _log(msg: str) -> None:
@@ -74,6 +84,25 @@ def scrapecreators_allowed(
     if deepline.is_available(config) or not str(config.get("SCRAPECREATORS_API_KEY") or "").strip():
         return False
     return bool(ctx.linkedin_url) or linkedin_opted_in(config, requested_sources)
+
+
+def treg_allowed(
+    ctx: PersonContext,
+    config: dict,
+    requested_sources: Iterable[str] | None = None,
+    *,
+    supplied: bool | None = None,
+) -> bool:
+    """Whether a treg person read may run: a treg key, LinkedIn not in
+    EXCLUDE_SOURCES, and LinkedIn opted in or a supplied URL.
+
+    ``supplied`` defaults to whether the context holds a URL, which before
+    any lookup can only be the one the user passed.
+    """
+    if not treg.is_available(config) or "linkedin" in env.exclude_sources(config):
+        return False
+    has_url = bool(ctx.linkedin_url) if supplied is None else supplied
+    return has_url or linkedin_opted_in(config, requested_sources)
 
 
 def anchor_supplied_url(ctx: PersonContext) -> None:
@@ -201,7 +230,7 @@ def _canonical(url: str | None) -> str:
 # -- lanes -----------------------------------------------------------------
 
 
-def _read_supplied(ctx, config, client, deadline, requested_sources) -> None:
+def _read_supplied(ctx, config, client, deadline, requested_sources, treg_client=None) -> None:
     if client is not None:
         result = client.get_profile(ctx.linkedin_url, deadline_monotonic=deadline)
         if result["status"] != deepline.OK:
@@ -210,6 +239,20 @@ def _read_supplied(ctx, config, client, deadline, requested_sources) -> None:
         _anchor_profile(ctx, ctx.linkedin_url, result["data"], "deepline")
         ctx.set_linkedin_status(person.LINKEDIN_CHECKED)
         return
+    if treg_client is not None:
+        handle = treg.handle_from_url(ctx.linkedin_url)
+        result = (
+            treg_client.get_profile(handle, deadline_monotonic=deadline)
+            if handle else {"status": treg.ERROR}
+        )
+        if result["status"] == treg.OK:
+            _anchor_profile(ctx, ctx.linkedin_url, result["data"], TREG_SOURCE)
+            ctx.set_linkedin_status(person.LINKEDIN_CHECKED)
+            return
+        if not scrapecreators_allowed(ctx, config, requested_sources):
+            ctx.set_linkedin_status(person.LINKEDIN_FAILED)
+            return
+        _log("treg profile read failed; trying ScrapeCreators")
     if scrapecreators_allowed(ctx, config, requested_sources):
         result = linkedin.read_profile(
             ctx.linkedin_url, str(config["SCRAPECREATORS_API_KEY"]).strip(),
@@ -330,6 +373,85 @@ def _look_up(ctx, config, client, deadline) -> None:
         ctx.set_linkedin_status(person.LINKEDIN_NOT_FOUND)
 
 
+def _names_run_employer(text: str, ctx: PersonContext) -> bool:
+    """True when ``text`` names the employer, its domain, or the work email
+    domain, compared as name keys on word boundaries."""
+    key_text = company_names.name_key(text)
+    if not key_text:
+        return False
+    for value in (ctx.employer_name, ctx.employer_domain, ctx.email_domain):
+        key = company_names.name_key(value)
+        if key and re.search(rf"(?<!\w){re.escape(key)}(?!\w)", key_text):
+            return True
+    return False
+
+
+def _profile_reads_left(client) -> int:
+    return max(0, client.caps.get(treg.PROFILE, 0) - client.calls_made(treg.PROFILE))
+
+
+def _treg_look_up(ctx: PersonContext, config: dict, client, deadline) -> None:
+    """Find the profile with treg: the Exa candidate first, then one name
+    search whose results must name the employer or domain. Every candidate
+    is read and must pass ``_verify``. Runs only with an employer or a work
+    email domain; a personal email alone gives nothing to verify against."""
+    if not (ctx.employer_name or ctx.employer_domain or ctx.email_domain):
+        ctx.set_linkedin_status(person.LINKEDIN_NOT_FOUND)
+        return
+    rejected = failed = False
+    tried: set[str] = set()
+
+    def anchored(url: str) -> bool:
+        nonlocal rejected, failed
+        tried.add(url)
+        handle = treg.handle_from_url(url)
+        if not handle:
+            return False
+        result = client.get_profile(handle, deadline_monotonic=deadline)
+        if result["status"] != treg.OK:
+            failed = True
+            return False
+        basis = _verify(result["data"] or {}, ctx)
+        if not basis:
+            rejected = True
+            return False
+        _anchor_profile(ctx, url, result["data"], TREG_SOURCE)
+        ctx.match_basis += [basis, SELF_REPORTED_BASIS]
+        ctx.set_linkedin_status(person.LINKEDIN_CHECKED)
+        return True
+
+    for url in _exa_candidates(ctx, config, deadline)[:1]:
+        if anchored(url):
+            return
+
+    # The two profile reads are shared with the Exa candidate; a candidate
+    # past the cap is never read, and is no failure.
+    left = _profile_reads_left(client)
+    if left:
+        result = client.search_people(ctx.full_name, deadline_monotonic=deadline)
+        if result["status"] != treg.OK:
+            failed = True
+        else:
+            candidates: list[str] = []
+            for row in result["data"] or []:
+                url = _canonical(str(row.get("url") or ""))
+                if (
+                    url and url not in tried and url not in candidates
+                    and _names_run_employer(str(row.get("text") or ""), ctx)
+                ):
+                    candidates.append(url)
+            for url in candidates[:left]:
+                if anchored(url):
+                    return
+
+    if rejected:
+        ctx.set_linkedin_status(person.LINKEDIN_REJECTED)
+    elif failed:
+        ctx.set_linkedin_status(person.LINKEDIN_FAILED)
+    else:
+        ctx.set_linkedin_status(person.LINKEDIN_NOT_FOUND)
+
+
 def resolve_linkedin(
     ctx: PersonContext,
     config: dict,
@@ -340,19 +462,22 @@ def resolve_linkedin(
 ) -> PersonContext:
     """Resolve, read, and verify the person's LinkedIn profile into ``ctx``.
 
-    Makes at most the Deepline client's per-run paid calls (one lookup, two
-    profile reads). Never raises for a provider failure: it becomes the
-    "failed" status.
+    Makes at most the Deepline or treg client's per-run paid calls (one
+    lookup, two profile reads). Deepline keeps the lookup when both keys are
+    set. Never raises for a provider failure: it becomes the "failed" status.
     """
     anchor_supplied_url(ctx)
     client = deepline.from_config(config, run_id)
+    treg_client = treg.shared(config) if treg_allowed(ctx, config, requested_sources) else None
     try:
         if ctx.linkedin_url:
-            _read_supplied(ctx, config, client, deadline_monotonic, requested_sources)
-        elif client is None:
-            ctx.set_linkedin_status(person.LINKEDIN_NO_KEY)
-        else:
+            _read_supplied(ctx, config, client, deadline_monotonic, requested_sources, treg_client)
+        elif client is not None:
             _look_up(ctx, config, client, deadline_monotonic)
+        elif treg_client is not None:
+            _treg_look_up(ctx, config, treg_client, deadline_monotonic)
+        else:
+            ctx.set_linkedin_status(person.LINKEDIN_NO_KEY)
     except Exception as exc:  # noqa: BLE001 - resolution never fails the run
         _log(f"LinkedIn resolution failed: {type(exc).__name__}")
         ctx.set_linkedin_status(person.LINKEDIN_FAILED)

@@ -1,6 +1,6 @@
 ---
 name: last30days
-version: "4.9.0"
+version: "4.10.0"
 description: "Research the last 30 days; doctor diagnoses broken sources."
 argument-hint: 'last30days nvidia earnings reaction | last30days AI video tools | last30days what users want in react'
 allowed-tools: Bash, Read, Write, AskUserQuestion, WebSearch
@@ -72,7 +72,7 @@ metadata:
 ---
 
 
-# last30days v4.9.0: Research Any Topic from the Last 30 Days
+# last30days v4.10.0: Research Any Topic from the Last 30 Days
 
 ## Skill contract
 
@@ -234,7 +234,8 @@ After the response and required citations, stop and wait unless governing instru
 - Accepts host `.json` envelopes as untrusted input: `--x-posts` (posts from the host's X connector; rows validated, citation URLs rebuilt from post ids; no X backend is called) and `--reddit-threads` (thread URLs or ids only; the engine rehydrates each)
 - Free keyless search: Algolia HN (`hn.algolia.com`), Polymarket Gamma (`gamma-api.polymarket.com`), public `reddit.com` threads, and local `yt-dlp` for YouTube
 - dev.to API only on `--devto-tags`/`INCLUDE_SOURCES=devto`; V2EX (`www.sov2ex.com`, `www.v2ex.com`) only on `v2ex`; Juejin (`api.juejin.cn`) only on `juejin`
-- Person runs (`--employer`, `--linkedin`, `--email`) fetch employer public pages; with `DEEPLINE_API_KEY` they send name, employer, and supplied LinkedIn URL or email to Deepline (`code.deepline.com`), spending credits
+- Person runs (`--employer`, `--linkedin`, `--email`) fetch employer public pages; with `DEEPLINE_API_KEY` they send name, employer, and supplied LinkedIn URL or email to Deepline (`code.deepline.com`), spending credits; with `TREG_API_KEY` (LinkedIn opted in or URL supplied), the handle or name goes to treg, spending credits
+- With `TREG_API_KEY`, opted-in Amazon and LinkedIn searches send the query to treg (`treg.to`), spending credits
 - Sends the topic text to Wikidata (`www.wikidata.org`, no key) when it looks like a company or person's name; when installed, `yahoo-finance-pp-cli` sends Yahoo Finance a ticker and, to confirm it, the company name; company runs send USPTO patent search (`ppubs.uspto.gov`, no key) the company name
 - Optional web-search/synthesis APIs: Brave, Parallel AI, Perplexity (`api.perplexity.ai`), OpenRouter
 - Reads the `reddit_session` cookie only with its own consent (`REDDIT_BROWSER_CONSENT=true`), sending it only to `reddit.com`; never on Grok Bot, hosted or scheduled runs

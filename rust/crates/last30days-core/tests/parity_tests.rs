@@ -421,6 +421,48 @@ fn signals_annotate_stream_orders_relevant_above_noise() {
     assert_eq!(ranked[0].index, 1, "relevant item must rank first");
 }
 
+#[test]
+fn signals_podcasts_matches_python_parity() {
+    let mut pod_on_topic = make_signal_item(
+        "podcasts",
+        "Deep Dive on Fly.io Deployments",
+        "Deploying apps to Fly.io with zero downtime.",
+    );
+    pod_on_topic.engagement.insert("views".to_owned(), 25_000.0);
+    pod_on_topic.engagement.insert("likes".to_owned(), 900.0);
+    pod_on_topic.engagement.insert("comments".to_owned(), 80.0);
+
+    let mut pod_off_topic_viral = make_signal_item(
+        "podcasts",
+        "Cooking Pasta From Scratch",
+        "Unrelated culinary episode with huge viewership.",
+    );
+    pod_off_topic_viral
+        .engagement
+        .insert("views".to_owned(), 500_000.0);
+    pod_off_topic_viral
+        .engagement
+        .insert("likes".to_owned(), 20_000.0);
+
+    let ranked = annotate_stream(
+        &[pod_off_topic_viral, pod_on_topic],
+        "Fly.io deployments",
+        FreshnessMode::EvergreenOk,
+        "2026-12-06",
+        30,
+    )
+    .unwrap();
+    assert_eq!(
+        ranked[0].index, 1,
+        "on-topic podcast must outrank off-topic viral podcast"
+    );
+    approx_eq(ranked[0].source_quality, 0.88, 1e-9);
+    assert!(
+        ranked[0].engagement_score.unwrap_or(0) > 0,
+        "podcast engagement must be computed from views/likes/comments"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Ported from tests/test_cluster_v3.py & test_entity_extract.py
 // ---------------------------------------------------------------------------

@@ -1,0 +1,114 @@
+{
+  "output": {
+    "full_name": "Dana Okafor",
+    "first_name": "Dana",
+    "last_name": "Okafor",
+    "headline": "VP Operations at Northwind Freight. Cold-chain and cross-dock logistics.",
+    "location": "Columbus, Ohio, United States",
+    "followers": 2140,
+    "connections": 500,
+    "about": "Running freight operations that keep perishables moving.",
+    "linkedin_url": "https://www.linkedin.com/in/dana-okafor-nwf",
+    "title": "VP Operations",
+    "company": "Northwind Freight"
+  },
+  "raw": {
+    "element": {
+      "id": "ACoAAA0000000000000000000000000000000001",
+      "publicIdentifier": "dana-okafor-nwf",
+      "linkedinUrl": "https://www.linkedin.com/in/dana-okafor-nwf",
+      "firstName": "Dana",
+      "lastName": "Okafor",
+      "headline": "VP Operations at Northwind Freight. Cold-chain and cross-dock logistics.",
+      "websites": ["https://danaokafor.example"],
+      "openToWork": false,
+      "hiring": false,
+      "location": {
+        "linkedinText": "Columbus, Ohio, United States",
+        "countryCode": "US",
+        "parsed": {
+          "text": "Columbus, OH, United States",
+          "countryCode": "US",
+          "country": "United States",
+          "state": "Ohio",
+          "city": "Columbus"
+        }
+      },
+      "connectionsCount": 500,
+      "followerCount": 2140,
+      "about": "Running freight operations that keep perishables moving.",
+      "currentPosition": [
+        {
+          "position": "VP Operations",
+          "location": "Columbus, Ohio, United States",
+          "employmentType": "Full-time",
+          "workplaceType": null,
+          "companyName": "Northwind Freight",
+          "companyUniversalName": "northwind-freight",
+          "companyLinkedinUrl": "https://www.linkedin.com/company/northwind-freight/",
+          "companyId": "90000001",
+          "duration": "2 yrs 9 mos",
+          "description": "Cold-chain lanes and the Rotterdam cross-dock.",
+          "startDate": {"month": "Mar", "year": 2024, "text": "Mar 2024"},
+          "endDate": {"text": "Present"}
+        }
+      ],
+      "experience": [
+        {
+          "position": "VP Operations",
+          "location": "Columbus, Ohio, United States",
+          "employmentType": "Full-time",
+          "companyName": "Northwind Freight",
+          "companyUniversalName": "northwind-freight",
+          "companyLinkedinUrl": "https://www.linkedin.com/company/northwind-freight/",
+          "companyId": "90000001",
+          "duration": "2 yrs 9 mos",
+          "startDate": {"month": "Mar", "year": 2024, "text": "Mar 2024"},
+          "endDate": {"text": "Present"}
+        },
+        {
+          "position": "Director of Dispatch",
+          "location": "Dayton, Ohio, United States",
+          "employmentType": "Full-time",
+          "companyName": "Contoso Logistics",
+          "companyUniversalName": "contoso-logistics",
+          "companyLinkedinUrl": "https://www.linkedin.com/company/contoso-logistics/",
+          "companyId": "90000002",
+          "duration": "5 yrs 2 mos",
+          "startDate": {"month": "Jan", "year": 2019, "text": "Jan 2019"},
+          "endDate": {"month": "Feb", "year": 2024, "text": "Feb 2024"}
+        },
+        {
+          "position": "Dispatcher",
+          "companyName": "Fabrikam Kitchens",
+          "companyUniversalName": "fabrikam-kitchens",
+          "companyLinkedinUrl": "https://www.linkedin.com/company/fabrikam-kitchens/",
+          "companyId": "90000003",
+          "startDate": {"month": "Jun", "year": 2014, "text": "Jun 2014"},
+          "endDate": {"month": "Dec", "year": 2018, "text": "Dec 2018"}
+        }
+      ]
+    },
+    "query": {"publicIdentifier": "dana-okafor-nwf", "main": true, "short": true},
+    "status": 200,
+    "retries": 0,
+    "cost": 0.0014,
+    "requestId": "00000000-0000-0000-0000-000000000001"
+  },
+  "_treg": {
+    "served_by": "harvestapi.linkedin.user.profile.main",
+    "provider": "harvestapi",
+    "tier": "platform",
+    "outcome": "hit",
+    "tried": [
+      {
+        "endpoint_id": "harvestapi.linkedin.user.profile.main",
+        "provider": "harvestapi",
+        "outcome": "hit",
+        "status": 200,
+        "charged_micro": 1400
+      }
+    ],
+    "charged_micro": 1400
+  }
+}

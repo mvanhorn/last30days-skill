@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import date, datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
@@ -87,6 +88,7 @@ def normalize_source_items(
         "reddit": _normalize_reddit,
         "x": _normalize_x,
         "youtube": _normalize_youtube,
+        "podcasts": _normalize_podcasts,
         "tiktok": lambda s, i, idx, fd, td: _normalize_shortform_video(
             s, i, idx, fd, td, "TK", "TikTok post"
         ),
@@ -160,19 +162,39 @@ def normalize_source_items(
     # never appear in the brief. Metadata-only / caption-failed videos are not
     # that rescue. Recent modes (strict_recent / balanced_recent) get no
     # rescue: years-old videos on a recent topic are noise, not evidence.
-    if freshness_mode == "evergreen_ok" and source == "youtube" and normalized:
+    if freshness_mode == "evergreen_ok" and source in ("youtube", "podcasts") and normalized:
+        pool = (
+            [item for item in normalized if not item.published_at or item.published_at <= to_date]
+            if source == "podcasts"
+            else normalized
+        )
         transcribed = [
-            item for item in normalized if str(item.snippet or "").strip()
+            item for item in pool if str(item.snippet or "").strip()
         ]
         if transcribed:
             if require_date:
                 dated = [item for item in transcribed if item.published_at]
                 return dated or transcribed
             return transcribed
-    if freshness_mode == "evergreen_ok" and source == "youtube":
+    if freshness_mode == "evergreen_ok" and source in ("youtube", "podcasts"):
+        pool = (
+            [item for item in normalized if not item.published_at or item.published_at <= to_date]
+            if source == "podcasts"
+            else normalized
+        )
         if require_date:
-            return [item for item in normalized if item.published_at]
-        return normalized
+            return [item for item in pool if item.published_at]
+        return pool
+    if source == "podcasts" and normalized:
+        # Anchored person runs may supply explicit evergreen Long fallback episodes
+        # already bounded to upload_date <= to_date by the adapter.
+        fallback = [
+            item for item in normalized
+            if (item.metadata or {}).get("evergreen_fallback") is True
+            and (not item.published_at or item.published_at <= to_date)
+        ]
+        if fallback:
+            return fallback
     return filtered
 
 
@@ -545,6 +567,96 @@ def _normalize_youtube(
         relevance_hint=item.get("relevance", 0.5),
         why_relevant=str(item.get("why_relevant") or ""),
         snippet=transcript,
+        metadata=metadata,
+    )
+
+
+def _normalize_podcasts(
+    source: str,
+    item: dict[str, Any],
+    index: int,
+    from_date: str,
+    to_date: str,
+) -> schema.SourceItem:
+    transcript = str(item.get("transcript_snippet") or "").strip()
+    description = str(item.get("description") or "").strip()
+    title = str(item.get("title") or "").strip()
+    video_id = str(item.get("video_id") or item.get("id") or "").strip()
+    canonical_url = (
+        f"https://www.youtube.com/watch?v={video_id}"
+        if video_id and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", video_id)
+        else str(item.get("url") or "")
+    )
+    chapters = [ch for ch in (item.get("chapters") or []) if isinstance(ch, dict)]
+    chapter_titles = " ".join(str(ch.get("title") or "").strip() for ch in chapters if ch.get("title"))
+    ts_highlights = [h for h in (item.get("timestamped_highlights") or []) if isinstance(h, dict)]
+    plain_highlights = [
+        str(h) for h in (item.get("transcript_highlights") or []) if isinstance(h, str) and h.strip()
+    ]
+    if not plain_highlights and ts_highlights:
+        plain_highlights = [
+            str(h.get("text") or "").strip()
+            for h in ts_highlights
+            if h.get("text") and not h.get("chapter_only")
+        ]
+
+    snippet_text = str(item.get("snippet") or "").strip()
+    if not snippet_text and ts_highlights:
+        top = ts_highlights[0]
+        ts_lbl = str(top.get("timestamp") or "").strip()
+        ch_lbl = str(top.get("chapter") or "").strip()
+        prefix = f"[{ts_lbl}{f' - {ch_lbl}' if ch_lbl else ''}] " if ts_lbl else ""
+        snippet_text = f"{prefix}{top.get('text') or ''}".strip()
+    if not snippet_text:
+        snippet_text = transcript[:400] or description[:400]
+
+    # Never store duration in engagement (keeps headline engagement strictly on views).
+    raw_eng = item.get("engagement") or {}
+    engagement = {
+        k: v for k, v in raw_eng.items()
+        if k in ("views", "likes", "comments") and isinstance(v, (int, float)) and not isinstance(v, bool)
+    }
+
+    metadata: dict[str, Any] = {}
+    if video_id:
+        metadata["video_id"] = video_id
+    duration = item.get("duration") or item.get("duration_seconds")
+    if isinstance(duration, (int, float)) and duration > 0:
+        metadata["duration_seconds"] = int(duration)
+    if chapters:
+        metadata["chapters"] = chapters
+    if plain_highlights:
+        metadata["transcript_highlights"] = plain_highlights
+    if ts_highlights:
+        metadata["timestamped_highlights"] = ts_highlights
+    if transcript:
+        metadata["transcript_snippet"] = transcript
+    if item.get("has_transcript"):
+        metadata["has_transcript"] = True
+    if item.get("evergreen_fallback"):
+        metadata["evergreen_fallback"] = True
+    metadata["top_comments"] = _remap_comments(
+        item.get("top_comments") or [],
+        score_keys=("score", "likes"),
+        excerpt_keys=("excerpt", "text"),
+    )
+
+    body = "\n".join(
+        part for part in [title, chapter_titles, snippet_text, description, transcript] if part
+    )
+    return _source_item(
+        item_id=video_id or f"POD{index + 1}",
+        source=source,
+        title=title,
+        body=body,
+        url=canonical_url,
+        author=str(item.get("channel_name") or ""),
+        published_at=item.get("date"),
+        date_confidence=_date_confidence(item, from_date, to_date, default="high"),
+        engagement=engagement,
+        relevance_hint=item.get("relevance", 0.5),
+        why_relevant=str(item.get("why_relevant") or ""),
+        snippet=snippet_text,
         metadata=metadata,
     )
 

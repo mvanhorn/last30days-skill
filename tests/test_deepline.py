@@ -461,3 +461,19 @@ def test_doctor_reports_deepline_unconfigured_without_key():
     record = doctor._SOURCE_BUILDERS["deepline"](config)
     assert record["status"] == "unconfigured"
     assert "DEEPLINE_API_KEY" in record["fix"]
+    assert "TREG_API_KEY" in record["fix"]
+
+
+def test_doctor_reports_person_runs_covered_by_a_treg_key_alone():
+    record = doctor._SOURCE_BUILDERS["deepline"]({"TREG_API_KEY": "treg-test-token"})
+    assert record["status"] == "ok"
+    assert "TREG_API_KEY" in record["requires"]
+    assert "treg" in record["note"]
+
+
+def test_doctor_names_both_person_run_providers_when_both_keys_are_set():
+    record = doctor._SOURCE_BUILDERS["deepline"](
+        {"TREG_API_KEY": "treg-test-token", "DEEPLINE_API_KEY": "dl-test-key"}
+    )
+    assert record["status"] == "ok"
+    assert "treg" in record["note"] and "Deepline" in record["note"]

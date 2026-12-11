@@ -2690,6 +2690,212 @@ class TestAmazonSourceGating:
         assert pipeline.MAX_SOURCE_FETCHES["amazon"] == 1
 
 
+class TestAmazonOnTreg:
+    """Without Bright Data, TREG_API_KEY runs the amazon source on amazon.com."""
+
+    TREG = {"TREG_API_KEY": "treg-test-token"}
+
+    @pytest.fixture
+    def treg_http(self, monkeypatch):
+        import json
+        import urllib.request
+
+        class _Response:
+            def __init__(self, payload):
+                self.status = 200
+                self._body = json.dumps(payload).encode("utf-8")
+                self.headers = {}
+
+            def read(self, size=-1):
+                return self._body
+
+            def geturl(self):
+                return ""
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        requests: list[str] = []
+
+        def install(routes):
+            def urlopen(req, timeout=None):
+                endpoint = req.full_url.rsplit("/", 1)[-1]
+                requests.append(endpoint)
+                step = routes.get(endpoint, {"rows": []})
+                if isinstance(step, BaseException):
+                    raise step
+                return _Response(step)
+
+            monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+            return requests
+
+        return install
+
+    def _retrieve(self, config, depth="default"):
+        subquery = schema.SubQuery(
+            label="primary", search_query="air fryer", ranking_query="air fryer",
+            sources=["amazon"],
+        )
+        return pipeline._retrieve_stream_impl(
+            topic="air fryer", subquery=subquery, source="amazon", config=config,
+            depth=depth, date_range=("2026-11-09", "2026-12-09"), runtime=None,
+            mock=False, raw_topic="air fryer", run_started=time.monotonic(),
+        )
+
+    def _search_rows(self):
+        return {"rows": [
+            {"asin": f"B0TREGAF0{i}", "price": "$59.99", "rating": 4.6, "reviews": 7800 - i,
+             "sponsored": False, "title": f"Brand{i} Air Fryer, {i} Qt",
+             "url": f"https://www.amazon.com/Fryer/dp/B0TREGAF0{i}"}
+            for i in range(4)
+        ]}
+
+    def _review_rows(self):
+        return {"rows": [
+            {"asin": "B0TREGAF00", "rating": 5.0, "title": "Crisp", "text": "Crisps well.",
+             "date": "2026-12-04", "verified": True, "vine": None, "helpful_votes": None,
+             "author": "Fictional Buyer"},
+        ]}
+
+    def test_treg_only_without_opt_in_is_unavailable(self):
+        with patch.object(pipeline.brightdata, "is_available", return_value=False):
+            assert "amazon" not in pipeline.available_sources(dict(self.TREG), None)
+
+    def test_treg_only_with_opt_in_is_available(self):
+        with patch.object(pipeline.brightdata, "is_available", return_value=False):
+            assert "amazon" in pipeline.available_sources(dict(self.TREG), ["amazon"])
+            durable = {**self.TREG, "INCLUDE_SOURCES": "amazon"}
+            assert "amazon" in pipeline.available_sources(durable, None)
+
+    def test_other_marketplace_on_treg_only_is_unavailable(self, treg_http):
+        requests = treg_http({})
+        config = {**self.TREG, "LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.co.uk"}
+        with patch.object(pipeline.brightdata, "is_available", return_value=False):
+            assert "amazon" not in pipeline.available_sources(config, ["amazon"])
+        assert requests == []
+
+    def test_treg_run_returns_products_with_reviews(self, treg_http, monkeypatch):
+        from lib import treg
+
+        def refuse(*a, **k):
+            raise AssertionError("Bright Data was called on a treg run")
+
+        monkeypatch.setattr(pipeline.brightdata, "run_pipeline", refuse)
+        monkeypatch.setattr(pipeline.brightdata, "is_available", lambda config=None: False)
+        requests = treg_http({
+            treg.AMAZON_SEARCH: self._search_rows(),
+            treg.AMAZON_REVIEWS: self._review_rows(),
+        })
+        items, artifact = self._retrieve(dict(self.TREG))
+        assert requests == [treg.AMAZON_SEARCH] + [treg.AMAZON_REVIEWS] * 3
+        assert len(items) == 4
+        assert items[0]["url"] == "https://www.amazon.com/dp/B0TREGAF00"
+        assert items[0]["top_comments"][0]["date"] == "2026-12-04"
+        assert not (artifact or {}).get("_source_outcome")
+
+    def test_treg_key_runs_treg_even_when_bright_data_is_ready(self, treg_http, monkeypatch):
+        bd_calls = []
+        monkeypatch.setattr(pipeline.brightdata, "is_available", lambda config=None: True)
+        monkeypatch.setattr(
+            pipeline.brightdata, "run_pipeline",
+            lambda dataset, record, **k: bd_calls.append(dataset) or {"records": []},
+        )
+        requests = treg_http({})
+        items, _ = self._retrieve(dict(self.TREG))
+        assert bd_calls == []
+        assert requests, "treg served no Amazon call"
+        assert items == []
+
+    def test_thin_retry_skips_amazon_on_treg_and_shares_the_client(self, monkeypatch):
+        from lib import treg
+
+        monkeypatch.setattr(pipeline.brightdata, "is_available", lambda config=None: False)
+        config = {**self.TREG, "INCLUDE_SOURCES": "amazon"}
+        client = treg.shared(config)
+        plan = schema.QueryPlan(
+            intent="product", freshness_mode="balanced_recent", cluster_mode="topic",
+            raw_topic="air fryer",
+            subqueries=[schema.SubQuery(
+                label="primary", search_query="air fryer", ranking_query="air fryer",
+                sources=["amazon", "linkedin"],
+            )],
+            source_weights={"amazon": 1.0, "linkedin": 1.0},
+        )
+        seen = []
+
+        def fake_retrieve(**kwargs):
+            seen.append((kwargs["source"], kwargs["config"].get("_treg_client")))
+            return [], {}
+
+        monkeypatch.setattr(pipeline, "_retrieve_stream", fake_retrieve)
+        pipeline._retry_thin_sources(
+            topic="air fryer", bundle=schema.RetrievalBundle(), plan=plan, config=config,
+            depth="default", date_range=("2026-11-09", "2026-12-09"), runtime=None,
+            mock=False, rate_limited_sources=set(), rate_limit_lock=threading.Lock(),
+            settings=pipeline.DEPTH_SETTINGS["default"],
+        )
+
+        assert [source for source, _ in seen] == ["linkedin"]
+        assert seen[0][1] is client
+
+    def test_treg_search_error_is_a_failed_outcome(self, treg_http, monkeypatch):
+        import io
+        import urllib.error
+        from lib import treg
+
+        monkeypatch.setattr(pipeline.brightdata, "is_available", lambda config=None: False)
+        treg_http({treg.AMAZON_SEARCH: urllib.error.HTTPError(
+            "https://treg.to", 401, "fixture", hdrs={}, fp=io.BytesIO(b""),
+        )})
+        items, artifact = self._retrieve(dict(self.TREG))
+        assert items == []
+        outcome = artifact["_source_outcome"]
+        assert outcome["state"] == health.AUTH_FAILED
+        assert "treg amazon search" in outcome["detail"]
+
+    def test_treg_review_error_is_partial_and_keeps_products(self, treg_http, monkeypatch):
+        import io
+        import urllib.error
+        from lib import treg
+
+        monkeypatch.setattr(pipeline.brightdata, "is_available", lambda config=None: False)
+        treg_http({
+            treg.AMAZON_SEARCH: self._search_rows(),
+            treg.AMAZON_REVIEWS: urllib.error.HTTPError(
+                "https://treg.to", 400, "fixture", hdrs={}, fp=io.BytesIO(b""),
+            ),
+        })
+        items, artifact = self._retrieve(dict(self.TREG))
+        assert len(items) == 4
+        assert artifact["_source_outcome"]["state"] == health.PARTIAL
+
+    def test_finalize_enriches_on_treg(self, treg_http, monkeypatch):
+        from lib import treg
+
+        def refuse(*a, **k):
+            raise AssertionError("Bright Data was called on a treg run")
+
+        monkeypatch.setattr(pipeline.brightdata, "run_pipeline", refuse)
+        monkeypatch.setattr(pipeline.brightdata, "is_available", lambda config=None: False)
+        requests = treg_http({treg.AMAZON_REVIEWS: self._review_rows()})
+        item = schema.SourceItem(
+            item_id="B0TREGAF00", source="amazon", title="Compact Air Fryer",
+            body="", url="https://www.amazon.com/dp/B0TREGAF00", author=None,
+            container=None, published_at="2026-12-09", date_confidence="high",
+            engagement={"ratings": 7800}, relevance_hint=0.5, why_relevant="",
+            snippet="", metadata={"asin": "B0TREGAF00", "rating": 4.6, "num_ratings": 7800},
+        )
+        out = pipeline._finalize_items_by_source(
+            {"amazon": [item]}, topic="air fryer", config=dict(self.TREG),
+            depth="default", mock=False,
+        )
+        assert requests == [treg.AMAZON_REVIEWS]
+        assert out["amazon"][0].metadata["top_comments"][0]["excerpt"] == "Crisps well."
+
+
 # ---------------------------------------------------------------------------
 # Run-scoped source fetch memo (U4, R5, R6): subquery streams that repeat the
 # raw-topic search for TikTok, Instagram, YouTube, and X fetch it once.
