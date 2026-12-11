@@ -186,6 +186,20 @@ def parse_date(date_str: Optional[str]) -> Optional[datetime]:
         return None
 
 
+def iso_day(value: str | None) -> str | None:
+    """Return the UTC day of an ISO date or timestamp, treating naive values as UTC."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    try:
+        if len(text) == 10:
+            return date.fromisoformat(text).isoformat()
+        dt = datetime.fromisoformat(text)
+        return (dt.astimezone(timezone.utc) if dt.tzinfo else dt).date().isoformat()
+    except (ValueError, OverflowError):
+        return None
+
+
 def provider_publication_day(value: object) -> Optional[str]:
     """Read the UTC day of a provider timestamp, including legacy date-prefixed labels."""
     if not isinstance(value, str):
@@ -215,18 +229,19 @@ def get_date_confidence(date_str: Optional[str], from_date: str, to_date: str) -
     """Determine confidence level for a date.
 
     Args:
-        date_str: The date to check (YYYY-MM-DD or None)
+        date_str: The ISO date or timestamp to check
         from_date: Start of valid range (YYYY-MM-DD)
         to_date: End of valid range (YYYY-MM-DD)
 
     Returns:
         'high', 'med', or 'low'
     """
-    if not date_str:
+    day = iso_day(date_str)
+    if day is None:
         return 'low'
 
     try:
-        dt = datetime.strptime(date_str, "%Y-%m-%d").date()
+        dt = date.fromisoformat(day)
         start = datetime.strptime(from_date, "%Y-%m-%d").date()
         end = datetime.strptime(to_date, "%Y-%m-%d").date()
 
@@ -241,11 +256,12 @@ def days_ago(date_str: Optional[str], reference_date: Optional[str] = None) -> O
     If reference_date is None, use real today for backward compatibility.
     Returns None if date is invalid or missing.
     """
-    if not date_str:
+    day = iso_day(date_str)
+    if day is None:
         return None
 
     try:
-        dt = datetime.strptime(date_str, "%Y-%m-%d").date()
+        dt = date.fromisoformat(day)
         if reference_date:
             today = datetime.strptime(reference_date, "%Y-%m-%d").date()
         else:
