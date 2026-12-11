@@ -1066,7 +1066,16 @@ def _fallback_plan(
             notes=[note] + (_enablement_notes(topic) if intent == "how_to" and _is_enablement(topic) else []),
         )
     source_weights = _default_source_weights(intent, allowed_sources)
-    core = query.extract_core_subject(topic, max_words=6, strip_suffixes=True)
+    editor = _LEADING_VS_CODE.match(topic)
+    if editor:
+        # Subject extraction drops "vs" as noise. Reserve one of the six
+        # words for the name, while still filtering later comparisons.
+        tail = re.sub(r"^['’]s\b", "", topic[editor.end():], flags=re.I)
+        # A detached hyphen would turn "Code-insiders" into an exclusion.
+        tail = tail.lstrip("/-–—:;,.!?")
+        core = "vs " + query.extract_core_subject(f"code {tail}", max_words=5, strip_suffixes=True)
+    else:
+        core = query.extract_core_subject(topic, max_words=6, strip_suffixes=True)
     base_search = _keyword_query(topic, core)
     base_ranking = _ranking_query(topic, core)
 
@@ -1144,6 +1153,7 @@ def _fallback_plan(
 
 
 _SLASH_COMPARISON = re.compile(r"\b[A-Z][a-z]{2,}(?:/[A-Z][a-z]{2,})+\b")
+_LEADING_VS_CODE = re.compile(r"^\s*vs\.?\s+code\b", re.I)
 
 
 # Plan notes marking a topic that asks how to give a named tool (the host) a
@@ -1271,7 +1281,8 @@ def _enablement_subqueries(topic: str, sources: list[str], start: int = 1) -> li
 
 def _infer_intent(topic: str) -> str:
     text = topic.lower().strip()
-    if re.search(r"\b(vs|versus|compare|compared to|difference between)\b", text):
+    probe = _LEADING_VS_CODE.sub("", text)
+    if re.search(r"\b(vs|versus|compare|compared to|difference between)\b", probe):
         return "comparison"
     # Slash-separated proper nouns: "React/Vue/Svelte" (not URLs, not acronyms like CI/CD or I/O)
     if not re.search(r"https?://", topic) and _SLASH_COMPARISON.search(topic):
@@ -1364,7 +1375,11 @@ def _keyword_query(topic: str, core: str) -> str:
     that returned near-zero matches on X and Reddit because nobody posts
     that exact phrase. See 2026-04-19 Hermes Agent Use Cases failure.
     """
-    compounds = query.extract_compound_terms(topic)
+    editor = _LEADING_VS_CODE.match(topic)
+    if editor:
+        compounds = ["VS Code", *query.extract_compound_terms(topic[editor.end():])]
+    else:
+        compounds = query.extract_compound_terms(topic)
     # Only quote short (2-3 word) capitalized/brand proper nouns. Hyphenated
     # compounds go unquoted so platform tokenizers can split and match.
     title_cased = [
@@ -1428,8 +1443,10 @@ def _comparison_entities(topic: str, *, uncapped: bool = False) -> list[str]:
         flags=re.I,
     )
     normalized = re.sub(r"\b(compared to)\b", " vs ", normalized, flags=re.I)
-    separator = r"(?<!\S)(?:(?P<standalone>vs\.?|versus)(?!\S)|vs\.(?=\S))"
-    if not re.search(separator, normalized, flags=re.I):
+    separator = re.compile(r"(?<!\S)(?:(?P<standalone>vs\.?|versus)(?!\S)|vs\.(?=\S))", re.I)
+    editor = _LEADING_VS_CODE.match(normalized)
+    start = editor.end() if editor else 0
+    if not separator.search(normalized, start):
         if re.search(r"https?://", normalized):
             return []
         normalized = _SLASH_COMPARISON.sub(
@@ -1438,7 +1455,7 @@ def _comparison_entities(topic: str, *, uncapped: bool = False) -> list[str]:
     trim = " \t\r\n?.,:;!()[]{}\"'"
     parts = []
     part_start = 0
-    for match in re.finditer(separator, normalized, flags=re.I):
+    for match in separator.finditer(normalized, start):
         part = normalized[part_start:match.start()].strip(trim)
         if part:
             parts.append(part)

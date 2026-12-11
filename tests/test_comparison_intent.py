@@ -8,6 +8,7 @@ from lib import planner
 
 
 SINGLE_TOPICS = [
+    "VS Code",
     "CI/CD",
     "I/O performance",
     "openai/openai-python",
@@ -22,6 +23,7 @@ SINGLE_TOPICS = [
 ]
 
 COMPARISONS = [
+    ("VS Code vs Cursor", ["VS Code", "Cursor"]),
     ("React/Vue/Svelte", ["React", "Vue", "Svelte"]),
     ("React vs Vue", ["React", "Vue"]),
     ("React vs. Vue", ["React", "Vue"]),
