@@ -169,29 +169,49 @@ def _ended_recently(role: dict, today: date | None = None) -> bool:
 _FORMER_EMPLOYER_RE = re.compile(
     r"(?i)(?:\b(?:former|formerly|previously|prev|past|retired|alum|alumni|alumnus|alumna|left)\b|\bex[-/\s])"
 )
-_HEADLINE_CLAUSE_SPLIT_RE = re.compile(r"[|•·;—–]")
+_HEADLINE_CLAUSE_SPLIT_RE = re.compile(r"[|•·;—–,]")
 _CURRENT_AT_RE = re.compile(r"(?i)(?:@|\bat\b)\s*(.+)$")
+
+
+def _matches_exact_employer(text: str, ctx: PersonContext) -> bool:
+    """True when ``text`` (after corporate-suffix normalization) equals the
+    run's employer name, employer domain, or work email domain."""
+    key = company_names.name_key(text)
+    if not key:
+        return False
+    return any(
+        company_names.name_key(v) == key
+        for v in (ctx.employer_name, ctx.employer_domain, ctx.email_domain)
+        if v and company_names.name_key(v)
+    )
+
+
+def _split_headline_clauses(headline: str, ctx: PersonContext) -> list[str]:
+    """Split a headline on clause separators while preserving punctuation
+    (such as commas in 'Paul, Weiss') inside the run's employer name."""
+    text = headline or ""
+    employer = (ctx.employer_name or "").strip()
+    sentinel = "\x00EMPLOYER\x00"
+    if employer and _HEADLINE_CLAUSE_SPLIT_RE.search(employer):
+        text = re.sub(re.escape(employer), sentinel, text, flags=re.I)
+    return [
+        part.replace(sentinel, employer).strip()
+        for part in _HEADLINE_CLAUSE_SPLIT_RE.split(text)
+        if part.strip()
+    ]
 
 
 def _headline_shows_current_employer(headline: str, ctx: PersonContext) -> bool:
     """True when an empty-experience profile's headline clearly states current
     employment at the run's employer (exact employer clause or 'Role at/@
-    Employer'), rejecting former/ex/alumni mentions."""
-    for raw_clause in _HEADLINE_CLAUSE_SPLIT_RE.split(headline or ""):
-        clause = raw_clause.strip()
-        if not clause or not _names_run_employer(clause, ctx):
-            continue
+    Employer'), rejecting former/ex/alumni or unrelated mentions."""
+    for clause in _split_headline_clauses(headline, ctx):
         if _FORMER_EMPLOYER_RE.search(clause):
             continue
-        clause_key = company_names.name_key(clause)
-        if any(
-            company_names.name_key(v) == clause_key
-            for v in (ctx.employer_name, ctx.employer_domain, ctx.email_domain)
-            if v and company_names.name_key(v)
-        ):
+        if _matches_exact_employer(clause, ctx):
             return True
         at_match = _CURRENT_AT_RE.search(clause)
-        if at_match and _names_run_employer(at_match.group(1), ctx):
+        if at_match and _matches_exact_employer(at_match.group(1), ctx):
             return True
     return False
 
