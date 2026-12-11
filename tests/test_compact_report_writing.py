@@ -712,6 +712,8 @@ def test_ordinary_topics_keep_the_story_quote_line(monkeypatch, topic, intent):
     ("headphone recommendations without noise cancellation", "concept", True),
     ("work laptop recommendations", "concept", True),
     ("easy to use laptop recommendations", "concept", True),
+    ("make me laptop recommendations", "concept", True),
+    ("generate laptop recommendations", "concept", True),
     ("laptop recommendations under $1000", "concept", True),
     ("Recommendations without user history", "concept", False),
     ("Tutorial on recommendations without user history", "how_to", False),
@@ -720,6 +722,8 @@ def test_ordinary_topics_keep_the_story_quote_line(monkeypatch, topic, intent):
     ("How TikTok generates recommendations without user history", "concept", False),
     ("Why apps make recommendations with sparse data", "concept", False),
     ("AI systems make recommendations with creative ideas", "concept", False),
+    ("TikTok generates personalized recommendations", "concept", False),
+    ("AI systems make highly personalized recommendations", "concept", False),
     ("TikTok recommendation algorithm", "concept", False),
     ("what are the best CRMs for startups", "factual", True),
 ])
