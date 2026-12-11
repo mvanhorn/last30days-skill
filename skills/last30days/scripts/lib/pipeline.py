@@ -3243,8 +3243,8 @@ def run(
                 sq.sources.append("grounding")
     if "drill-mode" not in plan.notes and (not host_plan or hiring_signals_mode):
         # Drill plans re-fetch only the sources that contributed to the matched
-        # cluster, and host plans name their final source set; the company-topic
-        # jobs injection must not widen either.
+        # cluster, and host plans name their final source set for these lanes;
+        # the company-topic jobs injection must not widen either.
         _ensure_jobs_in_plan(
             plan, available,
             explicit=hiring_signals_mode or company_jobs_attached,
@@ -3252,8 +3252,8 @@ def run(
         )
         for opt_in_source in ("devto", "v2ex", "juejin"):
             _ensure_opt_in_source_in_plan(plan, available, opt_in_source)
-        if ig_creator_feed:
-            _ensure_opt_in_source_in_plan(plan, available, "instagram")
+    if ig_creator_feed and "drill-mode" not in plan.notes:
+        _ensure_opt_in_source_in_plan(plan, available, "instagram")
     if "corpus" in available and plan.subqueries:
         # Corpus is deterministic and user-registered, so it always gets one
         # bounded stream even when a quick/LLM plan omits it. Reuse the primary

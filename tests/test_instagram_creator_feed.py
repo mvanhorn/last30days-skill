@@ -96,6 +96,31 @@ def test_keyless_install_can_report_the_explicit_feed_in_the_final_report(monkey
     assert "direct SCRAPECREATORS_API_KEY" in outcome.detail
 
 
+@pytest.mark.parametrize("excluded", [False, True])
+def test_host_plan_keyless_feed_respects_explicit_exclusion(monkeypatch, excluded):
+    monkeypatch.setattr(pipeline, "available_sources", lambda *args, **kwargs: ["reddit"])
+    monkeypatch.setattr(pipeline, "_retrieve_stream", lambda *args, **kwargs: ([], {}))
+    monkeypatch.setattr(http, "get", lambda *args, **kwargs: pytest.fail("unexpected request"))
+    plan = {
+        "intent": "concept", "freshness_mode": "recent", "cluster_mode": "none",
+        "subqueries": [{"label": "primary", "search_query": "coffee",
+                        "ranking_query": "coffee", "sources": ["reddit"]}],
+    }
+    config = {"LAST30DAYS_REASONING_PROVIDER": "local"}
+    if excluded:
+        config["EXCLUDE_SOURCES"] = "instagram"
+    report = pipeline.run(
+        topic="coffee", config=config, depth="quick", external_plan=plan,
+        ig_creators=["roaster"], ig_creator_feed=True, web_backend="none",
+    )
+    if excluded:
+        assert "instagram" not in report.source_status
+    else:
+        outcome = report.source_status["instagram"]
+        assert outcome.state == health.SKIPPED_UNCONFIGURED and not outcome.attempted
+        assert "direct SCRAPECREATORS_API_KEY" in outcome.detail
+
+
 @pytest.mark.parametrize(("code", "message"), [(404, "Profile is private"), (403, "Profile is age restricted")])
 def test_account_availability_is_reported_and_the_page_is_reused(monkeypatch, code, message):
     calls = []
