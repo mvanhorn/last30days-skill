@@ -728,16 +728,18 @@ def _coerce_numeric(value: object) -> int | float | None:
     return None
 
 
-def _format_polymarket_pct(price: object) -> str | None:
+def _polymarket_probability(price: object) -> float | None:
     if not _is_finite_number(price):
         return None
-    try:
-        numeric = float(price)
-        scaled = numeric * 100.0
-    except OverflowError:
+    numeric = float(price)
+    return numeric if 0.0 <= numeric <= 1.0 else None
+
+
+def _format_polymarket_pct(price: object) -> str | None:
+    numeric = _polymarket_probability(price)
+    if numeric is None:
         return None
-    if not math.isfinite(scaled):
-        return None
+    scaled = numeric * 100.0
     return f"{scaled:.0f}%" if numeric >= 0.1 else f"{scaled:.1f}%"
 
 
@@ -3428,15 +3430,17 @@ def _polymarket_market_name(question: str, label: object) -> tuple[str, bool]:
         return "", True
     label = ("" if label is None else str(label)).strip()
     label_key = _polymarket_name_key(label)
+    if label_key == "no":
+        return f"{descriptor}: {label}", False
     descriptor_key = _polymarket_name_key(descriptor)
     descriptor_lead = descriptor_key.split()[0] if descriptor_key else ""
 
-    # The label adds nothing when it is empty, a binary Yes/No proxy, a bare
+    # The label adds nothing when it is empty, an affirmative Yes, a bare
     # article ("an"/"the"), the descriptor's leading token, or a copy of the
     # question cut short ("Jensen Huang announced resignation or re").
     if (
         not label_key
-        or label_key in ("yes", "no", "a", "an", "the")
+        or label_key in ("yes", "a", "an", "the")
         or label_key == descriptor_lead
         or descriptor_key.startswith(label_key)
         or _polymarket_name_key(question.rstrip("?")).startswith(label_key)
@@ -3495,10 +3499,10 @@ def _polymarket_headline(item: schema.SourceItem) -> tuple[str, float, str] | No
     if not isinstance(headline, dict):
         return None
     question = str(headline.get("question") or "").strip()
-    price = headline.get("price")
-    if not question or not _is_finite_number(price):
+    price = _polymarket_probability(headline.get("price"))
+    if not question or price is None:
         return None
-    return question, float(price), " ".join(str(headline.get("label") or "").split())
+    return question, price, " ".join(str(headline.get("label") or "").split())
 
 
 def _polymarket_names_topic(item: schema.SourceItem, topic: str) -> bool:
@@ -5919,7 +5923,7 @@ def _polymarket_odds(item: schema.SourceItem) -> dict | None:
             pair for pair in (raw_outcomes if isinstance(raw_outcomes, (list, tuple)) else [])
             if isinstance(pair, (list, tuple)) and len(pair) == 2
         )
-        if _format_polymarket_pct(price) is not None
+        if _polymarket_probability(price) is not None
     ]
     if not pairs:
         return None
@@ -5964,15 +5968,10 @@ def _polymarket_matched_part(
     matched = metadata.get("matched_market")
     if not isinstance(matched, dict):
         return None
-    price = matched.get("price")
-    if not _is_finite_number(price):
+    price = _polymarket_probability(matched.get("price"))
+    if price is None:
         return None
-    try:
-        scaled_price = float(price) * 100.0
-    except OverflowError:
-        return None
-    if not math.isfinite(scaled_price):
-        return None
+
     def _norm_id(value: object) -> str:
         return " ".join(str(value or "").split()).casefold()
 
@@ -6015,8 +6014,7 @@ def _polymarket_matched_part(
                 if isinstance(entry, dict)
                 and not _ids_present(entry)
                 and not " ".join(str(entry.get("label") or "").split())
-                and _is_finite_number(entry.get("price"))
-                and float(entry.get("price")) == float(price)
+                and _polymarket_probability(entry.get("price")) == price
             ),
             None,
         )
@@ -6036,7 +6034,7 @@ def _polymarket_matched_part(
         return None
     if related:
         label = f"{label} ({relation})"
-    percent = f"{scaled_price:.1f}".removesuffix(".0") + "%"
+    percent = f"{price * 100:.1f}".removesuffix(".0") + "%"
     text = f"{_odds_label(label)} {percent}" if label else percent
     if contender:
         text += f", #{rank} of {size}"
@@ -6076,7 +6074,10 @@ def _polymarket_odds_line(item: schema.SourceItem, window_year: str) -> str:
         if not matched or not subject:
             return ""
         return f"📊 Polymarket · {subject}: {matched[0]}"
-    shown_entries = [entry for entry in odds["parts"][:3] if isinstance(entry, dict)]
+    shown_entries = [
+        entry for entry in odds["parts"][:3]
+        if isinstance(entry, dict) and _polymarket_probability(entry.get("price")) is not None
+    ]
     entries = shown_entries
     parts: list[str] = []
     matched = _polymarket_matched_part(item, shown_entries)

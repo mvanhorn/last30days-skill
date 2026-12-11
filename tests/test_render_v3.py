@@ -1578,11 +1578,9 @@ class TestPolymarketTopMarkets(unittest.TestCase):
         self.assertNotIn(": Yes ", line)
         self.assertIn("65%", line)
 
-    def test_no_outcome_is_suppressed(self):
+    def test_no_outcome_keeps_its_label_and_price(self):
         item = self._pm_item("Will the bill pass this session?", "No", 0.30)
-        line = render._polymarket_top_markets([item])[0]
-        self.assertNotIn(": No ", line)
-        self.assertIn("30%", line)
+        self.assertEqual(render._polymarket_top_markets([item]), ["bill pass this session: No 30%"])
 
     def test_redundant_lead_token_is_suppressed(self):
         # Outcome name duplicates the descriptor's first token -> no doubling.
