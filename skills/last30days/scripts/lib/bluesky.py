@@ -732,38 +732,56 @@ def search_bluesky(
     return response
 
 
+def _post_count(value: Any) -> int:
+    return value if type(value) is int and value > 0 else 0
+
+
 def parse_bluesky_response(response: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Parse AT Protocol response into normalized item dicts.
 
     Returns:
         List of item dicts ready for normalization.
     """
-    posts = response.get("posts", [])
+    posts = response.get("posts")
+    if not isinstance(posts, list):
+        return []
     items = []
 
-    for i, post in enumerate(posts):
-        record = post.get("record") or {}
-        text = record.get("text") or ""
+    for post in posts:
+        if not isinstance(post, dict):
+            continue
+        record = post.get("record")
+        if not isinstance(record, dict):
+            record = {}
+        text = record.get("text")
+        if not isinstance(text, str):
+            text = ""
 
-        author = post.get("author") or {}
-        handle = author.get("handle") or ""
-        display_name = author.get("displayName") or handle
+        author = post.get("author")
+        if not isinstance(author, dict):
+            author = {}
+        handle = author.get("handle")
+        if not isinstance(handle, str):
+            handle = ""
+        display_name = author.get("displayName")
+        if not isinstance(display_name, str) or not display_name:
+            display_name = handle
 
         # Post URI -> URL
         # URI format: at://did:plc:xxx/app.bsky.feed.post/rkey
         uri = post.get("uri") or ""
-        rkey = uri.rsplit("/", 1)[-1] if uri else ""
+        rkey = uri.rsplit("/", 1)[-1] if isinstance(uri, str) else ""
         url = f"https://bsky.app/profile/{handle}/post/{rkey}" if handle and rkey else ""
 
-        likes = post.get("likeCount") or 0
-        reposts = post.get("repostCount") or 0
-        replies = post.get("replyCount") or 0
-        quotes = post.get("quoteCount") or 0
+        likes = _post_count(post.get("likeCount"))
+        reposts = _post_count(post.get("repostCount"))
+        replies = _post_count(post.get("replyCount"))
+        quotes = _post_count(post.get("quoteCount"))
 
         date_str = _parse_date(post) or _parse_date(record)
 
         # Relevance: position-based (AT Protocol sorts by relevance with sort=top)
-        rank_score = max(0.3, 1.0 - (i * 0.02))
+        rank_score = max(0.3, 1.0 - (len(items) * 0.02))
         engagement_boost = min(0.2, math.log1p(likes + reposts) / 40)
         relevance = min(1.0, rank_score * 0.7 + engagement_boost + 0.1)
 

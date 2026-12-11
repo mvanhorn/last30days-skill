@@ -1,0 +1,55 @@
+{
+  "output": {
+    "data": {
+      "nextCursor": "cur_fixture",
+      "posts": [
+        {
+          "authorName": "Priya Halvorsen",
+          "authorUrl": "https://www.linkedin.com/in/priya-halvorsen-example",
+          "avatarUrl": "https://media.example.invalid/avatar/priya-halvorsen-example.jpg",
+          "commentCount": 100,
+          "createdUtc": 1796223600,
+          "id": "7600000000000000001",
+          "reactionCount": 1667,
+          "text": "Our design team moved every component library into Figma variables this quarter. Figma dev mode handoff now takes minutes, not days.",
+          "url": "https://www.linkedin.com/posts/priya-halvorsen-example_figma-variables-activity-7600000000000000001-AbCd"
+        },
+        {
+          "authorName": "Tomas Ekwueme",
+          "authorUrl": "https://www.linkedin.com/in/tomas-ekwueme-example",
+          "avatarUrl": "https://media.example.invalid/avatar/tomas-ekwueme-example.jpg",
+          "commentCount": 12,
+          "createdUtc": 1795186800,
+          "id": "7600000000000000002",
+          "reactionCount": 240,
+          "text": "Figma for design systems: five lessons from migrating a 400-screen product to Figma components.",
+          "url": "https://www.linkedin.com/pulse/figma-design-systems-five-lessons-tomas-ekwueme-example"
+        },
+        {
+          "authorName": "Lena Marchetti",
+          "authorUrl": "https://www.linkedin.com/in/lena-marchetti-example",
+          "avatarUrl": "https://media.example.invalid/avatar/lena-marchetti-example.jpg",
+          "commentCount": 3,
+          "createdUtc": 1795878000,
+          "id": "7600000000000000003",
+          "reactionCount": 18,
+          "text": "Quarterly sales kickoff recap: our regional pipeline grew and the hiring plan for account executives is set.",
+          "url": "https://www.linkedin.com/posts/lena-marchetti-example_sales-kickoff-activity-7600000000000000003-EfGh"
+        },
+        {
+          "authorName": "Rafael Osei",
+          "authorUrl": "https://www.linkedin.com/in/rafael-osei-example",
+          "avatarUrl": "https://media.example.invalid/avatar/rafael-osei-example.jpg",
+          "commentCount": 7,
+          "createdUtc": 1781535600,
+          "id": "7600000000000000004",
+          "reactionCount": 55,
+          "text": "Figma plugin tips from last summer: auto layout shortcuts I use every day.",
+          "url": "https://www.linkedin.com/posts/rafael-osei-example_figma-plugins-activity-7600000000000000004-IjKl"
+        }
+      ]
+    }
+  },
+  "provider": "anyapi",
+  "costUsd": 0.0012
+}

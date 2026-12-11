@@ -265,8 +265,9 @@ def _read_briefing_json(candidate: Path, root: Path) -> dict | None:
         handle = os.fdopen(fd, "r", encoding="utf-8")
         fd = -1
         with handle as f:
-            return json.load(f)
-    except OSError:
+            data = json.load(f)
+            return data if isinstance(data, dict) else None
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
     finally:
         if fd >= 0:

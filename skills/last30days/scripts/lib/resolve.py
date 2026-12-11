@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import date
 from html.parser import HTMLParser
 from typing import Optional
 from urllib.parse import urlsplit
 
-from . import categories, dates, grounding, http, log, public_host
+from . import categories, dates, env, grounding, http, log, public_host
 
 MAX_SUBS = 10
 
@@ -72,6 +72,11 @@ def _merge_category_peers(topic: str, subreddits: list[str]) -> tuple[list[str],
 
 def _has_backend(config: dict) -> bool:
     """Require a configured search API; the keyless floor is not peer discovery."""
+    selected = env.web_backend(config)
+    if selected == "none":
+        return False
+    if selected != "auto":
+        return True
     return grounding.configured_backend(config) is not None
 
 
@@ -556,12 +561,22 @@ def _build_context_summary(items: list[dict]) -> str:
     return combined
 
 
-def auto_resolve(topic: str, config: dict) -> dict:
-    """Discover subreddits, X handles, and current events context for a topic.
+def _in_historical_window(item: dict, date_range: tuple[str, str]) -> bool:
+    """Accept a dated result or an undated result bounded on both ends by its provider."""
+    published = grounding._normalize_date(item.get("date"))
+    if published is not None:
+        return grounding._in_date_range(published, date_range)
+    metadata = item.get("metadata")
+    return isinstance(metadata, dict) and metadata.get("date_window_basis") == "server_bounds"
+
+
+def auto_resolve(topic: str, config: dict, *, date_range: tuple[str, str] | None = None) -> dict:
+    """Discover subreddits, X handles, and news context for a topic's research window.
 
     Args:
         topic: The research topic.
         config: Dict with a Brave, Exa, Serper, or Parallel API key.
+        date_range: Inclusive research dates. Defaults to the last 30 days.
 
     Returns:
         Dict with keys: subreddits, x_handle, github_user, github_repos,
@@ -583,15 +598,17 @@ def auto_resolve(topic: str, config: dict) -> dict:
         _log("No web search backend available, skipping resolve")
         return empty
 
-    from_date, to_date = dates.get_date_range(30)
-    date_range = (from_date, to_date)
-    now = datetime.now(timezone.utc)
-    current_month = now.strftime("%B")
-    current_year = now.strftime("%Y")
+    if date_range is None:
+        date_range = dates.get_date_range(30)
+    start, end = date_range
+    historical = dates.historical_cutoff(end)
+    news_query = f"{topic} news"
+    if start[:7] == end[:7]:
+        news_query += f" {date.fromisoformat(end):%B %Y}"
 
     queries = {
         "subreddit": f"{topic} subreddit reddit",
-        "news": f"{topic} news {current_month} {current_year}",
+        "news": news_query,
         "x_handle": f"{topic} X twitter handle",
         "github": f"{topic} github profile site:github.com",
     }
@@ -601,6 +618,8 @@ def auto_resolve(topic: str, config: dict) -> dict:
 
     def _search(label: str, query: str) -> tuple[str, list[dict]]:
         items, _artifact = grounding.web_search(query, date_range, config)
+        if historical:
+            items = [item for item in items if _in_historical_window(item, date_range)]
         return label, items
 
     with ThreadPoolExecutor(max_workers=3) as executor:

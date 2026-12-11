@@ -56,7 +56,7 @@ import re
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import grounding, http, log, public_host
+from . import env, grounding, http, log, public_host
 from .company_names import name_key
 
 WIKIDATA_API = "https://www.wikidata.org/w/api.php"
@@ -366,6 +366,8 @@ def _exa_site_fallback(
     that company index (``none``) or must stay on keyword SERPs (``human``,
     ``software``).
     """
+    if env.web_backend(config or {}) not in ("auto", "exa"):
+        return {}
     api_key = grounding.exa_api_key(config)
     if not api_key:
         return {}

@@ -468,7 +468,7 @@ def list_topics() -> List[Dict[str, Any]]:
                       (SELECT COUNT(*) FROM memberships WHERE topic_id = t.id) as finding_count,
                       (SELECT MAX(run_date) FROM research_runs WHERE topic_id = t.id) as last_run,
                       (SELECT status FROM research_runs WHERE topic_id = t.id
-                       ORDER BY created_at DESC LIMIT 1) as last_status
+                       ORDER BY created_at DESC, id DESC LIMIT 1) as last_status
                FROM topics t
                ORDER BY t.name"""
         ).fetchall()
@@ -1082,13 +1082,6 @@ def record_discovery_surfacing(
     status = "covered" if inherit_covered_at else "surfaced"
     conn = _connect()
     try:
-        if run_ref:
-            existing = conn.execute(
-                "SELECT * FROM discovery_topics WHERE normalized_name = ?",
-                (normalized,),
-            ).fetchone()
-            if existing is not None and existing["last_run_ref"] == run_ref:
-                return dict(existing)
         conn.execute(
             """INSERT INTO discovery_topics
                (name, normalized_name, entity_key, domain, first_surfaced,
@@ -1098,7 +1091,11 @@ def record_discovery_surfacing(
                    surface_count = surface_count + 1,
                    last_surfaced = excluded.last_surfaced,
                    last_run_ref = excluded.last_run_ref,
-                   domain = CASE WHEN excluded.domain <> '' THEN excluded.domain ELSE domain END""",
+                   domain = CASE WHEN excluded.domain <> '' THEN excluded.domain ELSE domain END
+               WHERE excluded.last_run_ref IS NULL
+                  OR excluded.last_run_ref = ''
+                  OR discovery_topics.last_run_ref IS NULL
+                  OR discovery_topics.last_run_ref <> excluded.last_run_ref""",
             (name, normalized, entity_key, domain, as_of, as_of, run_ref, status, inherit_covered_at),
         )
         conn.commit()
@@ -1331,7 +1328,12 @@ def get_stats() -> Dict[str, Any]:
             (week_ago,),
         ).fetchone()[0]
         cost_7d = conn.execute(
-            "SELECT COALESCE(SUM(token_cost), 0) FROM research_runs WHERE run_date >= ?",
+            """SELECT COALESCE(SUM(token_cost), 0)
+               FROM (
+                   SELECT token_cost FROM research_runs WHERE run_date >= ?1
+                   UNION ALL
+                   SELECT token_cost FROM removed_run_usage WHERE run_day >= ?1
+               )""",
             (week_ago,),
         ).fetchone()[0]
 
@@ -1469,6 +1471,19 @@ def findings_from_report(
 # --- CLI interface ---
 
 
+def _since_cutoff(value: str) -> str:
+    if re.fullmatch(r"[0-9]+d", value) is None:
+        raise argparse.ArgumentTypeError(
+            "must be a non-negative integer duration like 7d"
+        )
+    try:
+        days = int(value[:-1])
+        # Use UTC to match SQLite's datetime('now') timestamps.
+        return (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    except (ValueError, OverflowError) as exc:
+        raise argparse.ArgumentTypeError("duration is out of range") from exc
+
+
 def _cli_query(args):
     """Handle CLI query command."""
     topic = get_topic(args.topic)
@@ -1476,14 +1491,7 @@ def _cli_query(args):
         print(json.dumps({"error": f"Topic not found: {args.topic}"}))
         return
 
-    since = None
-    if args.since:
-        # Parse duration like "7d", "30d". Use UTC to match SQLite's
-        # datetime('now') which writes first_seen in UTC.
-        days = int(args.since.rstrip("d"))
-        since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
-
-    findings = get_new_findings(topic["id"], since)
+    findings = get_new_findings(topic["id"], args.since)
     print(json.dumps({"topic": topic["name"], "findings": findings, "count": len(findings)}, default=str))
 
 
@@ -1512,7 +1520,12 @@ def main():
     # query
     q = sub.add_parser("query", help="Query findings for a topic")
     q.add_argument("topic", help="Topic name")
-    q.add_argument("--since", help="Duration like '7d' or '30d'")
+    q.add_argument(
+        "--since",
+        type=_since_cutoff,
+        metavar="DURATION",
+        help="Non-negative day duration like '7d' or '30d'",
+    )
     q.set_defaults(func=_cli_query)
 
     # search

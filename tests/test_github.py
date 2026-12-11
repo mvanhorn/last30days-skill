@@ -704,8 +704,8 @@ class TestPersonVelocityWindow(unittest.TestCase):
     def test_unreadable_open_pr_response_keeps_person_report(self):
         def fetch(request, timeout):
             parsed = urllib.parse.urlsplit(request.full_url)
-            if parsed.path == "/users/kurt/repos":
-                return BytesIO(b"[]")
+            if parsed.path == "/search/repositories":
+                return BytesIO(b'{"items":[]}')
             self.assertEqual(parsed.path, "/search/issues")
             query = urllib.parse.parse_qs(parsed.query)["q"][0]
             if query.endswith(" is:open"):

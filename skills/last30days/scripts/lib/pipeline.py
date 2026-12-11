@@ -64,12 +64,15 @@ from . import (
     permission_preflight,
     perplexity,
     person,
+    person_linkedin,
     pinterest,
     planner,
+    podcasts,
     polymarket,
     providers,
     query,
     reddit,
+    reddit_enrich,
     reddit_envelope,
     reddit_health,
     reddit_keyless,
@@ -85,10 +88,12 @@ from . import (
     snippet,
     stocktwits,
     techmeme,
+    news_rss,
     telegram,
     threads,
     tiktok,
     topic_shape,
+    treg,
     truthsocial,
     trustpilot,
     v2ex,
@@ -131,6 +136,7 @@ SEARCH_ALIAS = {
     "xhs": "xiaohongshu",
     "meta": "meta_ads",
     "meta-ads": "meta_ads",
+    "podcast": "podcasts",
     "xquik": "x",  # xquik is a backend of the single "x" source, not its own source
 }
 
@@ -145,7 +151,7 @@ SEARCH_ALIAS = {
 MAX_SOURCE_FETCHES: dict[str, int] = {
     "x": 2, "jobs": 1, "linkedin": 1, "stocktwits": 1, "trustpilot": 1, "amazon": 1,
     "telegram": 1, "meta_ads": 1, "devto": 1, "v2ex": 1,
-    "juejin": 1,
+    "juejin": 1, "podcasts": 1,
 }
 
 # Sources whose thin result is their normal success state, so the "<3 items"
@@ -157,7 +163,7 @@ MAX_SOURCE_FETCHES: dict[str, int] = {
 #   meta_ads resolves one advertiser page per run, so a brand that genuinely
 #   ran two creatives this month is complete; a retry would re-resolve the
 #   page and re-spend the discovery credit.
-THIN_RETRY_EXEMPT: frozenset[str] = frozenset({"trustpilot", "perplexity", "meta_ads"})
+THIN_RETRY_EXEMPT: frozenset[str] = frozenset({"trustpilot", "perplexity", "meta_ads", "podcasts"})
 
 # Stream-artifact keys promoted to named top-level report artifacts. A stream
 # artifact only ever reaches the report as an anonymous entry in the grounding
@@ -709,7 +715,8 @@ def _resolve_depth_settings(depth: str, config: dict[str, Any]) -> dict[str, int
     """Depth profile with optional CLI cap overrides applied (issue #716).
 
     Returns a copy so the module-level DEPTH_SETTINGS is never mutated. Overrides
-    are set directly (not max()) so callers can also lower a cap. `--max-results`
+    are applied as given (not max()'d against the default) so callers can also
+    lower a cap; negative values are floored at 0. `--max-results`
     raises the final ranked pool (pool_limit/rerank_limit); `--max-per-source`
     raises the per-stream truncation applied before pooling, Digg's included. The per-source fetch
     cap (`--max-source-fetches`) is applied separately at the fetch site.
@@ -717,14 +724,19 @@ def _resolve_depth_settings(depth: str, config: dict[str, Any]) -> dict[str, int
     settings = dict(DEPTH_SETTINGS[depth])
     # `is not None` (not truthiness) so an explicit 0 is honored as a real lower
     # bound rather than ignored as "unset" — matches how main() stashes these.
+    # The caps are used directly as slice bounds, where a negative value keeps
+    # every item except the last |cap| instead of capping the stream, so floor
+    # them at 0 (the documented lower bound, as `_source_fetch_cap` does).
     max_per_source = config.get("_max_per_source")
     if max_per_source is not None:
-        settings["per_stream_limit"] = int(max_per_source)
-        settings["digg_stream_limit"] = int(max_per_source)
+        per_stream_limit = max(0, int(max_per_source))
+        settings["per_stream_limit"] = per_stream_limit
+        settings["digg_stream_limit"] = per_stream_limit
     max_results = config.get("_max_results")
     if max_results is not None:
-        settings["pool_limit"] = int(max_results)
-        settings["rerank_limit"] = int(max_results)
+        pool_limit = max(0, int(max_results))
+        settings["pool_limit"] = pool_limit
+        settings["rerank_limit"] = pool_limit
     return settings
 
 # Per-handle result caps for the X handle-search lanes. The FROM lane (the
@@ -747,6 +759,7 @@ MOCK_AVAILABLE_SOURCES = [
     "reddit",
     "x",
     "youtube",
+    "podcasts",
     "tiktok",
     "instagram",
     "hackernews",
@@ -762,6 +775,7 @@ MOCK_AVAILABLE_SOURCES = [
     "digg",
     "arxiv",
     "techmeme",
+    "news_rss",
     "trustpilot",
     "amazon",
     "meta_ads",
@@ -898,6 +912,18 @@ def available_sources(
                 available.append("x")
         if has_ytdlp or env.is_youtube_sc_available(config):
             available.append("youtube")
+        # Podcasts requires yt-dlp (no ScrapeCreators chain). EXCLUDE_SOURCES=youtube
+        # also suppresses podcasts unless explicitly requested via --search podcasts,
+        # and Discovery Stage 2 internal subruns skip podcasts unless explicitly requested.
+        podcasts_requested = bool(requested_sources and "podcasts" in requested_sources)
+        youtube_excluded = "youtube" in _excluded_sources(config)
+        internal_pod_suppressed = bool(config.get("_suppress_podcasts_internal"))
+        if (
+            has_ytdlp
+            and (podcasts_requested or not youtube_excluded)
+            and (podcasts_requested or not internal_pod_suppressed)
+        ):
+            available.append("podcasts")
     available.extend(["hackernews", "polymarket"])
     # StockTwits is gated to ticker/crypto topics only (flag set in run()).
     if config.get("_financial_topic"):
@@ -950,6 +976,10 @@ def available_sources(
     # local sync before each run's first search).
     if which("techmeme-pp-cli"):
         available.append("techmeme")
+    # News RSS is default-on when its Printing Press CLI is installed (free,
+    # keyless Google News + Bing News RSS + optional synced OPML feeds).
+    if which("news-rss-pp-cli"):
+        available.append("news_rss")
     if env.is_bluesky_available(config):
         available.append("bluesky")
     if env.is_truthsocial_available(config):
@@ -973,14 +1003,14 @@ def available_sources(
     # consent pattern as Perplexity). Unlike tiktok/instagram, which are
     # offered during SKILL.md Step 0 onboarding, LinkedIn is power-user-only
     # and must not silently activate for existing SCRAPECREATORS_API_KEY
-    # holders.
-    if config.get("SCRAPECREATORS_API_KEY") and (
+    # holders. TREG_API_KEY runs it when no ScrapeCreators key is set.
+    if (config.get("SCRAPECREATORS_API_KEY") or treg.is_available(config)) and (
         "linkedin" in include_sources or (requested_sources and "linkedin" in requested_sources)
     ):
         available.append("linkedin")
     # The person's own LinkedIn posts: a person run only, with a profile read
     # from an anchored URL. Never a keyword search, so no other run gets it.
-    if _person_posts_mode(config):
+    if _person_posts_mode(config, requested_sources):
         available.append(PERSON_POSTS_SOURCE)
     # Trustpilot: opt-in additive source via INCLUDE_SOURCES=trustpilot (same
     # consent pattern as Perplexity/LinkedIn). Off by default -- unlike arXiv and
@@ -995,13 +1025,14 @@ def available_sources(
         )
     ):
         available.append("trustpilot")
-    # Amazon: opt-in additive source, dual-gated. The Bright Data CLI must be
-    # on the agent subprocess PATH and carry a credential signal, AND the run
-    # must ask for it -- the model per-run via --search, or the user durably
-    # via INCLUDE_SOURCES=amazon. Never inferred from topic shape: the engine
-    # misroutes most shopping phrasings, and auto-firing would spend a CLI
+    # Amazon: opt-in additive source, dual-gated. A backend must be ready (the
+    # Bright Data CLI on the agent subprocess PATH with a credential signal,
+    # or else TREG_API_KEY on the amazon.com storefront), AND the run must ask
+    # for it: the model per-run via --search, or the user durably via
+    # INCLUDE_SOURCES=amazon. Never inferred from topic shape: the engine
+    # misroutes most shopping phrasings, and auto-firing would spend a key
     # owner's credits on runs that have nothing to do with products.
-    if brightdata.is_available(config) and (
+    if amazon.backend(config) is not None and (
         "amazon" in include_sources or (requested_sources and "amazon" in requested_sources)
     ):
         available.append("amazon")
@@ -1102,7 +1133,7 @@ def _mock_discovery_items(
             items.append({
                 "id": f"discovery-d-{index}",
                 "title": label,
-                "url": f"https://di.gg/ai/{slug}",
+                "url": f"https://digg.com/ai/{slug}",
                 "tldr": label,
                 "date": published,
                 "engagement": {"postCount": 30 - index, "uniqueAuthors": 12 - index},
@@ -1697,6 +1728,8 @@ def enrich_nominations(
         worker_config = dict(config)
         worker_config["_enrich_cancel"] = cancel
         worker_config["_research_deadline"] = deadline
+        if not (requested_sources and "podcasts" in normalize_requested_sources(requested_sources or [])):
+            worker_config["_suppress_podcasts_internal"] = True
         _check_research(worker_config)
         return run(
             topic=nomination.name,
@@ -1721,6 +1754,7 @@ def enrich_nominations(
     # internal_subrun passes write nothing to disk (no save, no library sync,
     # no store), and every fetch layer inside run() carries its own timeout.
     youtube_yt.reset_search_cache()
+    podcasts.reset_search_cache()
     enriched: dict[str, EnrichedTopic] = {}
     results_queue: queue.Queue[tuple[Nomination, schema.Report | None, Exception | None]] = queue.Queue()
     slots = threading.Semaphore(max(1, max_workers))
@@ -2671,6 +2705,10 @@ def diagnose(
         "has_github": bool(config.get("GITHUB_TOKEN") or which("gh")),
         "brightdata_installed": brightdata_status["brightdata_installed"],
         "brightdata_authenticated": brightdata_status["brightdata_authenticated"],
+        # Which backend would serve the amazon source: "brightdata" when its
+        # CLI is ready, else "treg" when TREG_API_KEY is set and the store is
+        # amazon.com, else None. Opt-in is reported by available_sources.
+        "amazon_backend": amazon.backend(config),
         # Fresh browser session or a cached company record: the host resolves
         # a --trustpilot-domain only then. Local reads; never opens a browser.
         "trustpilot_can_run": (
@@ -2880,12 +2918,13 @@ def run(
     mock: bool = False,
     x_handle: str | None = None,
     x_related: list[str] | None = None,
-    web_backend: str = "auto",
+    web_backend: str | None = None,
     external_plan: dict | None = None,
     subreddits: list[str] | None = None,
     tiktok_hashtags: list[str] | None = None,
     tiktok_creators: list[str] | None = None,
     ig_creators: list[str] | None = None,
+    ig_creator_feed: bool = False,
     lookback_days: int = 30,
     as_of_date: str | None = None,
     github_user: str | None = None,
@@ -2907,6 +2946,8 @@ def run(
     # endpoints, lane budgets) from the caller's dict so concurrent callers
     # (comparison fan-out, discovery enrichment) never race or leak state.
     config = dict(config)
+    web_backend = env.web_backend(config, web_backend)
+    config['_web_backend_override'] = web_backend
     if external_plan is not None:
         planner.validate_external_plan(external_plan)
         config = with_plan_source_omissions(config, external_plan)
@@ -2921,6 +2962,7 @@ def run(
     # parallel entity sub-runs can still share in-run hits.
     if not internal_subrun:
         youtube_yt.reset_search_cache()
+        podcasts.reset_search_cache()
     settings = _resolve_depth_settings(depth, config)
     requested_sources = normalize_requested_sources(requested_sources)
     local_corpus_drill = config.get("_drill_mode") and requested_sources == ["corpus"]
@@ -3059,6 +3101,12 @@ def run(
     # submitted to the network executor below.
     if corpus_requested and "corpus" not in excluded_sources and "corpus" not in available:
         available.append("corpus")
+    if (
+        ig_creator_feed and "instagram" not in available
+        and (not requested_sources or "instagram" in requested_sources)
+    ):
+        # Let the named feed report its direct-key requirement on a keyless install.
+        available.append("instagram")
     if web_backend == "none":
         available = [s for s in available if s != "grounding"]
     elif web_backend in ("brave", "exa", "serper", "parallel", "parallel-mcp", "keyless") and "grounding" not in available:
@@ -3197,8 +3245,8 @@ def run(
                 sq.sources.append("grounding")
     if "drill-mode" not in plan.notes and (not host_plan or hiring_signals_mode):
         # Drill plans re-fetch only the sources that contributed to the matched
-        # cluster, and host plans name their final source set; the company-topic
-        # jobs injection must not widen either.
+        # cluster, and host plans name their final source set for these lanes;
+        # the company-topic jobs injection must not widen either.
         _ensure_jobs_in_plan(
             plan, available,
             explicit=hiring_signals_mode or company_jobs_attached,
@@ -3206,6 +3254,8 @@ def run(
         )
         for opt_in_source in ("devto", "v2ex", "juejin"):
             _ensure_opt_in_source_in_plan(plan, available, opt_in_source)
+    if ig_creator_feed and "drill-mode" not in plan.notes:
+        _ensure_opt_in_source_in_plan(plan, available, "instagram")
     if "corpus" in available and plan.subqueries:
         # Corpus is deterministic and user-registered, so it always gets one
         # bounded stream even when a quick/LLM plan omits it. Reuse the primary
@@ -3375,9 +3425,10 @@ def run(
         else:
             bundle.mark_attempted("github")
             try:
+                project_failures = []
                 project_items = github.search_github_project(
                     github_repos, from_date, to_date,
-                    depth=depth, token=_github_token,
+                    depth=depth, token=_github_token, failure_out=project_failures,
                 )
                 if project_items:
                     normalized = _normalize_score_dedupe(
@@ -3389,12 +3440,20 @@ def run(
                     primary_label = plan.subqueries[0].label if plan.subqueries else "primary"
                     bundle.add_items(primary_label, "github", normalized)
                     _github_enriched_repos = {r.lower() for r in github_repos}
-                else:
+                elif not project_failures:
                     bundle.record_failure(
                         "github",
                         schema.NO_RESULTS,
                         f"Project mode found no activity for {', '.join(github_repos)} in the window",
                     )
+                if project_failures:
+                    failures = sorted(set(project_failures))
+                    state = min(
+                        (http.classify_failure(message=reason) for _, reason in failures),
+                        key=lambda value: health.FAILURE_SPECIFICITY.get(value, 9),
+                    )
+                    detail = " | ".join(f"{repo}: {reason}" for repo, reason in failures)
+                    bundle.record_failure("github", state, detail)
             except Exception as exc:
                 bundle.errors_by_source["github"] = f"Project-mode failed: {exc}"
                 state, attempted = _classify_source_failure(exc)
@@ -3417,6 +3476,7 @@ def run(
                 person_items = github.search_github_person(
                     github_user, from_date, to_date,
                     depth=depth, token=_github_token,
+                    deadline=_research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS),
                 )
                 if person_items:
                     normalized = _normalize_score_dedupe(
@@ -3517,6 +3577,14 @@ def run(
     # lane's time budget for this topic (see ``_jobs_lane_budget``).
     # It goes into a copy, so the caller's config is left as it was.
     config = {**config, "_jobs_lane": {}}
+    # One treg client per run, made before the per-stream and thin-retry
+    # copies, so every lane shares its call caps and its 402 stop.
+    treg.shared(config)
+    if "amazon" in available:
+        # Pick the Amazon backend once, before the config is copied per
+        # stream, so retrieval, thin retry and finalize agree and a treg run
+        # shares one capped client.
+        amazon.run_backend(config)
     if not jobs_past_window and "jobs" in available and any(
         "jobs" in subquery.sources for subquery in plan.subqueries
     ):
@@ -3550,15 +3618,39 @@ def run(
         stream_deadline = min(stream_deadline, finalization_cutoff)
     stream_config = dict(config)
     stream_config["_research_deadline"] = stream_deadline
+    cli_pod_channels = list(config.get("_podcast_channels") or [])
+    plan_pod_channels = list(getattr(plan, "podcast_channels", None) or [])
+    merged_pod_channels, _ = podcasts.parse_podcast_channels(
+        [*cli_pod_channels, *plan_pod_channels],
+        cap=podcasts.MAX_PODCAST_CHANNELS,
+    )
+    if merged_pod_channels:
+        stream_config["_podcast_channels"] = merged_pod_channels
+    stream_config["_podcast_person_run"] = bool(getattr(plan, "person_run", False))
+    stream_config["_podcast_has_anchors"] = bool(plan.person_identity_anchors)
+    stream_config["_podcast_person_employer"] = (
+        getattr(person_ctx, "employer_name", None) if person_ctx is not None else None
+    )
     batches = [(futures, stream_config, stream_deadline, False)]
     background_futures = {}
+    missing_ig_feed_key = (
+        ig_creator_feed and not mock
+        and not instagram.creator_feed_available(env.get_instagram_token(config))
+    )
     with contextlib.ExitStack() as stack:
+        stack.enter_context(podcasts.vtt_fast_fail_scope())
         executor = stack.enter_context(_abandoning_executor(max_workers=max_workers))
         for subquery in plan.subqueries:
             for source in subquery.sources:
                 if source not in available:
                     continue
                 if source == "corpus":
+                    continue
+                if source == "instagram" and missing_ig_feed_key:
+                    bundle.record_failure(
+                        source, schema.SKIPPED_UNCONFIGURED, instagram.CREATOR_FEED_KEY_REQUIRED,
+                        attempted=False,
+                    )
                     continue
                 # Skip GitHub keyword search if person-mode already ran
                 if source == "github" and (_github_person_done or _github_custom_done):
@@ -3572,6 +3664,18 @@ def run(
                         state=schema.NO_RESULTS,
                         attempted=False,
                         detail=JOBS_PAST_WINDOW_SKIP,
+                    )
+                    continue
+                if (
+                    source == "podcasts"
+                    and getattr(plan, "person_run", False)
+                    and not plan.person_identity_anchors
+                ):
+                    bundle.source_status["podcasts"] = schema.SourceOutcome(
+                        source="podcasts",
+                        state=schema.NO_RESULTS,
+                        attempted=False,
+                        detail="skipped: person run has no identity anchors",
                     )
                     continue
                 # Enforce per-source fetch cap. A CLI override (issue #716) raises
@@ -3653,6 +3757,7 @@ def run(
                         tiktok_hashtags=tiktok_hashtags,
                         tiktok_creators=tiktok_creators,
                         ig_creators=ig_creators,
+                        ig_creator_feed=ig_creator_feed,
                         trustpilot_domain=trustpilot_domain,
                         trustpilot_domain_is_hint=trustpilot_domain_is_hint,
                         run_started=run_started,
@@ -3662,7 +3767,7 @@ def run(
 
         # The person's own LinkedIn posts: one read, in the same executor and
         # under the same deadline as every other stream.
-        person_posts_mode = _person_posts_mode(config)
+        person_posts_mode = _person_posts_mode(config, requested_sources)
         if (
             person_posts_mode
             and not mock
@@ -3744,6 +3849,7 @@ def run(
                         tiktok_hashtags=tiktok_hashtags,
                         tiktok_creators=tiktok_creators,
                         ig_creators=ig_creators,
+                        ig_creator_feed=ig_creator_feed,
                         trustpilot_domain=trustpilot_domain,
                         trustpilot_domain_is_hint=trustpilot_domain_is_hint,
                         run_started=run_started,
@@ -3975,6 +4081,7 @@ def run(
         tiktok_hashtags=tiktok_hashtags,
         tiktok_creators=tiktok_creators,
         ig_creators=ig_creators,
+        ig_creator_feed=ig_creator_feed,
         first_party_handles=explicit_first_party,
         first_party_by_source=creator_first_party,
         run_started=run_started,
@@ -4090,13 +4197,20 @@ def run(
                 _log_prune_drop("x", len(stream), len(filtered), scope="per-query stream")
                 bundle.items_by_source_and_query[key] = filtered
 
+    # Pre-finalization cross-source video_id ownership dedup: when both youtube
+    # and podcasts return the same YouTube video, podcasts owns it (merging any
+    # YouTube comments/transcripts/max engagement) and youtube drops it BEFORE
+    # _finalize_items_by_source so youtube never wastes backfill_transcripts
+    # slots, double-counts footer stats, or fakes multi-source corroboration.
+    _dedupe_youtube_and_podcasts(bundle)
+
     # Finalize after the deferred floor so the report's per-source view and the
     # source_status counts describe the same post-floor evidence set fusion sees.
     finalization_deadline = _finalization_deadline(config, run_started)
     items_by_source = _finalize_items_by_source(
         bundle.items_by_source, topic=topic, config=config, depth=depth, mock=mock,
         elapsed=time.monotonic() - run_started, out_of_time=out_of_time_sources,
-        finalization_deadline=finalization_deadline,
+        finalization_deadline=finalization_deadline, to_date=to_date,
     )
     # Fusion gates on identity too, but the footer counts and Top voices read
     # this per-source view, so a namesake left here still reaches the report.
@@ -4263,14 +4377,14 @@ def run(
             star_map = star_replayed if isinstance(star_replayed, dict) else {}
             github.apply_star_map(ranked_candidates, star_map)
         else:
-            collected_star_map: dict[str, int] = {}
+            collected_snapshots: dict[str, dict[str, Any]] = {}
             github.enrich_candidates_with_stars(
                 ranked_candidates,
                 token=config.get("GITHUB_TOKEN"),
                 already_enriched=_github_enriched_repos,
-                collect_map=collected_star_map,
+                collect_snapshots=collected_snapshots,
             )
-            http.fixture_source_record(star_request, collected_star_map)
+            http.fixture_source_record(star_request, collected_snapshots)
 
     # Reorder here, not in render, so chat numbering, the saved file and
     # --drill N (report.clusters[N - 1]) agree on which cluster is which.
@@ -4544,6 +4658,11 @@ def merge_drill_report(
                 unrelated_index = unrelated_poly_idless_url_indexes.get(cand_norm_url)
         if unrelated_index is not None:
             existing_unrelated = unrelated_candidates[unrelated_index]
+            if candidate.source == "podcasts" and existing_unrelated.source == "youtube":
+                _merge_youtube_into_podcast_candidate(candidate, existing_unrelated)
+            elif candidate.source == "youtube" and existing_unrelated.source == "podcasts":
+                _merge_youtube_into_podcast_candidate(existing_unrelated, candidate)
+                continue
             candidate.candidate_id = existing_unrelated.candidate_id
             candidate.cluster_id = existing_unrelated.cluster_id
             unrelated_candidates[unrelated_index] = candidate
@@ -4583,6 +4702,22 @@ def merge_drill_report(
                 _disambiguate_candidate_id(candidate, cand_eid, reserved_ids)
             used_candidate_ids.add(candidate.candidate_id)
             focused_candidates.append(candidate)
+        else:
+            cand_vid = fusion.youtube_video_id_from_url(candidate.url or "")
+            for idx_fc, existing_fc in enumerate(focused_candidates):
+                existing_vid = fusion.youtube_video_id_from_url(existing_fc.url or "")
+                same_video = bool(cand_vid and existing_vid and cand_vid == existing_vid)
+                same_id = existing_fc.candidate_id == candidate.candidate_id
+                if not (same_video or same_id):
+                    continue
+                if existing_fc.source == "podcasts" and candidate.source == "youtube":
+                    _merge_youtube_into_podcast_candidate(existing_fc, candidate)
+                    break
+                if existing_fc.source == "youtube" and candidate.source == "podcasts":
+                    _merge_youtube_into_podcast_candidate(candidate, existing_fc)
+                    candidate.candidate_id = existing_fc.candidate_id
+                    focused_candidates[idx_fc] = candidate
+                    break
 
     primary_cluster = matched_clusters[0]
     for candidate in focused_candidates:
@@ -4638,6 +4773,7 @@ def merge_drill_report(
         new_item_count += max(0, len(combined) - len(old_unique))
         merged_items[source] = combined
     merged.items_by_source = merged_items
+    _dedupe_drill_youtube_and_podcasts(merged)
 
     merged.generated_at = drill_report.generated_at
     merged.query_plan = drill_report.query_plan
@@ -5014,6 +5150,206 @@ def _normalize_score_dedupe(
     return normalized
 
 
+def _item_youtube_video_id(item: schema.SourceItem) -> str | None:
+    vid = fusion.youtube_video_id_from_url(item.url or "")
+    if vid:
+        return vid
+    meta_vid = (item.metadata or {}).get("video_id")
+    if isinstance(meta_vid, str) and meta_vid.strip():
+        return meta_vid.strip()
+    return None
+
+
+def _merge_youtube_into_podcast_item(
+    pod_item: schema.SourceItem,
+    yt_item: schema.SourceItem,
+) -> schema.SourceItem:
+    merged = fusion.merge_source_items(pod_item, yt_item)
+    merged.source = "podcasts"
+    if pod_item.url:
+        merged.url = pod_item.url
+    if pod_item.snippet:
+        merged.snippet = pod_item.snippet
+    return merged
+
+
+def _dedupe_youtube_and_podcasts(bundle: schema.RetrievalBundle) -> None:
+    """Resolve cross-source YouTube/Podcasts video_id collisions before finalization.
+
+    When both youtube and podcasts return the same YouTube video, podcasts owns
+    it (merging any YouTube comments, transcript fallback, and max engagement),
+    and the video is removed from youtube streams and items_by_source before
+    _finalize_items_by_source so YouTube never wastes backfill_transcripts slots,
+    double-counts footer stats, or creates fake multi-source corroboration.
+    """
+    pod_items = list(bundle.items_by_source.get("podcasts") or [])
+    if not pod_items:
+        return
+
+    pod_by_vid: dict[str, schema.SourceItem] = {}
+    for item in pod_items:
+        vid = _item_youtube_video_id(item)
+        if vid and vid not in pod_by_vid:
+            pod_by_vid[vid] = item
+    if not pod_by_vid:
+        return
+
+    # Collect all YouTube items matching a podcasts-owned video_id across both
+    # items_by_source and per-query streams, merging enrichment onto podcasts.
+    yt_before = list(bundle.items_by_source.get("youtube") or [])
+    promoted_vids: set[str] = set()
+    for yt_item in yt_before:
+        vid = _item_youtube_video_id(yt_item)
+        if vid and vid in pod_by_vid:
+            pod_by_vid[vid] = _merge_youtube_into_podcast_item(pod_by_vid[vid], yt_item)
+            promoted_vids.add(vid)
+    for key, stream in list(bundle.items_by_source_and_query.items()):
+        if key[1] != "youtube":
+            continue
+        kept_stream: list[schema.SourceItem] = []
+        for yt_item in stream:
+            vid = _item_youtube_video_id(yt_item)
+            if vid and vid in pod_by_vid:
+                pod_by_vid[vid] = _merge_youtube_into_podcast_item(pod_by_vid[vid], yt_item)
+                promoted_vids.add(vid)
+            else:
+                kept_stream.append(yt_item)
+        bundle.items_by_source_and_query[key] = kept_stream
+
+    if not promoted_vids:
+        return
+
+    # Write merged podcasts items back to items_by_source and per-query streams.
+    bundle.items_by_source["podcasts"] = [
+        pod_by_vid.get(_item_youtube_video_id(it) or "", it) for it in pod_items
+    ]
+    for key, stream in list(bundle.items_by_source_and_query.items()):
+        if key[1] == "podcasts":
+            bundle.items_by_source_and_query[key] = [
+                pod_by_vid.get(_item_youtube_video_id(it) or "", it) for it in stream
+            ]
+
+    # Drop claimed videos from youtube items_by_source.
+    if yt_before:
+        yt_after = [it for it in yt_before if (_item_youtube_video_id(it) or "") not in pod_by_vid]
+        bundle.items_by_source["youtube"] = yt_after
+        if not yt_after:
+            prev_outcome = bundle.source_status.get("youtube")
+            if prev_outcome is None or prev_outcome.state == health.OK:
+                bundle.source_status["youtube"] = schema.SourceOutcome(
+                    source="youtube",
+                    state=schema.NO_RESULTS,
+                    attempted=True,
+                    items_returned=0,
+                    detail=f"{len(promoted_vids)} video(s) promoted to Podcasts",
+                )
+
+
+def _merge_youtube_into_podcast_candidate(
+    owner: schema.Candidate,
+    yt_cand: schema.Candidate,
+) -> None:
+    """Merge YouTube candidate enrichment and score floor into a podcast candidate."""
+    if owner.source_items:
+        pod_si = owner.source_items[0]
+        for yt_si in yt_cand.source_items:
+            pod_si = _merge_youtube_into_podcast_item(pod_si, yt_si)
+        owner.source_items[0] = pod_si
+    elif yt_cand.source_items:
+        owner.source_items = list(yt_cand.source_items)
+    owner.rrf_score = max(owner.rrf_score, yt_cand.rrf_score)
+    owner.final_score = max(owner.final_score, yt_cand.final_score)
+    owner.source = "podcasts"
+    owner.sources = [
+        s for s in dict.fromkeys(["podcasts", *(owner.sources or []), *(yt_cand.sources or [])])
+        if s != "youtube"
+    ]
+
+
+def _dedupe_drill_youtube_and_podcasts(merged: schema.Report) -> None:
+    """Candidate- and item-level YouTube/Podcasts dedup after a --drill merge."""
+    pod_items = list(merged.items_by_source.get("podcasts") or [])
+    pod_item_by_vid: dict[str, schema.SourceItem] = {}
+    for item in pod_items:
+        vid = _item_youtube_video_id(item)
+        if vid and vid not in pod_item_by_vid:
+            pod_item_by_vid[vid] = item
+
+    # Also index podcast candidates by video_id.
+    pod_cand_by_vid: dict[str, schema.Candidate] = {}
+    for cand in merged.ranked_candidates:
+        if cand.source == "podcasts" or "podcasts" in (cand.sources or []):
+            vid = fusion.youtube_video_id_from_url(cand.url or "")
+            if not vid:
+                for si in cand.source_items:
+                    vid = _item_youtube_video_id(si)
+                    if vid:
+                        break
+            if vid and vid not in pod_cand_by_vid:
+                pod_cand_by_vid[vid] = cand
+
+    owned_vids = set(pod_item_by_vid) | set(pod_cand_by_vid)
+    if not owned_vids:
+        return
+
+    # Deduplicate items_by_source["youtube"] -> merge into podcasts.
+    yt_items = list(merged.items_by_source.get("youtube") or [])
+    if yt_items:
+        kept_yt: list[schema.SourceItem] = []
+        for yt_item in yt_items:
+            vid = _item_youtube_video_id(yt_item)
+            if vid and vid in owned_vids:
+                if vid in pod_item_by_vid:
+                    pod_item_by_vid[vid] = _merge_youtube_into_podcast_item(pod_item_by_vid[vid], yt_item)
+            else:
+                kept_yt.append(yt_item)
+        merged.items_by_source["youtube"] = kept_yt
+        if pod_items:
+            merged.items_by_source["podcasts"] = [
+                pod_item_by_vid.get(_item_youtube_video_id(it) or "", it) for it in pod_items
+            ]
+
+    # Candidate-level dedup: podcasts wins, merges youtube source_items, max(rrf_score).
+    dropped_cand_ids: dict[str, str] = {}
+    kept_candidates: list[schema.Candidate] = []
+    for cand in merged.ranked_candidates:
+        vid = fusion.youtube_video_id_from_url(cand.url or "")
+        if not vid:
+            for si in cand.source_items:
+                vid = _item_youtube_video_id(si)
+                if vid:
+                    break
+        owner = pod_cand_by_vid.get(vid) if vid else None
+        if owner is not None and cand is not owner and cand.source == "youtube":
+            _merge_youtube_into_podcast_candidate(owner, cand)
+            dropped_cand_ids[cand.candidate_id] = owner.candidate_id
+            continue
+        kept_candidates.append(cand)
+
+    if dropped_cand_ids:
+        merged.ranked_candidates = kept_candidates
+    cand_by_id = {c.candidate_id: c for c in merged.ranked_candidates}
+    for cluster in merged.clusters:
+        if dropped_cand_ids:
+            new_ids: list[str] = []
+            for cid in cluster.candidate_ids:
+                mapped = dropped_cand_ids.get(cid, cid)
+                if mapped in cand_by_id and mapped not in new_ids:
+                    new_ids.append(mapped)
+            cluster.candidate_ids = new_ids
+            cluster.representative_ids = new_ids[:3]
+        cluster.sources = sorted({
+            src
+            for cid in cluster.candidate_ids
+            if cid in cand_by_id
+            for src in schema.candidate_sources(cand_by_id[cid])
+        })
+        if len(cluster.sources) == 1:
+            cluster.uncertainty = "single-source"
+        elif len(cluster.sources) > 1 and cluster.uncertainty == "single-source":
+            cluster.uncertainty = None
+
+
 def _finalize_items_by_source(
     items_by_source_raw: dict[str, list[schema.SourceItem]],
     topic: str = "",
@@ -5023,6 +5359,7 @@ def _finalize_items_by_source(
     elapsed: float = 0.0,
     out_of_time: set[str] | None = None,
     finalization_deadline: float | None = None,
+    to_date: str | None = None,
 ) -> dict[str, list[schema.SourceItem]]:
     config = config or {}
     run_started = time.monotonic() - elapsed
@@ -5135,6 +5472,8 @@ def _finalize_items_by_source(
                 http.fixture_source_record(enrichment_request, schema.to_dict(items))
             else:
                 http.fixture_source_record(enrichment_request, [])
+            for item in items:
+                item.metadata = reddit_enrich.comments_through(item.metadata, to_date)
         if source == "devto" and items and not mock:
             matched, replayed = http.fixture_source_replay(enrichment_request)
             if matched:
@@ -5179,6 +5518,7 @@ def _finalize_items_by_source(
                     keyword=str((config or {}).get("_amazon_query") or "").strip() or topic,
                     elapsed=max(0.0, time.monotonic() - run_started),
                     deadline=finalization_deadline,
+                    backend=amazon.run_backend(config),
                 )
                 http.fixture_source_record(enrichment_request, schema.to_dict(items))
             else:
@@ -5514,17 +5854,26 @@ _PERSON_POSTS_FAILURE_STATES: dict[str, str] = {
 }
 
 
-def _person_posts_mode(config: dict[str, Any]) -> str | None:
-    """How this run reads the person's posts: "stored", "deepline", or None.
+def _person_posts_mode(
+    config: dict[str, Any], requested_sources: list[str] | None = None,
+) -> str | None:
+    """How this run reads the person's posts: "treg", "stored", "deepline", or None.
 
     Only a person run whose LinkedIn profile was read from an anchored URL
-    qualifies. A ScrapeCreators profile read already returned the posts
-    ("stored"); otherwise a Deepline key reads them ("deepline").
+    qualifies. treg goes first when its key is set and the treg consent rule
+    holds (LinkedIn opted in or the URL supplied, and linkedin not excluded).
+    Otherwise a ScrapeCreators profile read already returned the posts
+    ("stored"), or a Deepline key reads them ("deepline").
     """
     ctx = config.get("_person")
     if ctx is None or ctx.linkedin_status != person.LINKEDIN_CHECKED or not ctx.linkedin_url:
         return None
     profile = ctx.profile or {}
+    if person_linkedin.treg_allowed(
+        ctx, config, requested_sources,
+        supplied=person_linkedin.SUPPLIED_BASIS in ctx.match_basis,
+    ):
+        return "treg"
     if profile.get("source") == "scrapecreators" and profile.get("posts"):
         return "stored"
     if deepline.is_available(config):
@@ -5532,11 +5881,39 @@ def _person_posts_mode(config: dict[str, Any]) -> str | None:
     return None
 
 
-def _read_person_posts(
-    profile_url: str, config: dict[str, Any], from_date: str,
+def _post_read_failure(status: str, detail: str, via: str) -> dict[str, Any]:
+    state = _PERSON_POSTS_FAILURE_STATES.get(status, "error")
+    text = f"LinkedIn posts read{via} failed: {status}"
+    if detail:
+        text += f" ({detail})"
+    return {"state": state, "detail": text}
+
+
+def _read_treg_person_posts(
+    profile_url: str, config: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-    """Up to two pages of the person's posts from Deepline, and the failure that
-    ended the read before any post arrived (None when the read worked)."""
+    """One page of the person's posts from treg (it takes no limit and the
+    run reads no second page), and the failure, or None when it worked."""
+    client = treg.shared(config)
+    if client is None:
+        return [], {"state": schema.SKIPPED_UNCONFIGURED, "detail": "No treg key", "attempted": False}
+    handle = treg.handle_from_url(profile_url)
+    if not handle:
+        return [], {"state": "error", "detail": "LinkedIn posts read via treg failed: no profile handle"}
+    result = client.get_posts(handle, deadline_monotonic=config.get("_research_deadline"))
+    if result["status"] != treg.OK:
+        return [], _post_read_failure(result["status"], result.get("detail") or "", " via treg")
+    return list((result["data"] or {}).get("posts") or []), None
+
+
+def _read_person_posts(
+    profile_url: str, config: dict[str, Any], from_date: str, mode: str = "deepline",
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """The person's posts (one treg page, or up to two Deepline pages), and
+    the failure that ended the read before any post arrived (None when the
+    read worked)."""
+    if mode == "treg":
+        return _read_treg_person_posts(profile_url, config)
     import uuid
 
     client = deepline.from_config(config, uuid.uuid4().hex)
@@ -5555,15 +5932,12 @@ def _read_person_posts(
             pagination_token=token,
         )
         if result["status"] != deepline.OK:
-            state = _PERSON_POSTS_FAILURE_STATES.get(result["status"], "error")
-            detail = f"LinkedIn posts read failed: {result['status']}"
-            if result.get("detail"):
-                detail += f" ({result['detail']})"
+            failure = _post_read_failure(result["status"], result.get("detail") or "", "")
             if posts:
                 # A later page failed: keep the posts already read, but the
                 # read is incomplete, so the count is a floor, not a total.
-                return posts, {"state": state, "detail": detail, "partial": True}
-            return [], {"state": state, "detail": detail}
+                return posts, {**failure, "partial": True}
+            return [], failure
         page = result["data"] or {}
         posts.extend(page.get("posts") or [])
         token = page.get("next_token")
@@ -5640,11 +6014,17 @@ def _fetch_person_posts(
     Never raises: a failure is an outcome, and the generic transient retry
     must not re-run this lane through the keyword-search path.
     """
+    fallback_note = ""
     try:
         if mode == "stored":
             posts, failure = list(stored_posts), None
         else:
-            posts, failure = _read_person_posts(profile_url, config, from_date)
+            posts, failure = _read_person_posts(profile_url, config, from_date, mode)
+            if mode == "treg" and failure is not None and stored_posts:
+                # The ScrapeCreators profile read already holds posts: use
+                # them, and say the treg read failed.
+                fallback_note = f"{failure['detail']}; used the posts from the profile read"
+                posts, failure = list(stored_posts), None
         in_window, older = _split_person_posts(
             posts, author=author, from_date=from_date, to_date=to_date,
             owner_id=profile_url.rstrip("/").rsplit("/", 1)[-1],
@@ -5663,10 +6043,13 @@ def _fetch_person_posts(
     elif not in_window:
         # Like a pinned GitHub user with no activity: recorded, never
         # backfilled with a keyword search for the name.
+        detail = "No LinkedIn posts by the person in the window"
         artifact["_source_outcome"] = {
             "state": schema.NO_RESULTS,
-            "detail": "No LinkedIn posts by the person in the window",
+            "detail": f"{detail}; {fallback_note}" if fallback_note else detail,
         }
+    elif fallback_note:
+        artifact["_source_outcome_detail"] = fallback_note
     log.source_log(
         "LinkedIn profile",
         f"{len(in_window)} post(s) in the window, {len(older)} older",
@@ -7309,6 +7692,7 @@ def _retry_thin_sources(
     tiktok_hashtags: list[str] | None = None,
     tiktok_creators: list[str] | None = None,
     ig_creators: list[str] | None = None,
+    ig_creator_feed: bool = False,
     first_party_handles: Iterable[str] | None = None,
     first_party_by_source: Mapping[str, Iterable[str]] | None = None,
     run_started: float | None = None,
@@ -7332,6 +7716,12 @@ def _retry_thin_sources(
             if source not in planned_sources:
                 planned_sources.append(source)
     _skip = (skip_sources or set()) | THIN_RETRY_EXEMPT
+    if amazon.run_backend(config) == amazon.TREG:
+        # treg allows one Amazon search per run, so a retry could only fail.
+        _skip = _skip | {"amazon"}
+    if ig_creator_feed:
+        # Rephrasing a topic cannot change a named account's first feed page.
+        _skip.add("instagram")
     thin_sources = [
         source
         for source in planned_sources
@@ -7772,6 +8162,7 @@ def _retrieve_stream(*args, **kwargs) -> tuple[list[dict], dict]:
         "digg",
         "arxiv",
         "techmeme",
+        "news_rss",
         "trustpilot",
         "github",
     }
@@ -8089,7 +8480,7 @@ def _key_youtube_fixture_by_entity_count(
     # Only comparison runs carry the count, so fixtures already recorded for
     # single-topic runs keep their original keys.
     entity_count = _comparison_entity_count(config)
-    if source == "youtube" and entity_count > 1:
+    if source in ("youtube", "podcasts") and entity_count > 1:
         request["comparison_entity_count"] = entity_count
 
 
@@ -8275,6 +8666,7 @@ def _retrieve_stream_impl(
     tiktok_hashtags: list[str] | None = None,
     tiktok_creators: list[str] | None = None,
     ig_creators: list[str] | None = None,
+    ig_creator_feed: bool = False,
     trustpilot_domain: str | None = None,
     trustpilot_domain_is_hint: bool = False,
     run_started: float | None = None,
@@ -8301,7 +8693,9 @@ def _retrieve_stream_impl(
         return _mock_stream_results(source, subquery)
     if source == "grounding":
         return grounding.web_search(
-            subquery.search_query, date_range, config, backend=web_backend)
+            subquery.search_query, date_range, config, backend=web_backend,
+            include_news=freshness_mode == "strict_recent",
+        )
     if source == "jobs":
         # The company the topic resolved to, so a person's name searches the
         # board of the company they lead, starting from its official site.
@@ -8946,6 +9340,74 @@ def _retrieve_stream_impl(
                 cacheable=_clean_stream_result,
                 cancel=config.get("_enrich_cancel"),
             )
+    if source == "podcasts":
+        pod_query = raw_topic or subquery.search_query
+        has_ytdlp, ssh_host = _resolve_ytdlp(config)
+        pod_channels = tuple(config.get("_podcast_channels") or ())
+        person_run = bool(config.get("_podcast_person_run"))
+        has_anchors = bool(config.get("_podcast_has_anchors", True))
+        person_employer = config.get("_podcast_person_employer")
+        entity_count = _comparison_entity_count(config)
+
+        def _fetch_podcasts_stream() -> tuple[list[dict], dict]:
+            cancel = config.get("_enrich_cancel")
+            deadline = _research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS)
+            return_deadline = deadline - youtube_yt._LANE_RETURN_MARGIN_SECONDS
+            with youtube_yt.sc_spend_until(
+                lambda: _research_stopped(config),
+                cancel=cancel,
+                deadline=deadline,
+                return_deadline=return_deadline,
+            ):
+                res = podcasts.search_podcasts(
+                    pod_query,
+                    from_date,
+                    to_date,
+                    depth=depth,
+                    freshness_mode=freshness_mode,
+                    channels=pod_channels or None,
+                    entity_count=entity_count,
+                    person_run=person_run,
+                    person_employer=person_employer,
+                    has_person_anchors=has_anchors,
+                )
+            items = list(res.get("items") or [])
+            meta = dict(res.get("meta") or {})
+            err = res.get("error")
+            artifact: dict[str, Any] = {"podcasts_meta": meta}
+            if err and not items:
+                state = youtube_yt.classify_run_failure(err)
+                artifact["_error"] = err
+                artifact["_outcome"] = {"state": state, "detail": err}
+            elif meta.get("blocked") and items:
+                artifact["_outcome"] = {
+                    "state": schema.PARTIAL,
+                    "detail": "YouTube bot-check/rate-limit hit mid-run; kept partial podcast episodes",
+                }
+            elif meta.get("partial_vtt") and items:
+                artifact["_outcome"] = {
+                    "state": schema.PARTIAL,
+                    "detail": "Direct VTT caption fetches failed; kept chapter/description highlights",
+                }
+            elif not items and meta.get("reason"):
+                artifact["_outcome"] = {
+                    "state": schema.NO_RESULTS,
+                    "detail": str(meta["reason"]),
+                }
+            return items, artifact
+
+        with youtube_yt.ssh_host_scope(ssh_host):
+            return fetch_memo.fetch_once(
+                (
+                    "podcasts", pod_query, from_date, to_date, depth, freshness_mode,
+                    has_ytdlp, ssh_host, pod_channels, entity_count, person_run,
+                    person_employer or "",
+                ),
+                _fetch_podcasts_stream,
+                timeout=_memo_wait_seconds(config),
+                cacheable=_clean_stream_result,
+                cancel=config.get("_enrich_cancel"),
+            )
     if source == "tiktok":
         # Use raw_topic so expand_tiktok_queries() generates diverse variants
         # from the original user topic, not the planner's narrowed search_query.
@@ -9047,7 +9509,9 @@ def _retrieve_stream_impl(
         # Use raw_topic so expand_instagram_queries() generates diverse variants
         # from the original user topic, not the planner's narrowed search_query.
         ig_query = raw_topic or subquery.search_query
-        has_ytdlp, ssh_host = _resolve_ytdlp(config)
+        if ig_creator_feed:
+            ig_query = raw_topic or topic
+        has_ytdlp, ssh_host = (False, None) if ig_creator_feed else _resolve_ytdlp(config)
         ig_deadline = _research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS)
         # Leave time to publish collected reels before the outer stream wait expires.
         remaining = max(0, ig_deadline - time.monotonic())
@@ -9055,33 +9519,49 @@ def _retrieve_stream_impl(
         ig_cancel = config.get("_enrich_cancel")
 
         def _fetch_instagram() -> tuple[list[dict], dict]:
-            result = instagram.search_and_enrich(
-                ig_query,
-                from_date,
-                to_date,
-                depth=depth,
-                token=env.get_instagram_token(config),
-                ig_creators=ig_creators,
-                config=config,
-                deadline=ig_deadline,
-                cancel=ig_cancel,
-            )
+            token = env.get_instagram_token(config)
+            if ig_creator_feed:
+                result = instagram.search_creator_feed(
+                    ig_query, ig_creators or [], from_date, to_date, depth, token,
+                    deadline=ig_deadline, cancel=ig_cancel,
+                )
+            else:
+                result = instagram.search_and_enrich(
+                    ig_query, from_date, to_date, depth=depth, token=token,
+                    ig_creators=ig_creators, config=config, deadline=ig_deadline, cancel=ig_cancel,
+                )
             items = instagram.parse_instagram_response(result)
             if (
                 items
                 and env.is_instagram_comments_available(config)
                 and not items[0].get("_oss_backend")
+                and not result.get("_skip_comment_enrichment")
             ):
                 instagram.enrich_with_comments(
                     _comment_candidates(items, from_date, to_date, ig_creators, topic=ig_query),
                     token=config.get("SCRAPECREATORS_API_KEY", ""),
                     deadline=ig_deadline, cancel=ig_cancel,
+                    date_range=(from_date, to_date) if ig_creator_feed else None,
                 )
             if (ig_cancel is not None and ig_cancel.is_set()) or time.monotonic() >= ig_deadline:
                 return items, _outcome_artifact(
-                    health.PARTIAL if items else health.TIMEOUT, instagram.RESEARCH_TIMEOUT,
+                    health.PARTIAL if items else health.TIMEOUT,
+                    instagram.CREATOR_FEED_TIMEOUT if ig_creator_feed else instagram.RESEARCH_TIMEOUT,
                 )
+            if ig_creator_feed and result.get("_error_state"):
+                state = result["_error_state"]
+                return items, _outcome_artifact(state, result["error"], attempted=state != health.SKIPPED_UNCONFIGURED)
             return items, _result_outcome_artifact(source, result)
+
+        def _fetch_named_instagram() -> tuple[list[dict], dict]:
+            # A paid page may succeed before another account or a comment lookup fails.
+            # Retain that outcome with the page so a sibling query cannot buy it again.
+            with http.capture_failures() as failures:
+                items, artifact = _fetch_instagram()
+            outcome = _resolve_stream_outcome(source, artifact, failures)
+            if outcome is not None:
+                artifact = {**artifact, "_source_outcome": outcome}
+            return items, artifact
 
         with youtube_yt.ssh_host_scope(ssh_host):
             return fetch_memo.fetch_once(
@@ -9090,15 +9570,35 @@ def _retrieve_stream_impl(
                     bool(env.get_instagram_token(config)),
                     has_ytdlp, ssh_host,
                     tuple(ig_creators or ()),
+                    ig_creator_feed,
                     env.is_instagram_comments_available(config),
                 ),
-                _fetch_instagram,
+                _fetch_named_instagram if ig_creator_feed else _fetch_instagram,
                 timeout=_memo_wait_seconds(config),
-                cacheable=_clean_stream_result,
+                # The same named feeds would spend the same credits again on a sibling stream.
+                cacheable=lambda result: ig_creator_feed or _clean_stream_result(result),
                 cancel=ig_cancel,
             )
     if source == "linkedin":
         token = config.get("SCRAPECREATORS_API_KEY", "")
+        if not token and treg.is_available(config):
+            # No ScrapeCreators key: the same search and author enrichment on treg.
+            li_deadline = time.monotonic() + linkedin.SEARCH_BUDGET_SECONDS
+            research_deadline = config.get("_research_deadline")
+            if isinstance(research_deadline, (int, float)):
+                li_deadline = min(li_deadline, float(research_deadline))
+            result = linkedin.search_linkedin_treg(
+                subquery.search_query, from_date, to_date, config,
+                deadline_monotonic=li_deadline,
+            )
+            items = linkedin.parse_linkedin_response(
+                result, from_date=from_date, to_date=to_date
+            )
+            items += linkedin.enrich_author_posts_treg(
+                items, raw_topic or topic, config, from_date=from_date, to_date=to_date,
+                deadline_monotonic=li_deadline,
+            )
+            return items, _result_outcome_artifact(source, result)
         result = linkedin.search_linkedin(
             subquery.search_query,
             from_date,
@@ -9120,7 +9620,7 @@ def _retrieve_stream_impl(
         items = hackernews.parse_hackernews_response(result, query=subquery.search_query)
         # Attach top-level comments to the highest-point stories (bounded by
         # hackernews.ENRICH_LIMITS per depth).
-        items = hackernews.enrich_top_stories(items, depth=depth)
+        items = hackernews.enrich_top_stories(items, depth=depth, to_date=to_date)
         return items, _result_outcome_artifact(source, result)
     if source == "devto":
         relevance_topic = raw_topic or topic or subquery.search_query
@@ -9132,6 +9632,10 @@ def _retrieve_stream_impl(
         items = devto.parse_devto_response(result, query=relevance_topic)
         # Comment enrichment is deferred to _finalize_items_by_source so it
         # lands on the articles that survive relevance pruning.
+        if detail := result.get("partial_error"):
+            if items:
+                return items, _outcome_artifact(schema.PARTIAL, detail)
+            return items, _result_outcome_artifact(source, {"error": detail})
         return items, _result_outcome_artifact(source, result)
     if source == "v2ex":
         relevance_topic = raw_topic or topic or subquery.search_query
@@ -9152,6 +9656,10 @@ def _retrieve_stream_impl(
         items = juejin.parse_juejin_response(result, query=relevance_topic)
         # Comment enrichment is deferred to _finalize_items_by_source so it
         # lands on the articles that survive relevance pruning.
+        if detail := result.get("partial_error"):
+            if items:
+                return items, _outcome_artifact(schema.PARTIAL, detail)
+            return items, _result_outcome_artifact(source, {"error": detail})
         return items, _result_outcome_artifact(source, result)
     if source == "stocktwits":
         # Pass raw_topic so symbol detection sees the full topic, not the
@@ -9216,6 +9724,22 @@ def _retrieve_stream_impl(
             techmeme.parse_techmeme_response(result, query=relevance_topic),
             _result_outcome_artifact(source, result),
         )
+    if source == "news_rss":
+        result = news_rss.search_news_rss(
+            subquery.search_query, from_date, to_date, depth=depth, config=config,
+        )
+        relevance_topic = raw_topic or topic or subquery.search_query
+        items = news_rss.parse_news_rss_response(result, query=relevance_topic)
+        artifact = _result_outcome_artifact(source, result)
+        if not artifact:
+            failure_summary = news_rss.summarize_fetch_failures(result)
+            if failure_summary:
+                if items:
+                    artifact = _outcome_artifact(schema.PARTIAL, failure_summary)
+                else:
+                    state, attempted = _classify_source_failure(SourceRunError(failure_summary))
+                    artifact = _outcome_artifact(state, failure_summary, attempted=attempted)
+        return items, artifact
     if source == "trustpilot":
         # Brand-shape gate keys off the stable research topic, not the narrowed
         # per-subquery search_query, so the company is detected consistently.
@@ -9241,8 +9765,15 @@ def _retrieve_stream_impl(
             str((config or {}).get("_amazon_query") or "").strip()
             or raw_topic or topic or subquery.search_query
         )
-        domain = str((config or {}).get("LAST30DAYS_AMAZON_DOMAIN") or amazon.DEFAULT_DOMAIN)
-        result = amazon.search_products(keyword, domain=domain, config=config)
+        domain = amazon.configured_domain(config)
+        amazon_backend = amazon.run_backend(config)
+        if amazon_backend == amazon.TREG:
+            result = amazon.search_products_treg(
+                keyword, config=config,
+                deadline_monotonic=(config or {}).get("_research_deadline"),
+            )
+        else:
+            result = amazon.search_products(keyword, domain=domain, config=config)
         products = amazon.parse_search_response(result, keyword, domain=domain)
         artifact = _result_outcome_artifact(source, result)
 
@@ -9265,6 +9796,7 @@ def _retrieve_stream_impl(
             config=config,
             elapsed=elapsed,
             keyword=keyword,
+            backend=amazon_backend,
         )
 
         # Record PARTIAL status if review lane was skipped or all pulls dropped
@@ -9429,7 +9961,7 @@ def _retrieve_stream_impl(
         comment_deadline = (deadline - 1.0) if deadline is not None else None
         if token and items and not _research_stopped(config):
             items = github.enrich_with_comments(
-                items, depth=depth, deadline=comment_deadline, stopped=stopped_fn
+                items, depth=depth, deadline=comment_deadline, stopped=stopped_fn, to_date=to_date,
             )
         if response.get("stopped_reason"):
             state = schema.PARTIAL if items else health.TIMEOUT
@@ -9507,11 +10039,45 @@ def _mock_stream_results(source: str, subquery: schema.SubQuery) -> tuple[list[d
                 "why_relevant": "Brave web search",
             }
         ],
+        "podcasts": [
+            {
+                "video_id": f"mockpod{slug[:7]}",
+                "title": f"{subquery.search_query} deep-dive podcast",
+                "url": f"https://www.youtube.com/watch?v=mockpod{slug[:7]}",
+                "channel_name": "Example Podcast",
+                "date": dates.get_date_range(3)[0],
+                "duration": 3600,
+                "chapters": [
+                    {
+                        "title": f"{subquery.search_query} strategy",
+                        "start_seconds": 600,
+                        "end_seconds": 1200,
+                        "url": f"https://www.youtube.com/watch?v=mockpod{slug[:7]}&t=600s",
+                    }
+                ],
+                "engagement": {"views": 42000, "likes": 1500, "comments": 140},
+                "snippet": f"[10:00 - {subquery.search_query} strategy] Long-form discussion on {subquery.search_query}.",
+                "transcript_snippet": f"Long-form discussion on {subquery.search_query} and what comes next.",
+                "transcript_highlights": [f"Long-form discussion on {subquery.search_query} and what comes next."],
+                "timestamped_highlights": [
+                    {
+                        "text": f"Long-form discussion on {subquery.search_query} and what comes next.",
+                        "start_seconds": 600,
+                        "timestamp": "10:00",
+                        "chapter": f"{subquery.search_query} strategy",
+                        "url": f"https://www.youtube.com/watch?v=mockpod{slug[:7]}&t=600s",
+                    }
+                ],
+                "has_transcript": True,
+                "relevance": 0.85,
+                "why_relevant": "Mock Podcast result",
+            }
+        ],
         "digg": [
             {
                 "id": "mock1abc",
                 "title": f"Digg cluster about {subquery.search_query}",
-                "url": f"https://di.gg/ai/mock1abc-{slug}",
+                "url": f"https://digg.com/ai/mock1abc-{slug}",
                 "tldr": f"Curated cluster summarizing recent {subquery.search_query} discussion across the AI 1000.",
                 "author": "",
                 "date": dates.get_date_range(3)[0],
@@ -9535,7 +10101,7 @@ def _mock_stream_results(source: str, subquery: schema.SubQuery) -> tuple[list[d
             {
                 "id": "mock2def",
                 "title": f"Second Digg cluster on {subquery.search_query}",
-                "url": f"https://di.gg/ai/mock2def-{slug}",
+                "url": f"https://digg.com/ai/mock2def-{slug}",
                 "tldr": f"Another angle on {subquery.search_query}.",
                 "author": "",
                 "date": dates.get_date_range(8)[0],
@@ -9570,6 +10136,22 @@ def _mock_stream_results(source: str, subquery: schema.SubQuery) -> tuple[list[d
                 "engagement": {},
                 "relevance": 0.83,
                 "why_relevant": "Mock Techmeme headline",
+            },
+        ],
+        "news_rss": [
+            {
+                "id": f"nr-{slug}-1",
+                "title": f"Mainstream coverage highlights major developments around {subquery.search_query}",
+                "summary": f"Reporting across multiple national outlets examines recent milestones for {subquery.search_query}.",
+                "url": f"https://www.reuters.com/world/{slug}-developments",
+                "publisher": "Reuters",
+                "publisher_domain": "reuters.com",
+                "date": dates.get_date_range(2)[0],
+                "cluster_count": 3,
+                "cluster_outlets": ["Reuters", "Bloomberg", "Associated Press"],
+                "rss_source": "google-news+bing-news",
+                "relevance": 0.86,
+                "why_relevant": "Reuters · 3 outlets · google-news+bing-news",
             },
         ],
         "dripstack": [

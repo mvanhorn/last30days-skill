@@ -39,7 +39,7 @@ import re
 import shutil
 from typing import Any, Dict, List
 
-from . import log, subproc
+from . import health, log, subproc
 from .relevance import token_overlap_relevance
 
 
@@ -226,6 +226,12 @@ def _run_cli(cmd: List[str], timeout: int) -> Dict[str, Any]:
         _log(f"JSON decode failed: {msg}")
         return {"results": [], "error": f"json decode: {msg}"}
 
+    if not isinstance(data, list) and not (
+        isinstance(data, dict) and isinstance(data.get("results"), list)
+    ):
+        msg = "unexpected Techmeme response shape"
+        _log(msg)
+        return {"results": [], "error": msg}
     return {"results": _coerce_list(data)}
 
 
@@ -260,7 +266,7 @@ def search_techmeme(
         # An older helper reads one page; upgrading it lifts the 10-hit cap.
         _log(
             "helper has no `search --pages`; reading one page of 10 (upgrade "
-            "via `npx -y @mvanhorn/printing-press-library install techmeme "
+            f"via `npx -y {health.PRINTING_PRESS_NPM} install techmeme "
             "--cli-only`)"
         )
         cmd = _build_search_args(topic, from_date, to_date)
@@ -288,7 +294,7 @@ def search_techmeme(
             _log(
                 "no records carry usable dates; date windowing inactive "
                 "(old techmeme-pp-cli binary or upstream markup change; upgrade "
-                "via `npx -y @mvanhorn/printing-press-library install techmeme "
+                f"via `npx -y {health.PRINTING_PRESS_NPM} install techmeme "
                 "--cli-only`)"
             )
         # Techmeme returns all matches; apply the depth cap after windowing.
