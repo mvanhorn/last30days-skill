@@ -49,14 +49,20 @@ _NOUN_RECOMMENDATION_TOPIC = re.compile(
     re.IGNORECASE,
 )
 _EXPLANATORY_TOPIC = re.compile(
-    r"^\s*(?:(?:an?|the)\s+)?(?:how|why|tutorial|guide|explain|explanation"
+    r"^\s*(?:(?:an?|the)\s+)?(?:(?:please|(?:can|could|would)\s+you)\s+)?"
+    r"(?:how|why|tutorial|guide|explain|explanation"
     r"|explainer|understanding|analysis|overview|study|research)\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_RECOMMENDATION_REQUEST = re.compile(
+    r"^\s*(?:(?:please\s+)?(?:make|generate|give|suggest)\b"
+    r"|(?:can|could|would)\s+you\s+(?:please\s+)?(?:make|generate|give|suggest)\b"
+    r"|i\s+(?:need|want)\b)",
     re.IGNORECASE,
 )
 _EXPLANATORY_PREFIX_VERB = re.compile(
     r"\b[\w-]+\s+(?:generate|generates|generated|make|makes|made|produce|produces"
-    r"|produced|create|creates|created|rank|ranks|ranked|uses)"
-    r"(?:\s+[\w-]+){0,2}\s+$",
+    r"|produced|create|creates|created|rank|ranks|ranked|uses)\b",
     re.IGNORECASE,
 )
 _EXPLANATORY_PREFIX_CONNECTOR = re.compile(r"(?:^|\s)(?:on|of|about|into)\s", re.IGNORECASE)
@@ -87,7 +93,11 @@ def is_recommendation_run(intent: str | None, *topics: str | None) -> bool:
         if not match or normalized_intent == "how_to" or _EXPLANATORY_TOPIC.search(value):
             continue
         prefix = value[:match.start()]
-        if _EXPLANATORY_PREFIX_VERB.search(prefix) or _EXPLANATORY_PREFIX_CONNECTOR.search(prefix):
+        if _EXPLANATORY_PREFIX_CONNECTOR.search(prefix):
+            continue
+        if _EXPLICIT_RECOMMENDATION_REQUEST.search(prefix):
+            return True
+        if _EXPLANATORY_PREFIX_VERB.search(prefix):
             continue
         if normalized_intent == "concept" and _TECHNICAL_CONTEXT.search(value[match.start():]):
             continue
