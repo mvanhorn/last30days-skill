@@ -64,7 +64,7 @@ _EXPLANATORY_NOUN = (
     r"|overviews?|studies|study|research|algorithm|science|breakdown)"
 )
 _EXPLANATORY_HEADING = re.compile(
-    r"^\s*(?:(?:an?|the)\s+)?" + _EXPLANATORY_NOUN + r"\s*:\s*\S",
+    r"^\s*(?:[\w-]+\s+)*" + _EXPLANATORY_NOUN + r"\s*:\s*\S",
     re.IGNORECASE,
 )
 _EXPLANATORY_MODIFIER = r"(?!(?:on|of|about|into|to|for|behind)\b)[\w-]+\s+"
