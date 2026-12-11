@@ -157,7 +157,7 @@ v4 能在公司公布之前读出它在做什么，也让每份报告更便于�
 | **Claude Desktop** | 从[最新版本](https://github.com/mvanhorn/last30days-skill/releases/latest)下载适用于你的平台的 `.mcpb`，拖入 Settings > Extensions | 重新下载新包并拖入 |
 | **OpenClaw** | `clawhub install last30days-official` | `clawhub update last30days-official` |
 
-**ChatGPT Work：** 不官方支持。ChatGPT Work 的安全扫描器会以"skill did not pass the safety scan"拒绝该技能，因为引擎包含用于 X/Twitter 搜索的浏览器 Cookie 提取代码（需用户明确同意）。这是已知的兼容性限制——详情见 [CONFIGURATION.md](CONFIGURATION.md#chatgpt-work)。请使用上方任一支持的平台。
+项目团队尚未验证如何在 [**ChatGPT Work**](CONFIGURATION.md#chatgpt-work) 中安装此技能。有用户报告，上传修改过的 v3.31.0 时收到了 HTTP 422 错误（`skill did not pass the safety scan`）。原因尚不明确。请从上表中选择一个平台。
 
 ### Claude Code（推荐）
 

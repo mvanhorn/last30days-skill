@@ -1108,11 +1108,9 @@ Browser sessions are not read on this host, and no login window is opened; `setu
 
 ### ChatGPT Work
 
-**Not officially supported.** Attempting to install last30days in ChatGPT Work fails with `invalid push content: skill did not pass the safety scan` (HTTP 422). ChatGPT Work's safety scanner rejects the skill because the engine includes browser-cookie extraction code (`scripts/lib/chrome_cookies.py`, `scripts/lib/cookie_extract.py`, `scripts/lib/safari_cookies.py`, and the vendored bird-search client at `scripts/lib/vendor/bird-search/`) used for X/Twitter search with explicit user consent.
+The project has no verified installation method for ChatGPT Work. To use `/last30days`, choose Claude Code, Codex, or another host from the [installation table](README.md#install).
 
-This is a known compatibility limitation, not a packaging error. The cookie extraction functionality is core to the free X search path (reading `auth_token`/`ct0` from your logged-in browser with consent) and cannot be removed without breaking that source. No ChatGPT Work-compatible package exists because the safety scanner flags any skill containing browser credential access code, regardless of consent mechanisms or `.skillignore` exclusions.
-
-**Supported alternatives:** Install on Claude Code (`/plugin marketplace add mvanhorn/last30days-skill`), Codex/Cursor/Copilot/Gemini CLI or any Agent Skills host (`npx skills add mvanhorn/last30days-skill -g`), claude.ai web (download `last30days.skill` and upload), or OpenClaw (`clawhub install last30days-official`). If ChatGPT Work support is desired, it requires OpenAI to adjust their safety scanner to allow consent-based browser cookie access for skills, or to provide an allowlist mechanism for vetted skills.
+In [issue #1351](https://github.com/mvanhorn/last30days-skill/issues/1351), a user reported that the installation agent tried to save a modified copy of v3.31.0 as a personal skill. ChatGPT Work returned HTTP 422 (`invalid push content: skill did not pass the safety scan`). The response identified no specific file or behavior. The cause is unknown.
 
 ### OpenCode browse MCP
 

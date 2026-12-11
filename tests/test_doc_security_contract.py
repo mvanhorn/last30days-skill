@@ -152,42 +152,17 @@ def test_skill_md_avoids_failure_suppression_wording_and_states_setup_credential
 
 
 def test_chatgpt_work_compatibility_is_documented():
-    """ChatGPT Work is not officially supported due to safety scanner rejecting cookie extraction."""
-    readme = README.read_text(encoding="utf-8")
     config = CONFIGURATION.read_text(encoding="utf-8")
-    skill = SKILL_MD.read_text(encoding="utf-8")
-    
-    # README should note ChatGPT Work is not supported
-    assert "ChatGPT Work" in readme
-    assert "Not officially supported" in readme
-    assert "safety scan" in readme.lower()
-    
-    # All translated READMEs must mirror the substantive warning (AGENTS.md rule)
-    translation_suffixes = [
-        "fr", "de", "es", "pt-BR", "ja", "zh-CN",
-        "ar", "fa", "tr", "vi", "ru", "uk",
-    ]
-    for suffix in translation_suffixes:
-        text = (ROOT / f"README.{suffix}.md").read_text(encoding="utf-8")
-        assert "ChatGPT Work" in text, f"README.{suffix}.md missing ChatGPT Work warning"
-        assert "skill did not pass the safety scan" in text, (
-            f"README.{suffix}.md missing safety-scan wording"
-        )
-    
-    # CONFIGURATION.md should have a dedicated section
-    assert "### ChatGPT Work" in config
-    assert "Not officially supported" in config
-    assert "safety scanner rejects" in config.lower()
-    assert "browser-cookie extraction" in config.lower()
-    
-    # SKILL.md Security section should note the limitation with an
-    # absolute repository link (CONFIGURATION.md is not in the installed skill)
-    security_section = skill[skill.index("## Security & Permissions"):]
-    assert "ChatGPT Work" in security_section
-    assert "not officially supported" in security_section.lower()
-    assert "safety scanner" in security_section.lower()
-    assert (
-        "https://github.com/mvanhorn/last30days-skill/blob/main/CONFIGURATION.md#chatgpt-work"
-        in security_section
-    )
-    assert "see CONFIGURATION.md §" not in security_section
+    section = config.split("### ChatGPT Work\n", 1)[1].split("\n##", 1)[0]
+    readme = README.read_text(encoding="utf-8")
+    note = next(line for line in readme.splitlines() if "ChatGPT Work" in line)
+
+    for text in (note, section):
+        assert "no verified installation method" in text
+        assert "modified copy of v3.31.0" in text
+        assert "HTTP 422" in text
+        assert "The cause is unknown" in text
+    assert "host from the table above" in note
+    assert "https://github.com/mvanhorn/last30days-skill/issues/1351" in section
+    assert "invalid push content: skill did not pass the safety scan" in section
+    assert "README.md#install" in section

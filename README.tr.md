@@ -154,7 +154,7 @@ Bu README güncel kaynak ağacını anlatır; kurulu sürümünüz farklı olabi
 | **Claude Desktop** | [Platformunuzun `.mcpb` dosyasını indirin](https://github.com/mvanhorn/last30days-skill/releases/latest) ve Settings > Extensions alanına sürükleyin | Yeni paketi indirip sürükleyin |
 | **OpenClaw** | `clawhub install last30days-official` | `clawhub update last30days-official` |
 
-**ChatGPT Work:** Resmî olarak desteklenmiyor. ChatGPT Work'un güvenlik tarayıcısı, motor X/Twitter araması için tarayıcı çerez çıkarma kodu içerdiği için (kullanıcının açık onayıyla) beceriyi "skill did not pass the safety scan" ile reddediyor. Bu bilinen bir uyumluluk sınırlamasıdır — ayrıntılar için [CONFIGURATION.md](CONFIGURATION.md#chatgpt-work) bölümüne bakın. Bunun yerine yukarıdaki desteklenen yüzeylerden birini kullanın.
+Proje ekibi henüz [**ChatGPT Work**](CONFIGURATION.md#chatgpt-work) için bir kurulum yöntemi doğrulamadı. Bir kullanıcı, v3.31.0 sürümünün değiştirilmiş bir kopyasını yüklerken HTTP 422 (`skill did not pass the safety scan`) hatası aldığını bildirdi. Hatanın nedeni bilinmiyor. Yukarıdaki tablodan bir platform seçin.
 
 ### Claude Code (önerilen)
 

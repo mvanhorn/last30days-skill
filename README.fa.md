@@ -154,7 +154,7 @@ npx skills add mvanhorn/last30days-skill -g
 | **Claude Desktop** | [دانلود فایل `.mcpb` متناسب با پلتفرم شما](https://github.com/mvanhorn/last30days-skill/releases/latest) و کشیدن آن به Settings > Extensions | دانلود مجدد و کشیدن باندل جدید |
 | **OpenClaw** | `clawhub install last30days-official` | `clawhub update last30days-official` |
 
-**ChatGPT Work:** به‌طور رسمی پشتیبانی نمی‌شود. اسکنر امنیتی ChatGPT Work اسکیل را با پیام "skill did not pass the safety scan" رد می‌کند، زیرا موتور شامل کد استخراج کوکی مرورگر برای جستجوی X/Twitter است (با رضایت صریح کاربر). این یک محدودیت سازگاری شناخته‌شده است — برای جزئیات به [CONFIGURATION.md](CONFIGURATION.md#chatgpt-work) مراجعه کنید. به‌جای آن از یکی از سطوح پشتیبانی‌شده در بالا استفاده کنید.
+تیم پروژه هنوز روشی برای نصب در [**ChatGPT Work**](CONFIGURATION.md#chatgpt-work) تأیید نکرده است. یکی از کاربران هنگام بارگذاری نسخه‌ای تغییریافته از v3.31.0 خطای HTTP 422 (`skill did not pass the safety scan`) را گزارش کرد. علت خطا مشخص نیست. یکی از پلتفرم‌های جدول بالا را انتخاب کنید.
 
 ### Claude Code (توصیه‌شده)
 
