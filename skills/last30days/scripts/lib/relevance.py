@@ -7,7 +7,8 @@ The score is intentionally query-centric:
 """
 
 import re
-from typing import List, Optional, Set
+from itertools import pairwise
+from typing import Iterator, List, Optional, Set
 
 from . import cjk
 
@@ -134,6 +135,19 @@ def _as_prepared(query: "str | PreparedQuery") -> PreparedQuery:
     return query if isinstance(query, PreparedQuery) else PreparedQuery(query)
 
 
+def _hashtag_words(tag: str) -> Iterator[str]:
+    """Keep each underscore-delimited word and its CamelCase parts."""
+    for part in tag.split("_"):
+        yield part.lower()
+        start = 0
+        for i in range(1, len(part)):
+            if part[i].isupper() and (part[i - 1].islower() or part[i + 1:i + 2].islower()):
+                yield part[start:i].lower()
+                start = i
+        if start:
+            yield part[start:].lower()
+
+
 def token_overlap_relevance(
     query: "str | PreparedQuery",
     text: str,
@@ -167,13 +181,20 @@ def token_overlap_relevance(
         combined = f"{text} {' '.join(hashtags)}"
     t_tokens = tokenize(combined)
 
-    # Split concatenated hashtags (e.g., "claudecode" -> matches "claude", "code")
     if hashtags:
-        for tag in hashtags:
-            tag_lower = tag.lower()
+        tags = [tag.lower() for tag in hashtags]
+        for tag, tag_lower in zip(hashtags, tags):
+            if "_" in tag or tag != tag_lower:
+                t_tokens.update(q_tokens.intersection(_hashtag_words(tag)))
             for qt in q_tokens:
                 if qt != tag_lower and (tag_lower.startswith(qt) or tag_lower.endswith(qt)):
                     t_tokens.add(qt)
+        # Without a visible word boundary, require adjacent query words in order.
+        for left, right in pairwise(prepared.normalized_phrase.split()):
+            if left in q_tokens and right in q_tokens:
+                joined = left + right
+                if any(joined in tag for tag in tags):
+                    t_tokens.update((left, right))
 
     if not q_tokens:
         return 0.5  # Neutral fallback for empty/stopword-only queries

@@ -305,6 +305,30 @@ pub(crate) fn round_2(value: f64) -> f64 {
     (value * 100.0).round_ties_even() / 100.0
 }
 
+fn hashtag_words(tag: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    for part in tag.split('_') {
+        words.push(part.to_lowercase());
+        let mut start = 0;
+        let mut previous_lower = false;
+        let mut chars = part.char_indices().peekable();
+        while let Some((i, ch)) = chars.next() {
+            if i > 0
+                && ch.is_uppercase()
+                && (previous_lower || chars.peek().is_some_and(|(_, next)| next.is_lowercase()))
+            {
+                words.push(part[start..i].to_lowercase());
+                start = i;
+            }
+            previous_lower = ch.is_lowercase();
+        }
+        if start > 0 {
+            words.push(part[start..].to_lowercase());
+        }
+    }
+    words
+}
+
 /// Computes a query-centric relevance score in `[0.0, 1.0]` (`0.5` for empty queries).
 pub fn token_overlap_relevance(query: &PreparedQuery, text: &str, hashtags: &[String]) -> f64 {
     let combined_owned;
@@ -326,11 +350,28 @@ pub fn token_overlap_relevance(query: &PreparedQuery, text: &str, hashtags: &[St
     let mut t_tokens = tokenize(combined);
 
     if !hashtags.is_empty() {
-        for tag in hashtags {
-            let tag_lower = tag.to_lowercase();
+        let tags: Vec<_> = hashtags.iter().map(|tag| tag.to_lowercase()).collect();
+        for (raw, tag) in hashtags.iter().zip(&tags) {
+            if raw.contains('_') || raw != tag {
+                t_tokens.extend(
+                    hashtag_words(raw)
+                        .into_iter()
+                        .filter(|word| query.q_tokens.contains(word)),
+                );
+            }
             for qt in &query.q_tokens {
-                if tag_lower.contains(qt.as_str()) && qt.as_str() != tag_lower.as_str() {
+                if qt != tag && (tag.starts_with(qt) || tag.ends_with(qt)) {
                     t_tokens.insert(qt.clone());
+                }
+            }
+        }
+        let words = query.normalized_phrase.split_whitespace();
+        for (left, right) in words.clone().zip(words.skip(1)) {
+            if query.q_tokens.contains(left) && query.q_tokens.contains(right) {
+                let joined = format!("{left}{right}");
+                if tags.iter().any(|tag| tag.contains(&joined)) {
+                    t_tokens.insert(left.to_owned());
+                    t_tokens.insert(right.to_owned());
                 }
             }
         }
