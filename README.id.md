@@ -271,7 +271,7 @@ git clone https://github.com/mvanhorn/last30days-skill.git
 ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 ```
 
-Symlink menjaga instalasi tetap sinkron dengan working tree Anda saat mengedit — tidak perlu menyalin ulang. Untuk `claude.ai`, build file `.skill` dari source: `bash skills/last30days/scripts/build-skill.sh` menghasilkan `dist/last30days.skill`.
+Symlink menjaga instalasi tetap sinkron dengan working tree Anda saat mengedit — tidak perlu menyalin ulang. Untuk `claude.ai`, build file `.skill` dari source: `bash skills/last30days/scripts/build-skill.sh` menghasilkan `dist/last30days.skill`. Di Windows, jalankan `py -3 -I scripts/build_skill.py` di PowerShell.
 
 Reddit (dengan komentar), Hacker News, Polymarket, dan GitHub langsung berfungsi, plus pengajuan paten dan halaman karier untuk topik perusahaan. Tanpa konfigurasi. Jalankan `/last30days` sekali dan setup wizard akan membuka lebih banyak sumber dalam 30 detik, termasuk CLI arXiv dan Techmeme yang gratis.
 
