@@ -33,7 +33,7 @@ def _profile(monkeypatch, pages, *, depth="default", total=250, releases=()):
 
     monkeypatch.setattr(github, "_fetch_json", fetch)
     monkeypatch.setattr(github, "_enrich_external_repo", lambda *args: {"releases": list(releases)})
-    monkeypatch.setattr(github, "_historical_cutoff", lambda date: date)
+    monkeypatch.setattr(github.dates, "historical_cutoff", lambda date: date)
     items = github.search_github_person("alice", "2026-11-03", "2026-12-03", depth=depth, token="fixture")
     return items[0], {r["container"]: r for r in items[1:]}, requested
 
