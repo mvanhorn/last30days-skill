@@ -169,7 +169,7 @@ def _ended_recently(role: dict, today: date | None = None) -> bool:
 _FORMER_EMPLOYER_RE = re.compile(
     r"(?i)(?:\b(?:former|formerly|previously|prev|past|retired|alum|alumni|alumnus|alumna|left)\b|\bex[-/\s])"
 )
-_HEADLINE_CLAUSE_SPLIT_RE = re.compile(r"[|•·;—–,]")
+_HEADLINE_CLAUSE_SPLIT_RE = re.compile(r"[|•·;—–]")
 _CURRENT_AT_RE = re.compile(r"(?i)(?:@|\bat\b)\s*(.+)$")
 
 

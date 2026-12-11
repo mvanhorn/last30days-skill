@@ -589,6 +589,14 @@ class TestTreg:
             profile = {"headline": good_headline, "current_roles": [], "history": []}
             assert person_linkedin._verify(profile, ctx) == "profile headline matches employer"
 
+        # Employers containing commas (e.g. "Paul, Weiss") stay intact.
+        comma_ctx = _ctx(employer="Paul, Weiss")
+        for comma_headline in ("Paul, Weiss", "Partner at Paul, Weiss", "Counsel @ Paul, Weiss | NYC"):
+            profile = {"headline": comma_headline, "current_roles": [], "history": []}
+            assert person_linkedin._verify(profile, comma_ctx) == "profile headline matches employer"
+        former_comma = {"headline": "Former Partner at Paul, Weiss", "current_roles": [], "history": []}
+        assert person_linkedin._verify(former_comma, comma_ctx) == ""
+
     def test_lookup_candidates_that_all_fail_verification_are_rejected(self, fake):
         http_fake = fake(
             treg_people=[
