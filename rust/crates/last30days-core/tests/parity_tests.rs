@@ -726,6 +726,30 @@ fn markdown_batch_and_meta_parse() {
 }
 
 #[test]
+fn markdown_badge_topic_keeps_inner_separator() {
+    // The badge joins topic, window and version with " · ", so a topic that
+    // itself contains the separator must round-trip instead of stopping at its
+    // first fragment (parity with Python's library._parse_badge_line).
+    let doc = "🌐 last30days · US · China trade · Oct 22 to Nov 21, 2026 · v4.5.0\n\n\
+               # US · China trade: Tariffs and chips\n\n\
+               - Date range: 2026-10-22 to 2026-11-21\n";
+    let meta = markdown::parse_markdown_meta(
+        doc,
+        "/tmp/us-china.md",
+        "us-china",
+        "markdown",
+        "2026-11-21",
+    )
+    .unwrap();
+    assert_eq!(
+        meta.topic, "US · China trade",
+        "topic keeps inner separator"
+    );
+    assert_eq!(meta.slug, "us-china-trade", "slug from full topic");
+    assert_eq!(meta.published_date, "2026-11-21", "published date");
+}
+
+#[test]
 fn markdown_nested_inline_emphasis_matches_python_clean_inline() {
     let cases = [
         ("# **__Rust__**\n", "_Rust_", "rust"),
