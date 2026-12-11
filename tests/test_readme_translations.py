@@ -18,6 +18,7 @@ READMES = {
     "Русский": ROOT / "README.ru.md",
     "Українська": ROOT / "README.uk.md",
     "Bahasa Indonesia": ROOT / "README.id.md",
+    "한국어": ROOT / "README.ko.md",
 }
 
 
@@ -76,6 +77,7 @@ def test_readme_translations_preserve_structure_and_commands() -> None:
         assert lines[2] == _navigation(label)
         assert text.count("```") == expected_code_fences
         assert _code_commands(text) == expected_code_commands
+        assert "`py -3 -I scripts/build_skill.py`" in text, path.name
         assert _external_link_targets(text) == expected_external_links
         assert [line.count("|") for line in lines if line.startswith("|")] == (
             expected_table_structure
