@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 import last30days as cli
-from lib import html_render, render, report_checklist, schema
+from lib import html_render, planner, render, report_checklist, schema
 
 
 def _item(source, item_id, *, title="A post about Kanye West", body="", url=None,
@@ -662,6 +662,7 @@ def test_quote_pool_keeps_hacker_news_comments_with_no_or_zero_points():
     "laptop recommendations under $1000", "headphone recommendations please",
     "recommendations with long battery life", "headphone recommendations, please",
     "laptop recommendations with long battery life",
+    "wireless headphone recommendations with long battery life",
     "headphone recommendations without noise cancellation",
 ])
 def test_recommendation_run_checklist_leaves_out_story_quote_and_headline_lines(monkeypatch, topic, intent):
@@ -683,6 +684,7 @@ def test_recommendation_run_checklist_leaves_out_story_quote_and_headline_lines(
     ("TikTok recommendation algorithm", "concept"),
     ("YouTube recommendation system", "concept"),
     ("Recommendations without user history", "concept"),
+    ("Tutorial on recommendations without user history", "how_to"),
     ("How TikTok generates recommendations without user history", "concept"),
     ("How TikTok generates recommendations without user history", "general"),
     ("TikTok generates recommendations without user history", "concept"),
@@ -699,6 +701,31 @@ def test_ordinary_topics_keep_the_story_quote_line(monkeypatch, topic, intent):
     report.query_plan.raw_topic = topic
     report.query_plan.intent = intent
     assert '> "quote"' in _checklist(_stdout(report, monkeypatch, claude_code=False))
+
+
+@pytest.mark.parametrize(("topic", "intent", "recommendation"), [
+    ("recommendations with long battery life", "concept", True),
+    ("laptop recommendations with long battery life", "concept", True),
+    ("wireless headphone recommendations with long battery life", "concept", True),
+    ("premium over ear wireless headphone recommendations with long battery life", "concept", True),
+    ("headphone recommendations without noise cancellation", "concept", True),
+    ("laptop recommendations under $1000", "concept", True),
+    ("Recommendations without user history", "concept", False),
+    ("Tutorial on recommendations without user history", "how_to", False),
+    ("Tutorial on recommendations for cold start", "how_to", False),
+    ("An explanation of recommendations with sparse data", "concept", False),
+    ("How TikTok generates recommendations without user history", "concept", False),
+    ("Why apps make recommendations with sparse data", "concept", False),
+    ("TikTok recommendation algorithm", "concept", False),
+    ("what are the best CRMs for startups", "factual", True),
+])
+def test_modifier_recommendations_follow_fallback_plan(monkeypatch, topic, intent, recommendation):
+    report = _mixed_pool_report()
+    report.topic = topic
+    report.query_plan = planner._fallback_plan(topic, [], None, "quick")
+    assert report.query_plan.intent == intent
+    block = _checklist(_stdout(report, monkeypatch, claude_code=False))
+    assert ('> "quote"' not in block) is recommendation
 
 
 def test_checklist_says_copy_through_the_count_and_that_six_is_a_ceiling(monkeypatch):

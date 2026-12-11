@@ -35,18 +35,35 @@ _REGISTERS_WITHOUT_QUOTE_LINES = frozenset({"exec"})
 # "best X", "top X", "what X should I use", "recommended X". The engine is
 # handed no query type, only the topic and the plan's intent, so the topic's
 # own words are the signal.
-_RECOMMENDATION_TOPIC = re.compile(
+_STRONG_RECOMMENDATION_TOPIC = re.compile(
     r"^\s*(?:what(?:'s| is| are)?\s+(?:the\s+)?)?(?:best|top|recommended)\b"
-    r"|\bshould i (?:use|buy|get|pick|choose)\b"
-    r"|\brecommendations?(?:\s+(?:for|on|about)\b|(?=\s*[?.!]*\s*$))"
-    r"|\brecommendations?\s+(?:under|over|below|above|around|within)\s+[$£€]?\d"
-    r"|\brecommendations?\s*,?\s+please\b",
+    r"|\bshould i (?:use|buy|get|pick|choose)\b",
     re.IGNORECASE,
 )
-_RECOMMENDATION_WITH_MODIFIER = re.compile(
-    r"\brecommendations?\s+(?:with|without)\b", re.IGNORECASE
+_FACTUAL_BEST_REQUEST = re.compile(r"^\s*what(?:'s| is| are)\s+the\s+best\b", re.IGNORECASE)
+_NOUN_RECOMMENDATION_TOPIC = re.compile(
+    r"\brecommendations?(?:\s+(?:for|on|about)\b|(?=\s*[?.!]*\s*$))"
+    r"|\brecommendations?\s+(?:under|over|below|above|around|within)\s+[$£€]?\d"
+    r"|\brecommendations?\s*,?\s+please\b"
+    r"|\brecommendations?\s+(?:with|without)\b",
+    re.IGNORECASE,
 )
-_EXPLANATORY_TOPIC = re.compile(r"^\s*(?:how|why)\b", re.IGNORECASE)
+_EXPLANATORY_TOPIC = re.compile(
+    r"^\s*(?:(?:an?|the)\s+)?(?:how|why|tutorial|guide|explain|explanation"
+    r"|explainer|understanding|analysis|overview|study|research)\b",
+    re.IGNORECASE,
+)
+_EXPLANATORY_PREFIX_VERB = re.compile(
+    r"\b(?:generate|generates|generated|make|makes|made|produce|produces|produced"
+    r"|create|creates|created|rank|ranks|ranked|use|uses|used|work|works|worked)\b",
+    re.IGNORECASE,
+)
+_EXPLANATORY_PREFIX_CONNECTOR = re.compile(r"(?:^|\s)(?:on|of|about|into)\s", re.IGNORECASE)
+_TECHNICAL_CONTEXT = re.compile(
+    r"\b(?:user|personal|browsing|watch|purchase)\s+history\b"
+    r"|\b(?:sparse|personal|user|training)\s+data\b|\bcold[- ]start\b",
+    re.IGNORECASE,
+)
 # Plan intents under which a topic that opens "Top ..." or "Best ..." is a
 # name or a news story, not a request for picks.
 _NOT_RECOMMENDATION_INTENTS = frozenset(
@@ -57,18 +74,23 @@ _NOT_RECOMMENDATION_INTENTS = frozenset(
 def is_recommendation_run(intent: str | None, *topics: str | None) -> bool:
     """Whether a run's topic asks for recommended picks."""
     normalized_intent = (intent or "").strip().lower()
-    if normalized_intent in _NOT_RECOMMENDATION_INTENTS:
-        return False
     for topic in topics:
         value = topic or ""
-        if _RECOMMENDATION_TOPIC.search(value):
+        if normalized_intent == "factual" and _FACTUAL_BEST_REQUEST.search(value):
             return True
-        if (
-            normalized_intent != "concept"
-            and not _EXPLANATORY_TOPIC.search(value)
-            and _RECOMMENDATION_WITH_MODIFIER.search(value)
-        ):
+        if normalized_intent in _NOT_RECOMMENDATION_INTENTS:
+            continue
+        if _STRONG_RECOMMENDATION_TOPIC.search(value):
             return True
+        match = _NOUN_RECOMMENDATION_TOPIC.search(value)
+        if not match or normalized_intent == "how_to" or _EXPLANATORY_TOPIC.search(value):
+            continue
+        prefix = value[:match.start()]
+        if _EXPLANATORY_PREFIX_VERB.search(prefix) or _EXPLANATORY_PREFIX_CONNECTOR.search(prefix):
+            continue
+        if normalized_intent == "concept" and _TECHNICAL_CONTEXT.search(value[match.start():]):
+            continue
+        return True
     return False
 
 
