@@ -234,12 +234,12 @@ def search_arxiv(
     return response
 
 
-def _parse_published(published: Optional[str]) -> Optional[datetime]:
-    """Parse an arXiv ``published`` timestamp (ISO 8601, e.g.
+def _parse_timestamp(timestamp: Optional[str]) -> Optional[datetime]:
+    """Parse an arXiv entry timestamp (ISO 8601, e.g.
     '2026-06-25T17:59:48Z') into an aware datetime. Returns None on failure."""
-    if not published or not isinstance(published, str):
+    if not timestamp or not isinstance(timestamp, str):
         return None
-    text = published.strip().replace("Z", "+00:00")
+    text = timestamp.strip().replace("Z", "+00:00")
     try:
         dt = datetime.fromisoformat(text)
     except ValueError:
@@ -290,7 +290,7 @@ def parse_arxiv_response(
     hint. Returns dicts ready for ``normalize._normalize_arxiv``.
 
     ``to_date`` (the report window's inclusive end, e.g. from ``--as-of``)
-    anchors the cutoff at that day and drops papers published after it.
+    anchors the cutoff at that day and drops papers published or revised after it.
     """
     raw = response.get("results") if isinstance(response, dict) else None
     if not isinstance(raw, list):
@@ -298,8 +298,9 @@ def parse_arxiv_response(
 
     now = today or _today()
     end_date = date.fromisoformat(to_date) if to_date else None
-    if end_date is not None:
-        now = min(now, _end_of_day(end_date))
+    cutoff = _end_of_day(end_date) if end_date is not None else None
+    if cutoff is not None:
+        now = min(now, cutoff)
     items: List[Dict[str, Any]] = []
     for i, entry in enumerate(raw):
         if not isinstance(entry, dict):
@@ -307,12 +308,16 @@ def parse_arxiv_response(
         title = " ".join(str(entry.get("title") or "").split()).strip()
         if not title:
             continue
-        published = _parse_published(entry.get("published") or entry.get("updated"))
+        published = _parse_timestamp(entry.get("published") or entry.get("updated"))
         if published is None:
             # No usable date -> cannot honor the recency contract; drop.
             continue
         if end_date is not None and published.date() > end_date:
             continue
+        if cutoff is not None:
+            updated = _parse_timestamp(entry.get("updated"))
+            if updated is not None and updated > cutoff:
+                continue
         age_days = (now - published).days
         # Allow a one-day grace on the future side: a paper announced later in
         # the same UTC day yields age_days == -1 (timedelta.days floors toward

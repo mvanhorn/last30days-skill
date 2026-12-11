@@ -239,6 +239,7 @@ def render_discovery(report: schema.DiscoveryReport) -> str:
 SOURCE_LABELS = {
     "reddit": "Reddit",
     "youtube": "YouTube",
+    "podcasts": "Podcasts",
     "tiktok": "TikTok",
     "instagram": "Instagram",
     "grounding": "Web",
@@ -255,6 +256,7 @@ SOURCE_LABELS = {
     "digg": "Digg",
     "arxiv": "arXiv",
     "techmeme": "Techmeme",
+    "news_rss": "News RSS",
     "trustpilot": "Trustpilot",
     "amazon": "Amazon",
     "meta_ads": "Meta Ads",
@@ -375,7 +377,7 @@ def render_library_search(
         "",
     ]
     for (topic, published), run_matches in groups.items():
-        lines.extend([f"## {topic} - {published.isoformat()}", ""])
+        lines.extend([f"## {_safe_title(topic)} - {published.isoformat()}", ""])
         for match in run_matches:
             label = "Saved brief" if match.source_kind == "brief" else "Store sighting"
             engagement = ""
@@ -383,7 +385,7 @@ def render_library_search(
                 engagement = (
                     f"; {_format_library_engagement(match.engagement)} engagement"
                 )
-            lines.append(f"- **{label}:** {match.headline}{engagement}")
+            lines.append(f"- **{label}:** {_safe_title(match.headline)}{engagement}")
             if match.snippet and match.snippet != match.headline:
                 lines.append(f"  {match.snippet}")
             location = match.url or match.source_path
@@ -781,6 +783,10 @@ def _escape_table_cell(value: str) -> str:
     return _safe_title(value).replace("\\", "\\\\").replace("|", "\\|")
 
 
+def _freshness_time_label(value: str) -> str:
+    return _escape_table_cell(value).replace("[", "\\[").replace("]", "\\]")
+
+
 def _freshness_table(verdicts: list[schema.FreshnessVerdict], heading: str) -> list[str]:
     lines = [
         f"## {heading}",
@@ -795,14 +801,10 @@ def _freshness_table(verdicts: list[schema.FreshnessVerdict], heading: str) -> l
             # rows and the reason a claim could not be re-checked otherwise.
             detail = _escape_table_cell(verdict.detail)
             claim += f" ({detail})"
-        raw_label = str(
-            verdict.evidence_timestamp or verdict.source_timestamp or "source"
-        )
-        evidence_label = (
-            _escape_table_cell(raw_label)
-            .replace("[", "\\[")
-            .replace("]", "\\]")
-        )
+        if verdict.source_timestamp:
+            original = _freshness_time_label(str(verdict.source_timestamp))
+            claim += f" · original source {original}"
+        evidence_label = _freshness_time_label(str(verdict.evidence_timestamp or "source"))
         if verdict.evidence_url:
             rendered_link = _markdown_url_link(verdict.evidence_url)
             if rendered_link.startswith("[") and "](" in rendered_link and rendered_link.endswith(")"):
@@ -813,7 +815,7 @@ def _freshness_table(verdicts: list[schema.FreshnessVerdict], heading: str) -> l
             else:
                 evidence = evidence_label
         else:
-            evidence = evidence_label
+            evidence = evidence_label if verdict.evidence_timestamp else "No fresh evidence"
         checked_at = _escape_table_cell(str(verdict.checked_at or ""))
         state = _escape_table_cell(str(verdict.verdict or ""))
         lines.append(
@@ -1511,23 +1513,26 @@ def _parse_comparison_entities(topic: str) -> list[str] | None:
     return entities if len(entities) >= 2 else None
 
 
-def _render_comparison_scaffold(topic: str) -> list[str]:
+def _render_comparison_scaffold(
+    topic: str, *, entities: list[str] | None = None,
+) -> list[str]:
     """Emit a markdown comparison table scaffold for synthesizer to fill.
 
-    Returns empty list if topic is not a comparison query. When present,
-    the block is bracketed so the synthesizer can detect it and pass through.
+    When the comparison has already been routed, use the original labels
+    from its subruns. Otherwise parse the comparison from the raw topic.
 
     Axes match the April 9 launch-video exemplar (9 axes suited to AI-tool
     comparisons). For non-AI-tool comparisons, the synthesizer writes N/A
     or topic-appropriate substitutes in irrelevant rows. The "What it is" row
     grounds in first-party positioning fetched during the run when available.
     """
-    entities = _parse_comparison_entities(topic)
-    if not entities:
+    if entities is None:
+        entities = _parse_comparison_entities(topic)
+    if not entities or len(entities) < 2:
         return []
 
     # Header row - uses "Dimension" per the April 9 exemplar (not "Feature")
-    header = "| Dimension | " + " | ".join(entities) + " |"
+    header = "| Dimension | " + " | ".join(map(_escape_table_cell, entities)) + " |"
     # Separator row matching column count
     separator = "|" + "|".join(["---"] * (len(entities) + 1)) + "|"
     # 9 axes from the April 9 exemplar. Model fills with topic-appropriate
@@ -1635,10 +1640,7 @@ def render_comparison_multi(
         if freshness_verdicts:
             lines.extend([f"## {label}", "", *freshness_verdicts, ""])
 
-    # Reuse the existing comparison scaffold by feeding it the synthesized
-    # topic. _parse_comparison_entities splits on " vs " so the scaffold
-    # picks up all N entities automatically.
-    scaffold = _render_comparison_scaffold(synthesized_topic)
+    scaffold = _render_comparison_scaffold(synthesized_topic, entities=entities)
     lines.extend(scaffold)
 
     footer = _render_emoji_footer(
@@ -2067,6 +2069,7 @@ def render_full(report: schema.Report, save_path: str | None = None) -> str:
         "reddit",
         "x",
         "youtube",
+        "podcasts",
         "tiktok",
         "instagram",
         "threads",
@@ -2331,8 +2334,8 @@ def _format_item_engagement(item: schema.SourceItem) -> str:
     # blank case without adding previously-unshown keys to sources that
     # already render fine.
     if not parts:
-        for key, val in sorted(eng.items()):
-            formatted = _safe_val(val)
+        for key in sorted(eng):
+            formatted = _safe_val(schema.engagement_value(item, key))
             if formatted:
                 parts.append(f"{formatted} {key}")
     return ", ".join(parts) if parts else ""
@@ -3219,10 +3222,18 @@ def _render_candidate(
     *,
     digest_urls: Collection[str] = (),
 ) -> list[str]:
-    primary = schema.candidate_primary_item(candidate)
+    search_item = schema.github_search_item(candidate)
+    primary = search_item or schema.candidate_primary_item(candidate)
+    duration_label = None
+    if primary and primary.source == "podcasts":
+        raw_dur = (primary.metadata or {}).get("duration_seconds")
+        if _is_finite_number(raw_dur) and int(raw_dur) >= 60:
+            duration_label = f"{int(raw_dur) // 60}m"
     detail_parts = [
         _format_date(primary),
+        schema.github_search_status(search_item),
         _format_actor(primary),
+        duration_label,
         _format_engagement(primary),
         f"score:{candidate.final_score:.0f}",
     ]
@@ -3265,40 +3276,74 @@ def _render_candidate(
     in_digest = bool(
         primary and primary.source == "jobs" and candidate.url in digest_urls
     )
-    if candidate.snippet and not in_digest:
+    comments = _top_comments_list(primary)
+    evidence = candidate.snippet
+    if search_item and comments:
+        body = search_item.metadata.get("github_search_body")
+        if isinstance(body, str):
+            evidence = body
+    if evidence and not in_digest:
         lines.append(
-            f"   - Evidence: {_format_untrusted_evidence(candidate.snippet, 360)}"
+            f"   - Evidence: {_format_untrusted_evidence(evidence, 360)}"
+        )
+    if review := schema.github_review_evidence(search_item):
+        label, excerpt, url = review
+        lines.append(
+            f"   - {_safe_title(label)}: {_format_untrusted_evidence(excerpt, 300)} — {_markdown_url_link(url)}"
         )
     comment_source = _comment_source(primary) if primary else None
-    for tc in _top_comments_list(primary):
+    for tc in comments:
         excerpt = str(tc.get("excerpt") or tc.get("body") or tc.get("text") or "")
         vote_label = _vote_label_for(comment_source) if comment_source else "upvotes"
         attribution = _comment_attribution(comment_source, tc.get("author"))
         vote_part = _format_vote_part(tc.get("score", ""), vote_label)
-        # HN comment lines carry their own link: the candidate URL above is
-        # the article, not where the quote was said.
-        hn_link = (
+        # Link feedback to its discussion, separately from the submission above.
+        comment_link = (
             _sanitize_url_for_single_line_output(_comment_link(primary, tc))
-            if primary is not None and primary.source == "hackernews"
+            if primary is not None and (primary.source == "hackernews" or search_item is not None)
             else ""
         )
         lines.append(
             f"   - {attribution}{vote_part}: "
             f"{_format_untrusted_evidence(excerpt.strip(), 240)}"
-            + (f" — {hn_link}" if hn_link else "")
+            + (f" — {comment_link}" if comment_link else "")
         )
     for post in _digg_posts_for(primary):
         lines.append(f"   - {_format_digg_quote(post)}")
     insight = _comment_insight(primary)
     if insight:
         lines.append(f"   - Insight: {_format_untrusted_evidence(insight, 220)}")
-    highlights = _transcript_highlights(primary)
-    if highlights:
+    ts_highlights = _timestamped_highlights(primary)
+    if ts_highlights:
         lines.append(
-            "   - Highlights (auto-generated transcript; may contain transcription errors):"
+            "   - Highlights (timestamped transcript; may contain transcription errors):"
         )
-        for hl in highlights:
-            lines.append(f'     - "{_format_untrusted_evidence(hl, 200)}"')
+        for entry in ts_highlights:
+            ts_label = _format_timestamp_mmss(entry.get("start_seconds"))
+            safe_url = _validated_youtube_timestamp_url(str(entry.get("url") or ""), "")
+            # ``ts_label`` is engine-formatted digits/colons only; gate link
+            # emission through ``_markdown_url_link`` so untrusted URLs never
+            # become active Markdown links.
+            if safe_url and _markdown_url_link(safe_url).startswith("["):
+                ts_part = f"[{ts_label}]({safe_url})"
+            else:
+                ts_part = f"[{ts_label}]"
+            chapter = _safe_title(str(entry.get("chapter") or ""))
+            if entry.get("chapter_only"):
+                label = chapter or _safe_title(str(entry.get("text") or ""))
+                lines.append(f"     - {ts_part} chapter: {label}")
+            else:
+                chapter_part = f" ({chapter})" if chapter else ""
+                excerpt_text = _format_untrusted_evidence(str(entry.get("text") or ""), 200)
+                lines.append(f'     - {ts_part}{chapter_part}: "{excerpt_text}"')
+    else:
+        highlights = _transcript_highlights(primary)
+        if highlights:
+            lines.append(
+                "   - Highlights (auto-generated transcript; may contain transcription errors):"
+            )
+            for hl in highlights:
+                lines.append(f'     - "{_format_untrusted_evidence(hl, 200)}"')
     return lines
 
 
@@ -3627,13 +3672,15 @@ def _render_source_coverage(
         "## Source Coverage",
         "",
     ]
-    sources = sorted(set(report.items_by_source) | set(report.source_status))
+    sources = sorted(set(report.items_by_source) | set(report.source_status) | set(report.errors_by_source))
     for source in sources:
         items = report.items_by_source.get(source, [])
         line = f"- {_source_label(source)}: {len(items)} item{'s' if len(items) != 1 else ''}"
         outcome = report.source_status.get(source)
         if outcome and outcome.state != health.OK:
             line += f" ({_format_outcome(outcome)})"
+        elif outcome is None and source in report.errors_by_source:
+            line += " (failed)"
         lines.append(line)
     if include_errors and report.errors_by_source:
         lines.append("")
@@ -3646,16 +3693,18 @@ def _render_source_coverage(
 
 def _render_source_outcome_note(report: schema.Report) -> list[str]:
     """Tell the synthesizer that a failed source is not evidence of silence."""
-    affected = [
-        outcome
+    affected = {
+        outcome.source: _format_outcome(outcome)
         for outcome in report.source_status.values()
         if outcome.state not in (health.OK, schema.NO_RESULTS)
-    ]
+    }
+    for source in report.errors_by_source.keys() - report.source_status.keys():
+        affected[source] = "failed"
     if not affected:
         return []
     summaries = "; ".join(
-        f"{_source_label(outcome.source)} {_format_outcome(outcome)}"
-        for outcome in sorted(affected, key=lambda item: item.source)
+        f"{_source_label(source)} {status}"
+        for source, status in sorted(affected.items())
     )
     return [
         "## Partial Coverage",
@@ -3864,6 +3913,13 @@ _FOOTER_SOURCES: list[tuple[str, str, str, str, list[tuple[str, str]]]] = [
         "video",
         [("views", "views")],
     ),  # transcripts appended below in _build_source_footer_lines
+    (
+        "podcasts",
+        "🎙️",
+        "Podcasts",
+        "episode",
+        [("views", "views")],
+    ),  # transcripts appended below in _build_source_footer_lines
     ("tiktok", "🎵", "TikTok", "video", [("views", "views"), ("likes", "likes")]),
     ("instagram", "📸", "Instagram", "reel", [("views", "views"), ("likes", "likes")]),
     ("threads", "🧵", "Threads", "post", [("likes", "likes"), ("replies", "replies")]),
@@ -3918,6 +3974,7 @@ _FOOTER_SOURCES: list[tuple[str, str, str, str, list[tuple[str, str]]]] = [
             ("open_issues", "open issues/PRs"),
             ("total_prs", "total PRs"),
             ("contributed_prs", "contributed PRs"),
+            ("sampled_contributed_prs", "sampled contributed PRs"),
             ("comments", "comments"),
         ],
     ),
@@ -3930,6 +3987,7 @@ _FOOTER_SOURCES: list[tuple[str, str, str, str, list[tuple[str, str]]]] = [
     ),
     ("arxiv", "📄", "arXiv", "paper", []),
     ("techmeme", "📰", "Techmeme", "headline", []),
+    ("news_rss", "🗞️", "News RSS", "story", []),
     ("trustpilot", "⭐", "Trustpilot", "review", [("reviews", "reviews")]),
     # Jobs must appear so a scoped --hiring-signals run (jobs-only) still emits
     # the LAW 5 footer; without it the footer was dropped entirely.
@@ -3942,8 +4000,7 @@ _FOOTER_SOURCES: list[tuple[str, str, str, str, list[tuple[str, str]]]] = [
 def _sum_engagement(items: list[schema.SourceItem], key: str) -> int:
     total = 0
     for item in items:
-        engagement = item.engagement if isinstance(item.engagement, dict) else {}
-        numeric = _coerce_numeric(engagement.get(key))
+        numeric = _coerce_numeric(schema.engagement_value(item, key))
         if numeric is None:
             continue
         next_total = total + int(numeric)
@@ -3951,6 +4008,58 @@ def _sum_engagement(items: list[schema.SourceItem], key: str) -> int:
             return 0
         total = next_total
     return total
+
+
+def _github_repo_count_notes(report: schema.Report, items: list[schema.SourceItem]) -> list[str]:
+    """Qualify repository totals with their coverage and observation dates."""
+    notes: list[str] = []
+    measured_labels: list[str] = []
+    observed_days: set[date | None] = set()
+    for key, label, unavailable in (("stars", "stars", "stars unavailable"),
+                                    ("open_issues", "open issues/PRs", "open issue/PR count unavailable")):
+        measurements = []
+        missing = 0
+        for item in items:
+            count = _coerce_numeric(schema.engagement_value(item, key))
+            if count is None or count < 0:
+                if key in schema.github_repo_counter_fields(item):
+                    missing += 1
+                continue
+            observed = schema.github_repo_count_time(item)
+            measurements.append((count, observed.date() if observed else None))
+        # Older collectors filled a failed lookup with zero. Without a dated
+        # reading the footer cannot establish that such a zero was measured.
+        measured = sum(count > 0 or day is not None for count, day in measurements)
+        if not measured:
+            if missing:
+                notes.append(unavailable)
+            continue
+        cards = len(measurements) + missing
+        if measured < cards:
+            notes.append(f"{label} measured on {measured} of {cards} repository cards")
+        if not any(count > 0 for count, _ in measurements):
+            notes.append(f"0 {label}")
+        measured_labels.append(label)
+        observed_days.update(day for _, day in measurements)
+    cutoff = dates.parse_date(report.range_to)
+    if not measured_labels or cutoff is None:
+        return notes
+    generated = dates.parse_date(report.generated_at)
+    dated = sorted(day for day in observed_days if day is not None)
+    historical = generated is not None and generated.date() > cutoff.date()
+    undated_drill = None in observed_days and bool((report.artifacts or {}).get("drill_history"))
+    if not historical and not undated_drill and all(day == cutoff.date() for day in dated):
+        return notes
+
+    name = " and ".join(measured_labels)
+    if None in observed_days:
+        # Older reports have no per-repository receipt. A later drill can also retain old rows.
+        when = f" (report generated {generated.date()} UTC)" if generated else ""
+        notes.append(f"{name} at retrieval{when}")
+    else:
+        span = str(dated[0]) if len(dated) == 1 else f"{dated[0]} to {dated[-1]}"
+        notes.append(f"{name} observed {span} UTC")
+    return notes
 
 
 def _on_topic_items(
@@ -4033,21 +4142,35 @@ def _build_source_footer_lines(
             continue
         parts: list[str] = []
         counted = _on_topic_items(report, items)
+        if source_key == "instagram":
+            kinds = [(item.metadata or {}).get("instagram_media_type", "reel") for item in items]
+            if any(kind in ("photo", "carousel", "video") for kind in kinds):
+                item_word = "post"
+                for kind in ("photo", "carousel", "video", "reel"):
+                    count = kinds.count(kind)
+                    if count:
+                        parts.append(f"{count} {kind}{'s' if count != 1 else ''}")
         for eng_key, word in engagement_fields:
             total = _sum_engagement(counted, eng_key)
             if total > 0 and _is_finite_number(total):
                 total_str = f"{total:,}" if total >= 1000 else str(total)
                 parts.append(f"{total_str} {word}")
+        if source_key == "github":
+            parts.extend(_github_repo_count_notes(report, counted))
         # YouTube: always append "M/N with transcripts" so a zero-transcript run
         # (typically caused by a stale yt-dlp binary) is visible at the conclusion
         # surface. Hiding zero converts a problem signal into an absence; the very
         # case that needs to be loud is the one previously omitted from the footer.
-        if source_key == "youtube":
+        if source_key in ("youtube", "podcasts"):
             with_transcripts = sum(
                 1
                 for it in items
                 if (
-                    it.metadata.get("transcript_highlights")
+                    any(
+                        isinstance(h, dict) and not h.get("chapter_only")
+                        for h in (it.metadata.get("timestamped_highlights") or [])
+                    )
+                    or it.metadata.get("transcript_highlights")
                     or it.metadata.get("transcript_snippet")
                 )
             )
@@ -4689,6 +4812,8 @@ def _render_stats(report: schema.Report) -> list[str]:
         engagement_summary = _aggregate_engagement(source, items)
         if engagement_summary:
             parts.append(engagement_summary)
+        if source == "github":
+            parts.extend(_github_repo_count_notes(report, items))
         actor_summary = _top_actor_summary(
             source, items, subject_handle=subject_handle if source == "x" else "",
         )
@@ -4706,33 +4831,27 @@ def _render_stats(report: schema.Report) -> list[str]:
 
 
 def _assess_data_freshness(report: schema.Report) -> str | None:
-    # Job postings are roles on a board, not dated evidence of what people
-    # said: a board can hold thousands, most posted long before the window.
-    dated_items = [
-        item
-        for source, items in report.items_by_source.items()
-        if source != "jobs"
-        for item in items
-        if item.published_at
-    ]
-    if not dated_items:
+    cutoff = dates.parse_date(report.range_to)
+    ages = []
+    if cutoff is not None:
+        cutoff_day = cutoff.date()
+        for source, items in report.items_by_source.items():
+            # Job listings are inventory, not dated evidence of what people said.
+            if source == "jobs":
+                continue
+            for item in items:
+                if (item.metadata or {}).get("date_is_snapshot"):
+                    continue
+                published = dates.parse_date(item.published_at)
+                if published is not None and published.date() <= cutoff_day:
+                    ages.append((cutoff_day - published.date()).days)
+    if not ages:
         return "Limited recent data: no usable dated evidence made it into the retrieved pool."
-    recent_items = [
-        item
-        for item in dated_items
-        if (
-            _days_ago := dates.days_ago(
-                item.published_at,
-                reference_date=report.range_to,
-            )
-        )
-        is not None
-        and _days_ago <= 7
-    ]
-    if len(recent_items) < 3:
-        return f"Limited recent data: only {len(recent_items)} of {len(dated_items)} dated items are from the last 7 days."
-    if len(recent_items) * 2 < len(dated_items):
-        return f"Recent evidence is thin: only {len(recent_items)} of {len(dated_items)} dated items are from the last 7 days."
+    recent = sum(age <= 7 for age in ages)
+    if recent < 3:
+        return f"Limited recent data: only {recent} of {len(ages)} dated items are from the last 7 days."
+    if recent * 2 < len(ages):
+        return f"Recent evidence is thin: only {recent} of {len(ages)} dated items are from the last 7 days."
     return None
 
 
@@ -4755,6 +4874,7 @@ ENGAGEMENT_DISPLAY: dict[str, list[tuple[str, str]]] = {
     "reddit": [("score", "pts"), ("num_comments", "cmt")],
     "x": [("likes", "likes"), ("reposts", "rt"), ("replies", "re")],
     "youtube": [("views", "views"), ("likes", "likes"), ("comments", "cmt")],
+    "podcasts": [("views", "views"), ("likes", "likes"), ("comments", "cmt")],
     "tiktok": [("views", "views"), ("likes", "likes"), ("comments", "cmt")],
     "instagram": [("views", "views"), ("likes", "likes"), ("comments", "cmt")],
     "threads": [("likes", "likes"), ("replies", "re")],
@@ -4775,6 +4895,7 @@ ENGAGEMENT_DISPLAY: dict[str, list[tuple[str, str]]] = {
         ("open_issues", "open"),
         ("total_prs", "PRs"),
         ("contributed_prs", "contrib"),
+        ("sampled_contributed_prs", " sampled PRs"),
         ("comments", "cmt"),
     ],
     "perplexity": [("citations", "cite")],
@@ -4793,7 +4914,7 @@ def _format_engagement(item: schema.SourceItem | None) -> str | None:
     engagement = item.engagement
     fields = ENGAGEMENT_DISPLAY.get(item.source)
     if fields:
-        text = _fmt_pairs([(engagement.get(field), label) for field, label in fields])
+        text = _fmt_pairs([(schema.engagement_value(item, field), label) for field, label in fields])
         if item.source == "reddit" and reddit_refs.score_pending(item.metadata):
             # A fresh archive snapshot reads 0 or 1 whatever the thread's
             # real score is, so it is withheld rather than shown.
@@ -4824,11 +4945,13 @@ def _fmt_pairs(pairs: list[tuple[object, str]]) -> str:
 def _format_number(value: object) -> str:
     if isinstance(value, bool):
         return str(value)
+    if isinstance(value, int):
+        if not _is_finite_number(value):
+            return ""
+        return f"{value:,}" if value >= 1000 else str(value)
     try:
         numeric = float(value)
     except (TypeError, ValueError, OverflowError):
-        if isinstance(value, int):
-            return ""
         try:
             return str(value)
         except ValueError:
@@ -4857,8 +4980,7 @@ def _aggregate_engagement(source: str, items: list[schema.SourceItem]) -> str | 
         found = False
         overflowed = False
         for item in items:
-            engagement = item.engagement if isinstance(item.engagement, dict) else {}
-            numeric = _coerce_numeric(engagement.get(field))
+            numeric = _coerce_numeric(schema.engagement_value(item, field))
             if numeric is None:
                 continue
             next_total = total + numeric
@@ -4882,6 +5004,7 @@ def _top_actor_summary(
         "reddit": "communities",
         "grounding": "domains",
         "youtube": "channels",
+        "podcasts": "shows",
         "hackernews": "domains",
     }.get(source, "voices")
     if source in _STATS_VOICE_HANDLE_SOURCES:
@@ -5043,7 +5166,7 @@ def _raw_actor(item: schema.SourceItem) -> str | None:
         return f"r/{item.container}"
     if item.source in {"x", "bluesky", "truthsocial"} and item.author:
         return f"@{item.author.lstrip('@')}"
-    if item.source == "youtube" and item.author:
+    if item.source in ("youtube", "podcasts") and item.author:
         return item.author
     if item.container and item.container != "Polymarket":
         return item.container
@@ -5093,6 +5216,7 @@ def _format_explanation(candidate: schema.Candidate) -> str | None:
 _TOP_COMMENT_MIN_SCORE: dict[str, int] = {
     "reddit": 10,
     "youtube": 50,
+    "podcasts": 50,
     "tiktok": 500,
     "instagram": 5,
     # Zero, not a tuned floor: the Algolia items endpoint returns points=null
@@ -5114,6 +5238,7 @@ _TOP_COMMENT_VOTE_LABEL: dict[str, str] = {
     "devto": "replies",
     "juejin": "likes",
     "youtube": "likes",
+    "podcasts": "likes",
     "tiktok": "likes",
     "instagram": "likes",
 }
@@ -5301,12 +5426,58 @@ def _format_digg_quote(post: dict, body_limit: int = 200) -> str:
 
 
 def _transcript_highlights(item: schema.SourceItem | None) -> list[str]:
-    if not item or item.source != "youtube":
+    if not item or item.source not in ("youtube", "podcasts"):
         return []
     raw = (item.metadata or {}).get("transcript_highlights")
     if not isinstance(raw, (list, tuple)):
         return []
     return [hl for hl in raw if isinstance(hl, str) and hl.strip()][:5]
+
+
+def _format_timestamp_mmss(seconds: object) -> str:
+    """Format nonnegative seconds as MM:SS or H:MM:SS."""
+    if not _is_finite_number(seconds):
+        return "0:00"
+    total = max(0, int(seconds))
+    hours, rem = divmod(total, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes}:{secs:02d}"
+
+
+def _validated_youtube_timestamp_url(raw_url: str, fallback: str) -> str:
+    """Return a sanitized https YouTube watch URL, or ``fallback`` when untrusted."""
+    candidate = _sanitize_url_for_single_line_output(raw_url or "").strip()
+    if candidate:
+        parsed = urlparse(candidate)
+        host = (parsed.hostname or "").lower()
+        if (
+            parsed.scheme == "https"
+            and host in ("youtube.com", "www.youtube.com", "m.youtube.com")
+            and parsed.path == "/watch"
+        ):
+            return candidate
+    return _sanitize_url_for_single_line_output(fallback or "").strip()
+
+
+def _timestamped_highlights(item: schema.SourceItem | None) -> list[dict]:
+    if not item or item.source != "podcasts":
+        return []
+    raw = (item.metadata or {}).get("timestamped_highlights")
+    if not isinstance(raw, (list, tuple)):
+        return []
+    out: list[dict] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        text = str(entry.get("text") or "").strip()
+        if not text:
+            continue
+        out.append(entry)
+        if len(out) >= 5:
+            break
+    return out
 
 
 def _source_label(source: str) -> str:
@@ -5491,8 +5662,9 @@ _QUOTABLE_POST_SOURCES = frozenset(
 # transcript highlight, a reel's or TikTok's spoken caption) joins the pool as
 # a ``said`` entry beside the comments on it. One per item, the extractor's
 # best, and only from a video with as many likes as a standalone post needs.
-_QUOTABLE_CONTENT_SOURCES = frozenset({"youtube", "tiktok", "instagram"})
+_QUOTABLE_CONTENT_SOURCES = frozenset({"youtube", "podcasts", "tiktok", "instagram"})
 _QUOTE_POOL_CONTENT_PER_ITEM = 1
+_QUOTE_POOL_PODCAST_MIN_VIEWS = 500
 # Short-form spoken captions run long sentences together.
 _SHORTFORM_HIGHLIGHT_MAX_WORDS = 70
 # A source author that only names the platform is no author to quote.
@@ -5505,8 +5677,8 @@ _PLACEHOLDER_POST_AUTHORS = frozenset({"linkedin"})
 # clusters are not the pool and keep their own per-source floors.
 _QUOTE_POOL_VOTE_COUNTING_SOURCES = frozenset(
     {
-        "instagram", "tiktok", "youtube", "x", "reddit", "threads", "bluesky",
-        "linkedin", "github",
+        "instagram", "tiktok", "youtube", "podcasts", "x", "reddit", "threads",
+        "bluesky", "linkedin", "github",
     }
 )
 _QUOTE_POOL_MIN_VOTES = 1
@@ -5639,6 +5811,12 @@ def _post_likes(item: schema.SourceItem):
     engagement = item.engagement if isinstance(item.engagement, dict) else {}
     likes = engagement.get("likes")
     return likes if _is_finite_number(likes) else None
+
+
+def _post_views(item: schema.SourceItem):
+    engagement = item.engagement if isinstance(item.engagement, dict) else {}
+    views = engagement.get("views")
+    return views if _is_finite_number(views) else None
 
 
 def _render_subject_posts(
@@ -6024,9 +6202,38 @@ def _clean_spoken(text: str) -> str:
 
 
 def _content_quotes(item: schema.SourceItem, topic: str) -> list[str]:
-    """Lines said in a video, best first: YouTube's transcript highlights, or
-    highlights drawn from a reel's or TikTok's spoken caption."""
+    """Lines said in a video or podcast, best first: YouTube/podcast transcript
+    highlights, or highlights drawn from a reel's or TikTok's spoken caption."""
+    return [text for text, _url in _content_quote_entries(item, topic)]
+
+
+def _content_quote_entries(item: schema.SourceItem, topic: str) -> list[tuple[str, str]]:
+    """``(text, url)`` pairs said in a video or podcast, best first."""
     metadata = item.metadata if isinstance(item.metadata, dict) else {}
+    fallback_url = item.url or ""
+    if item.source == "podcasts":
+        raw_ts = metadata.get("timestamped_highlights")
+        if isinstance(raw_ts, (list, tuple)):
+            entries: list[tuple[str, str]] = []
+            for entry in raw_ts:
+                if not isinstance(entry, dict) or entry.get("chapter_only"):
+                    continue
+                cleaned = _clean_spoken(entry.get("text") or "")
+                if not cleaned:
+                    continue
+                quote_url = _validated_youtube_timestamp_url(
+                    str(entry.get("url") or ""), fallback_url
+                )
+                entries.append((cleaned, quote_url))
+            if entries:
+                return entries
+        raw_hl = metadata.get("transcript_highlights")
+        lines = list(raw_hl) if isinstance(raw_hl, (list, tuple)) else []
+        return [
+            (_clean_spoken(line), fallback_url)
+            for line in lines
+            if isinstance(line, str) and line.strip()
+        ]
     if item.source == "youtube":
         raw_hl = metadata.get("transcript_highlights")
         lines = list(raw_hl) if isinstance(raw_hl, (list, tuple)) else []
@@ -6040,7 +6247,11 @@ def _content_quotes(item: schema.SourceItem, topic: str) -> list[str]:
         lines = youtube_yt.extract_transcript_highlights(
             spoken, topic, max_words=_SHORTFORM_HIGHLIGHT_MAX_WORDS
         )
-    return [_clean_spoken(line) for line in lines if isinstance(line, str) and line.strip()]
+    return [
+        (_clean_spoken(line), fallback_url)
+        for line in lines
+        if isinstance(line, str) and line.strip()
+    ]
 
 
 def _quote_pool_has_vote(source: str, score) -> bool:
@@ -6383,25 +6594,35 @@ def _render_top_comments(
             author_key = (item.author or "").strip().lstrip("@").lower()
             likes = _post_likes(item)
             text = (item.body or item.title or "").strip()
-            if (
-                item.source in _QUOTABLE_CONTENT_SOURCES
-                and (likes or 0) >= _QUOTE_POOL_POST_MIN_LIKES
-            ):
-                said = [
-                    body
-                    for body in (
-                        _quote_text(line, _QUOTE_TEXT_LIMIT)
-                        for line in _content_quotes(item, report.topic or "")
-                    )
-                    if _quotable(body)
-                ]
-                for body in said[:_QUOTE_POOL_CONTENT_PER_ITEM]:
-                    rows.append({
-                        "position": None, "cand": cand, "item": item, "funny": funny,
-                        "author": item.author, "score": int(likes),
-                        "vote_label": "likes", "body": body,
-                        "url": item.url or cand.url, "said": True,
-                    })
+            if item.source in _QUOTABLE_CONTENT_SOURCES:
+                views = _post_views(item) if item.source == "podcasts" else None
+                if (likes or 0) >= _QUOTE_POOL_POST_MIN_LIKES:
+                    content_score: int | None = int(likes)
+                    content_vote_label = "likes"
+                elif (
+                    item.source == "podcasts"
+                    and (views or 0) >= _QUOTE_POOL_PODCAST_MIN_VIEWS
+                ):
+                    content_score = int(views)
+                    content_vote_label = "views"
+                else:
+                    content_score = None
+                    content_vote_label = ""
+                if content_score is not None:
+                    said_entries: list[tuple[str, str]] = []
+                    for line, quote_url in _content_quote_entries(
+                        item, report.topic or ""
+                    ):
+                        body = _quote_text(line, _QUOTE_TEXT_LIMIT)
+                        if _quotable(body):
+                            said_entries.append((body, quote_url or item.url or cand.url))
+                    for body, quote_url in said_entries[:_QUOTE_POOL_CONTENT_PER_ITEM]:
+                        rows.append({
+                            "position": None, "cand": cand, "item": item, "funny": funny,
+                            "author": item.author, "score": content_score,
+                            "vote_label": content_vote_label, "body": body,
+                            "url": quote_url, "said": True,
+                        })
             if (
                 item.source in _QUOTABLE_POST_SOURCES
                 and author_key
@@ -6474,7 +6695,7 @@ def _render_top_comments(
     seen: set[str] = set()
     reddit_thread_counts: dict[str, int] = {}
     for row in priority:
-        key = row["body"][:60].lower()
+        key = row["body"].casefold()
         if key in seen:
             continue
         post_id = row.get("reddit_post_id")

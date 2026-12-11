@@ -1849,6 +1849,7 @@ def parse_polymarket_response(
             if top_outcomes and outcome_questions and outcome_questions[0] is not None
             else []
         )
+        lead_market_id = _market_id(lead_market) if len(active_markets) > 1 else ""
         item = {
             "event_id": event_id,
             "title": title,
@@ -1857,6 +1858,7 @@ def parse_polymarket_response(
             "outcome_prices": top_outcomes,
             "outcome_questions": outcome_questions[: len(top_outcomes)],
             **({"outcome_market_ids": outcome_market_ids} if outcome_market_ids else {}),
+            **({"lead_market_id": lead_market_id} if lead_market_id else {}),
             "outcomes_remaining": remaining,
             "headline": headline,
             "odds": odds,
@@ -2103,6 +2105,28 @@ def _saved_outcome_market_id(item: Any, datum_key: str) -> Optional[str]:
     return key_to_mid.get(_normalize_snapshot_key(datum_key))
 
 
+def _saved_lead_market_info(item: Any) -> Tuple[Optional[str], bool, bool, bool]:
+    """Return ``(lead_mid, explicit_lead, has_matched_market, has_outcome_mids)``."""
+    metadata = getattr(item, "metadata", None)
+    if not isinstance(metadata, dict):
+        return (None, False, False, False)
+    raw_outcome_mids = metadata.get("outcome_market_ids")
+    has_outcome_mids = bool(
+        isinstance(raw_outcome_mids, (list, tuple))
+        and any(str(x or "").strip() for x in raw_outcome_mids)
+    )
+    matched = metadata.get("matched_market")
+    has_matched = isinstance(matched, dict) and bool(matched)
+    explicit_raw = str(metadata.get("lead_market_id") or "").strip()
+    if explicit_raw:
+        return (explicit_raw, True, has_matched, has_outcome_mids)
+    if isinstance(matched, dict):
+        matched_mid = str(matched.get("market_id") or "").strip()
+        if matched_mid:
+            return (matched_mid, False, True, has_outcome_mids)
+    return (None, False, has_matched, has_outcome_mids)
+
+
 def _is_settled_closed_market(
     market: Dict[str, Any],
     pairs: List[tuple],
@@ -2244,7 +2268,20 @@ def refetch_datum(item: Any, datum_key: str) -> dict[str, Any]:
         if clean_mid:
             all_mid_counts[clean_mid] = all_mid_counts.get(clean_mid, 0) + 1
     market_values: dict[str, Any] = {}
+    market_outcome_values: dict[str, dict[str, Any]] = {}
+    market_non_binary: set[str] = set()
+    market_end_dates: dict[str, str] = {}
     for m in all_dict_markets:
+        clean_mid = _market_id(m)
+        if not clean_mid or all_mid_counts.get(clean_mid) != 1:
+            continue
+        raw_m_outcomes = [
+            str(name).strip().lower()
+            for name in _json_list(m.get("outcomes"))
+            if name is not None and str(name).strip()
+        ]
+        if not (len(raw_m_outcomes) == 2 and set(raw_m_outcomes) == {"yes", "no"}):
+            market_non_binary.add(clean_mid)
         is_live_open = (
             event_open
             and m.get("active", True)
@@ -2253,12 +2290,17 @@ def refetch_datum(item: Any, datum_key: str) -> dict[str, Any]:
         )
         if not is_live_open and not m.get("closed", False):
             continue
-        clean_mid = _market_id(m)
-        if not clean_mid or all_mid_counts.get(clean_mid) != 1:
-            continue
         pairs = _parse_outcome_prices(m)
+        if is_live_open or (not has_active and m.get("closed", False) and pairs):
+            raw_end = m.get("endDate")
+            if isinstance(raw_end, str) and len(raw_end) >= 10:
+                market_end_dates[clean_mid] = raw_end[:10]
         if not is_live_open and not _is_settled_closed_market(m, pairs):
             continue
+        per_market_vals: dict[str, Any] = {}
+        _record_outcome_values(per_market_vals, pairs, overwrite=True)
+        if per_market_vals:
+            market_outcome_values[clean_mid] = per_market_vals
         yes_price = next((p for name, p in pairs if name.strip().lower() == "yes"), None)
         if yes_price is not None:
             market_values[clean_mid] = yes_price
@@ -2271,19 +2313,40 @@ def refetch_datum(item: Any, datum_key: str) -> dict[str, Any]:
     saved_market_id = (
         None if datum_key == "end_date" else _saved_outcome_market_id(item, datum_key)
     )
+    lead_mid, lead_explicit, has_matched_market, has_outcome_mids = _saved_lead_market_info(item)
+    use_lead_outcomes = bool(
+        datum_key != "end_date"
+        and not saved_market_id
+        and lead_mid
+        and not has_outcome_mids
+        and (lead_explicit or lead_mid in market_non_binary)
+    )
     if not parsed:
-        if not market_values:
+        if not market_values and not market_outcome_values:
             raise KeyError("Polymarket event is closed, unavailable, or malformed")
         snapshot = {
             "values": {},
             "legacy_values": {},
             "market_values": market_values,
+            "market_outcome_values": market_outcome_values,
+            "market_non_binary": sorted(market_non_binary),
+            "market_end_dates": market_end_dates,
+            "parsed_empty": True,
             "blocked_repeats": [],
             "legacy_blocked_repeats": [],
             "url": str(getattr(item, "url", "")),
             "timestamp": event.get("updatedAt"),
         }
-        value = market_values.get(saved_market_id) if saved_market_id else None
+        if saved_market_id:
+            value = market_values.get(saved_market_id)
+        elif use_lead_outcomes and lead_mid:
+            value = resolve_snapshot_value(
+                market_outcome_values.get(lead_mid) or {},
+                datum_key,
+                allow_occurrence_zero=True,
+            )
+        else:
+            value = None
         if value is None:
             missing = DatumNotFound(f"Polymarket datum {datum_key!r} was not found")
             missing.snapshot = snapshot
@@ -2418,6 +2481,19 @@ def refetch_datum(item: Any, datum_key: str) -> dict[str, Any]:
     blocked_legacy = frozenset(dropped_legacy)
     if saved_market_id:
         value = market_values.get(saved_market_id)
+    elif use_lead_outcomes and lead_mid:
+        value = resolve_snapshot_value(
+            market_outcome_values.get(lead_mid) or {},
+            datum_key,
+            allow_occurrence_zero=True,
+        )
+    elif datum_key == "end_date" and lead_mid:
+        if lead_mid in market_end_dates:
+            value = market_end_dates[lead_mid]
+        elif lead_explicit or has_matched_market or not has_outcome_mids:
+            value = None
+        else:
+            value = values.get("end_date")
     else:
         value = resolve_snapshot_value(
             values,
@@ -2431,6 +2507,10 @@ def refetch_datum(item: Any, datum_key: str) -> dict[str, Any]:
         "values": values,
         "legacy_values": legacy_values,
         "market_values": market_values,
+        "market_outcome_values": market_outcome_values,
+        "market_non_binary": sorted(market_non_binary),
+        "market_end_dates": market_end_dates,
+        "parsed_empty": False,
         "blocked_repeats": sorted(blocked_current),
         "legacy_blocked_repeats": sorted(blocked_legacy),
         "url": str(getattr(item, "url", "")),

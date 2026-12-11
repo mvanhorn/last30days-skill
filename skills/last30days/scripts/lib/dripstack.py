@@ -36,6 +36,11 @@ _BASE_URL = "https://dripstack.xyz"
 _SEARCH_URL = f"{_BASE_URL}/api/v1/search"
 _UA = "Mozilla/5.0 (last30days dripstack source)"
 
+# Tweets are indexed under a ``twitter-<handle>`` publication with the numeric
+# status id as the post slug. That publication slug is not a hostname.
+_TWEET_PUBLICATION = re.compile(r"twitter-([A-Za-z0-9_]{1,15})")
+_TWEET_ID = re.compile(r"[0-9]+")
+
 # Depth controls how many results we request per subquery.
 _DEPTH_LIMITS = {"quick": 5, "default": 10, "deep": 20}
 
@@ -131,7 +136,11 @@ def parse_dripstack_response(
         # Build the article URL. For Substack-hosted publications the slug is
         # the full hostname (e.g. "newsletter.doomberg.com") and the post slug
         # is the path segment. For other domains the same pattern applies.
-        if pub_slug and post_slug:
+        # Tweets link to the post on X.
+        tweet = _TWEET_PUBLICATION.fullmatch(pub_slug)
+        if tweet and _TWEET_ID.fullmatch(post_slug):
+            url = f"https://x.com/{tweet.group(1)}/status/{post_slug}"
+        elif pub_slug and post_slug:
             url = f"https://{pub_slug}/{post_slug}"
         else:
             url = ""
@@ -158,8 +167,11 @@ def parse_dripstack_response(
 
         # Publication name as author — gives attribution credit to the
         # newsletter/analyst who wrote it (e.g. "SemiAnalysis", "Bloomberg").
-        # Use the slug as a readable fallback.
-        author = pub_slug.replace(".substack.com", "").replace(".com", "")
+        # Use the slug as a readable fallback. A tweet's author is its handle.
+        if tweet:
+            author = tweet.group(1)
+        else:
+            author = pub_slug.replace(".substack.com", "").replace(".com", "")
 
         parsed.append({
             "id": f"DS{i + 1}",

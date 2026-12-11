@@ -22,6 +22,7 @@ it to the hard dependency set, preserving the install-anywhere property.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from typing import List
 
 # CJK ideographs + Japanese kana + Korean hangul. The Chinese ideograph block
@@ -31,6 +32,8 @@ _CJK_CHARS = r"㐀-䶿一-鿿豈-﫿぀-ヿ가-힯"
 _CJK_RE = re.compile(f"[{_CJK_CHARS}]")
 _CJK_RUN_RE = re.compile(f"[{_CJK_CHARS}]+")
 _LATIN_RE = re.compile(r"\w+")
+_CAPTION_UNITS = re.compile(rf"[{_CJK_CHARS}]{{1,2}}|[^{_CJK_CHARS}\W_]+")
+_SPACE_WORDS = re.compile(r"\S+")
 
 # High-frequency Chinese function words that dilute overlap signal, mirroring
 # the role of the English STOPWORDS sets in relevance.py / dedupe.py.
@@ -69,6 +72,12 @@ except Exception:
 def has_cjk(text: str) -> bool:
     """True if the text contains any CJK / kana / hangul character."""
     return bool(text) and _CJK_RE.search(text) is not None
+
+
+def caption_word_spans(text: str) -> Iterator[tuple[int, int]]:
+    """Size verbatim excerpts by words or nonoverlapping pairs of unspaced characters."""
+    pattern = _CAPTION_UNITS if has_cjk(text) else _SPACE_WORDS
+    return (match.span() for match in pattern.finditer(text))
 
 
 def _cjk_tokens(run: str) -> List[str]:

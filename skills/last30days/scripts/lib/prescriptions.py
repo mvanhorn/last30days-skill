@@ -134,7 +134,7 @@ REGISTRY: Dict[Tuple[str, str], Prescription] = dict((
         "x", "grok_cli_missing",
         cause="the Grok CLI is not installed, so the keyless X path is unavailable",
         fix_nl=(
-            "install the Grok CLI (npm install -g @xai-official/grok, or the installer at https://x.ai/cli/install.sh) "
+            "install the Grok CLI (npm install -g @xai-official/grok; see https://docs.grok.com/ for other install options) "
             "and sign in with `grok login` to search X without any X credential"
         ),
         fix_cli="npm install -g @xai-official/grok",
@@ -293,6 +293,36 @@ REGISTRY: Dict[Tuple[str, str], Prescription] = dict((
     ),
     _entry(
         "youtube", "ytdlp_broken",
+        cause=(
+            "yt-dlp resolves on PATH but won't execute (the stale-shim class: "
+            "a wrapper left behind by an interpreter upgrade)"
+        ),
+        fix_nl=(
+            "reinstall yt-dlp so the binary actually executes; a plain "
+            "install reads as a no-op because the broken shim is still present"
+        ),
+        fix_cli=_YTDLP_BREW_REINSTALL,
+        alt_cli=(_YTDLP_PIPX_REINSTALL,),
+    ),
+    _entry(
+        "podcasts", "ytdlp_missing",
+        cause="yt-dlp is not installed on the agent-subprocess PATH",
+        fix_nl="install yt-dlp to enable long-form YouTube podcast search",
+        fix_cli=_YTDLP_BREW_INSTALL,
+        alt_cli=("scoop install yt-dlp", "pip install -U yt-dlp"),
+    ),
+    _entry(
+        "podcasts", "ytdlp_stale",
+        cause=(
+            "yt-dlp is installed but stale: YouTube's caption format changes "
+            "frequently and old binaries silently fail podcast transcripts"
+        ),
+        fix_nl="update yt-dlp via your package manager",
+        fix_cli="brew upgrade yt-dlp",
+        alt_cli=("scoop update yt-dlp", "pip install -U yt-dlp"),
+    ),
+    _entry(
+        "podcasts", "ytdlp_broken",
         cause=(
             "yt-dlp resolves on PATH but won't execute (the stale-shim class: "
             "a wrapper left behind by an interpreter upgrade)"

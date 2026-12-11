@@ -102,6 +102,31 @@ def test_atom_is_valid_and_entry_ids_are_stable(tmp_path):
     )
 
 
+def test_atom_drops_xml_invalid_characters_from_saved_reports(tmp_path):
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    (memory / "ai-agents-raw.md").write_text(
+        REPORT.replace("AI agents", "AI\x01 agents")
+        .replace("durable", "dura\ufffeble")
+        .replace("one-shot prompts.", "one-shot\x02 prompts."),
+        encoding="utf-8",
+    )
+    entries, notes = library.scan_library(memory, tmp_path / "briefs")
+    assert notes == []
+    assert "\x02" in entries[0].summary
+
+    root = ET.fromstring(feed.render_atom(entries, library_id="a" * 32))
+    namespace = {"atom": feed.ATOM_NS}
+
+    assert root.find("atom:entry/atom:category", namespace).attrib["term"] == "AI agents"
+    assert root.findtext("atom:entry/atom:title", namespaces=namespace) == (
+        "Agent loops are becoming durable"
+    )
+    assert root.findtext("atom:entry/atom:summary", namespaces=namespace) == (
+        "Teams prefer inspectable loops over one-shot prompts."
+    )
+
+
 def test_atom_ids_are_namespaced_by_persisted_library_id(tmp_path):
     first_memory = tmp_path / "first"
     second_memory = tmp_path / "second"
@@ -925,4 +950,30 @@ Private internal procurement score SECRET_TOKEN_42.
     assert entries[0].slug == "codex-vs-cursor"
 
 
+def test_keep_preferred_breaks_same_microsecond_ties_by_nanoseconds():
+    """Duplicate entries decide by source_mtime_ns when datetimes truncate to the same microsecond."""
 
+    def entry(stem: str, mtime_ns: int) -> library.LibraryEntry:
+        return library.LibraryEntry(
+            slug="topic",
+            topic="Topic",
+            published_date=date(2026, 12, 1),
+            headline="headline",
+            summary="summary",
+            source_path=Path("/tmp") / stem / "same.md",
+            content="content",
+            source_updated_at=datetime(2026, 12, 1, 0, 0, 0, 123456, tzinfo=timezone.utc),
+            source_mtime_ns=mtime_ns,
+            source_size=1,
+        )
+
+    older = entry("older", 1_000_000_000_000_000_000)
+    newer = entry("newer", 1_000_000_000_000_000_500)
+    assert older.entry_id == newer.entry_id
+    assert older.source_updated_at == newer.source_updated_at
+
+    entries: dict[str, library.LibraryEntry] = {}
+    library._keep_preferred(entries, older)
+    library._keep_preferred(entries, newer)
+
+    assert entries[older.entry_id] is newer

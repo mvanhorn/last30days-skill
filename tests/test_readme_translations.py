@@ -16,6 +16,8 @@ READMES = {
     "Türkçe": ROOT / "README.tr.md",
     "Tiếng Việt": ROOT / "README.vi.md",
     "Русский": ROOT / "README.ru.md",
+    "Українська": ROOT / "README.uk.md",
+    "Bahasa Indonesia": ROOT / "README.id.md",
 }
 
 
