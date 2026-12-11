@@ -807,3 +807,37 @@ fn markdown_unicode_case_variants_from_your_files_are_redacted() {
         assert_eq!(redacted, "## Public\nVisible\n", "mismatch for {heading:?}");
     }
 }
+
+#[test]
+fn markdown_summary_accepts_python_whitespace() {
+    for indent in ["\u{a0}", "\u{c}", "\t", " "] {
+        let doc = format!("# Topic\n\n{indent}- Evidence: Anchored by unicode whitespace.\n");
+        let meta = markdown::parse_markdown_meta(
+            &doc,
+            "/tmp/topic-raw.md",
+            "topic-raw",
+            "markdown",
+            "2026-12-01",
+        )
+        .unwrap();
+        assert_eq!(
+            meta.summary, "Anchored by unicode whitespace.",
+            "evidence indented with {indent:?}"
+        );
+    }
+    for suffix in ["\u{a0}", "\u{c}", "\t", " "] {
+        let doc = format!("# Topic\n\n## What I learned{suffix}\n\nParagraph here.\n");
+        let meta = markdown::parse_markdown_meta(
+            &doc,
+            "/tmp/topic-raw.md",
+            "topic-raw",
+            "markdown",
+            "2026-12-01",
+        )
+        .unwrap();
+        assert_eq!(
+            meta.summary, "Paragraph here.",
+            "learned heading suffixed with {suffix:?}"
+        );
+    }
+}

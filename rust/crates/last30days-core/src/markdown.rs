@@ -1042,12 +1042,12 @@ static PROSE_LABEL_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static EVIDENCE_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?im)^[ \t]*-\s*Evidence:\s*(.+?)\s*$")
+    Regex::new(r"(?im)^\s*-\s*Evidence:\s*(.+?)\s*$")
         .expect("EVIDENCE_LINE_RE is a valid literal regex")
 });
 
 static LEARNED_HEADING_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?im)^(?:##\s+What I learned|(?:\*\*|__)?What I learned:?(?:\*\*|__)?)[ \t]*$")
+    Regex::new(r"(?im)^(?:##\s+What I learned|(?:\*\*|__)?What I learned:?(?:\*\*|__)?)\s*$")
         .expect("LEARNED_HEADING_RE is a valid literal regex")
 });
 
