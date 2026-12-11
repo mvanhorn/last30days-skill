@@ -60,9 +60,14 @@ _EXPLICIT_RECOMMENDATION_REQUEST = re.compile(
     r"|i\s+(?:need|want)\b)",
     re.IGNORECASE,
 )
+_EXPLANATORY_REQUEST_OBJECT = re.compile(
+    r"\b(?:an?\s+)?(?:explanations?|tutorials?|guides?|analysis|overview|study|research)\b",
+    re.IGNORECASE,
+)
 _EXPLANATORY_PREFIX_VERB = re.compile(
-    r"\b[\w-]+\s+(?:generate|generates|generated|make|makes|made|produce|produces"
-    r"|produced|create|creates|created|rank|ranks|ranked|uses)\b",
+    r"\b[\w-]+\s+(?:generate|generates|generated|generating|make|makes|made|making"
+    r"|produce|produces|produced|producing|create|creates|created|creating"
+    r"|rank|ranks|ranked|ranking|uses|using)\b",
     re.IGNORECASE,
 )
 _EXPLANATORY_PREFIX_CONNECTOR = re.compile(r"(?:^|\s)(?:on|of|about|into)\s", re.IGNORECASE)
@@ -93,11 +98,11 @@ def is_recommendation_run(intent: str | None, *topics: str | None) -> bool:
         if not match or normalized_intent == "how_to" or _EXPLANATORY_TOPIC.search(value):
             continue
         prefix = value[:match.start()]
-        if _EXPLANATORY_PREFIX_CONNECTOR.search(prefix):
+        if _EXPLANATORY_REQUEST_OBJECT.search(prefix):
             continue
         if _EXPLICIT_RECOMMENDATION_REQUEST.search(prefix):
             return True
-        if _EXPLANATORY_PREFIX_VERB.search(prefix):
+        if _EXPLANATORY_PREFIX_VERB.search(prefix) or _EXPLANATORY_PREFIX_CONNECTOR.search(prefix):
             continue
         if normalized_intent == "concept" and _TECHNICAL_CONTEXT.search(value[match.start():]):
             continue
