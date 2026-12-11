@@ -188,7 +188,7 @@ Resolve every applicable flag before running the engine. Use the pre-engine isol
 | `--tiktok-hashtags={h1,h2,...}` | Step 0.55 | Always — inferred from topic |
 | `--devto-tags={t1,t2}` | Step 0.55 | Tech topics: 1-3 lowercase tags (`claudecode,ai`); enables dev.to |
 | `--tiktok-creators={c1,c2,...}` | Step 0.55 | Creator / influencer / brand topics |
-| `--ig-creators={c1,c2,...}` | Step 0.55 | Creator / brand topics. Add `--ig-creator-feed` for feed posts, photos or carousels from named accounts. |
+| `--ig-creators={c1,c2,...}` | Step 0.55 | Named feeds: add `--ig-creator-feed` for photos/carousels. |
 | `--web-backend {backend}` | Explicit user request | Otherwise use automatic selection, including non-Latin topics. API backends require their resolved credential. |
 | `--web-backend parallel-mcp` | Explicit user request only | Use only when the user asks to use Parallel Search MCP. This opts the run into sending its search objective and queries to `https://search.parallel.ai/mcp`; never select it automatically. Anonymous use sends no authorization header; an existing `PARALLEL_API_KEY` is sent as Bearer auth. |
 | `--auto-resolve` | Fallback | WebSearch is available but Step 0.55 could not resolve everything cleanly — use as belt-and-suspenders |
@@ -418,7 +418,7 @@ Label conservatively: only a sub clearly named for / dedicated to the entity goe
 
 Store as `RESOLVED_HASHTAGS` and `RESOLVED_TIKTOK_CREATORS`.
 
-**4. Instagram creators** - Use the accounts the user names. Otherwise infer known celebrity, brand or creator handles. Skip tech CEOs and abstract concepts. Never WebSearch for a handle.
+**4. Instagram creators** - Use named accounts; otherwise infer known celebrity, brand, or creator handles. Skip tech CEOs and abstract concepts. Never WebSearch for a handle.
 
 Store as `RESOLVED_IG_CREATORS`.
 
