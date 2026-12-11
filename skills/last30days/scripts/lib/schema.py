@@ -5,10 +5,12 @@ from __future__ import annotations
 import copy
 from dataclasses import asdict, dataclass, field, is_dataclass
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 import re
+import sys
 from typing import Any, Literal
 
-from . import health
+from . import dates, health
 
 
 def _drop_none(value: Any) -> Any:
@@ -76,6 +78,8 @@ class QueryPlan:
     polymarket_hints: dict[str, Any] | None = None
     # The run's own stories, which the jobs lane searches each board for.
     jobs_queries: list[str] = field(default_factory=list)
+    # Optional YouTube podcast channel handles/IDs for targeted episode inspection.
+    podcast_channels: list[str] = field(default_factory=list)
     # A person run: the identity gate fails closed even with no anchors.
     person_run: bool = False
 
@@ -104,6 +108,33 @@ class SourceItem:
     engagement_score: float | None = None
     source_quality: float | None = None
     local_rank_score: float | None = None
+
+
+def github_repo_count_time(item: SourceItem) -> datetime | None:
+    """UTC time of the GitHub metadata response, including older day-only receipts."""
+    metadata = item.metadata or {}
+    return (dates.parse_date(metadata.get("repo_counts_observed_at"))
+            or dates.parse_date(metadata.get("repo_counts_observed_on")))
+
+
+def github_repository_page(item: SourceItem) -> bool | None:
+    """True for a repository root, False for other pages, None for an unrecognized GitHub-source URL."""
+    if item.source != "github" or (item.metadata or {}).get("is_pr"):
+        return False
+    page = re.fullmatch(r"https?://(?:www\.)?github\.com(?:/([^?#]*))?(?:[?#][^\s]*)?", item.url or "", re.I)
+    if page is None:
+        return None
+    return re.fullmatch(r"[\w-]+/[\w.-]+/?", page[1] or "", re.ASCII) is not None
+
+
+def github_repo_counter_fields(item: SourceItem) -> tuple[str, ...]:
+    """The counters requested for this kind of repository card."""
+    labels = (item.metadata or {}).get("labels")
+    if not isinstance(labels, (list, tuple)) or not github_repository_page(item):
+        return ()
+    if any(label in labels for label in ("project-mode", "own-repo", "recent-push")):
+        return ("stars", "open_issues")
+    return ("stars",) if "external-repo" in labels else ()
 
 
 @dataclass
@@ -590,12 +621,58 @@ def query_plan_from_dict(payload: dict[str, Any]) -> QueryPlan:
         person_identity_anchors=list(payload.get("person_identity_anchors") or []),
         polymarket_hints=copy.deepcopy(payload.get("polymarket_hints")),
         jobs_queries=list(payload.get("jobs_queries") or []),
+        podcast_channels=list(payload.get("podcast_channels") or []),
         person_run=bool(payload.get("person_run", False)),
     )
 
 
+GITHUB_REPO_COUNTERS = frozenset({"stars", "open_issues"})
+_MAX_REPORT_COUNT = int(sys.float_info.max)
+
+
+def _saved_repo_count(value: object) -> int | Decimal | None:
+    """Parse a whole count without rounding older string or float encodings."""
+    if type(value) is int:
+        return value if value >= 0 else None
+    if isinstance(value, float):
+        return int(value) if value >= 0 and value.is_integer() else None
+    if not isinstance(value, str):
+        return None
+    try:
+        count = Decimal(value)
+    except InvalidOperation:
+        return None
+    if count.is_finite() and count >= 0 and count == count.to_integral_value():
+        return count
+    return None
+
+
+def github_repo_count(value: object) -> int | None:
+    """Return an exact count within the range supported by numeric report consumers."""
+    count = _saved_repo_count(value)
+    if count is None or count > _MAX_REPORT_COUNT:
+        return None
+    return int(count)
+
+
+def engagement_value(item: SourceItem, field: str) -> Any:
+    """Read a metric for reporting while preserving its original archive representation."""
+    value = item.engagement.get(field) if isinstance(item.engagement, dict) else None
+    if item.source == "github" and field in GITHUB_REPO_COUNTERS:
+        return github_repo_count(value)
+    return value
+
+
 def source_item_from_dict(payload: dict[str, Any]) -> SourceItem:
-    meta = payload.get("metadata") or {}
+    meta = dict(payload.get("metadata") or {})
+    engagement = dict(payload.get("engagement") or {})
+    if payload["source"] == "github":
+        for key in GITHUB_REPO_COUNTERS.intersection(engagement):
+            if _saved_repo_count(engagement[key]) is None:
+                del engagement[key]
+        if GITHUB_REPO_COUNTERS.isdisjoint(engagement):
+            meta.pop("repo_counts_observed_at", None)
+            meta.pop("repo_counts_observed_on", None)
     return SourceItem(
         item_id=payload["item_id"],
         source=payload["source"],
@@ -606,11 +683,11 @@ def source_item_from_dict(payload: dict[str, Any]) -> SourceItem:
         container=payload.get("container"),
         published_at=payload.get("published_at"),
         date_confidence=payload.get("date_confidence") or "low",
-        engagement=dict(payload.get("engagement") or {}),
+        engagement=engagement,
         relevance_hint=float(_first_non_none(payload.get("relevance_hint"), 0.5)),
         why_relevant=payload.get("why_relevant") or "",
         snippet=payload.get("snippet") or "",
-        metadata=dict(meta),
+        metadata=meta,
         local_relevance=_first_non_none(payload.get("local_relevance"), meta.get("local_relevance")),
         freshness=_first_non_none(payload.get("freshness"), meta.get("freshness")),
         engagement_score=_first_non_none(payload.get("engagement_score"), meta.get("engagement_score")),
@@ -620,6 +697,12 @@ def source_item_from_dict(payload: dict[str, Any]) -> SourceItem:
 
 
 def candidate_from_dict(payload: dict[str, Any]) -> Candidate:
+    meta = dict(payload.get("metadata") or {})
+    stars = meta.get("github_stars")
+    if isinstance(stars, dict):
+        meta["github_stars"] = {
+            repo: count for repo, count in stars.items() if _saved_repo_count(count) is not None
+        }
     return Candidate(
         candidate_id=payload["candidate_id"],
         item_id=payload["item_id"],
@@ -642,7 +725,7 @@ def candidate_from_dict(payload: dict[str, Any]) -> Candidate:
         fun_score=float(payload["fun_score"]) if payload.get("fun_score") is not None else None,
         fun_explanation=payload.get("fun_explanation"),
         cluster_id=payload.get("cluster_id"),
-        metadata=dict(payload.get("metadata") or {}),
+        metadata=meta,
     )
 
 
@@ -779,30 +862,23 @@ def candidate_out_of_window(candidate: Candidate) -> bool:
     Candidates with no dated item at all are not treated as out of window — an
     unknown date is a coverage gap, not a stale item.
     """
+    start = dates.parse_date(candidate.metadata.get("range_from"))
+    end = dates.parse_date(candidate.metadata.get("range_to"))
+    if start is not None and end is not None:
+        start_day, end_day = start.date(), end.date()
+        has_dated_evidence = False
+        for item in candidate.source_items:
+            # Comment search can date the evidence even when the thread has no date.
+            for value in (item.published_at, (item.metadata or {}).get("matched_comment_date")):
+                parsed = dates.parse_date(value)
+                if parsed is not None:
+                    has_dated_evidence = True
+                    if start_day <= parsed.date() <= end_day:
+                        return False
+        return has_dated_evidence
+
     dated = [item for item in candidate.source_items if item.published_at]
-    if not dated:
-        return False
-
-    range_from = candidate.metadata.get("range_from")
-    range_to = candidate.metadata.get("range_to")
-    if range_from and range_to:
-        try:
-            start = datetime.fromisoformat(range_from).date()
-            end = datetime.fromisoformat(range_to).date()
-            for item in dated:
-                item_date = datetime.fromisoformat(item.published_at[:10]).date()
-                if start <= item_date <= end:
-                    return False
-                # A Reddit comment-search hit is in the window by the date of
-                # the comment it matched, whatever the thread's own date.
-                matched = (item.metadata or {}).get("matched_comment_date")
-                if matched and start <= datetime.fromisoformat(str(matched)[:10]).date() <= end:
-                    return False
-            return True
-        except (ValueError, TypeError):
-            pass
-
-    return all(item.date_confidence != "high" for item in dated)
+    return bool(dated) and all(item.date_confidence != "high" for item in dated)
 
 
 def candidate_best_published_at(candidate: Candidate) -> str | None:
@@ -1040,13 +1116,25 @@ def _agent_summary(candidate: Candidate) -> str:
 
 def _agent_engagement(candidate: Candidate) -> dict[str, float | int]:
     primary = candidate_primary_item(candidate)
-    return dict(primary.engagement) if primary else {}
+    if primary is None:
+        return {}
+    engagement = dict(primary.engagement)
+    if primary.source == "github":
+        for field in GITHUB_REPO_COUNTERS.intersection(engagement):
+            count = github_repo_count(engagement[field])
+            if count is None:
+                del engagement[field]
+            else:
+                engagement[field] = count
+    return engagement
 
 
 _HEADLINE_ENGAGEMENT_FIELDS_BY_SOURCE = {
     "digg": ("postCount",),
+    "podcasts": ("views",),
     "reddit": ("score",),
     "stocktwits": ("likes", "reshares"),
+    "youtube": ("views",),
 }
 
 
@@ -1069,12 +1157,12 @@ def _is_counter_field(field: str) -> bool:
     )
 
 
-def _headline_engagement(candidate: Candidate) -> float:
+def _headline_engagement(candidate: Candidate) -> int | float:
     """Return the primary item's largest native engagement counter."""
     engagement = _agent_engagement(candidate)
     preferred_fields = _HEADLINE_ENGAGEMENT_FIELDS_BY_SOURCE.get(candidate.source, ())
     preferred_values = [
-        float(engagement[field])
+        engagement[field]
         for field in preferred_fields
         if isinstance(engagement.get(field), (int, float))
         and not isinstance(engagement[field], bool)
@@ -1083,13 +1171,13 @@ def _headline_engagement(candidate: Candidate) -> float:
         return max(preferred_values)
 
     values = [
-        float(value)
+        value
         for field, value in engagement.items()
         if _is_counter_field(field)
         and isinstance(value, (int, float))
         and not isinstance(value, bool)
     ]
-    return max(values, default=0.0)
+    return max(values, default=0)
 
 
 def _window_days(report: Report) -> int:
@@ -1143,7 +1231,9 @@ def to_agent_export(
                 "summary": _agent_summary(representative) if representative else "",
                 "sources": list(cluster.sources),
                 "engagement_total": (
-                    int(engagement_total) if engagement_total.is_integer() else engagement_total
+                    int(engagement_total)
+                    if isinstance(engagement_total, float) and engagement_total.is_integer()
+                    else engagement_total
                 ),
             }
         )

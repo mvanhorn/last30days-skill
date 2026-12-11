@@ -110,6 +110,15 @@ def test_strip_html_entities():
     # Entities are decoded
     assert "&" in result or "test" in result
 
+
+def test_strip_html_preserves_escaped_markup_in_comment_text():
+    text = (
+        "Use <code>vector&lt;int&gt;</code>.<p>"
+        "Print &lt;p&gt; when x &lt; y &amp;&amp; y &gt; 0."
+    )
+    assert hackernews._strip_html(text) == "Use vector<int>.\nPrint <p> when x < y && y > 0."
+
+
 # === Tests for _title_matches_query() ===
 
 
@@ -442,6 +451,30 @@ def test_parse_hackernews_response_prefix_filtering():
     assert items[0]["id"] == "1"
 
 
+def test_parse_hackernews_response_preserves_story_body_matches():
+    body_match = {
+        **create_mock_hit(object_id="body", title="Ask HN: What is your database stack?"),
+        "story_text": "<p>We use <b>Postgres</b> &amp; Redis for our application.</p>",
+    }
+    unrelated = {
+        **create_mock_hit(object_id="unrelated", title="Ask HN: What are you building?", author="postgres"),
+        "story_text": "<p>A new email service.</p>",
+    }
+    title_match = {
+        **create_mock_hit(object_id="title", title="Postgres release notes"),
+        "story_text": None,
+    }
+
+    items = hackernews.parse_hackernews_response(
+        {"hits": [body_match, unrelated, title_match]}, query="postgres",
+    )
+
+    assert [item["id"] for item in items] == ["body", "title"]
+    assert items[0]["text"] == "We use Postgres & Redis for our application."
+    assert items[1]["text"] == ""
+    assert body_match["story_text"].startswith("<p>")
+
+
 def test_parse_hackernews_response_empty_response():
     """Test handling of empty response."""
     response = {"hits": []}
@@ -515,7 +548,8 @@ def test_pipeline_hackernews_stream_attaches_top_comments(mock_request):
         if url.startswith(hackernews.ALGOLIA_ITEM_URL):
             return {
                 "children": [
-                    {"author": "alice", "text": "<p>Great launch.</p>", "points": 7},
+                    {"author": "alice", "text": "<p>Great launch.</p>", "points": 7,
+                     "created_at": "2026-09-23T12:00:00Z"},
                 ]
             }
         return {
@@ -554,6 +588,7 @@ def test_pipeline_hackernews_stream_attaches_top_comments(mock_request):
             "author": "alice",
             "text": "Great launch.",
             "points": 7,
+            "date": "2026-09-23",
             # No Algolia child id, so the link is the story's discussion page.
             "url": "https://news.ycombinator.com/item?id=1",
         }

@@ -76,7 +76,7 @@ KEYCHAIN_KEYS = (
     "TRUTHSOCIAL_TOKEN", "BRAVE_API_KEY", "EXA_API_KEY", "SERPER_API_KEY",
     "OPENROUTER_API_KEY", "PERPLEXITY_API_KEY", "PARALLEL_API_KEY", "XQUIK_API_KEY",
     "XIAOHONGSHU_API_BASE", "GITHUB_TOKEN", "BRIGHTDATA_API_KEY",
-    "X_BEARER_TOKEN", "DEEPLINE_API_KEY",
+    "X_BEARER_TOKEN", "DEEPLINE_API_KEY", "TREG_API_KEY",
 )
 
 # pass(1) integration: Linux/Unix analog of the Keychain source. Each key in
@@ -769,6 +769,7 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         # Keyless reddit.com token-bucket rate (req/sec). http.py reads it
         # from os.environ on each acquire, so .env values are exported below.
         ('LAST30DAYS_REDDIT_KEYLESS_RATE', None),
+        ('LAST30DAYS_REDDIT_CURL_FALLBACK', None),
         # Doctor cache freshness window in seconds (doctor --cached).
         ('LAST30DAYS_DOCTOR_TTL', None),
         # Per-source deadline (seconds) for doctor --probe live checks.
@@ -843,6 +844,9 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         # Deepline: one key for the person-run lanes (LinkedIn profile and
         # posts, name-to-profile lookup). Called directly, never proxied.
         ('DEEPLINE_API_KEY', None),
+        # treg: one key for the treg backend behind Amazon reviews, LinkedIn
+        # topic search, and LinkedIn person reads. Called directly, never proxied.
+        ('TREG_API_KEY', None),
         # Bright Data CLI. Optional: the CLI normally owns its own auth via
         # `brightdata login`, so this only matters for users who prefer an
         # explicit key in a `.env` file or the keychain. Registered here so
@@ -870,6 +874,10 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         # TikTok top comments from TikTok's public web endpoint (free, no key):
         # on (default) or off. Off puts comment calls back on ScrapeCreators.
         ('LAST30DAYS_TIKTOK_PUBLIC_COMMENTS', None),
+        # Optional overrides for news-rss-pp-cli (default: google,bing,local and
+        # the CLI's standard store path).
+        ('LAST30DAYS_NEWS_RSS_SOURCES', None),
+        ('LAST30DAYS_NEWS_RSS_DB', None),
         # Truthy -> disable Trustpilot's headless-Chrome WAF-cookie harvest in
         # automated contexts (cron/CI/eval). Read by trustpilot._harvest_allowed.
         ('LAST30DAYS_TRUSTPILOT_NO_BROWSER', None),
@@ -1117,6 +1125,7 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         'LAST30DAYS_YT_TRANSCRIPT_FAST_ATTEMPTS',
         'LAST30DAYS_YT_SEARCH_TIMEOUT',
         'LAST30DAYS_REDDIT_KEYLESS_RATE',
+        'LAST30DAYS_REDDIT_CURL_FALLBACK',
         'LAST30DAYS_YT_PLAYER_CLIENT',
         'LAST30DAYS_JOBS_RESPECT_ROBOTS',
         'SCRAPECREATORS_BASE_URL',
@@ -2485,6 +2494,8 @@ def _parse_include_sources(config: dict[str, Any]) -> set[str]:
 _EXCLUDE_SOURCE_ALIASES: dict[str, tuple[str, ...]] = {
     'web': ('grounding',),
     'grounding': ('web',),
+    'podcast': ('podcasts',),
+    'podcasts': ('podcast',),
 }
 
 

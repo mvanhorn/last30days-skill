@@ -1,1 +1,0 @@
-The README now discloses the Claude Code plugin's post-turn `Stop` hook and how to turn it off with `LAST30DAYS_AUTO_CAPTURE=off`. Techmeme upgrade hints name the pinned Printing Press package version.

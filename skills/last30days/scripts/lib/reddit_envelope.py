@@ -43,7 +43,7 @@ import sys
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Iterable, Optional
+from typing import Any, BinaryIO, Callable, Iterable, Optional
 from urllib.parse import urlsplit
 
 try:
@@ -485,10 +485,12 @@ def _entry_ref(entry: Any, counters: dict[str, int]) -> Optional[ThreadRef]:
     return ref
 
 
-def _read_bytes(raw_path: str, fail: Callable[[str], EnvelopeContractError]) -> bytes:
+def _read_bytes(
+    raw_path: str, fail: Callable[[str], EnvelopeContractError], stdin: BinaryIO | None = None,
+) -> bytes:
     if raw_path == STDIN:
         try:
-            stream = sys.stdin.buffer
+            stream = sys.stdin.buffer if stdin is None else stdin
             data = stream.read(MAX_BYTES + 1)
         except (OSError, AttributeError, ValueError) as exc:
             raise fail(f"cannot be read ({type(exc).__name__})") from None
@@ -507,7 +509,7 @@ def _read_bytes(raw_path: str, fail: Callable[[str], EnvelopeContractError]) -> 
         raise fail("is inside a configuration or credential directory")
     try:
         info = _stat(real)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         raise fail(f"cannot be read ({type(exc).__name__})") from None
     if not stat.S_ISREG(info.st_mode):
         raise fail("is not a regular file")
@@ -557,7 +559,7 @@ def _read_bytes(raw_path: str, fail: Callable[[str], EnvelopeContractError]) -> 
     return data
 
 
-def read(path: str | os.PathLike[str], topic: str) -> Envelope:
+def read(path: str | os.PathLike[str], topic: str, *, stdin: BinaryIO | None = None) -> Envelope:
     """Validate a ``--reddit-threads`` file (or ``-`` for stdin) for this run.
 
     ``topic`` is the run topic. Raises ``EnvelopeContractError`` (exit 2) for
@@ -569,7 +571,7 @@ def read(path: str | os.PathLike[str], topic: str) -> Envelope:
         where = "on stdin" if raw_path == STDIN else raw_path
         return EnvelopeContractError(f"--reddit-threads file {where} {what}. {_REMEDY}")
 
-    data = _read_bytes(raw_path, fail)
+    data = _read_bytes(raw_path, fail, stdin)
     digest = hashlib.sha256(data).hexdigest()
     try:
         payload = json.loads(data.decode("utf-8"))

@@ -1092,11 +1092,12 @@ class TestGetSetupStatusText:
                    "env_written": False}
         text = setup_wizard.get_setup_status_text(results)
         assert "not on PATH" in text
-        assert "$HOME/.local/bin" in text
+        expected = str(home / ".local" / "bin") if os.name == "nt" else "$HOME/.local/bin"
+        assert f"add {expected} to PATH" in text
         assert "now active" not in text.lower()
 
     def test_status_text_digg_installed_off_path_legacy_go_bin(self):
-        """PATH hint names the actual install dir as $HOME-relative, not ~/.local/bin."""
+        """The PATH hint names the Go installation directory."""
         home = Path.home()
         digg_path = str(home / "go" / "bin" / "digg-pp-cli")
         results = {"cookies_found": {}, "ytdlp_action": "already_installed",
@@ -1104,7 +1105,8 @@ class TestGetSetupStatusText:
                    "digg_path": digg_path,
                    "env_written": False}
         text = setup_wizard.get_setup_status_text(results)
-        assert "$HOME/go/bin" in text
+        expected = str(home / "go" / "bin") if os.name == "nt" else "$HOME/go/bin"
+        assert f"add {expected} to PATH" in text
         assert ".local/bin" not in text
 
     def test_status_text_digg_installed_off_path_missing_path(self):

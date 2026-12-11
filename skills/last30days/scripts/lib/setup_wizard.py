@@ -55,7 +55,7 @@ Auto setup gives you the core sources free in about 30 seconds:
 - Reddit with comments - free keyless discovery (Reddit search + shreddit), no API key needed.
 - YouTube search + transcripts - installs yt-dlp (open source, 190K+ GitHub stars).
 - Digg - trending news, GitHub stars, and pipeline feeds - installs the free, keyless Digg CLI.
-- arXiv (papers) + Techmeme (tech-news) - install free, keyless Printing Press CLIs and run on any topic (arXiv is relevance + recency gated to research topics).
+- arXiv (papers) + Techmeme (tech-news) + News RSS (mainstream news & OPML feeds) - install free, keyless Printing Press CLIs and run on any topic (arXiv is relevance + recency gated to research topics).
 - Yahoo Finance - the share-price move over your 30 days - installs the free, keyless Yahoo Finance CLI; shows only when your topic is a listed company or the person who leads one.
 - StockTwits - retail trader sentiment - auto-on when your topic is a ticker or crypto (e.g. "$NVDA earnings", "bitcoin"), off for everything else.
 - Trustpilot - brand/company review sentiment - opt-in (add trustpilot to INCLUDE_SOURCES), off by default.
@@ -248,38 +248,13 @@ PRINTING_PRESS_NPM = health.PRINTING_PRESS_NPM
 DIGG_INSTALL_CMD = health.helper_upgrade_cmd("digg")
 
 
-def _digg_bin_candidate_paths() -> list[Path]:
-    """Known install locations for digg-pp-cli (Printing Press library defaults).
-
-    Order: current installer default (~/.local/bin), legacy Go bins, Windows
-    managed dir. The directory list is ``health.installer_bin_dirs()`` — the
-    shared single source — with the Digg filename variants appended (plain
-    name for Unix-style dirs, ``.exe`` in the Windows managed dir).
-    ``pipeline.available_sources()`` only activates Digg when
-    ``shutil.which`` resolves on PATH — probing these dirs is for setup
-    verification and honest off-PATH messaging, not engine activation.
-    """
-    win_dir = health.windows_printing_press_bin_dir()
-    candidates: list[Path] = []
-    for directory in health.installer_bin_dirs():
-        if win_dir is not None and directory == win_dir:
-            candidates.append(directory / f"{DIGG_CLI_BIN}.exe")
-        else:
-            candidates.append(directory / DIGG_CLI_BIN)
-    return candidates
-
-
 def _digg_on_path() -> Optional[str]:
     """Return digg-pp-cli when the engine would activate Digg (PATH-resolvable)."""
     return shutil.which(DIGG_CLI_BIN)
 
 
 def _digg_off_path_binary() -> Optional[str]:
-    """Return digg-pp-cli path from known install dirs when not on PATH."""
-    for candidate in _digg_bin_candidate_paths():
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate)
-    return None
+    return _pp_off_path_binary(DIGG_CLI_BIN)
 
 
 def _digg_bin_dir_hint(digg_path: str) -> str:
@@ -303,10 +278,7 @@ def _run_npx_install(slug: str) -> Tuple[str, str]:
 
     Shared by ``_install_digg_cli`` and ``_install_pp_cli`` -- this is only the
     "resolve npx, run the install, interpret no_npx/exception/nonzero-rc"
-    slice; each caller keeps its own on-path/off-path re-verification
-    (``_digg_bin_candidate_paths`` vs ``_pp_bin_candidate_paths`` already use
-    different candidate-directory sources, so merging them here would change
-    off-path detection behavior beyond this fix's scope).
+    slice. Each caller verifies the resulting binary.
 
     Fixes the Windows PATHEXT mismatch: ``shutil.which("npx")`` resolves
     ``npx.CMD`` via PATHEXT, but ``subprocess.run`` given the bare string
@@ -448,6 +420,7 @@ def _install_digg_cli() -> Tuple[bool, str, str, str]:
 PP_DEFAULT_SOURCES: list[tuple[str, str, str]] = [
     ("arxiv", "arxiv", "arxiv-pp-cli"),
     ("techmeme", "techmeme", "techmeme-pp-cli"),
+    ("news_rss", "news-rss", "news-rss-pp-cli"),
     # Not a search source: it adds the share-price line when a topic resolves
     # to a listed company (lib/yahoo_finance.py gates on the same binary).
     ("yahoo_finance", "yahoo-finance", "yahoo-finance-pp-cli"),
@@ -467,6 +440,9 @@ def _brightdata_off_path_binary() -> Optional[str]:
     excludes the user's npm bin directory, so "installed" and "the engine
     can see it" are different questions.
     """
+    launcher = health.windows_npm_launcher(BRIGHTDATA_BIN)
+    if launcher is not None:
+        return str(launcher)
     home = Path.home()
     candidates = [
         home / ".local" / "bin" / BRIGHTDATA_BIN,
@@ -533,29 +509,9 @@ def brightdata_status(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]
     return status
 
 
-def _pp_bin_candidate_paths(bin_name: str) -> list[Path]:
-    """Known install locations for a Printing Press CLI binary (slug-parameterized
-    mirror of ``_digg_bin_candidate_paths``)."""
-    home = Path.home()
-    candidates: list[Path] = [home / ".local" / "bin" / bin_name]
-    gopath = os.environ.get("GOPATH")
-    if gopath:
-        candidates.append(Path(gopath) / "bin" / bin_name)
-    candidates.append(home / "go" / "bin" / bin_name)
-    if os.name == "nt":
-        local_app = os.environ.get("LOCALAPPDATA") or os.environ.get("LocalAppData")
-        if local_app:
-            candidates.append(
-                Path(local_app) / "Programs" / "PrintingPress" / "bin" / f"{bin_name}.exe"
-            )
-    return candidates
-
-
 def _pp_off_path_binary(bin_name: str) -> Optional[str]:
-    for candidate in _pp_bin_candidate_paths(bin_name):
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate)
-    return None
+    binary = health.find_installed_binary(bin_name, health.installer_bin_dirs())
+    return str(binary) if binary is not None else None
 
 
 def _install_pp_cli(slug: str, bin_name: str) -> Tuple[bool, str, str, str]:
@@ -991,7 +947,10 @@ def get_setup_status_text(results: Dict[str, Any]) -> str:
 
     pp_sources = results.get("pp_sources", {})
     pp_name: dict[str, str] = {
-        "arxiv": "arXiv", "techmeme": "Techmeme", "yahoo_finance": "Yahoo Finance",
+        "arxiv": "arXiv",
+        "techmeme": "Techmeme",
+        "news_rss": "News RSS",
+        "yahoo_finance": "Yahoo Finance",
     }
     # The catalog install takes the slug, which is not always the source key
     # (yahoo_finance installs as yahoo-finance).

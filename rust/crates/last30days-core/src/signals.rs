@@ -121,6 +121,7 @@ const VIEW_ENGAGEMENT_LOG_REFERENCE: f64 = 11.5;
 pub fn source_quality(source: &str) -> f64 {
     match source {
         "arxiv" => 0.9,
+        "podcasts" => 0.88,
         "youtube" | "digg" | "techmeme" => 0.85,
         "hackernews" | "amazon" => 0.8,
         "devto" | "trustpilot" => 0.78,
@@ -130,6 +131,7 @@ pub fn source_quality(source: &str) -> f64 {
         "x" => 0.68,
         "bluesky" => 0.66,
         "instagram" | "tiktok" => 0.58,
+        "news_rss" => 0.55,
         "polymarket" => 0.5,
         _ => 0.6,
     }
@@ -155,13 +157,14 @@ fn is_no_engagement_score_source(source: &str) -> bool {
             | "telegram"
             | "arxiv"
             | "techmeme"
+            | "news_rss"
             | "dripstack"
             | "corpus"
     )
 }
 
 fn is_view_engagement_source(source: &str) -> bool {
-    matches!(source, "youtube" | "tiktok" | "instagram")
+    matches!(source, "youtube" | "podcasts" | "tiktok" | "instagram")
 }
 
 fn engagement_log_reference(source: &str) -> Option<f64> {
@@ -169,7 +172,7 @@ fn engagement_log_reference(source: &str) -> Option<f64> {
         "reddit" | "linkedin" | "linkedin_profile" => Some(7.6),
         "hackernews" => Some(6.2),
         "devto" => Some(3.0),
-        "youtube" | "tiktok" => Some(10.3),
+        "youtube" | "podcasts" | "tiktok" => Some(10.3),
         "instagram" | "x" | "bluesky" | "truthsocial" | "threads" | "xiaohongshu" | "pinterest"
         | "github" => Some(9.2),
         "polymarket" => Some(15.2),
@@ -268,7 +271,7 @@ pub fn engagement_raw(item: &SignalItem) -> Option<f64> {
             }
             Some(0.50 * score + 0.35 * comments + 0.05 * (ratio * 10.0) + 0.10 * top_comment)
         }
-        "youtube" => {
+        "youtube" | "podcasts" => {
             let views = log1p_safe(item.engagement.get("views").copied());
             let likes = log1p_safe(item.engagement.get("likes").copied());
             let comments = log1p_safe(item.engagement.get("comments").copied());
@@ -427,6 +430,11 @@ pub fn parse_ymd_days(date_str: &str) -> Result<i64, CoreError> {
 }
 
 /// Calculates recency score (`0..=100`) relative to `reference_days`.
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "the integer division bounds the result to 0..=100"
+)]
 pub fn recency_score_from_days(
     published_at: Option<&str>,
     max_days: i64,
@@ -439,19 +447,13 @@ pub fn recency_score_from_days(
         return 0;
     };
     let age = reference_days - pub_days;
-    if age < 0 {
+    if age < 0 || (age == 0 && max_days == 0) {
         return 100;
     }
     if max_days <= 0 || age >= max_days {
         return 0;
     }
-    #[expect(
-        clippy::as_conversions,
-        clippy::cast_precision_loss,
-        reason = "age and max_days are small day counts"
-    )]
-    let fraction = 1.0 - (age as f64) / (max_days as f64);
-    f64_to_i32_trunc(100.0 * fraction)
+    (100 * i128::from(max_days - age) / i128::from(max_days)) as i32
 }
 
 /// Computes freshness score (`0..=100`) for `item`.

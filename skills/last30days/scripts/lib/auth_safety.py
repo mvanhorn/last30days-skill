@@ -7,7 +7,7 @@ from typing import Any, Iterable, Optional
 
 _INVALID_HEADER_RE = re.compile(r"(Invalid header value\s+).*", re.IGNORECASE | re.DOTALL)
 _AUTH_SCHEME_VALUE_RE = re.compile(r"(?i)\b(Bearer|Basic|Token)\s+[^\s'\"\\]+")
-_HEADER_KEY_VALUE_RE = re.compile(r"(?i)(x-api-key\s*[:=]\s*)[^\s'\"\\,;]+")
+_HEADER_KEY_VALUE_RE = re.compile(r"(?i)((?:x-api-key|x-treg-token)\s*[:=]\s*)[^\s'\"\\,;]+")
 
 
 def normalize_header_token(raw: Any) -> tuple[Optional[str], Optional[str]]:

@@ -225,6 +225,43 @@ def test_later_page_failure_keeps_the_pages_already_fetched(monkeypatch):
     assert "error" not in result
 
 
+@pytest.mark.parametrize("tagged", [False, True])
+@pytest.mark.parametrize(("published", "expected_urls", "expected_state"), [
+    ("2026-08-10T12:00:00Z", ["https://dev.to/someone/post-1"], "partial"),
+    ("2026-10-05T12:00:00Z", [], "error"),
+])
+def test_malformed_later_page_reports_incomplete_source(
+    monkeypatch, tagged, published, expected_urls, expected_state,
+):
+    from lib import schema
+
+    monkeypatch.setattr(devto, "HISTORICAL_PER_PAGE", 1)
+    path = "/api/articles" if tagged else "/api/articles/search"
+
+    def request(method, url, **kwargs):
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.path != path:
+            return []
+        if urllib.parse.parse_qs(parsed.query).get("page") == ["1"]:
+            return [_article(1, "Rust async runtimes", tags=("rust",), published=published)]
+        return {"error": "upstream temporarily unavailable"}
+
+    monkeypatch.setattr(devto.http, "request", request)
+    subquery = schema.SubQuery(label="primary", search_query="rust", ranking_query="rust", sources=["devto"])
+    items, artifact = pipeline._retrieve_stream_impl(
+        topic="rust", subquery=subquery, source="devto",
+        config={"_devto_tags": ["rust"]} if tagged else {},
+        depth="default", date_range=("2026-08-01", "2026-08-31"),
+        runtime=None, mock=False,
+    )
+
+    assert [item["url"] for item in items] == expected_urls
+    outcome = artifact["_source_outcome"]
+    assert outcome["state"] == expected_state
+    assert "page 2" in outcome["detail"]
+    assert outcome["attempted"] is True
+
+
 def test_historical_window_keeps_the_most_engaged_in_window_articles(monkeypatch):
     rows = [
         _article(i, f"Rust post {i}", tags=("rust",), published="2026-08-10T12:00:00Z", reactions=i)

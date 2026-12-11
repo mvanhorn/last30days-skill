@@ -9,10 +9,11 @@ import re
 import unicodedata
 from collections import Counter
 from contextlib import nullcontext
+from dataclasses import replace
 from threading import Event
 
 from . import (
-    categories, competitors, entity_extract, http, jobs_story, log, polymarket, providers, query, relevance,
+    categories, competitors, entity_extract, http, jobs_story, log, podcasts, polymarket, providers, query, relevance,
     schema,
 )
 
@@ -23,9 +24,11 @@ DISCOVERY_SOURCE_ORDER = ("reddit", "hackernews", "digg", "x")
 
 # Installed/opted-in lanes that can be backfilled into a host plan.
 HOST_PLAN_BACKFILL_SOURCES = (
+    "podcasts",
     "digg",
     "arxiv",
     "techmeme",
+    "news_rss",
     "bluesky",
     "truthsocial",
     "stocktwits",
@@ -129,14 +132,14 @@ QUICK_SOURCE_PRIORITY = {
     "prediction": ["polymarket", "x", "xquik", "hackernews", "reddit", "youtube"],
 }
 SOURCE_PRIORITY = {
-    "factual": ["hackernews", "reddit", "x", "youtube"],
-    "product": ["jobs", "youtube", "reddit", "x", "tiktok", "hackernews"],
-    "concept": ["hackernews", "reddit", "x", "youtube"],
-    "opinion": ["reddit", "x", "stocktwits", "dripstack", "youtube", "hackernews"],
-    "how_to": ["youtube", "reddit", "x", "hackernews"],
-    "comparison": ["reddit", "x", "hackernews", "youtube"],
-    "breaking_news": ["x", "stocktwits", "reddit", "hackernews", "youtube", "polymarket"],
-    "prediction": ["polymarket", "stocktwits", "dripstack", "x", "hackernews", "reddit", "youtube"],
+    "factual": ["hackernews", "reddit", "x", "youtube", "podcasts"],
+    "product": ["jobs", "youtube", "podcasts", "reddit", "x", "tiktok", "hackernews"],
+    "concept": ["hackernews", "reddit", "x", "youtube", "podcasts"],
+    "opinion": ["reddit", "x", "stocktwits", "dripstack", "youtube", "podcasts", "hackernews"],
+    "how_to": ["youtube", "podcasts", "reddit", "x", "hackernews"],
+    "comparison": ["reddit", "x", "hackernews", "youtube", "podcasts"],
+    "breaking_news": ["x", "stocktwits", "reddit", "hackernews", "youtube", "podcasts", "polymarket"],
+    "prediction": ["polymarket", "stocktwits", "dripstack", "x", "hackernews", "reddit", "youtube", "podcasts"],
 }
 SOURCE_LIMITS = {
     "quick": {
@@ -162,6 +165,7 @@ SOURCE_CAPABILITIES = {
     "x": {"discussion", "social"},
     "xquik": {"discussion", "social"},
     "youtube": {"video", "video_longform", "discussion"},
+    "podcasts": {"video", "video_longform", "discussion"},
     "tiktok": {"video", "video_shortform", "social"},
     "instagram": {"video", "video_shortform", "social"},
     "hackernews": {"discussion", "link"},
@@ -177,6 +181,7 @@ SOURCE_CAPABILITIES = {
     "digg": {"discussion", "social", "link"},
     "arxiv": {"reference", "analysis", "link"},
     "techmeme": {"discussion", "link", "reference"},
+    "news_rss": {"discussion", "link", "reference"},
     "trustpilot": {"reference", "company_signal", "social"},
     "amazon": {"reference", "company_signal", "product_signal"},
     "meta_ads": {"reference", "company_signal", "product_signal"},
@@ -286,6 +291,25 @@ def validate_external_plan(raw: dict) -> None:
     if not isinstance(anchors, list) or not all(_is_identity_anchor(a) for a in anchors):
         raise ValueError("person_identity_anchors must be an array of non-empty strings")
     polymarket_hints(raw.get("polymarket_hints"))
+
+    raw_pod_channels = raw.get("podcast_channels")
+    if raw_pod_channels is not None:
+        if not isinstance(raw_pod_channels, list) or not all(
+            isinstance(ch, str) and ch.strip() for ch in raw_pod_channels
+        ):
+            raise ValueError("podcast_channels must be an array of non-empty YouTube @handles or UC channel IDs")
+        valid_pod_ch, invalid_pod_ch = podcasts.parse_podcast_channels(
+            raw_pod_channels, cap=podcasts.MAX_PODCAST_CHANNELS + 1,
+        )
+        if invalid_pod_ch:
+            raise ValueError(
+                "podcast_channels contains invalid YouTube handle/channel ID(s): "
+                + ", ".join(invalid_pod_ch)
+            )
+        if len(valid_pod_ch) > podcasts.MAX_PODCAST_CHANNELS:
+            raise ValueError(
+                f"podcast_channels accepts at most {podcasts.MAX_PODCAST_CHANNELS} entries"
+            )
 
     omit_sources = raw.get("omit_sources", [])
     if not isinstance(omit_sources, list) or not all(
@@ -709,10 +733,12 @@ def _sanitize_source_weights(
     else:
         default_weight = 1.0
     for source in eligible_sources:
-        source_weights.setdefault(source, default_weight)
+        weight = default_weight * 0.6 if source == "news_rss" else default_weight
+        source_weights.setdefault(source, weight)
     if intent_hint in DEFAULT_INTENT_CAPABILITIES and depth != "quick":
         for source in _default_sources_for_intent(intent_hint, eligible_sources):
-            source_weights.setdefault(source, default_weight)
+            weight = default_weight * 0.6 if source == "news_rss" else default_weight
+            source_weights.setdefault(source, weight)
     return _normalize_weights(source_weights)
 
 
@@ -760,9 +786,8 @@ def _sanitize_plan(
     if not isinstance(raw_subqueries, list):
         raw_subqueries = []
     max_subqueries = _max_subqueries(intent_hint, topic)
-    if honor_plan_sources:
-        raw_subqueries = raw_subqueries[:max_subqueries]
-    # A malformed provider row should not cost a usable query its slot.
+    # Only usable subqueries count against the cap; an external lane can be
+    # unavailable under the current configuration or source selection.
     for index, subquery in enumerate(raw_subqueries, start=1):
         if not isinstance(subquery, dict):
             continue
@@ -834,7 +859,7 @@ def _sanitize_plan(
 
     intent = intent_hint
     freshness_mode = str(raw.get("freshness_mode") or _default_freshness(intent)).strip()
-    if intent == "how_to":
+    if intent == "how_to" and not honor_plan_sources:
         freshness_mode = "evergreen_ok"
     cluster_mode = str(raw.get("cluster_mode") or _default_cluster_mode(intent)).strip()
     if enablement_override:
@@ -859,7 +884,7 @@ def _sanitize_plan(
         freshness_mode=freshness_mode,
         cluster_mode=cluster_mode,
         raw_topic=topic,
-        subqueries=_normalize_subquery_weights(
+        subqueries=_normalize_subquery_weights(_unique_subquery_labels(
             _trim_subqueries_for_depth(
                 subqueries,
                 intent,
@@ -868,14 +893,35 @@ def _sanitize_plan(
                 requested_sources=requested_sources,
                 honor_plan_sources=honor_plan_sources,
             )
-        ),
+        )),
         source_weights=source_weights,
         notes=[note.strip() for note in notes if isinstance(note, str) and note.strip()]
         + (_enablement_notes(topic) if not honor_plan_sources and intent == "how_to" and _is_enablement(topic) else []),
         person_identity_anchors=[a.strip() for a in anchors if _is_identity_anchor(a)],
         polymarket_hints=hints,
         jobs_queries=jobs_story.clean_terms(raw.get("jobs_queries")),
+        podcast_channels=podcasts.parse_podcast_channels(
+            raw.get("podcast_channels") if isinstance(raw.get("podcast_channels"), list) else None,
+            cap=podcasts.MAX_PODCAST_CHANNELS,
+        )[0],
     )
+
+
+def _unique_subquery_labels(subqueries: list[schema.SubQuery]) -> list[schema.SubQuery]:
+    # Retrieval, ranking, and provenance use the label as a stream key.
+    reserved = {query.label for query in subqueries}
+    used: set[str] = set()
+    out = []
+    for query in subqueries:
+        if query.label in used:
+            suffix = 2
+            while f"{query.label}-{suffix}" in reserved:
+                suffix += 1
+            query = replace(query, label=f"{query.label}-{suffix}")
+            reserved.add(query.label)
+        used.add(query.label)
+        out.append(query)
+    return out
 
 
 def _normalize_subquery_weights(subqueries: list[schema.SubQuery]) -> list[schema.SubQuery]:
@@ -1280,6 +1326,8 @@ def _default_cluster_mode(intent: str) -> str:
 
 def _default_source_weights(intent: str, sources: list[str]) -> dict[str, float]:
     base = {source: 1.0 for source in sources}
+    if "news_rss" in base:
+        base["news_rss"] = 0.75 if intent == "breaking_news" else 0.55
     if intent == "prediction":
         for source, bonus in {"polymarket": 2.5, "x": 1.3}.items():
             if source in base:
@@ -1424,6 +1472,12 @@ _INTENT_MODIFIER_PATTERNS = (
     "how i use",
 )
 
+# Word-boundary match: a substring test treats "preview" as a "review" topic
+# (and would fan out paraphrase subqueries for "Figma preview").
+_INTENT_MODIFIER_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(p) for p in _INTENT_MODIFIER_PATTERNS) + r")\b"
+)
+
 
 def _has_intent_modifier(topic: str) -> bool:
     """Return True if the topic contains an intent modifier phrase.
@@ -1433,8 +1487,7 @@ def _has_intent_modifier(topic: str) -> bool:
     exact phrase. Intent modifiers should be stripped from search_query
     and paraphrased across multiple subqueries.
     """
-    text = topic.lower()
-    return any(pattern in text for pattern in _INTENT_MODIFIER_PATTERNS)
+    return _INTENT_MODIFIER_RE.search(topic.lower()) is not None
 
 
 def _intent_modifier_subqueries(

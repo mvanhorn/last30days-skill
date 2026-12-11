@@ -52,6 +52,9 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/skills/last30days/scripts
         run: uv run python -m unittest tests.test_subproc -v
 
+      - name: Check installed CLI discovery on Windows
+        run: uv run pytest tests/test_health_probe_taxonomy.py tests/test_windows_printing_press_path.py
+
   eval:
     runs-on: ubuntu-latest
     permissions:
@@ -82,7 +85,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.25.5"
           cache-dependency-path: mcp/go.sum

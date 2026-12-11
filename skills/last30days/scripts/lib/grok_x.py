@@ -5,7 +5,7 @@ The `grok` CLI (https://x.ai/cli) exposes X search tools natively
 Reaching X through it needs no X account, no browser cookies, and no
 `XAI_API_KEY` — only an installed and signed-in `grok`.
 
-Install: npm i -g @xai-official/grok   (or the installer script at https://x.ai/cli/install.sh)
+Install: npm i -g @xai-official/grok   (see https://docs.grok.com/ for other install options)
 Auth:    grok login
 
 Invocation constraints, all measured, all load-bearing:
