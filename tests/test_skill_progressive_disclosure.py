@@ -160,14 +160,39 @@ def test_skill_archive_keeps_runtime_without_development_assets(packaged_skill):
         assert len(files) <= 200
         assert "last30days/scripts/lib/vendor/bird-search/bird-search.mjs" in files
         assert "last30days/scripts/watchlist.py" in files
+        assert "last30days/scripts/setup-keychain.sh" in files
+        assert "last30days/scripts/setup-pass.sh" in files
         assert not any(path.startswith(("last30days/assets/", "last30days/agents/")) for path in files)
         assert files.isdisjoint(
             f"last30days/scripts/{name}"
             for name in (
-                "build-skill.sh", "compare.sh", "evaluate_search_quality.py", "verify_v3.py",
+                "build-skill.sh", "compare.sh", "evaluate_search_quality.py",
+                "reddit_canary.py", "verify_v3.py", "x_lane_parity.py",
                 "test_device_auth.py", "test-v1-vs-v2.sh",
             )
         )
+        # No packaged file may be hidden by .skillignore (issue #1863).
+        ignore_text = (SKILL_ROOT / ".skillignore").read_text(encoding="utf-8")
+        ignore_entries = [
+            line.strip()
+            for line in ignore_text.splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        rel_files = {path.removeprefix("last30days/") for path in files}
+        hidden = []
+        from fnmatch import fnmatch
+        for rel in sorted(rel_files):
+            basename = rel.rsplit("/", 1)[-1]
+            for pat in ignore_entries:
+                if pat.endswith("/"):
+                    if rel.startswith(pat) or f"/{pat}" in f"/{rel}":
+                        hidden.append((rel, pat))
+                elif "/" in pat:
+                    if fnmatch(rel, pat):
+                        hidden.append((rel, pat))
+                elif fnmatch(rel, pat) or fnmatch(basename, pat):
+                    hidden.append((rel, pat))
+        assert not hidden, f"Packaged files excluded by .skillignore: {hidden}"
 
 
 @pytest.fixture
