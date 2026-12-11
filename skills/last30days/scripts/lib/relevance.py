@@ -8,7 +8,7 @@ The score is intentionally query-centric:
 
 import re
 from itertools import pairwise
-from typing import Iterator, List, Optional, Set
+from typing import List, Optional, Set
 
 from . import cjk
 
@@ -135,17 +135,17 @@ def _as_prepared(query: "str | PreparedQuery") -> PreparedQuery:
     return query if isinstance(query, PreparedQuery) else PreparedQuery(query)
 
 
-def _hashtag_words(tag: str) -> Iterator[str]:
-    """Keep each underscore-delimited word and its CamelCase parts."""
-    for part in tag.split("_"):
-        yield part.lower()
-        start = 0
-        for i in range(1, len(part)):
-            if part[i].isupper() and (part[i - 1].islower() or part[i + 1:i + 2].islower()):
-                yield part[start:i].lower()
-                start = i
-        if start:
-            yield part[start:].lower()
+def _hashtag_boundaries(tag: str) -> Set[int]:
+    """Locate underscores and CamelCase word breaks in the lowercased tag."""
+    boundaries = set()
+    offset = 0
+    for i, ch in enumerate(tag):
+        if ch == "_":
+            boundaries.update((offset, offset + 1))
+        elif i and ch.isupper() and (tag[i - 1].islower() or tag[i + 1:i + 2].islower()):
+            boundaries.add(offset)
+        offset += len(ch.lower())
+    return boundaries
 
 
 def token_overlap_relevance(
@@ -184,10 +184,16 @@ def token_overlap_relevance(
     if hashtags:
         tags = [tag.lower() for tag in hashtags]
         for tag, tag_lower in zip(hashtags, tags):
-            if "_" in tag or tag != tag_lower:
-                t_tokens.update(q_tokens.intersection(_hashtag_words(tag)))
+            boundaries = _hashtag_boundaries(tag) if "_" in tag or tag != tag_lower else set()
             for qt in q_tokens:
-                if qt != tag_lower and (tag_lower.startswith(qt) or tag_lower.endswith(qt)):
+                if qt != tag_lower and (
+                    tag_lower.startswith(qt)
+                    or tag_lower.endswith(qt)
+                    or any(
+                        start + len(qt) in boundaries and tag_lower.startswith(qt, start)
+                        for start in boundaries
+                    )
+                ):
                     t_tokens.add(qt)
         # Without a visible word boundary, require adjacent query words in order.
         for left, right in pairwise(prepared.normalized_phrase.split()):

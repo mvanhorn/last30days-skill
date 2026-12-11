@@ -305,28 +305,24 @@ pub(crate) fn round_2(value: f64) -> f64 {
     (value * 100.0).round_ties_even() / 100.0
 }
 
-fn hashtag_words(tag: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    for part in tag.split('_') {
-        words.push(part.to_lowercase());
-        let mut start = 0;
-        let mut previous_lower = false;
-        let mut chars = part.char_indices().peekable();
-        while let Some((i, ch)) = chars.next() {
-            if i > 0
-                && ch.is_uppercase()
-                && (previous_lower || chars.peek().is_some_and(|(_, next)| next.is_lowercase()))
-            {
-                words.push(part[start..i].to_lowercase());
-                start = i;
-            }
-            previous_lower = ch.is_lowercase();
+fn hashtag_boundaries(tag: &str) -> BTreeSet<usize> {
+    let mut boundaries = BTreeSet::new();
+    let mut offset = 0;
+    let mut previous_lower = false;
+    let mut chars = tag.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '_' {
+            boundaries.extend([offset, offset + 1]);
+        } else if offset > 0
+            && ch.is_uppercase()
+            && (previous_lower || chars.peek().is_some_and(|next| next.is_lowercase()))
+        {
+            boundaries.insert(offset);
         }
-        if start > 0 {
-            words.push(part[start..].to_lowercase());
-        }
+        previous_lower = ch.is_lowercase();
+        offset += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
     }
-    words
+    boundaries
 }
 
 /// Computes a query-centric relevance score in `[0.0, 1.0]` (`0.5` for empty queries).
@@ -352,15 +348,20 @@ pub fn token_overlap_relevance(query: &PreparedQuery, text: &str, hashtags: &[St
     if !hashtags.is_empty() {
         let tags: Vec<_> = hashtags.iter().map(|tag| tag.to_lowercase()).collect();
         for (raw, tag) in hashtags.iter().zip(&tags) {
-            if raw.contains('_') || raw != tag {
-                t_tokens.extend(
-                    hashtag_words(raw)
-                        .into_iter()
-                        .filter(|word| query.q_tokens.contains(word)),
-                );
-            }
+            let boundaries = if raw.contains('_') || raw != tag {
+                hashtag_boundaries(raw)
+            } else {
+                BTreeSet::new()
+            };
             for qt in &query.q_tokens {
-                if qt != tag && (tag.starts_with(qt) || tag.ends_with(qt)) {
+                if qt != tag
+                    && (tag.starts_with(qt)
+                        || tag.ends_with(qt)
+                        || boundaries.iter().any(|&start| {
+                            let end = start + qt.len();
+                            boundaries.contains(&end) && tag.get(start..end) == Some(qt.as_str())
+                        }))
+                {
                     t_tokens.insert(qt.clone());
                 }
             }
