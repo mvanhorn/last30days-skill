@@ -50,8 +50,8 @@ _NOUN_RECOMMENDATION_TOPIC = re.compile(
 )
 _EXPLANATORY_TOPIC = re.compile(
     r"^\s*(?:(?:an?|the)\s+)?(?:(?:please|(?:can|could|would)\s+you)\s+)?"
-    r"(?:how|why|tutorial|guide|explain|explanation"
-    r"|explainer|understanding|analysis|overview|study|research)\b",
+    r"(?:(?:how|why|explain)\b|(?:tutorial|guide|explanation|explainer"
+    r"|understanding|analysis|overview|study|research)\s+(?:on|of|about|into|to)\b)",
     re.IGNORECASE,
 )
 _EXPLICIT_RECOMMENDATION_REQUEST = re.compile(
@@ -61,7 +61,8 @@ _EXPLICIT_RECOMMENDATION_REQUEST = re.compile(
     re.IGNORECASE,
 )
 _EXPLANATORY_REQUEST_OBJECT = re.compile(
-    r"\b(?:an?\s+)?(?:explanations?|tutorials?|guides?|analysis|overview|study|research)\b",
+    r"\b(?:an?|the)\s+(?:explanation|tutorial|guide|analysis|overview|study"
+    r"|research)\s+(?:on|of|about|into|to)\b",
     re.IGNORECASE,
 )
 _EXPLANATORY_PREFIX_VERB = re.compile(
@@ -95,7 +96,7 @@ def is_recommendation_run(intent: str | None, *topics: str | None) -> bool:
         if _STRONG_RECOMMENDATION_TOPIC.search(value):
             return True
         match = _NOUN_RECOMMENDATION_TOPIC.search(value)
-        if not match or normalized_intent == "how_to" or _EXPLANATORY_TOPIC.search(value):
+        if not match or _EXPLANATORY_TOPIC.search(value):
             continue
         prefix = value[:match.start()]
         if _EXPLANATORY_REQUEST_OBJECT.search(prefix):
