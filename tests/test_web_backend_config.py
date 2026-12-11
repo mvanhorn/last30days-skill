@@ -69,7 +69,7 @@ def test_resolve_and_competitor_discovery_accept_explicit_keyless_pin(monkeypatc
 
 def test_competitor_discovery_does_not_call_exa_when_another_backend_is_pinned(monkeypatch):
     config = {"LAST30DAYS_WEB_BACKEND": "parallel-mcp", "EXA_API_KEY": "dummy"}
-    monkeypatch.setattr(competitors, "_exa_competitors", lambda *args: pytest.fail("unexpected paid Exa call"))
+    monkeypatch.setattr(competitors, "_exa_competitor_items", lambda *args: pytest.fail("unexpected paid Exa call"))
     monkeypatch.setattr(grounding, "web_search", lambda *args, **kwargs: ([], {}))
     assert competitors.discover_competitors("Acme", 2, config, is_company=True) == []
 

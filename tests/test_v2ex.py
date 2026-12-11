@@ -161,6 +161,23 @@ def test_parse_maps_topic_fields():
     assert 0 < item["relevance"] <= 1
 
 
+def test_parse_keeps_valid_topics_when_rows_or_counts_are_malformed():
+    topics = [
+        _hit(1, "Claude Code one", replies="12 replies")["_source"],
+        None,
+        "unavailable",
+        _hit(2, "Claude Code two", replies={"total": 8})["_source"],
+        _hit(3, "Claude Code three", replies=-4)["_source"],
+    ]
+    items = v2ex.parse_v2ex_response({"topics": topics}, query="claude code")
+    assert [item["id"] for item in items] == ["1", "2", "3"]
+    assert [item["engagement"]["replies"] for item in items] == [0, 0, 0]
+
+
+def test_parse_treats_non_list_topics_as_empty():
+    assert v2ex.parse_v2ex_response({"topics": {"id": 1}}) == []
+
+
 def test_normalized_item_uses_v2ex_container():
     [item] = _source_items([_hit(1, "Claude Code 体验", content="claude code 很好用")])
     assert item.source == "v2ex"

@@ -197,6 +197,55 @@ def test_search_merges_dated_store_sightings(tmp_path, monkeypatch):
     assert "2.1K engagement" in render.render_library_search("MCP servers", matches)
 
 
+def test_store_search_limits_findings_not_per_run_sightings(tmp_path, monkeypatch):
+    store_db = tmp_path / "research.db"
+    monkeypatch.setattr(store, "_db_override", store_db)
+    store.init_db()
+    topic = store.add_topic("OpenClaw")
+
+    def finding(url: str, title: str) -> dict:
+        return {
+            "source": "reddit",
+            "source_url": url,
+            "source_title": title,
+            "content": title,
+            "summary": title,
+            "engagement_score": 10,
+            "relevance_score": 0.9,
+        }
+
+    runs = [store.record_run(topic["id"], status="completed")]
+    store.store_findings(
+        runs[0], topic["id"], [finding("https://example.com/security", "OpenClaw security concerns")]
+    )
+    for _ in range(8):
+        run_id = store.record_run(topic["id"], status="completed")
+        store.store_findings(
+            run_id, topic["id"], [finding("https://example.com/great", "OpenClaw is great")]
+        )
+        runs.append(run_id)
+    with sqlite3.connect(store_db) as conn:
+        for day, run_id in enumerate(runs, start=10):
+            conn.execute(
+                "UPDATE research_runs SET run_date = ? WHERE id = ?",
+                (f"2026-06-{day} 12:00:00", run_id),
+            )
+        conn.commit()
+
+    matches = library_index.search(
+        "OpenClaw",
+        limit=6,
+        db_path=tmp_path / "missing-library.db",
+        store_db_path=store_db,
+    )
+
+    by_headline = {m.headline: m for m in matches}
+    assert len(matches) == 2
+    assert set(by_headline) == {"OpenClaw is great", "OpenClaw security concerns"}
+    # The repeated finding is reported at its most recent sighting.
+    assert by_headline["OpenClaw is great"].published_date.isoformat() == "2026-06-18"
+
+
 def test_corrupt_index_is_rebuilt_from_scanned_library(tmp_path):
     memory = tmp_path / "memory"
     memory.mkdir()

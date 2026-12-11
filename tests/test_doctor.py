@@ -820,6 +820,18 @@ class YoutubeCommentsFixLine(unittest.TestCase):
         note = record["note"].lower()
         self.assertNotIn("comment text needs", note)
 
+    def test_no_comment_setup_when_comments_opted_out(self):
+        """yt-dlp installed and EXCLUDE_SOURCES=youtube_comments -> the user
+        turned comments off on purpose, so there is nothing to set up: no
+        comment caveat and no signup fix."""
+        record = _build(
+            {"EXCLUDE_SOURCES": "youtube_comments"},
+            probe_map={"yt-dlp": health.OK},
+        )["sources"]["youtube"]
+        self.assertEqual("ok", record["status"])
+        self.assertNotIn("comment text needs", (record.get("note") or "").lower())
+        self.assertFalse(record.get("fix"), "an explicit opt-out needs no fix")
+
     def test_comment_caveat_fires_when_ytdlp_absent_but_sc_backs_youtube(self):
         """No yt-dlp, but an SC key keeps YouTube itself alive. Comments then
         still need the youtube_comments opt-in, so the caveat must surface —
@@ -2113,6 +2125,10 @@ class HostFingerprintAndCache(unittest.TestCase):
         base = doctor._config_fingerprint({})
         self.assertNotEqual(base, doctor._config_fingerprint({"LAST30DAYS_HOST": "grok-bot"}))
         self.assertNotEqual(base, doctor._config_fingerprint({"LAST30DAYS_X_HOST_LANE": "1"}))
+        self.assertNotEqual(
+            doctor._config_fingerprint({"LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.com"}),
+            doctor._config_fingerprint({"LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.co.uk"}),
+        )
         self.assertNotEqual(base, doctor._config_fingerprint({"X_BEARER_TOKEN": "dummy-x-bearer-secret-000"}))
         self.assertIn("X_BEARER_TOKEN", doctor.KEY_PRESENCE_VARS)
         self.assertIn("X_BEARER_TOKEN", doctor._SECRET_CONFIG_VARS)
@@ -2271,6 +2287,71 @@ class UnsubstitutedTemplateReporting(unittest.TestCase):
         self.assertNotIn(
             "unsubstituted config template(s)", doctor.render_text(_build({}))
         )
+
+
+class AmazonOnTreg(unittest.TestCase):
+    """Without the Bright Data CLI, TREG_API_KEY serves Amazon on amazon.com."""
+
+    TREG = {"TREG_API_KEY": "dummy-treg-secret-000"}
+
+    def _build(self, config):
+        with _Hermetic(), mock.patch("lib.brightdata.is_installed", return_value=False):
+            return doctor.build_report(dict(config))
+
+    def test_opted_in_treg_only_amazon_is_ready_on_treg(self):
+        record = self._build({**self.TREG, "INCLUDE_SOURCES": "amazon"})["sources"]["amazon"]
+        self.assertEqual("ok", record["status"])
+        self.assertEqual("treg", record["active_backend"])
+        self.assertNotIn("npm", record["fix"])
+        # No required brightdata CLI record, so the source is not NOT WORKING.
+        self.assertNotIn("cli", record)
+        self.assertNotEqual(doctor.AUDIT_NOT_WORKING, record["audit_state"])
+
+    def test_not_opted_in_is_opt_in_on_treg(self):
+        record = self._build(dict(self.TREG))["sources"]["amazon"]
+        self.assertEqual("opt-in", record["status"])
+        self.assertEqual("treg", record["active_backend"])
+
+    def test_other_marketplace_says_why_treg_cannot_serve(self):
+        record = self._build({
+            **self.TREG, "INCLUDE_SOURCES": "amazon",
+            "LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.co.uk",
+        })["sources"]["amazon"]
+        self.assertNotEqual("ok", record["status"])
+        self.assertIn("amazon.com storefront only", record["note"])
+
+    def test_treg_key_wins_even_when_bright_data_is_ready(self):
+        with _Hermetic(probe_map={"brightdata": health.OK}), \
+             mock.patch("lib.brightdata.is_installed", return_value=True), \
+             mock.patch("lib.brightdata.has_credentials", return_value=True):
+            record = doctor.build_report(
+                {**self.TREG, "INCLUDE_SOURCES": "amazon"}
+            )["sources"]["amazon"]
+        self.assertEqual("treg", record["active_backend"])
+
+    def test_bright_data_without_a_treg_key_keeps_the_cli_backend(self):
+        with _Hermetic(probe_map={"brightdata": health.OK}), \
+             mock.patch("lib.brightdata.is_installed", return_value=True), \
+             mock.patch("lib.brightdata.has_credentials", return_value=True):
+            record = doctor.build_report({"INCLUDE_SOURCES": "amazon"})["sources"]["amazon"]
+        self.assertEqual("ok", record["status"])
+        self.assertNotEqual("treg", record["active_backend"])
+        self.assertEqual("brightdata", record["cli"]["name"])
+
+    def test_live_probe_skips_the_amazon_cli_on_treg(self):
+        probed = []
+
+        def fake_probe(name, config, timeout):
+            probed.append(name)
+            return {"ok": True, "detail": "stub", "probed": True}
+
+        with mock.patch("lib.brightdata.is_installed", return_value=False), \
+             mock.patch("lib.doctor._probe_source", side_effect=fake_probe):
+            doctor._probe_sources(dict(self.TREG), 1)
+            self.assertNotIn("amazon", probed)
+            probed.clear()
+            doctor._probe_sources({}, 1)
+        self.assertIn("amazon", probed)
 
 
 if __name__ == "__main__":
