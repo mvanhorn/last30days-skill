@@ -35,7 +35,7 @@ from html import unescape
 from typing import Any, Callable
 from urllib.parse import quote, urlencode, urljoin, urlparse
 
-from . import dates, grounding, health, http, jobs_digest, jobs_story, jobs_teams, log
+from . import dates, env, grounding, health, http, jobs_digest, jobs_story, jobs_teams, log
 from .job_boards import detect as board_detect
 from .job_boards import robots as board_robots
 
@@ -623,7 +623,7 @@ def search_jobs(
     config: dict[str, Any],
     *,
     depth: str = "default",
-    web_backend: str = "auto",
+    web_backend: str | None = None,
     explicit: bool = False,
     site: str = "",
     entity_count: int = 1,
@@ -645,6 +645,7 @@ def search_jobs(
     it has: the rows read so far, or nothing with the reason under
     ``_source_outcome``.
     """
+    web_backend = env.web_backend(config, web_backend)
     company = company.strip()
     if not company:
         return [], {}
@@ -1694,7 +1695,7 @@ def _find_careers_page(
     date_range: tuple[str, str],
     config: dict[str, Any],
     *,
-    backend: str = "auto",
+    backend: str | None = None,
     site: str = "",
 ) -> tuple[str | None, str | None, str]:
     """Find and fetch the company's careers page HTML.
@@ -1713,6 +1714,7 @@ def _find_careers_page(
     and ``via`` is how the page was reached (``site``, ``guess`` or
     ``search``, as ``_found_via`` says). Never raises.
     """
+    backend = env.web_backend(config, backend)
     # Only a host guessed from the company's name may turn out not to exist.
     guessed = not (site and _host(site))
     kept: tuple[str, str, str] | None = None
@@ -2042,7 +2044,7 @@ def _search_for_careers_url(
     date_range: tuple[str, str],
     config: dict[str, Any],
     *,
-    backend: str = "auto",
+    backend: str | None = None,
 ) -> str | None:
     """Use the configured web backend to locate the careers page URL."""
     try:
@@ -3175,7 +3177,7 @@ def search_jobs_web(
     date_range: tuple[str, str],
     config: dict[str, Any],
     *,
-    backend: str = "auto",
+    backend: str | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Fallback to the configured web search, for job postings only.
 
@@ -3186,6 +3188,7 @@ def search_jobs_web(
     redirect links, encyclopedia and news pages, job aggregators and the
     company's own careers landing page are not roles.
     """
+    backend = env.web_backend(config, backend)
     if backend == "none":
         return [], {}
     query = f'{company} careers jobs hiring'

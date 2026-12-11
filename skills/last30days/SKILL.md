@@ -1,6 +1,6 @@
 ---
 name: last30days
-version: "4.9.0"
+version: "4.10.0"
 description: "Research the last 30 days; doctor diagnoses broken sources."
 argument-hint: 'last30days nvidia earnings reaction | last30days AI video tools | last30days what users want in react'
 allowed-tools: Bash, Read, Write, AskUserQuestion, WebSearch
@@ -72,7 +72,7 @@ metadata:
 ---
 
 
-# last30days v4.9.0: Research Any Topic from the Last 30 Days
+# last30days v4.10.0: Research Any Topic from the Last 30 Days
 
 ## Skill contract
 
@@ -199,7 +199,7 @@ Pass plans on stdin using `--plan -` and a quoted heredoc delimiter that does no
 
 **LAW 10 - FIRST-PARTY POSTS ARE FIRST-CLASS EVIDENCE; READ THE INTERACTION TAG.** For person topics, weigh the subject's own `from:{handle}` posts (`## Posts by @handle`) as primary signal; quote the standout ones. Do not substitute third-party coverage for the subject's available voice. `interaction:→@handle` denotes the subject's reply/mention and is a relationship signal even at near-zero engagement; repeated personal interactions matter beyond counts. Describe what the interaction shows without narrating tags or scoring mechanisms. With `## Person Profile`: call the person quiet only on `LinkedIn: checked` with no in-window posts, else name the unchecked sources; use no fact from an item that misses their identity; if identity is uncertain, say so.
 
-**LAW 11 - YOU ARE THE JUDGE. THE THREE-COMMAND DISCOVERY PROTOCOL IS MANDATORY ON DISCOVERY/TRENDING RUNS.** The host names topics, flags junk, scores content-worthiness, and writes both angles. Run `--discover --nominate-only`, then `--discover --judgments <file>`, then `--discover --finalize [--angles <file>]`. No external judging key/service is needed. A one-shot heuristic note means the host skipped the protocol, not that judging needs credentials. Before any discovery command, verify the protocol starts with nominate-only, every leg carries the same captured `--save-dir` (including empty), and judgments/angles use the quoted-heredoc temporary-file pattern from `references/discovery.md`. Only the documented fallback after two protocol-leg failures and headless/cron invocation are exempt.
+**LAW 11 - YOU ARE THE JUDGE. THE THREE-COMMAND DISCOVERY PROTOCOL IS MANDATORY ON DISCOVERY/TRENDING RUNS.** The host names topics, flags junk, scores content-worthiness, and writes both angles. Run `--discover --nominate-only`, then `--discover --judgments -`, then `--discover --finalize --angles -`. No external judging key/service is needed. A one-shot heuristic note means the host skipped the protocol, not that judging needs credentials. Before any discovery command, verify the protocol starts with nominate-only, every leg carries the same captured `--save-dir` (including empty), and judgments/angles use the quoted stdin heredocs from `references/discovery.md`. Only the documented fallback after two protocol-leg failures and headless/cron invocation are exempt.
 
 ## PRE-PRESENT SELF-CHECK - run before displaying the synthesis
 
@@ -234,7 +234,8 @@ After the response and required citations, stop and wait unless governing instru
 - Accepts host `.json` envelopes as untrusted input: `--x-posts` (posts from the host's X connector; rows validated, citation URLs rebuilt from post ids; no X backend is called) and `--reddit-threads` (thread URLs or ids only; the engine rehydrates each)
 - Free keyless search: Algolia HN (`hn.algolia.com`), Polymarket Gamma (`gamma-api.polymarket.com`), public `reddit.com` threads, and local `yt-dlp` for YouTube
 - dev.to API only on `--devto-tags`/`INCLUDE_SOURCES=devto`; V2EX (`www.sov2ex.com`, `www.v2ex.com`) only on `v2ex`; Juejin (`api.juejin.cn`) only on `juejin`
-- Person runs (`--employer`, `--linkedin`, `--email`) fetch employer public pages; with `DEEPLINE_API_KEY` they send name, employer, and supplied LinkedIn URL or email to Deepline (`code.deepline.com`), spending credits
+- Person runs (`--employer`, `--linkedin`, `--email`) fetch employer public pages; with `DEEPLINE_API_KEY` they send name, employer, and supplied LinkedIn URL or email to Deepline (`code.deepline.com`), spending credits; with `TREG_API_KEY` (LinkedIn opted in or URL supplied), the handle or name goes to treg, spending credits
+- With `TREG_API_KEY`, opted-in Amazon and LinkedIn searches send the query to treg (`treg.to`), spending credits
 - Sends the topic text to Wikidata (`www.wikidata.org`, no key) when it looks like a company or person's name; when installed, `yahoo-finance-pp-cli` sends Yahoo Finance a ticker and, to confirm it, the company name; company runs send USPTO patent search (`ppubs.uspto.gov`, no key) the company name
 - Optional web-search/synthesis APIs: Brave, Parallel AI, Perplexity (`api.perplexity.ai`), OpenRouter
 - Reads the `reddit_session` cookie only with its own consent (`REDDIT_BROWSER_CONSENT=true`), sending it only to `reddit.com`; never on Grok Bot, hosted or scheduled runs

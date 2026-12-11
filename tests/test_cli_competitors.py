@@ -24,6 +24,24 @@ def _parse(*argv: str):
 
 
 class CompetitorsCliTests(unittest.TestCase):
+    def test_historical_peer_lookup_uses_the_requested_research_window(self):
+        argv = ["last30days", "Acme", "--competitors", "2", "--days", "7", "--as-of", "2024-01-15", "--mock"]
+        windows = []
+
+        def search(_query, window, _config):
+            windows.append(window)
+            label = "Historic" if window == ("2024-01-08", "2024-01-15") else "Current"
+            return [{"title": label + " Alpha"}, {"title": label + " Beta"}], {}
+
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(
+            cli.env, "get_config", return_value={"BRAVE_API_KEY": "fixture"},
+        ), mock.patch("lib.grounding.web_search", side_effect=search), mock.patch.object(
+            fanout, "run_competitor_fanout", return_value=[],
+        ) as dispatch, redirect_stderr(io.StringIO()):
+            cli.main()
+        self.assertEqual(windows, [("2024-01-08", "2024-01-15")] * 3)
+        self.assertEqual(dispatch.call_args.kwargs["competitors"], ["Historic Alpha", "Historic Beta"])
+
     def test_flag_absent_returns_disabled(self):
         args = _parse("Kanye West")
         enabled, count, explicit = cli.resolve_competitors_args(args)

@@ -8,7 +8,7 @@ from datetime import date, datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
 
-from . import dates, schema, x_envelope
+from . import dates, reddit_enrich, schema, x_envelope
 
 
 def _parse_iso_day(value: str | None) -> str | None:
@@ -198,6 +198,39 @@ def normalize_source_items(
     return filtered
 
 
+def _comment_score(value: Any) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def select_text_comments(
+    rows: object,
+    limit: int,
+    *,
+    like_key: str | None = None,
+    text_keys: tuple[str, ...] = ("text",),
+) -> list[tuple[dict[str, Any], str]]:
+    """Select nonblank replies in provider order, or by descending likes with stable ties."""
+    if not isinstance(rows, list) or limit <= 0:
+        return []
+    selected = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        for key in text_keys:
+            text = row.get(key)
+            if isinstance(text, str) and (text := text.strip()):
+                selected.append((row, text))
+                break
+        if like_key is None and len(selected) == limit:
+            return selected
+    if like_key is not None:
+        selected.sort(key=lambda entry: _comment_score(entry[0].get(like_key)), reverse=True)
+    return selected[:limit]
+
+
 def _remap_comments(
     raw: list[Any],
     score_keys: tuple[str, ...],
@@ -228,10 +261,7 @@ def _remap_comments(
         if score is None and preserve_absent_score:
             normalized_score = None
         else:
-            try:
-                normalized_score = int(score or 0)
-            except (TypeError, ValueError):
-                normalized_score = 0
+            normalized_score = _comment_score(score)
         entry: dict[str, Any] = {
             "score": normalized_score,
             "excerpt": str(excerpt or "")[:400],
@@ -392,6 +422,7 @@ def _normalize_reddit(
     from_date: str,
     to_date: str,
 ) -> schema.SourceItem:
+    item = reddit_enrich.comments_through(item, to_date)
     top_comments = item.get("top_comments") or []
     comment_text = _join_comment_excerpts(top_comments, "excerpt")
     post_author = str(item.get("author") or "").strip()
@@ -537,11 +568,14 @@ def _normalize_youtube(
     from_date: str,
     to_date: str,
 ) -> schema.SourceItem:
-    transcript = str(item.get("transcript_snippet") or "").strip()
+    raw_transcript = item.get("transcript_snippet")
+    transcript = raw_transcript.strip() if isinstance(raw_transcript, str) else ""
     description = str(item.get("description") or "").strip()
     title = str(item.get("title") or "").strip()
     highlights = item.get("transcript_highlights") or []
     metadata: dict[str, Any] = {}
+    if transcript:
+        metadata["transcript_snippet"] = transcript
     if highlights:
         metadata["transcript_highlights"] = highlights
     if item.get("captions_disabled"):
@@ -673,6 +707,13 @@ def _normalize_shortform_video(
     """Shared normalizer for TikTok and Instagram (identical structure)."""
     caption = str(item.get("caption_snippet") or "").strip()
     text = str(item.get("text") or "").strip()
+    media = {}
+    kind = item.get("instagram_media_type")
+    if source == "instagram" and kind in ("photo", "carousel", "video", "reel"):
+        default_title = f"Instagram {kind}"
+        media["instagram_media_type"] = kind
+        if kind == "carousel" and item.get("carousel_media_count"):
+            media["carousel_media_count"] = item["carousel_media_count"]
     return _source_item(
         item_id=str(item.get("id") or f"{id_prefix}{index + 1}"),
         source=source,
@@ -687,6 +728,7 @@ def _normalize_shortform_video(
         why_relevant=str(item.get("why_relevant") or ""),
         snippet=caption,
         metadata={
+            **media,
             "hashtags": item.get("hashtags") or [],
             # True only when the snippet is a spoken-word transcript, not the
             # written description fetch_captions starts from.
@@ -1347,6 +1389,11 @@ def _normalize_polymarket(
                 if item.get("outcome_market_ids")
                 else {}
             ),
+            **(
+                {"lead_market_id": item["lead_market_id"]}
+                if item.get("lead_market_id")
+                else {}
+            ),
             "outcomes_remaining": item.get("outcomes_remaining"),
             # The market and price that stand for the event in the footer.
             **({"headline": item["headline"]} if item.get("headline") else {}),
@@ -1400,7 +1447,9 @@ def _normalize_github(
             "is_pr": metadata.get("is_pr", False),
             "date_is_snapshot": bool(metadata.get("date_is_snapshot")),
             **{key: metadata[key] for key in ("repo_counts_observed_at", "repo_counts_observed_on") if metadata.get(key)},
-            **({"repo_description": metadata["repo_description"]} if "repo_description" in metadata else {}),
+            **{key: metadata[key] for key in ("repo_description", "github_search_outcome", "github_review", "github_merge_actor")
+               if key in metadata},
+            **({"github_search_body": snippet_text[:400]} if "github_search_outcome" in metadata else {}),
         },
     )
 

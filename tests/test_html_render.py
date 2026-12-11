@@ -146,6 +146,30 @@ class HtmlRenderSnapshotTests(unittest.TestCase):
 
 
 class HtmlRenderBehaviorTests(unittest.TestCase):
+    def test_html_keeps_inner_fences_and_comments_inside_longer_code_blocks(self):
+        report = _report("fenced examples", ["Example"])
+        for fence in ("````", "~~~"):
+            with self.subTest(fence=fence):
+                synthesis = (
+                    f"{fence}markdown\n"
+                    "```python\n# Example\n<!-- This line is part of the example. -->\n"
+                    f"```\n{fence}\n\n## After the example"
+                )
+                rendered = html_render.render_html(report, synthesis_md=synthesis)
+                self.assertIn(
+                    "<pre><code>```python\n# Example\n"
+                    "&lt;!-- This line is part of the example. --&gt;\n```</code></pre>",
+                    rendered,
+                )
+                self.assertIn("<h2>After the example</h2>", rendered)
+                self.assertIn('<div class="engine-footer">', rendered)
+
+    def test_html_closes_an_unfinished_long_fence_before_the_engine_footer(self):
+        report = _report("fenced examples", ["Example"])
+        rendered = html_render.render_html(report, synthesis_md="````text\n```\nExample")
+        self.assertIn("<pre><code>```\nExample</code></pre>", rendered)
+        self.assertIn('<div class="engine-footer">', rendered)
+
     def test_prose_label_promotion(self):
         md = html_render._promote_prose_labels("What I learned:")
         rendered = html_render._markdown_to_html(md)

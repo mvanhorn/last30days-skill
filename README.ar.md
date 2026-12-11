@@ -1,6 +1,6 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | العربية | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md)
+[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | العربية | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md)
 
 <p align="center">
   <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days: محرك البحث الاجتماعي الوكيل رقم 1 الذي يبحث في أحاديث الناس وتفاعلهم" />
@@ -284,7 +284,7 @@ git clone https://github.com/mvanhorn/last30days-skill.git
 ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 ```
 
-يحافظ الرابط الرمزي على اتصال النسخة المثبتة بملفات المشروع أثناء تعديلها، ولإنشاء ملف `.skill` من الكود المصدري المخصص لـ`claude.ai`، شغل `bash skills/last30days/scripts/build-skill.sh` للحصول على `dist/last30days.skill`
+يحافظ الرابط الرمزي على اتصال النسخة المثبتة بملفات المشروع أثناء تعديلها، ولإنشاء ملف `.skill` من الكود المصدري المخصص لـ`claude.ai`، شغل `bash skills/last30days/scripts/build-skill.sh` للحصول على `dist/last30days.skill`. على Windows، شغّل `py -3 -I scripts/build_skill.py` في PowerShell.
 
 تعمل مصادر Reddit وتعليقاته وHacker News وPolymarket وGitHub مباشرة، إلى جانب طلبات براءات الاختراع وصفحات التوظيف لموضوع شركة، وعند أول استخدام يرشدك معالج الإعداد إلى بقية المصادر، ومنها أدوات arXiv وTechmeme المجانية
 

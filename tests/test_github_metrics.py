@@ -31,7 +31,11 @@ def _fake_json(url, **kwargs):
             merged = "is:merged" in query
             return {
                 "total_count": 3 if merged else 8,
-                "items": [{"html_url": "https://github.com/other/ext/pull/1"}] if merged else [],
+                "items": [
+                    {"html_url": "https://github.com/other/ext/pull/1"},
+                    {"html_url": "https://github.com/alice/own/pull/2"},
+                    {"html_url": "https://github.com/alice/own/pull/3"},
+                ] if merged else [],
             }
         return {"total_count": 1, "items": [{
             "title": "Real issue", "comments": 9, "reactions": {"total_count": 5},
@@ -359,3 +363,8 @@ def test_aggregate_stats_tell_total_and_contributed_prs_apart():
         _item("ext", {"stars": 5, "contributed_prs": 2}, "https://github.com/other/ext"),
     ]
     assert render._aggregate_engagement("github", items) == "5stars, 3merged, 8PRs, 2contrib"
+
+
+@pytest.mark.parametrize("n,expected", [(999_499, "999K"), (999_500, "1.0M"), (999_999, "1.0M"), (1_000_000, "1.0M")])
+def test_format_stars_rolls_over_to_millions_at_the_rounding_boundary(n, expected):
+    assert github._format_stars(n) == expected

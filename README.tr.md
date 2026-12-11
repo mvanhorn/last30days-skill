@@ -1,6 +1,6 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | Türkçe | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md)
+[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | Türkçe | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md)
 
 <p align="center">
   <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - the #1 agentic social search engine that searches people, not editors" />
@@ -275,7 +275,7 @@ git clone https://github.com/mvanhorn/last30days-skill.git
 ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 ```
 
-Sembolik bağlantı, düzenleme sırasında kurulumu çalışma ağacıyla eş tutar; tekrar kopyalamak gerekmez. `claude.ai` için `.skill` dosyasını kaynaktan derleyin: `bash skills/last30days/scripts/build-skill.sh`, `dist/last30days.skill` üretir.
+Sembolik bağlantı, düzenleme sırasında kurulumu çalışma ağacıyla eş tutar; tekrar kopyalamak gerekmez. `claude.ai` için `.skill` dosyasını kaynaktan derleyin: `bash skills/last30days/scripts/build-skill.sh`, `dist/last30days.skill` üretir. Windows’ta PowerShell üzerinden `py -3 -I scripts/build_skill.py` komutunu çalıştırın.
 
 Reddit (yorumlarla), Hacker News, Polymarket ve GitHub hemen çalışır; şirket konularında patent başvuruları ve kariyer sayfaları da. Ayar gerekmez. `/last30days` komutunu bir kez çalıştırın; sihirbaz ücretsiz arXiv ve Techmeme CLI'leri dahil diğer kaynakları 30 saniyede açar.
 

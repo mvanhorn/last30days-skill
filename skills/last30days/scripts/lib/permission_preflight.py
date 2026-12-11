@@ -53,6 +53,7 @@ PROVIDER_CREDENTIALS = {
     "brightdata": "Bright Data API key",
     "groq": "Groq API key",
     "deepline": "Deepline API key",
+    "treg": "treg API key",
     "hosted_api": "last30days hosted/proxy API key",
     "publish_password": "HTML publish password",
 }
@@ -307,6 +308,10 @@ def build(
         "deepline": {
             "present": _has_secret(config.get("DEEPLINE_API_KEY")),
             "label": PROVIDER_CREDENTIALS["deepline"],
+        },
+        "treg": {
+            "present": _has_secret(config.get("TREG_API_KEY")),
+            "label": PROVIDER_CREDENTIALS["treg"],
         },
         "hosted_api": {"present": hosted_api_key_present, "label": PROVIDER_CREDENTIALS["hosted_api"]},
         "publish_password": {
