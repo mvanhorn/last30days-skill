@@ -482,7 +482,12 @@ class TestTreg:
         ctx = _ctx(employer=EMPLOYER)
         _resolve(ctx, TREG_OPTED_IN)
         [search] = http_fake.to(TREG_LOOKUP)
-        assert search["params"] == {"search": NAME, "page": 1}
+        assert search["params"] == {
+            "page": 1,
+            "firstName": "Dana",
+            "lastName": "Okafor",
+            "keywordsCompany": "Northwind Freight",
+        }
         assert http_fake.treg_profile_reads == ["dana-okafor-chef", "dana-okafor-nwf"]
         assert ctx.linkedin_status == "checked"
         assert ctx.linkedin_url == TREG_URL
@@ -497,12 +502,110 @@ class TestTreg:
             _person_row(NAMESAKE_URL, "Head chef", "Fabrikam Kitchens"),
             _person_row("https://www.linkedin.com/in/northwind-dana", "Painter", "Northwinds Gallery"),
         ])
-        ctx = _ctx(employer=EMPLOYER)
+        ctx = _ctx(email="dana@northwind.example")
         _resolve(ctx, TREG_OPTED_IN)
         assert len(http_fake.to(TREG_LOOKUP)) == 1
         assert http_fake.treg_profile_reads == []
         assert ctx.linkedin_status == "profile not found"
         assert ctx.profile == {}
+
+    def test_company_filtered_search_reads_candidate_whose_headline_omits_employer(self, fake):
+        http_fake = fake(
+            treg_people=[_person_row(TREG_URL, "Creative - Marketing - Communications", "")],
+            treg_profiles={"dana-okafor-nwf": _treg_profile()},
+        )
+        ctx = _ctx(employer=EMPLOYER)
+        _resolve(ctx, TREG_OPTED_IN)
+        [search] = http_fake.to(TREG_LOOKUP)
+        assert search["params"]["keywordsCompany"] == "Northwind Freight"
+        assert http_fake.treg_profile_reads == ["dana-okafor-nwf"]
+        assert ctx.linkedin_status == "checked"
+        assert ctx.linkedin_url == TREG_URL
+
+    def test_empty_company_filtered_search_falls_back_to_name_plus_employer_search(self, fake):
+        masked_profile = {
+            "output": {},
+            "raw": {
+                "element": {
+                    "firstName": "Dana",
+                    "lastName": "O.",
+                    "headline": "Northwind Freight",
+                    "linkedinUrl": TREG_URL,
+                    "currentPosition": [],
+                    "experience": [],
+                }
+            },
+            "_treg": {"provider": "harvestapi", "charged_micro": 1000},
+        }
+        http_fake = fake(
+            treg_people=[],
+            treg_profiles={"dana-okafor-nwf": masked_profile},
+        )
+        original_call = http_fake.__call__
+        calls_seen = 0
+
+        def two_step(method, url, **kwargs):
+            nonlocal calls_seen
+            if TREG_LOOKUP in url:
+                calls_seen += 1
+                http_fake.calls.append({"method": method, "url": url, "json": kwargs.get("json_data"), "params": kwargs.get("params")})
+                if calls_seen == 1:
+                    return {"elements": []}
+                return {"elements": [_person_row(TREG_URL, "Northwind Freight", "")]}
+            return original_call(method, url, **kwargs)
+
+        http_fake_orig = person_linkedin.treg.http.request
+        person_linkedin.treg.http.request = two_step
+        try:
+            ctx = _ctx(employer=EMPLOYER)
+            _resolve(ctx, TREG_OPTED_IN)
+        finally:
+            person_linkedin.treg.http.request = http_fake_orig
+        lookups = http_fake.to(TREG_LOOKUP)
+        assert len(lookups) == 2
+        assert lookups[0]["params"]["keywordsCompany"] == "Northwind Freight"
+        assert lookups[1]["params"] == {"page": 1, "search": f"{NAME} Northwind Freight"}
+        assert ctx.linkedin_status == "checked"
+        assert ctx.linkedin_url == TREG_URL
+
+    def test_empty_experience_headline_rejects_former_employer_mentions(self):
+        ctx = _ctx(employer=EMPLOYER)
+        for bad_headline in (
+            "Former Northwind Freight employee, left in 2004",
+            "Ex-Northwind Freight | Founder at OtherCo",
+            "Northwind Freight alum",
+            "Previously at Northwind Freight",
+            "Enthusiastic reader of Northwind Freight news",
+        ):
+            profile = {"headline": bad_headline, "current_roles": [], "history": []}
+            assert person_linkedin._verify(profile, ctx) == ""
+
+        for good_headline in (
+            "Northwind Freight",
+            "VP Operations at Northwind Freight",
+            "Marketing @ Northwind Freight | Boston",
+            "Advisor | Northwind Freight",
+        ):
+            profile = {"headline": good_headline, "current_roles": [], "history": []}
+            assert person_linkedin._verify(profile, ctx) == "profile headline matches employer"
+
+        # Employers containing commas (e.g. "Paul, Weiss") stay intact, while
+        # comma-separated unrelated mentions (e.g. "Microsoft MVP") are rejected.
+        comma_ctx = _ctx(employer="Paul, Weiss")
+        for comma_headline in ("Paul, Weiss", "Partner at Paul, Weiss", "Counsel @ Paul, Weiss | NYC"):
+            profile = {"headline": comma_headline, "current_roles": [], "history": []}
+            assert person_linkedin._verify(profile, comma_ctx) == "profile headline matches employer"
+        former_comma = {"headline": "Former Partner at Paul, Weiss", "current_roles": [], "history": []}
+        assert person_linkedin._verify(former_comma, comma_ctx) == ""
+
+        ms_ctx = _ctx(employer="Microsoft")
+        for unrelated in (
+            "Engineer at Contoso, Microsoft MVP",
+            "Engineer at Contoso (Microsoft MVP)",
+            "Microsoft MVP | Engineer at Contoso",
+        ):
+            profile = {"headline": unrelated, "current_roles": [], "history": []}
+            assert person_linkedin._verify(profile, ms_ctx) == ""
 
     def test_lookup_candidates_that_all_fail_verification_are_rejected(self, fake):
         http_fake = fake(
@@ -586,7 +689,7 @@ class TestTreg:
         http_fake = fake(treg_people=[])
         ctx = _ctx(employer=EMPLOYER)
         _resolve(ctx, TREG_KEY, requested_sources=["linkedin"])
-        assert len(http_fake.to(TREG_LOOKUP)) == 1
+        assert len(http_fake.to(TREG_LOOKUP)) == 2
         assert ctx.linkedin_status == "profile not found"
 
     def test_excluded_linkedin_blocks_treg_even_with_a_url(self, fake):

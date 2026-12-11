@@ -243,6 +243,96 @@ def test_people_search_sends_name_as_query_params_and_parses_candidates(transpor
     ]
 
 
+def test_people_search_sends_structured_filters_and_parses_location(transport):
+    fake = transport(
+        {
+            "elements": [
+                {
+                    "name": "Dana Okafor",
+                    "position": "VP Operations",
+                    "location": {"linkedinText": "Columbus, Ohio"},
+                    "linkedinUrl": PROFILE_URL,
+                }
+            ]
+        }
+    )
+
+    result = _client().search_people(
+        "Dana Okafor",
+        deadline_monotonic=_deadline(),
+        first_name="Dana",
+        last_name="Okafor",
+        company_keywords="Northwind Freight",
+        title="VP",
+        location="Ohio",
+    )
+
+    url = fake.requests[0]["url"]
+    assert "firstName=Dana" in url
+    assert "lastName=Okafor" in url
+    assert "keywordsCompany=Northwind+Freight" in url
+    assert "title=VP" in url
+    assert "location=Ohio" in url
+    assert "search=" not in url
+    assert result["status"] == "ok"
+    assert result["data"] == [
+        {
+            "url": PROFILE_URL,
+            "name": "Dana Okafor",
+            "text": "VP Operations",
+            "location": "Columbus, Ohio",
+        }
+    ]
+
+
+def test_posts_read_marks_reposted_by_as_reshare(transport):
+    transport(
+        _routed(
+            {
+                "elements": [
+                    POSTS_RAW["elements"][0],
+                    {
+                        "id": "7300000000000000002",
+                        "linkedinUrl": "https://www.linkedin.com/posts/other-ceo_activity-2",
+                        "content": "Big milestone for the company.",
+                        "postedAt": {"date": "2025-11-02T12:00:00.000Z"},
+                        "author": {"publicIdentifier": "other-ceo", "name": "Other CEO"},
+                        "repostedBy": {"publicIdentifier": HANDLE, "name": "Dana Okafor"},
+                        "engagement": {"likes": 120},
+                    },
+                ],
+                "status": 200,
+            }
+        )
+    )
+
+    result = _client().get_posts(HANDLE, deadline_monotonic=_deadline())
+
+    assert result["status"] == "ok"
+    posts = result["data"]["posts"]
+    assert len(posts) == 2
+    assert posts[0]["is_reshare"] is False
+    assert posts[0]["author_id"] == HANDLE
+    assert posts[1]["is_reshare"] is True
+    assert posts[1]["author_id"] == "other-ceo"
+
+
+def test_daily_cap_429_stops_later_calls_in_run(transport):
+    fake = transport(
+        _http_error(429, '{"detail":"daily usage limit reached (200/200)"}'),
+        _http_error(429, '{"detail":"daily usage limit reached (200/200)"}'),
+    )
+    client = _client()
+
+    first = client.search_people("Dana Okafor", deadline_monotonic=_deadline())
+    second = client.get_profile(HANDLE, deadline_monotonic=_deadline())
+
+    assert first["status"] == treg.RATE_LIMITED
+    assert second["status"] == treg.RATE_LIMITED
+    assert client.stopped == treg.RATE_LIMITED
+    assert len(fake.requests) <= 2
+
+
 def test_unexpected_response_shape_is_an_error_not_an_exception(transport):
     transport({"something": "else"})
     result = _client().amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())
@@ -373,7 +463,7 @@ def test_comparison_runs_scale_topic_caps_only():
     assert caps[treg.AMAZON_SEARCH] == 3
     assert caps[treg.LINKEDIN_SEARCH] == 6
     assert caps[treg.PROFILE] == 2
-    assert caps[treg.LOOKUP] == 1
+    assert caps[treg.LOOKUP] == treg.DEFAULT_CAPS[treg.LOOKUP] == 2
 
 
 def test_copies_made_after_the_client_share_its_caps_and_stop(transport):
