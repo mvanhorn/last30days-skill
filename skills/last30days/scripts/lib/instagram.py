@@ -55,6 +55,8 @@ GOOGLE_FALLBACK_BUDGETS = {
 # Max words to keep from each caption
 CAPTION_MAX_WORDS = 500
 RESEARCH_TIMEOUT = "Instagram research timed out or was cancelled; returning collected reels"
+CREATOR_FEED_TIMEOUT = "Instagram creator feed timed out or was cancelled"
+CREATOR_FEED_KEY_REQUIRED = "Instagram creator feeds require a direct SCRAPECREATORS_API_KEY"
 
 # Default transcript fetch timeout (seconds). SC's
 # /v2/instagram/media/transcript regularly takes >15s on real workloads,
@@ -373,6 +375,123 @@ def _user_reels(
         else item
         for item in raw_items
     ]
+
+
+def _feed_count(value: Any) -> int | None:
+    """Instagram can hide a count or send it as a decimal string."""
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,20}", value):
+        value = int(value)
+    return value if type(value) is int and value >= 0 else None
+
+
+def _parse_creator_post(raw: Any, topic: str, from_date: str, to_date: str) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    code = raw.get("code") or raw.get("shortcode")
+    if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", code):
+        return None
+    kind = {"1": "photo", "2": "video", "8": "carousel"}.get(str(raw.get("media_type")))
+    published = dates.parse_date(raw.get("taken_at"))
+    if not kind or not published:
+        return None
+    day = published.date().isoformat()
+    if not from_date <= day <= to_date:
+        return None
+    if kind == "video" and raw.get("product_type") == "clips":
+        kind = "reel"
+    path = "reel" if kind == "reel" else "p"
+    caption = raw.get("caption")
+    if isinstance(caption, dict):
+        caption = caption.get("text")
+    row = dict(raw, id=code, taken_at=day, url=f"https://www.instagram.com/{path}/{code}/",
+               caption=caption if isinstance(caption, str) else "")
+    item = _parse_items([row], topic)[0]
+    item["instagram_media_type"] = kind
+    item["engagement"] = {
+        "likes": _feed_count(raw.get("like_count")),
+        "comments": _feed_count(raw.get("comment_count")),
+        "views": _feed_count(item["engagement"]["views"]) if kind in {"video", "reel"} else None,
+    }
+    if kind == "carousel":
+        slides = _feed_count(raw.get("carousel_media_count"))
+        if slides:
+            item["carousel_media_count"] = slides
+    return item
+
+
+def _creator_feed_failure(exc: Exception) -> tuple[str, str]:
+    if isinstance(exc, http.HTTPError) and exc.status_code in (403, 404):
+        # These documented responses describe the requested profile, not the API key.
+        expected = "Profile is age restricted" if exc.status_code == 403 else "Profile is private"
+        try:
+            body = json.loads(exc.body or "{}")
+        except ValueError:
+            body = None
+        if isinstance(body, dict) and body.get("message") == expected:
+            return health.UNREACHABLE, expected
+    state = getattr(exc, "outcome_state", None) or http.classify_failure(message=str(exc))
+    return state, state
+
+
+def creator_feed_available(token: str | None) -> bool:
+    from . import env
+
+    # The metered proxy serves user/reels but does not list user/posts.
+    return bool(token and token != env.PROXY_SENTINEL)
+
+
+def search_creator_feed(
+    topic: str, handles: List[str], from_date: str, to_date: str, depth: str, token: str | None,
+    *, deadline: float | None = None, cancel: threading.Event | None = None,
+) -> dict[str, Any]:
+    """Read one feed page per named account and transcribe only eligible videos."""
+    if not creator_feed_available(token):
+        return {"items": [], "_error_state": health.SKIPPED_UNCONFIGURED,
+                "error": CREATOR_FEED_KEY_REQUIRED}
+    core_topic = _extract_core_subject(topic)
+    posts = {}
+    failures = []
+    for handle in dict.fromkeys(h.strip().lstrip("@").lower() for h in handles if h.strip()):
+        if _budget_expired(deadline, cancel):
+            break
+        try:
+            page = http.get(
+                f"{_sc_base()}/v2/instagram/user/posts", params={"handle": handle},
+                headers=http.scrapecreators_headers(token), retries=1, **_request_options(30, deadline, cancel),
+            )
+        except Exception as exc:
+            state, detail = _creator_feed_failure(exc)
+            if isinstance(exc, http.HTTPError) and exc.status_code in (401, 402, 429):
+                return {
+                    "items": list(posts.values()), "_error_state": health.PARTIAL if posts else state,
+                    "error": f"Instagram creator feed stopped at @{handle} ({detail})",
+                    "_skip_comment_enrichment": True,
+                }
+            failures.append((state, f"@{handle} ({detail})"))
+            continue
+        if not isinstance(page, dict) or page.get("success") is False or not isinstance(page.get("items"), list):
+            failures.append((health.SCHEMA_DRIFT, f"@{handle} (unrecognized feed response)"))
+            continue
+        for raw in page["items"]:
+            item = _parse_creator_post(raw, core_topic, from_date, to_date)
+            if item is not None:
+                posts.setdefault(item["video_id"], item)
+
+    items = list(posts.values())
+    videos = [item for item in items if item["instagram_media_type"] in {"video", "reel"}]
+    if videos and not _budget_expired(deadline, cancel):
+        videos.sort(key=lambda item: item["engagement"]["views"] or 0, reverse=True)
+        captions = fetch_captions(videos, token, depth, deadline=deadline, cancel=cancel)
+        for item in videos:
+            item["caption_snippet"] = captions.get(item["video_id"], "")
+    if _budget_expired(deadline, cancel):
+        return {"items": items, "_error_state": health.PARTIAL if items else health.TIMEOUT,
+                "error": CREATOR_FEED_TIMEOUT}
+    if failures:
+        state = min(failures, key=lambda failure: health.FAILURE_SPECIFICITY.get(failure[0], 9))[0]
+        return {"items": items, "_error_state": health.PARTIAL if items else state,
+                "error": "Instagram creator feed unavailable for " + ", ".join(detail for _, detail in failures)}
+    return {"items": items}
 
 
 def _normalize_google_post(
@@ -980,6 +1099,7 @@ def enrich_with_comments(
     max_posts: int = 3,
     max_comments: int = 5,
     *,
+    date_range: tuple[str, str] | None = None,
     deadline: float | None = None,
     cancel: threading.Event | None = None,
 ) -> List[Dict[str, Any]]:
@@ -1004,6 +1124,7 @@ def enrich_with_comments(
             return _fetch_post_comments(
                 post_url, token, max_comments, deadline=deadline, cancel=cancel,
                 creator=str(item.get("author_name") or ""),
+                date_range=date_range,
             )
         except Exception as exc:
             _log(f"Comment enrichment failed for {post_url}: {exc}")
@@ -1039,6 +1160,7 @@ def _fetch_post_comments(
     deadline: float | None = None,
     cancel: threading.Event | None = None,
     creator: str = "",
+    date_range: tuple[str, str] | None = None,
 ) -> List[Dict[str, Any]]:
     """Fetch comments for a single Instagram post/reel via ScrapeCreators.
 
@@ -1064,7 +1186,24 @@ def _fetch_post_comments(
         _log(f"Comment fetch error for {post_url}: {exc}")
         return []
 
-    raw_comments = (data.get("comments") or data.get("data")) if isinstance(data, dict) else None
+    raw_comments = (data.get("comments") or data.get("data") or []) if isinstance(data, dict) else []
+    if date_range is not None:
+        eligible = []
+        for comment in raw_comments:
+            if not isinstance(comment, dict):
+                continue
+            created = dates.parse_date(comment.get("created_at"))
+            if created is not None:
+                day = created.date().isoformat()
+                if date_range[0] <= day <= date_range[1]:
+                    eligible.append(dict(comment, created_at=day))
+        raw_comments = eligible
+    # Sort by like count desc so normalize sees the highest-signal first.
+    raw_comments = sorted(
+        (c for c in raw_comments if isinstance(c, dict)),
+        key=lambda c: _feed_count(c.get("comment_like_count")) or 0,
+        reverse=True,
+    )
     out: List[Dict[str, Any]] = []
     for c, text in select_text_comments(raw_comments, max_comments, like_key="comment_like_count"):
         user = c.get("user") if isinstance(c.get("user"), dict) else {}

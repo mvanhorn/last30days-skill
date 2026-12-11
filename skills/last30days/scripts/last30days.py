@@ -1055,6 +1055,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ig-creators", help="Comma-separated Instagram creator handles (e.g., tella.tv,laborstories)")
     parser.add_argument("--podcast-channels", help="Comma-separated YouTube podcast @handles or UC channel IDs for targeted episode inspection (max 3, single-topic runs only)")
     parser.add_argument(
+        "--ig-creator-feed", action="store_true", default=None,
+        help="Research one feed page per named --ig-creators account, including photos, carousels and videos",
+    )
+    parser.add_argument(
         "--days",
         "--lookback-days",
         dest="lookback_days",
@@ -2037,7 +2041,8 @@ def _cache_research_options(
         "search", "quick", "deep", "mock", "web_backend", "perplexity_search_type",
         "hiring_signals", "x_handle", "x_related", "official_site", "no_x_handle",
         "subreddits", "dedicated_subreddits", "devto_tags", "tiktok_hashtags",
-        "tiktok_creators", "ig_creators", "podcast_channels", "max_results", "max_per_source",
+        "tiktok_creators", "ig_creators", "ig_creator_feed", "podcast_channels",
+        "max_results", "max_per_source",
         "max_source_fetches", "auto_resolve", "github_user", "github_repo", "ticker",
         "company", "jobs_board",
         "trustpilot_domain", "amazon_query", "meta_ads_page", "telegram_sources",
@@ -2346,6 +2351,7 @@ def _run_drill(
                 [value.strip().lstrip("@") for value in args.ig_creators.split(",") if value.strip()]
                 if args.ig_creators else None
             ),
+            ig_creator_feed=bool(args.ig_creator_feed),
             lookback_days=lookback_days,
             as_of_date=as_of_date,
             github_user=(
@@ -4695,6 +4701,7 @@ def _unsupported_hosted_options(args: argparse.Namespace) -> list[str]:
         ("--tiktok-creators", args.tiktok_creators is not None),
         ("--ig-creators", args.ig_creators is not None),
         ("--podcast-channels", args.podcast_channels is not None),
+        ("--ig-creator-feed", bool(args.ig_creator_feed)),
         ("--github-user", args.github_user is not None),
         ("--github-repo", args.github_repo is not None),
         ("--employer", args.employer is not None),
@@ -4783,6 +4790,10 @@ def _main(
     finalization_deadline = command_started + pipeline.FINALIZATION_WORK_CUTOFF_SECONDS
     if args.include_research_backend and not args.diagnose:
         parser.error("--include-research-backend requires --diagnose")
+    if args.ig_creator_feed:
+        handles = [part.strip() for part in (args.ig_creators or "").split(",") if part.strip()]
+        if not handles or any(not re.fullmatch(r"@?[A-Za-z0-9_.]{1,30}", handle) for handle in handles):
+            parser.error("--ig-creator-feed requires --ig-creators with valid Instagram handles")
     if args.record_fixtures and (args.diagnose or args.preflight):
         flag = "--preflight" if args.preflight else "--diagnose"
         sys.stderr.write(f"[last30days] --record-fixtures cannot be combined with {flag}.\n")
@@ -6180,6 +6191,7 @@ def _main(
                 tiktok_hashtags=tiktok_hashtags,
                 tiktok_creators=tiktok_creators,
                 ig_creators=ig_creators,
+                ig_creator_feed=bool(args.ig_creator_feed),
                 lookback_days=args.lookback_days,
                 as_of_date=args.as_of_date,
                 github_user=github_user,
