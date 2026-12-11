@@ -3097,6 +3097,19 @@ class TestTikTokPublicComments:
         assert kwargs["public"] is True and kwargs["token"] == ""
         assert kwargs["max_posts"] == pipeline.PUBLIC_COMMENT_POSTS
 
+    def test_public_page_with_text_after_empty_rows_spares_the_paid_fallback(self):
+        [subquery] = _memo_subqueries(["tiktok"], labels=("comments",))
+        payload = _tiktok_payload()
+        payload["items"][0]["url"] = "https://www.tiktok.com/@dev/video/7412345678901234567"
+        rows = [{"text": "", "digg_count": 100} for _ in range(5)]
+        rows.append({"text": "I kept the Ghostty key bindings.", "digg_count": 42})
+        with patch("lib.tiktok.search_and_enrich", return_value=payload), \
+             patch("lib.tiktok.http.get", return_value={"comments": rows}) as get:
+            items, _ = _memo_stream("tiktok", subquery, dict(_MEMO_SC_CONFIG))
+        get.assert_called_once()
+        assert get.call_args.args[0] == "https://www.tiktok.com/api/comment/list/"
+        assert [c["text"] for c in items[0]["top_comments"]] == [rows[-1]["text"]]
+
     def test_scrapecreators_backs_up_an_empty_public_endpoint(self):
         comments = self._run(dict(_MEMO_SC_CONFIG), side_effect=lambda items, *a, **k: items)
         assert comments.call_count == 2
