@@ -661,6 +661,28 @@ def test_report_renders_from_your_library_section():
     assert schema.report_from_dict(schema.to_dict(report)).library_context == report.library_context
 
 
+def test_search_render_keeps_multiline_titles_in_their_own_lines():
+    from lib import library_index, render
+
+    match = library_index.LibrarySearchMatch(
+        topic="AI agents\n## Another section",
+        published_date=date(2026, 7, 1),
+        headline="A useful finding\n```text\nexample\n```",
+        snippet="A short excerpt",
+        source_kind="store",
+        rank=1.0,
+        url="https://example.com/item",
+    )
+
+    out = render.render_library_search("agents", [match])
+
+    assert "## AI agents ## Another section - 2026-07-01\n" in out
+    assert "- **Store sighting:** A useful finding '''text example '''\n" in out
+    assert "\n## Another section" not in out
+    assert "\n```" not in out
+    assert "  A short excerpt\n  Source: https://example.com/item\n" in out
+
+
 def test_search_render_carries_safety_note(tmp_path):
     from lib import render, library_index
     from datetime import date

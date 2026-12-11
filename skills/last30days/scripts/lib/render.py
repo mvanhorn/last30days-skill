@@ -377,7 +377,7 @@ def render_library_search(
         "",
     ]
     for (topic, published), run_matches in groups.items():
-        lines.extend([f"## {topic} - {published.isoformat()}", ""])
+        lines.extend([f"## {_safe_title(topic)} - {published.isoformat()}", ""])
         for match in run_matches:
             label = "Saved brief" if match.source_kind == "brief" else "Store sighting"
             engagement = ""
@@ -385,7 +385,7 @@ def render_library_search(
                 engagement = (
                     f"; {_format_library_engagement(match.engagement)} engagement"
                 )
-            lines.append(f"- **{label}:** {match.headline}{engagement}")
+            lines.append(f"- **{label}:** {_safe_title(match.headline)}{engagement}")
             if match.snippet and match.snippet != match.headline:
                 lines.append(f"  {match.snippet}")
             location = match.url or match.source_path

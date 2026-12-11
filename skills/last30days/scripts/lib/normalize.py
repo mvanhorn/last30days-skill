@@ -1381,6 +1381,11 @@ def _normalize_polymarket(
                 if item.get("outcome_market_ids")
                 else {}
             ),
+            **(
+                {"lead_market_id": item["lead_market_id"]}
+                if item.get("lead_market_id")
+                else {}
+            ),
             "outcomes_remaining": item.get("outcomes_remaining"),
             # The market and price that stand for the event in the footer.
             **({"headline": item["headline"]} if item.get("headline") else {}),

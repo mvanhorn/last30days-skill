@@ -127,6 +127,11 @@ def parse_as_of_date_arg(value: str) -> str:
         raise argparse.ArgumentTypeError(str(exc)) from exc
     return parsed
 
+def _research_lookback_days(value: int | None) -> int:
+    """An omitted research window uses 30 days. Zero selects just the end date."""
+    return 30 if value is None else value
+
+
 def parse_lookback_days_arg(value: str) -> int:
     """Validate --days/--lookback-days as an integer window in 0..3650.
 
@@ -152,6 +157,7 @@ def parse_lookback_days_arg(value: str) -> int:
             f"expected 0-{discovery_handoff.MAX_LOOKBACK_DAYS} days, got {days}"
         )
     return days
+
 
 def resolve_requested_sources(args_search: str | None, config: dict) -> list[str] | None:
     """Resolve the requested source set: explicit --search wins, then the
@@ -2791,7 +2797,7 @@ def _run_discover(args: argparse.Namespace, config: dict[str, object]) -> int:
             requested_sources=requested_sources,
             mock=args.mock,
             subreddits=subreddits,
-            lookback_days=args.lookback_days or 30,
+            lookback_days=_research_lookback_days(args.lookback_days),
             as_of_date=args.as_of_date,
             enrich=not args.discover_shallow,
             enrich_requested_sources=enrich_requested_sources,
@@ -2837,7 +2843,7 @@ def _run_discover_nominate(args: argparse.Namespace, config: dict[str, object]) 
     if boundary is None:
         return 2
     requested_sources, enrich_requested_sources = boundary
-    lookback_days = 30 if args.lookback_days is None else args.lookback_days
+    lookback_days = _research_lookback_days(args.lookback_days)
     discovery_handoff.validate_lookback_days(lookback_days)
     try:
         result = pipeline.run_discover_nominate(
@@ -3918,7 +3924,7 @@ def _read_x_envelope(
 ) -> x_envelope.Envelope:
     """Validate a host-fetched X envelope against this run's window and topic."""
     from_date, to_date = dates.get_date_range(
-        args.lookback_days or 30, as_of_date=args.as_of_date
+        _research_lookback_days(args.lookback_days), as_of_date=args.as_of_date
     )
     return x_envelope.read(
         path,
@@ -4820,12 +4826,10 @@ def _main(
         return person_exit
 
     original_topic = topic
+    research_lookback_days = _research_lookback_days(args.lookback_days)
     try:
         requested_window = (
-            dates.get_date_range(
-                30 if args.lookback_days is None else args.lookback_days,
-                as_of_date=args.as_of_date,
-            )
+            dates.get_date_range(research_lookback_days, as_of_date=args.as_of_date)
             if not args.cached_report or args.lookback_days is not None or args.as_of_date is not None else None
         )
     except ValueError as exc:
@@ -5564,8 +5568,7 @@ def _main(
             ver_tag = f" (v{ver})" if ver else ""
             sys.stderr.write(f"[last30days] Installed native Rust core{ver_tag}\n")
 
-    if args.lookback_days is None:
-        args.lookback_days = 30
+    args.lookback_days = research_lookback_days
     requested_sources = resolve_requested_sources(args.search, config)
     if args.deep_research:
         requested_sources = add_deep_research_source(requested_sources)
