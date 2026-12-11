@@ -55,7 +55,8 @@ _CREATOR_LIST_FACTOR = 3
 #   "off" sends the unfiltered requests,
 #   a comma list (e.g. "serper,exa") turns it on for those backends only.
 # Backends: serper (tbs=qdr:m), brave (freshness=pm), exa (startPublishedDate
-# = window start), searxng (time_range=month). Brave cards often lack
+# = window start), searxng (time_range=month), and pinned parallel and
+# parallel-mcp (window start). Brave cards often lack
 # page_age, so each switch exists to A/B the recall cost per backend.
 FRESHNESS_ENV = "LAST30DAYS_SHORTFORM_FRESHNESS"
 
@@ -306,6 +307,63 @@ def discover_urls(
 
     used = "none"
     q = discovery_query(kind, query)
+
+    # An explicit choice applies to this optional discovery path too. Do not
+    # fall through to another (possibly paid) provider when it fails.
+    from . import env
+    selected = env.web_backend(config)
+    if selected != "auto":
+        if selected == "none" or _stopped(deadline, cancel):
+            return [], "none"
+        try:
+            if selected == "serper":
+                links = _serper_links(
+                    q, config["SERPER_API_KEY"], count, deadline=deadline,
+                    fresh=relative("serper"), cancel=cancel,
+                )
+            elif selected == "exa":
+                links = _exa_links(
+                    q, config["EXA_API_KEY"], f"{kind}.com", count,
+                    deadline=deadline,
+                    start_date=from_date if _freshness_on("exa", config) else None,
+                    end_date=None if current or not _freshness_on("exa", config) else to_date,
+                    cancel=cancel,
+                )
+            elif selected == "brave":
+                links = _brave_links(
+                    q, config["BRAVE_API_KEY"], count,
+                    fresh=relative("brave"), deadline=deadline, cancel=cancel,
+                )
+            elif selected in ("parallel", "parallel-mcp"):
+                from . import grounding, parallel_mcp, proxy
+                window = (
+                    (from_date or "1970-01-01", to_date or "2099-12-31")
+                    if _freshness_on(selected, config)
+                    else ("1970-01-01", "2099-12-31")
+                )
+                if selected == "parallel":
+                    items, _ = grounding.parallel_search(
+                        q, window, config["PARALLEL_API_KEY"], count=count,
+                        deadline_monotonic=deadline, cancel=cancel,
+                    )
+                else:
+                    items, _ = parallel_mcp.search(
+                        q, window, proxy.real_key(config.get("PARALLEL_API_KEY")),
+                        count=count, deadline_monotonic=deadline, cancel=cancel,
+                    )
+                links = [item.get("url", "") for item in items]
+            elif selected == "keyless":
+                items, _ = web_search_keyless.keyless_search(
+                    q, ("1970-01-01", "2099-12-31"), config, count,
+                    deadline_monotonic=deadline, cancel=cancel,
+                )
+                links = [item.get("url", "") for item in items]
+            else:
+                raise ValueError(f"unsupported short-form web backend: {selected}")
+            _collect(kind, links, urls, count)
+        except Exception as e:
+            _log(kind, f"{selected} discovery error: {e}")
+        return urls[:count], selected if urls else "none"
 
     searxng = (config.get("LAST30DAYS_SEARXNG_URL") or "").strip()
     if searxng and not _stopped(deadline, cancel):

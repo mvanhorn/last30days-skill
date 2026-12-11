@@ -368,13 +368,9 @@ def _chained_record(source: str, config: Dict[str, Any]) -> Dict[str, Any]:
         return _record(status=health.OK, note=res.summary,
                        requires=active.requires if active else "", **common)
 
-    # Doctor-local (KTD-3): on a host that brings its own web search, the
-    # engine's web lanes (keyless floor or nothing configured) are intentionally
-    # dormant - report that, not an alarming "degraded/keyless". This must run
-    # before the WARN branch, because the keyless floor resolves to WARN and
-    # would otherwise return first. Messaging only; it never touches
-    # env.is_native_search or the engine's keyless-floor runtime behavior.
-    if source == "web":
+    # On a native-search host, only unpinned engine web lanes are dormant.
+    # Check before WARN so the unpinned keyless floor gets the host note.
+    if source == "web" and not res.pinned:
         host_note = _host_native_web_note(config)
         if host_note:
             return _record(
@@ -2450,6 +2446,7 @@ _SECRET_CONFIG_VARS = KEY_PRESENCE_VARS + (
 # connector lane signal join them: both are non-secret switches that
 # change every X conclusion, so a cached report must not outlive them.
 _FINGERPRINT_PIN_VARS = (
+    env.WEB_BACKEND_PIN_VAR,
     env.X_BACKEND_PIN_VAR,
     env.REDDIT_BACKEND_PIN_VAR,
     env.YOUTUBE_BACKEND_PIN_VAR,
@@ -2531,6 +2528,7 @@ def _config_fingerprint(config: Dict[str, Any]) -> str:
         "hosted_endpoint_state": hosted_endpoint_state,
         "corpus_dirs": permission_preflight._configured_corpus_dirs(config),
         "pins": {var: str(config.get(var) or "") for var in _FINGERPRINT_PIN_VARS},
+        "web_backend_override": str(config.get("_web_backend_override") or ""),
         "include_sources": str(config.get("INCLUDE_SOURCES") or ""),
         "amazon_domain": str(config.get("LAST30DAYS_AMAZON_DOMAIN") or ""),
         "exclude_sources": str(config.get("EXCLUDE_SOURCES") or ""),

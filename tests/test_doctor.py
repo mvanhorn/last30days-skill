@@ -596,10 +596,9 @@ class JsonShape(unittest.TestCase):
             expected = backends.resolve("reddit", dict(FAKE_SECRETS)).conditional
         self.assertEqual(expected, record["note"])
 
-    def test_web_pin_is_flag_only_no_env_pin(self):
-        # Web search has NO env pin; only the --web-backend flag.
+    def test_web_pin_has_env_and_flag(self):
         record = self.report["sources"]["web"]
-        self.assertIsNone(record["pin_var"])
+        self.assertEqual("LAST30DAYS_WEB_BACKEND", record["pin_var"])
         self.assertEqual("--web-backend", record["pin_flag"])
 
     def test_chained_ok_source_predicts_will_use(self):

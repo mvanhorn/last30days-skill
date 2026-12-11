@@ -17,7 +17,7 @@ import re
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from . import company_resolve, dates, grounding, log, relevance
+from . import company_resolve, dates, env, grounding, log, relevance
 from .company_names import name_key
 from .resolve import _has_backend
 
@@ -624,11 +624,10 @@ def discover_competitors(
 ) -> list[str]:
     """Discover `count` peer entities for `topic` via web search.
 
-    When ``EXA_API_KEY`` is set and the topic is a resolved company, Exa's
-    ``company`` category runs first even if Brave (or another backend) is
-    the general web search. Artist and person topics keep keyword SERP
-    mining only. Keyword SERPs fill any remaining slots and are the only
-    path without that key or without a company signal.
+    When ``EXA_API_KEY`` is set, the backend is auto or Exa, and the topic is
+    a resolved company, Exa's ``company`` category runs first. Artist and
+    person topics keep keyword SERP mining only. Keyword SERPs fill any
+    remaining slots and are the only path without that key or a company signal.
 
     Args:
         topic: The primary research topic.
@@ -659,7 +658,12 @@ def discover_competitors(
     company_items: list[dict] = []
     exa_names: list[str] = []
     exa_key = grounding.exa_api_key(config)
-    if exa_key and not historical_window and _topic_is_company(config, is_company):
+    if (
+        exa_key
+        and not historical_window
+        and env.web_backend(config) in ("auto", "exa")
+        and _topic_is_company(config, is_company)
+    ):
         company_items = _exa_competitor_items(topic, count, exa_key)
         exa_names = _discovered_names(topic, count, company_items, [])
         if len(exa_names) >= count:
