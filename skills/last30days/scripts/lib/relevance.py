@@ -172,7 +172,7 @@ def token_overlap_relevance(
         for tag in hashtags:
             tag_lower = tag.lower()
             for qt in q_tokens:
-                if qt in tag_lower and qt != tag_lower:
+                if qt != tag_lower and (tag_lower.startswith(qt) or tag_lower.endswith(qt)):
                     t_tokens.add(qt)
 
     if not q_tokens:

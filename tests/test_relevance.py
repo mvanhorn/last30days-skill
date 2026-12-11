@@ -117,6 +117,11 @@ class TestHashtagRelevance(unittest.TestCase):
         rel = token_overlap_relevance("claude", "video", ["claudecode"])
         self.assertGreater(rel, 0.5)
 
+    def test_hashtag_substring_in_middle_does_not_match(self):
+        # "ai" is inside "mountains" but is not a concatenated-word part of it
+        rel = token_overlap_relevance("ai", "video", ["mountains"])
+        self.assertEqual(rel, 0.0)
+
     def test_none_hashtags_same_as_no_hashtags(self):
         rel1 = token_overlap_relevance("test query", "test content", None)
         rel2 = token_overlap_relevance("test query", "test content")
