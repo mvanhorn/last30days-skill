@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import math
 import secrets
+import sys
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,6 +36,7 @@ from . import env, log, pipeline, rerank, schema
 # lowered the report-cache TTL for drill freshness must not shrink the
 # window a host has to author judgments.
 DISCOVERY_HANDOFF_TTL_SECONDS = 3600.0
+_HOST_STDIN_MAX_BYTES = 1024 * 1024
 
 NOMINATIONS_BUNDLE_FILENAME = "discover-nominations.json"
 PENDING_REPORT_FILENAME = "discover-pending.json"
@@ -799,23 +801,34 @@ def _parse_pending_file(path: Path) -> PendingReport:
 
 
 def _load_host_file(path: str | Path, label: str) -> dict[str, Any]:
-    """Load a host-authored handoff file with strict top-level checks."""
+    """Load host judgments or angles from a UTF-8 file or standard input."""
     file_path = Path(path).expanduser()
+    from_stdin = str(path) == "-"
+    source = "stdin" if from_stdin else f"file {file_path}"
     try:
-        raw = file_path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
+        if from_stdin:
+            stream = getattr(sys.stdin, "buffer", sys.stdin)
+            data = stream.read(_HOST_STDIN_MAX_BYTES + 1)
+            if isinstance(data, str):
+                data = data.encode("utf-8")
+            if len(data) > _HOST_STDIN_MAX_BYTES:
+                raise HandoffContractError(f"{label.capitalize()} stdin exceeds the 1 MiB limit.")
+            raw = data.decode("utf-8")
+        else:
+            raw = file_path.read_text(encoding="utf-8")
+    except (OSError, ValueError, AttributeError) as exc:
         raise HandoffContractError(
-            f"Could not read {label} file {file_path}: {exc}"
+            f"Could not read {label} {source}: {exc}"
         ) from exc
     try:
         payload = json.loads(raw)
-    except (json.JSONDecodeError, ValueError) as exc:
+    except (ValueError, RecursionError) as exc:
         raise HandoffContractError(
-            f"{label.capitalize()} file {file_path} is not valid JSON: {exc}"
+            f"{label.capitalize()} {source} is not valid JSON: {exc}"
         ) from exc
     if not isinstance(payload, dict):
         raise HandoffContractError(
-            f"{label.capitalize()} file {file_path} must be a top-level JSON "
+            f"{label.capitalize()} {source} must be a top-level JSON "
             f"object, got {type(payload).__name__}."
         )
     return payload

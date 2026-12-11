@@ -11,8 +11,10 @@ import math
 import os
 import random
 import re
+import shutil
 import socket
 import string
+import subprocess
 import threading
 import time
 import urllib.error
@@ -2774,6 +2776,103 @@ def reddit_only_redirect(url: str) -> bool:
     return parts.scheme == "https" and (host == "reddit.com" or host.endswith(".reddit.com"))
 
 
+REDDIT_CURL_FALLBACK_VAR = 'LAST30DAYS_REDDIT_CURL_FALLBACK'
+
+
+def _reddit_session_get_curl(
+    url: str,
+    headers: Dict[str, str],
+    timeout: float,
+    deadline_monotonic: Optional[float],
+) -> tuple[Optional[int], Optional[str]]:
+    """One curl GET for the session lane, or ``(None, None)`` when unavailable.
+
+    The cookie is sent through curl's stdin config, never as a command
+    argument or log line. Redirects are not followed, so the URL guard still
+    decides which hosts this lane may contact. Curl's own config is disabled
+    so a user's .curlrc cannot trace the cookie or redirect the output.
+    """
+    curl = shutil.which("curl")
+    if not curl:
+        return None, None
+    max_time = float(timeout)
+    if deadline_monotonic is not None:
+        remaining = deadline_monotonic - time.monotonic()
+        if remaining <= 0:
+            return None, None
+        max_time = min(max_time, remaining)
+    parent_deadline = time.monotonic() + max_time
+    # A rounded zero disables curl's own timeout, so the parent enforces the
+    # deadline even when the remaining budget is tiny.
+    curl_max_time = max(0.1, max_time)
+    cmd = [
+        curl, "--disable", "--silent", "--compressed", "--max-redirs", "0",
+        "--connect-timeout", "10", "--max-time", f"{curl_max_time:.1f}",
+        "--config", "-", "--write-out", "\n%{http_code}", url,
+    ]
+    config = "\n".join(
+        f'header = "{name}: {value}"' for name, value in headers.items()
+    ).encode()
+    proc = None
+    stop_killer = threading.Event()
+
+    def kill_on_deadline() -> None:
+        if stop_killer.wait(max(0.0, parent_deadline - time.monotonic())):
+            return
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+
+    killer = None
+    try:
+        proc = subprocess.Popen(
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        killer = threading.Thread(target=kill_on_deadline, daemon=True)
+        killer.start()
+        proc.stdin.write(config)
+        proc.stdin.close()
+        chunks: list[bytes] = []
+        total = 0
+        cap = MAX_RESPONSE_BYTES + 1
+        while total < cap:
+            if time.monotonic() >= parent_deadline:
+                proc.kill()
+                proc.wait(timeout=5)
+                return None, None
+            reader = proc.stdout.read1 if hasattr(proc.stdout, "read1") else proc.stdout.read
+            chunk = reader(min(_READ_CHUNK_BYTES, cap - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        if total > MAX_RESPONSE_BYTES:
+            proc.kill()
+            proc.wait(timeout=5)
+            return None, None
+        proc.wait(timeout=max(5.0, parent_deadline - time.monotonic() + 5))
+        if proc.returncode != 0:
+            return None, None
+        raw = b"".join(chunks)
+    except Exception:
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+        return None, None
+    finally:
+        stop_killer.set()
+        if killer is not None:
+            killer.join(timeout=1)
+    parts = raw.rsplit(b"\n", 1)
+    if len(parts) != 2:
+        return None, None
+    try:
+        status = int(parts[1].decode("ascii", "replace").strip() or 0)
+    except ValueError:
+        return None, None
+    body = parts[0].decode("utf-8", "replace") if status else ""
+    return (status or None), body
+
+
 def reddit_session_get(
     url: str,
     cookie_header: str,
@@ -2782,6 +2881,7 @@ def reddit_session_get(
     timeout: float = 20,
     deadline_monotonic: Optional[float] = None,
     limiter: Optional[RateLimiter] = None,
+    on_extra_request: Optional[Callable[[], bool]] = None,
 ) -> tuple[Optional[int], Optional[str], bool]:
     """GET ``url`` with the session cookie: ``(status, body, from_memo)``.
 
@@ -2808,6 +2908,7 @@ def reddit_session_get(
     bounds: Dict[str, Any] = {"redirect_guard": reddit_only_redirect}
     if deadline_monotonic is not None:
         bounds["deadline_monotonic"] = deadline_monotonic
+    status = 200
     with capture_failures():
         try:
             body = request(
@@ -2815,10 +2916,25 @@ def reddit_session_get(
                 max_429_retries=0, raw=True, **bounds,
             )
         except HTTPError as error:
-            return error.status_code, error.body, False
+            if error.status_code == 403 and os.environ.get(REDDIT_CURL_FALLBACK_VAR) == "1":
+                if on_extra_request is not None and not on_extra_request():
+                    # Budget exhaustion is not a dead login. A None status
+                    # keeps this page at ERROR and avoids a six-hour session block.
+                    return None, None, False
+                (limiter or REDDIT_SESSION_LIMITER).acquire()
+                fallback_status, fallback_body = _reddit_session_get_curl(
+                    url, headers, timeout, deadline_monotonic,
+                )
+                if fallback_status is None:
+                    return error.status_code, error.body, False
+                status, body = fallback_status, fallback_body
+            else:
+                return error.status_code, error.body, False
         except Exception:
             return None, None, False
     text = body if isinstance(body, str) else ""
+    if status != 200:
+        return status, text, False
     with _REDDIT_SESSION_MEMO_LOCK:
         _REDDIT_SESSION_MEMO[url] = (200, text)
         _REDDIT_SESSION_MEMO.move_to_end(url)

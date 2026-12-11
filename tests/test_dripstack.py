@@ -85,6 +85,26 @@ def test_parse_normalizes_fields_and_relevance():
     assert item["metadata"]["publication_slug"] == "newsletter.semianalysis.com"
 
 
+def test_parse_links_indexed_tweets_to_x():
+    """DripStack indexes tweets as ``twitter-<handle>``, which is not a hostname."""
+    tweet = _api_item(publicationSlug="twitter-Macro_Desk", slug="2128447912200094130")
+
+    item = dripstack.parse_dripstack_response([tweet], query="macro rates")[0]
+
+    assert item["url"] == "https://x.com/Macro_Desk/status/2128447912200094130"
+    assert item["author"] == "Macro_Desk"
+    assert item["metadata"]["publication_slug"] == "twitter-Macro_Desk"
+
+
+def test_parse_keeps_newsletter_hosts_that_start_with_twitter():
+    newsletter = _api_item(publicationSlug="twitter-watch.substack.com", slug="weekly-notes")
+
+    item = dripstack.parse_dripstack_response([newsletter], query="twitter")[0]
+
+    assert item["url"] == "https://twitter-watch.substack.com/weekly-notes"
+    assert item["author"] == "twitter-watch"
+
+
 def test_parse_handles_missing_fields_conservatively():
     parsed = dripstack.parse_dripstack_response(
         [{"title": "", "relevanceScore": "not-a-number"}], query="x"

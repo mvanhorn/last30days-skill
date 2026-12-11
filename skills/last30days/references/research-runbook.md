@@ -165,12 +165,12 @@ Without such a subagent, run the same searches directly with the same output; th
 
 **Pre-Flight Checklist — do NOT stop after the first flag. Every applicable flag below is MANDATORY for its topic class.**
 
-Before running the engine, determine every applicable targeting flag and resolve it. Run every lookup below that needs web search through the pre-engine isolated web search dispatch, together with Step 0.55. The checklist below is the full pre-flight contract; reading only the X-handle subsection is insufficient.
+Resolve every applicable flag before running the engine. Use the pre-engine isolated web search dispatch with Step 0.55. Apply the `--days` and `--as-of` window to each entity, using sources from that period for historical handles and communities.
 
 | Flag | Resolved in | Applies when |
 |---|---|---|
 | `--x-handle={handle}` | Section A | X is in `ACTIVE_SOURCES_LIST` and the topic is a person, brand, product, or creator with an X presence |
-| `--official-site={domain}` | Section A | Company / product / service with a website; the engine fills unset `--x-handle` / `--github-user` from its homepage links |
+| `--official-site={domain}` | Section A | Company, product or service site. Live homepage links can fill `--x-handle` and `--github-user`. |
 | `--no-x-handle="{reason}"` | Section A | X is active, the topic is entity-shaped, and no first-party X account was found |
 | `--x-related={h1,h2,...}` | Section A | X is in `ACTIVE_SOURCES_LIST` and the topic has associated entities (founders, commentators, spouse, collaborators, media handles) |
 | `--ticker="{SYMBOL}:{Company}"` | Section B | Topic is a listed company, a person who leads one, or a product or subsidiary of one |
@@ -208,7 +208,7 @@ If `ACTIVE_SOURCES_LIST` contains `x` and TOPIC looks like it could have its own
 **The engine checks this step:** a hosted run whose plan searches `x` for an entity-shaped topic exits 2 without `--x-handle` or `--no-x-handle="{reason}"`. Use the latter only after both lookups below come up empty.
 
 **1. Primary handle** (the entity itself):
-- **Company, product, or service:** pass `--official-site={domain}` (e.g. `typesafe.ai`); the engine reads the `x.com/{handle}` and `github.com/{org}` links on the homepage, keyless. A homepage link beats a search snippet.
+- **Company, product, or service:** pass `--official-site={domain}`. Live runs read the site's X and GitHub links. For a past cutoff, pass the accounts used then.
 - **Otherwise, or when the site links no X account:**
 ```
 WebSearch("{TOPIC} on X", allowed_domains: ["x.com", "twitter.com"])
@@ -390,10 +390,10 @@ Store: `META_ADS_PAGE = {page id or empty}` — add `meta_ads` to `--search`, an
 
 ```
 WebSearch("{TOPIC} subreddit reddit community")
-WebSearch("{TOPIC} news {CURRENT_MONTH} {CURRENT_YEAR}")
+WebSearch("{TOPIC} news")
 ```
 
-The first search finds subreddits. The second gives current events context (for better Step 0.75 subqueries) and may surface YouTube channels or creators.
+For a single-month window, add its month and year to the news query. Use news to plan Step 0.75 and find YouTube creators.
 
 Extract 3-5 subreddit names from the results. Store as `RESOLVED_SUBREDDITS` (comma-separated, no r/ prefix).
 
@@ -407,22 +407,9 @@ Label conservatively: only a sub clearly named for / dedicated to the entity goe
 
 **Category peers:** when the product eligibility rule above applies, follow the root routing gate for `category-peers.md` before continuing.
 
-**2b. Host Reddit threads.** Keep each `reddit.com/r/<sub>/comments/<id>/` URL found (no `/s/` share or redirect links; max 50). The engine reads only `url`, drops off-topic or stale ones. If any, write one-line JSON in the same shell as the engine call (fresh 12-char `{NONCE}`) and add `--reddit-threads="$REDDIT_THREADS_FILE"` (single-topic runs, as for 2c):
+**2b. Host Reddit threads.** Keep up to 50 `reddit.com/r/<sub>/comments/<id>/` URLs (skip share/redirect links). The engine reads the URLs, rehydrates the threads and checks their dates and relevance. For single-topic runs, pass them in the `reddit_threads` field at Step 1 with `--reddit-threads -`.
 
-```bash
-if [ "${_L30D_TMP_PID:-}" != "$$" ] || [ -z "${_L30D_TMP_DIR:-}" ]; then
-  _L30D_TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/last30days-envelopes.XXXXXX")
-  _L30D_TMP_PID="$$"
-  trap 'rm -rf -- "$_L30D_TMP_DIR"' EXIT
-fi
-REDDIT_THREADS_DIR="$_L30D_TMP_DIR"
-REDDIT_THREADS_FILE="$REDDIT_THREADS_DIR/threads.json"
-cat >| "$REDDIT_THREADS_FILE" <<'THREADS_EOF_{NONCE}'
-{"schema": "last30days-reddit-threads/1", "topic": "{TOPIC}", "threads": [{"url": "{THREAD_URL}"}]}
-THREADS_EOF_{NONCE}
-```
-
-**2c. Host TikTok/Instagram URLs.** Only if `tiktok` or `instagram` is active and `has_scrapecreators` is false: run 2-3 searches (`{TOPIC} site:tiktok.com`, `{TOPIC} tiktok account`, `site:instagram.com reel {TOPIC}`); keep post and `@creator` URLs, even old (max 40). Add up to 5 handles posting on it (official, fan, reviewer) to `RESOLVED_TIKTOK_CREATORS`. If any, write `shortform.json` in a private `mktemp -d` dir with an `EXIT` trap (reuse `$_L30D_TMP_DIR` only when `_L30D_TMP_PID == "$$"`) via `cat >|` + nonced single-quoted heredoc as `{"schema": "last30days-shortform-urls/1", "topic": "{TOPIC}", "urls": [{"url": "{URL}"}]}` and add `--shortform-urls="$SHORTFORM_FILE"`.
+**2c. Host TikTok/Instagram URLs.** If TikTok or Instagram is active and `has_scrapecreators` is false, run 2–3 searches (`{TOPIC} site:tiktok.com`, `{TOPIC} tiktok account`, `site:instagram.com reel {TOPIC}`). Keep up to 40 post and creator URLs, including older results. Add up to 5 relevant handles to `RESOLVED_TIKTOK_CREATORS`. For single-topic runs, pass the URLs in `shortform_urls` at Step 1 with `--shortform-urls -`.
 
 **3. TikTok hashtags + creators** - **INFER these from topic knowledge. Never WebSearch for a TikTok account (2c aside); most people and CEOs have none.**
 
@@ -647,9 +634,21 @@ RESEARCH_TOPIC=${RESEARCH_TOPIC%$'\n'}
 PLAN_EOF
 ```
 
+When 2b or 2c finds URLs, send one JSON object containing the plan and evidence. Include each used source's matching flag and field. Serialize each value as JSON. Choose a quoted delimiter absent from the data. Omit unused flags and fields together. With one stdin flag, send its bare JSON as above.
+
+```bash
+"${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" "$RESEARCH_TOPIC" --emit=compact --save-dir="${LAST30DAYS_MEMORY_DIR}" --save-suffix=v3 --plan - --reddit-threads - --shortform-urls - <<'INPUT_EOF'
+{
+  "plan": {QUERY_PLAN_JSON_FROM_STEP_0.75},
+  "reddit_threads": {"schema":"last30days-reddit-threads/1","topic":"{TOPIC}","threads":[{"url":"{THREAD_URL}"}]},
+  "shortform_urls": {"schema":"last30days-shortform-urls/1","topic":"{TOPIC}","urls":[{"url":"{POST_URL}"}]}
+}
+INPUT_EOF
+```
+
 Run this block directly in the shell tool. Avoid `bash -lc '...'` and `zsh -lc '...'` wrappers. An apostrophe in the heredoc can close the wrapper's quotes and trigger `zsh: unmatched "`.
 
-Add these targeting flags to that engine command before `<<'PLAN_EOF'`:
+Add these targeting flags to that engine command before its heredoc:
 
 - `--x-handle={RESOLVED_HANDLE}` (from Step 0.5)
 - `--subreddits={RESOLVED_SUBREDDITS}` (broad/category subs, from Step 0.55)
@@ -692,6 +691,8 @@ If host web search is unavailable, skip this step. Otherwise, after the script f
 
 For every research mode on a host with web search, do supplements after the engine. Web search alone does not replace the engine.
 
+Filter supplements to the report window. If the tool cannot apply both bounds, check the publication date.
+
 Choose search queries based on QUERY_TYPE:
 
 **If RECOMMENDATIONS** ("best X", "top X", "what X should I use"):
@@ -701,17 +702,17 @@ Choose search queries based on QUERY_TYPE:
 - Goal: Find SPECIFIC NAMES of things, not generic advice
 
 **If NEWS** ("what's happening with X", "X news"):
-- Search for: `{TOPIC} news 2026`
+- Search for: `{TOPIC} news`
 - Search for: `{TOPIC} announcement update`
 - Goal: Find current events and recent developments
 
 **If PROMPTING** ("X prompts", "prompting for X"):
-- Search for: `{TOPIC} prompts examples 2026`
+- Search for: `{TOPIC} prompts examples`
 - Search for: `{TOPIC} techniques tips`
 - Goal: Find prompting techniques and examples to create copy-paste prompts
 
 **If GENERAL** (default):
-- Search for: `{TOPIC} 2026`
+- Search for: `{TOPIC}`
 - Search for: `{TOPIC} discussion`
 - Goal: Find what people are actually saying
 

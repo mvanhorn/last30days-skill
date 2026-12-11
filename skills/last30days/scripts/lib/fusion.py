@@ -264,6 +264,7 @@ _POLYMARKET_MATCH_BUNDLE_KEYS = (
     "outcome_prices",
     "outcome_questions",
     "outcome_market_ids",
+    "lead_market_id",
     "outcomes_remaining",
     "price_movement",
     "selection_score",

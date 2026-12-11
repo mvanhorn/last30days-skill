@@ -144,13 +144,26 @@ def _clean(text: Any) -> str:
     return " ".join(html.unescape(str(text or "")).split())
 
 
+def _int(value: Any) -> int:
+    """Parse a count, treating malformed or negative input as absent."""
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def parse_v2ex_response(response: dict[str, Any], query: str = "") -> list[dict[str, Any]]:
     """Map SOV2EX topics to engine item dicts (the HN item shape)."""
     items: list[dict[str, Any]] = []
-    for topic in response.get("topics") or []:
-        replies = int(topic.get("replies") or 0)
+    topics = response.get("topics")
+    if not isinstance(topics, list):
+        return items
+    for topic in topics:
+        if not isinstance(topic, dict):
+            continue
+        replies = _int(topic.get("replies"))
         content_score = token_overlap_relevance(query, _topic_text(topic)) if query else 0.5
-        relevance = min(1.0, 0.7 * content_score + min(0.3, replies / 100))
+        relevance = min(1.0, 0.7 * content_score + min(0.3, min(replies, 100) / 100))
         content = _clean(topic.get("content"))
         items.append({
             "id": str(topic.get("id")),

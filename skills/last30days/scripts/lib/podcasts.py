@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
-from . import log, subproc, youtube_yt
+from . import cjk, log, subproc, youtube_yt
 from .relevance import token_overlap_relevance
 
 # YouTube protobuf `sp` search filters combining Video + Long (>20m) + Upload Date.
@@ -351,6 +351,12 @@ def _strip_platform_boilerplate(text: str, topic: str) -> str:
 
 
 def _word_match(token: str, text_lower: str) -> bool:
+    # Pure CJK topics occur inside unspaced sentences, not between \w boundaries.
+    # Mixed tokens keep their Latin/digit boundaries (AI must not match OpenAI).
+    if cjk.has_cjk(token) and all(
+        not ch.isalnum() or cjk.has_cjk(ch) for ch in token
+    ):
+        return token in text_lower
     return re.search(rf"(?<!\w){re.escape(token)}(?!\w)", text_lower) is not None
 
 
