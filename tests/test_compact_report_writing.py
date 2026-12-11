@@ -678,6 +678,9 @@ def test_recommendation_run_checklist_leaves_out_story_quote_and_headline_lines(
     ("Sundar Pichai best moments", "opinion"),
     ("TikTok recommendation algorithm", "concept"),
     ("YouTube recommendation system", "concept"),
+    ("How TikTok generates recommendations without user history", "concept"),
+    ("Why apps make recommendations with sparse data", "concept"),
+    ("How platforms make recommendations under privacy limits", "concept"),
     # A name that opens "Top" or "Best", under a plan that says it is news.
     ("Top Gun Maverick sequel news", "breaking_news"),
     ("Best Buy earnings", "factual"),

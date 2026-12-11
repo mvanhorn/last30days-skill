@@ -38,8 +38,10 @@ _REGISTERS_WITHOUT_QUOTE_LINES = frozenset({"exec"})
 _RECOMMENDATION_TOPIC = re.compile(
     r"^\s*(?:what(?:'s| is| are)?\s+(?:the\s+)?)?(?:best|top|recommended)\b"
     r"|\bshould i (?:use|buy|get|pick|choose)\b"
-    r"|\brecommendations?(?:\s+(?:for|on|about|under|over|below|above|around"
-    r"|within|with|without|please)\b|,\s*please\b|(?=\s*[?.!]*\s*$))",
+    r"|\brecommendations?(?:\s+(?:for|on|about)\b|(?=\s*[?.!]*\s*$))"
+    r"|\brecommendations?\s+(?:under|over|below|above|around|within)\s+[$£€]?\d"
+    r"|\brecommendations?\s*,?\s+please\b"
+    r"|^\s*recommendations?\s+(?:with|without)\b",
     re.IGNORECASE,
 )
 # Plan intents under which a topic that opens "Top ..." or "Best ..." is a
