@@ -315,7 +315,7 @@ def search_linkedin(
 
             added = 0
             for post in page:
-                if len(posts) >= max_results:
+                if len(posts) >= max_results or bucket_count >= quota:
                     break
                 key = _dedupe_key(post)
                 if key and key in seen:

@@ -32,7 +32,8 @@ def build() -> None:
                 ":(exclude)assets", ":(exclude)agents",
                 ":(exclude)scripts/build-skill.sh", ":(exclude)scripts/compare.sh",
                 ":(exclude)scripts/evaluate_search_quality.py",
-                ":(exclude)scripts/verify_v3.py", ":(exclude,glob)scripts/test[-_]*",
+                ":(exclude)scripts/reddit_canary.py", ":(exclude)scripts/verify_v3.py",
+                ":(exclude)scripts/x_lane_parity.py", ":(exclude,glob)scripts/test[-_]*",
             ],
             cwd=ROOT, check=True,
         )

@@ -1189,6 +1189,21 @@ def test_high174_deep_nested_json_recursion_error_recovered():
     assert phenom.page_object(f"phApp.ddo = {{\"a\": {deep_array}}};") is None
 
 
+def test_phenom_rejects_deep_json_before_calling_the_decoder(monkeypatch):
+    class FailingDecoder:
+        def raw_decode(self, *_args, **_kwargs):
+            raise AssertionError("deep JSON must be rejected before decoding")
+
+    monkeypatch.setattr(phenom.json, "JSONDecoder", FailingDecoder)
+    deep_array = ("[" * 300) + ("]" * 300)
+    assert phenom.page_object(f'phApp.ddo = {{"a": {deep_array}}};') is None
+
+
+def test_phenom_json_depth_ignores_brackets_inside_strings():
+    text = "[" * 300
+    assert phenom.page_object(f'phApp.ddo = {{"text": "{text}"}};') == {"text": text}
+
+
 def test_high174_sitemap_missed_distinguishes_empty_urlset_from_rejected_or_malformed_xml(monkeypatch):
     monkeypatch.setattr(sitemap, "_resolves_public", lambda _name: True)
     valid_jobs_xml = (

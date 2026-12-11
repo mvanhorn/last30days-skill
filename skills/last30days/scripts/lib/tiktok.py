@@ -17,6 +17,8 @@ import time
 from typing import Any, Dict, List, Optional, Set
 
 from . import dates, http, log
+from .captions import limit_words, prepare_shortform_captions, transcript_text
+from .normalize import select_text_comments
 
 SCRAPECREATORS_BASE = "https://api.scrapecreators.com/v1/tiktok"
 
@@ -117,26 +119,6 @@ def _parse_date(item: Dict[str, Any]) -> Optional[str]:
         except (ValueError, TypeError):
             pass
     return None
-
-
-def _clean_webvtt(text: str) -> str:
-    """Strip WebVTT timestamps and headers from transcript text."""
-    if not text:
-        return ""
-    lines = text.split('\n')
-    cleaned = []
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        if line.startswith('WEBVTT'):
-            continue
-        if re.match(r'^\d{2}:\d{2}', line):
-            continue
-        if '-->' in line:
-            continue
-        cleaned.append(line)
-    return ' '.join(cleaned)
 
 
 def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[str, Any]]:
@@ -391,21 +373,8 @@ def fetch_captions(
     top_items = video_items[:max_captions]
     _log(f"Enriching captions for {len(top_items)} videos")
 
-    captions = {}
-
-    # First pass: use text field as caption (always available, free)
-    for item in top_items:
-        vid = item["video_id"]
-        text = item.get("text", "")
-        if text:
-            words = text.split()
-            if len(words) > CAPTION_MAX_WORDS:
-                text = ' '.join(words[:CAPTION_MAX_WORDS]) + '...'
-            captions[vid] = text
-            item["caption_snippet"] = text
-
-    # Second pass: try to get spoken-word transcripts (1 credit each)
-    for item in top_items:
+    captions, pending = prepare_shortform_captions(top_items, CAPTION_MAX_WORDS)
+    for item in pending:
         _check_budget(deadline, cancel)
         vid = item["video_id"]
         url = item.get("url", "")
@@ -425,18 +394,14 @@ def fetch_captions(
                     deadline_monotonic=deadline,
                     cancel=cancel,
                 )
-            transcript = data.get("transcript")
+            transcript = transcript_text(data.get("transcript")) or transcript_text(
+                data.get("transcript_with_timestamp")
+            )
             if transcript:
-                if isinstance(transcript, list):
-                    transcript = " ".join(str(s) for s in transcript)
-                transcript = _clean_webvtt(transcript)
-                if transcript:
-                    words = transcript.split()
-                    if len(words) > CAPTION_MAX_WORDS:
-                        transcript = ' '.join(words[:CAPTION_MAX_WORDS]) + '...'
-                    captions[vid] = transcript
-                    item["caption_snippet"] = transcript
-                    item["caption_is_transcript"] = True
+                transcript = limit_words(transcript, CAPTION_MAX_WORDS)
+                captions[vid] = transcript
+                item["caption_snippet"] = transcript
+                item["caption_is_transcript"] = True
         except http.DeadlineExceeded:
             raise
         except Exception as e:
@@ -688,7 +653,7 @@ def _fetch_post_comments(
         _log(f"Comment fetch error for {post_url}: {exc}")
         return []
 
-    raw_comments = data.get("comments") or data.get("data") or []
+    raw_comments = (data.get("comments") or data.get("data")) if isinstance(data, dict) else None
     return _normalize_comments(raw_comments, max_comments, creator)
 
 
@@ -734,26 +699,16 @@ def _fetch_public_comments(
         _log(f"Public comment fetch error for {post_url}: {exc}")
         return []
     raw_comments = data.get("comments") if isinstance(data, dict) else None
-    return _normalize_comments(raw_comments or [], max_comments, creator)
+    return _normalize_comments(raw_comments, max_comments, creator)
 
 
 def _normalize_comments(
-    raw_comments: List[Dict[str, Any]], max_comments: int, creator: str,
+    raw_comments: object, max_comments: int, creator: str,
 ) -> List[Dict[str, Any]]:
     """TikTok comment payloads (ScrapeCreators or the public endpoint, same
     field names) to the ``top_comments`` shape, most liked first."""
-    raw_comments = [c for c in raw_comments if isinstance(c, dict)]
-    # Sort by digg_count desc so normalize sees the highest-signal first.
-    raw_comments = sorted(
-        raw_comments,
-        key=lambda c: c.get("digg_count", 0) or 0,
-        reverse=True,
-    )
     out: List[Dict[str, Any]] = []
-    for c in raw_comments[:max_comments]:
-        text = c.get("text") or ""
-        if not text:
-            continue
+    for c, text in select_text_comments(raw_comments, max_comments, like_key="digg_count"):
         user = c.get("user") if isinstance(c.get("user"), dict) else {}
         # Prefer unique_id (the @handle) over nickname (display name) so
         # downstream render can cite @handle consistently across platforms.
