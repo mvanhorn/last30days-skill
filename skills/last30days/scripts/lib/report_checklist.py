@@ -61,8 +61,11 @@ _EXPLICIT_RECOMMENDATION_REQUEST = re.compile(
 )
 _EXPLANATORY_PREFIX_FRAME = re.compile(
     r"\b(?:tutorials?|guides?|explanations?|explainers?|understanding|analysis"
-    r"|overviews?|studies|study|research)\s+(?:on|of|about|into|to|for)\b",
+    r"|overviews?|studies|study|research)\s+(?:on|of|about|into|to|for)\s+$",
     re.IGNORECASE,
+)
+_EXPLANATORY_PREFIX_CLAUSE = re.compile(
+    r"\b(?:explaining|analyzing|discussing|understanding)\s+$", re.IGNORECASE
 )
 _EXPLANATORY_PREFIX_VERB = re.compile(
     r"\b[\w-]+\s+(?:generate|generates|generated|generating|make|makes|made|making"
@@ -70,7 +73,9 @@ _EXPLANATORY_PREFIX_VERB = re.compile(
     r"|rank|ranks|ranked|ranking|uses|using)\b",
     re.IGNORECASE,
 )
-_EXPLANATORY_PREFIX_CONNECTOR = re.compile(r"(?:^|\s)(?:on|of|about|into)\s", re.IGNORECASE)
+_EXPLANATORY_PREFIX_CONNECTOR = re.compile(
+    r"(?:^|\s)(?:on|of|about|into|behind)\s+$", re.IGNORECASE
+)
 _TECHNICAL_CONTEXT = re.compile(
     r"\b(?:user|personal|browsing|watch|purchase)\s+history\b"
     r"|\b(?:sparse|personal|user|training)\s+data\b|\bcold[- ]start\b",
@@ -98,11 +103,13 @@ def is_recommendation_run(intent: str | None, *topics: str | None) -> bool:
         if not match or _EXPLANATORY_TOPIC.search(value):
             continue
         prefix = value[:match.start()]
-        if _EXPLANATORY_PREFIX_FRAME.search(prefix):
+        if (_EXPLANATORY_PREFIX_FRAME.search(prefix)
+                or _EXPLANATORY_PREFIX_CLAUSE.search(prefix)
+                or _EXPLANATORY_PREFIX_CONNECTOR.search(prefix)):
             continue
         if _EXPLICIT_RECOMMENDATION_REQUEST.search(prefix):
             return True
-        if _EXPLANATORY_PREFIX_VERB.search(prefix) or _EXPLANATORY_PREFIX_CONNECTOR.search(prefix):
+        if _EXPLANATORY_PREFIX_VERB.search(prefix):
             continue
         if normalized_intent == "concept" and _TECHNICAL_CONTEXT.search(value[match.start():]):
             continue
