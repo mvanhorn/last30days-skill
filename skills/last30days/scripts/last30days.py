@@ -126,6 +126,28 @@ def parse_as_of_date_arg(value: str) -> str:
         raise argparse.ArgumentTypeError(str(exc)) from exc
     return parsed
 
+def parse_lookback_days_arg(value: str) -> int:
+    """Validate --days/--lookback-days as an integer window in 0..3650.
+
+    Zero is accepted: it asks for a single-day (as-of/today) window, which the
+    saved-report cache uses to match a same-day report. The --discover handoff
+    caps the same quantity at ``discovery_handoff.MAX_LOOKBACK_DAYS``; the
+    research path used the raw int, where a negative value inverts the window
+    (from_date after to_date, so every dated item is filtered out) and a huge
+    value overflows ``timedelta`` with an unhandled OverflowError traceback.
+    """
+    try:
+        days = int(value)
+    except (TypeError, ValueError) as exc:
+        raise argparse.ArgumentTypeError(
+            f"expected an integer number of days, got {value!r}"
+        ) from exc
+    if not 0 <= days <= discovery_handoff.MAX_LOOKBACK_DAYS:
+        raise argparse.ArgumentTypeError(
+            f"expected 0-{discovery_handoff.MAX_LOOKBACK_DAYS} days, got {days}"
+        )
+    return days
+
 def resolve_requested_sources(args_search: str | None, config: dict) -> list[str] | None:
     """Resolve the requested source set: explicit --search wins, then the
     LAST30DAYS_DEFAULT_SEARCH config key (env var or .env file), then None
@@ -1025,9 +1047,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--days",
         "--lookback-days",
         dest="lookback_days",
-        type=int,
+        type=parse_lookback_days_arg,
         default=None,
-        help="Number of days to look back for research (default: 30, watchlist uses 90)",
+        help=(
+            "Number of days to look back for research, 0-3650 "
+            "(default: 30, watchlist uses 90)"
+        ),
     )
     parser.add_argument(
         "--as-of",
