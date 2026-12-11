@@ -70,6 +70,17 @@ def test_one_public_timeline_supplies_the_description_comments_and_mergers_revie
         assert "Review by maintainer" in output and DAY in output
         assert by_merger["body"] in output and by_merger["html_url"] in output
         assert "Second review." not in output
+    report = schema.Report(
+        topic="labels", range_from=DAY, range_to=DAY, generated_at=STAMP,
+        provider_runtime=schema.ProviderRuntime("local", "fixture-planner", "fixture-reranker"),
+        query_plan=schema.QueryPlan("research", "strict_recent", "story", "labels", [], {}),
+        clusters=[schema.Cluster("cluster-c", candidate.title, ["c"], ["c"], ["github"], 1)],
+        ranked_candidates=[candidate], items_by_source={"github": [source]}, errors_by_source={},
+    )
+    exported = schema.to_agent_export(report)
+    for summary in (exported["results"][0]["summary"], exported["clusters"][0]["summary"]):
+        assert f"Comment by reader: Feedback 2 — {PR}#issuecomment-2" in summary
+        assert f"Comment by reader: Feedback 1 — {PR}#issuecomment-1" in summary
     assert by_merger["body"] not in candidate.snippet
     without = deepcopy(source)
     without.metadata.pop("github_review")

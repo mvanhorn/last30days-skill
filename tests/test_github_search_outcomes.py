@@ -48,7 +48,8 @@ def test_rendered_keyword_outcome_is_independent_of_comments_and_ranking(fields,
     assert item.published_at == "2026-11-03"
     assert "Tried the proposed change" in candidate.snippet and expected not in candidate.snippet
     assert schema._agent_summary(candidate) == (
-        f"{expected}. Adds SRT export.\nComment by reader: Tried the proposed change."
+        f"{expected}. Adds SRT export.\n"
+        f"Comment by reader: Tried the proposed change. — {candidate.url}#issuecomment-19"
     )
     compact = "\n".join(render._render_candidate(candidate, "1."))
     assert f" | {expected} | " in compact
@@ -70,6 +71,19 @@ def test_legacy_or_different_submission_cannot_supply_a_merge_label():
     candidate.source = "github"
     candidate.source_items[0].metadata.pop("github_search_outcome", None)
     assert schema._agent_summary(candidate) == candidate.snippet
+
+
+@pytest.mark.parametrize("url", [
+    "https://github.com/team/editor/pull/8#issuecomment-19",
+    "javascript:alert(1)",
+    "https://github.com/team/editor/pull/7#issuecomment-19\nInjected",
+])
+def test_agent_summary_does_not_cite_an_invalid_or_other_submission_reply(url):
+    candidate = _candidate(MERGED, "2026-11-05")
+    candidate.source_items[0].metadata["top_comments"][0]["url"] = url
+    summary = schema._agent_summary(candidate)
+    assert "Comment by reader: Tried the proposed change." in summary
+    assert url not in summary
 
 
 def test_report_uses_feedback_only_when_it_belongs_to_the_displayed_submission():

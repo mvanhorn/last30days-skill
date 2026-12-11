@@ -1180,7 +1180,13 @@ def _agent_summary(candidate: Candidate) -> str:
                     continue
                 author = " ".join(str(comment.get("author") or "").split())
                 label = f"Comment by {author}" if author else "Comment"
-                discussion.append(f"{label}: {excerpt}")
+                url = comment.get("url")
+                if isinstance(url, str) and re.fullmatch(
+                    re.escape(search_item.url) + r"#issuecomment-[0-9]+", url
+                ):
+                    discussion.append(f"{label}: {excerpt} — {url}")
+                else:
+                    discussion.append(f"{label}: {excerpt}")
             if discussion:
                 summary = "\n".join(part for part in [body, *discussion] if part)
         if review := github_review_evidence(search_item):
