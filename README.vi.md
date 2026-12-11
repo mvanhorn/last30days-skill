@@ -1,9 +1,9 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | Tiếng Việt | [Русский](README.ru.md)
+[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | Tiếng Việt | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md)
 
 <p align="center">
-  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - an AI agent-led search engine that searches people, not editors" />
+  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - the #1 agentic social search engine that searches people, not editors" />
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@
   </a>
 </p>
 
-**Một công cụ tìm kiếm do AI agent dẫn dắt, được chấm điểm bằng lượt upvote, lượt thích và tiền thật - không phải bởi biên tập viên.**
+**Công cụ tìm kiếm xã hội dạng agent số 1 — được chấm điểm bằng lượt upvote, lượt thích, lượt xem và tiền thật, không phải bởi biên tập viên.**
 
 README này theo dõi pipeline v4 hiện tại. Đặc tả skill lúc chạy nằm ở [skills/last30days/SKILL.md](skills/last30days/SKILL.md), đó là nguồn sự thật cho hành vi lệnh và thiết lập mới nhất.
 
@@ -275,7 +275,7 @@ git clone https://github.com/mvanhorn/last30days-skill.git
 ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 ```
 
-Liên kết tượng trưng giữ bản cài đặt đồng bộ với cây làm việc của bạn khi bạn chỉnh sửa — không cần sao chép lại. Với `claude.ai`, dựng file `.skill` từ nguồn: `bash skills/last30days/scripts/build-skill.sh` tạo ra `dist/last30days.skill`.
+Liên kết tượng trưng giữ bản cài đặt đồng bộ với cây làm việc của bạn khi bạn chỉnh sửa — không cần sao chép lại. Với `claude.ai`, dựng file `.skill` từ nguồn: `bash skills/last30days/scripts/build-skill.sh` tạo ra `dist/last30days.skill`. Trên Windows, chạy `py -3 -I scripts/build_skill.py` trong PowerShell.
 
 Reddit (kèm bình luận), Hacker News, Polymarket và GitHub hoạt động ngay lập tức, cộng thêm hồ sơ bằng sáng chế và trang tuyển dụng cho một chủ đề công ty. Không cần cấu hình. Chạy `/last30days` một lần và trình hướng dẫn thiết lập mở khóa thêm nguồn trong 30 giây, bao gồm các CLI arXiv và Techmeme miễn phí.
 
@@ -324,6 +324,8 @@ Xem [CONFIGURATION.md](CONFIGURATION.md) để biết ma trận khóa đầy đ�
 Hai điều bạn có thể sẽ muốn biết ngay ngày đầu:
 
 **Nơi lưu file nghiên cứu.** `LAST30DAYS_MEMORY_DIR` mặc định là `~/Documents/Last30Days/` (Windows: `C:\Users\<you>\Documents\Last30Days\`). Ghi đè bằng cách đặt biến môi trường đó thành bất kỳ đường dẫn nào trong shell của bạn, hoặc `--save-dir <path>` mỗi lượt chạy. Dùng `--output <file>` khi bạn cần kết quả đã kết xuất tại một đường dẫn chính xác, dùng định dạng được chọn bởi `--emit`. Dùng `--save-suffix=<name>` để giữ nhiều biến thể của cùng một chủ đề riêng biệt (ví dụ theo khách hàng). Mỗi lượt chạy `--save-dir` tạo ra `<slug>-raw[-suffix].md`. Tuỳ chọn chạy `python3 skills/last30days/scripts/last30days.py --preflight` để xem lại các lần ghi dự kiến mà không bắt đầu nghiên cứu.
+
+**Lưu brief sau mỗi lượt.** Plugin Claude Code đăng ký một hook `Stop` (`.claude-plugin/hooks.json`) chạy `scripts/capture_brief_hook.py` sau mỗi lượt. Hook chỉ chạy trên máy của bạn: khi một lượt kết thúc bằng một brief last30days hoàn chỉnh, nó lưu một bản sao vào `LAST30DAYS_MEMORY_DIR`, và không ghi gì ở các lượt khác. Đặt `LAST30DAYS_AUTO_CAPTURE=off` để tắt. Các host khác chỉ có hook này nếu bạn chạy `setup --install-hooks`.
 
 **Đầu ra có cấu trúc cho agent và workflow.** Hãy yêu cầu `/last30days` cho JSON có thể đọc bằng máy để nhận hồ sơ agent ổn định, có phiên bản. Để dùng engine trực tiếp trong script hoặc phát triển, chạy `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json`; chỉ thêm `--json-profile=raw` khi bạn cần bản dump `Report` nội bộ không phiên bản. Xem [JSON export field reference and versioning policy](docs/reference/json-export.md).
 

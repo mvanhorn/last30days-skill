@@ -1,0 +1,22 @@
+{
+  "output": {
+    "data": {
+      "nextCursor": "cur_fixture",
+      "posts": [
+        {
+          "authorName": "Noor Castellanos",
+          "authorUrl": "https://www.linkedin.com/in/noor-castellanos-example",
+          "avatarUrl": "https://media.example.invalid/avatar/noor-castellanos-example.jpg",
+          "commentCount": 40,
+          "createdUtc": 1796137200,
+          "id": "7600000000000000011",
+          "reactionCount": 512,
+          "text": "Shipping notes from the platform team this week.",
+          "url": "https://www.linkedin.com/posts/noor-castellanos-example_platform-activity-7600000000000000011-MnOp"
+        }
+      ]
+    }
+  },
+  "provider": "anyapi",
+  "costUsd": 0.0012
+}

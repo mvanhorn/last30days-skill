@@ -315,6 +315,47 @@ def test_review_count_never_overrides_name_mismatch(monkeypatch):
     assert _info_args(calls)[0][-2:] == ["--", "Bolt"]
 
 
+@pytest.mark.parametrize("order", [("North 東京", "North 北京"), ("North 北京", "North 東京")])
+def test_unicode_brands_keep_their_own_review_pages(monkeypatch, order):
+    domains = {"North 東京": "tokyo.example", "North 北京": "beijing.example"}
+    searches = []
+
+    def cli(cmd, timeout):
+        if cmd[1:3] == ["auth", "status"]:
+            return {"isFresh": True}
+        if cmd[1] == "search":
+            name = cmd[-1]
+            searches.append(name)
+            return {"hits": [{"displayName": name, "domain": domains[name]}]}
+        assert cmd[1] == "info"
+        return {"domain": cmd[-1], "reviewCount": 20}
+
+    monkeypatch.setattr(trustpilot, "_is_available", lambda: True)
+    monkeypatch.setattr(trustpilot, "_run_cli", cli)
+    for name in (*order, order[0]):
+        response = trustpilot.search_trustpilot(name, D1, D2)
+        item, = trustpilot.parse_trustpilot_response(response, query=name)
+        assert item["url"] == f"https://www.trustpilot.com/review/{domains[name]}"
+        assert item["id"] == domains[name]
+    assert searches == list(order)
+
+
+@pytest.mark.parametrize(("topic", "candidate", "matches"), [
+    ("North 北京", "North 東京", False),
+    ("東京", "東京", True),
+    ("Élan", "E\u0301lan", True),
+    ("Acme, INC.", "acme inc", True),
+    ("Acme Straße", "Acme Strasse", False),
+    ("Acme Ａ", "Acme A", False),
+    ("Acme क", "Acme कि", False),
+    ("Acme ★", "Acme ☆", False),
+    ("Acme A", "Acme А", False),  # Latin and Cyrillic A
+])
+def test_brand_name_match(topic, candidate, matches):
+    hit = {"displayName": candidate, "domain": "brand.example"}
+    assert trustpilot._select_search_hit(topic, [hit]) == (hit["domain"] if matches else None)
+
+
 def test_search_error_falls_back_to_topic(monkeypatch):
     calls = _capture_cli(monkeypatch, {"search": {"error": "boom"}, "info": INFO_OK})
     out = trustpilot.search_trustpilot("ChowNow", D1, D2)
@@ -728,4 +769,5 @@ def test_live_record_keeps_the_current_date(monkeypatch):
 
     _capture_cli(monkeypatch, {"info": INFO_OK})
     out = trustpilot.search_trustpilot("Waymo", D1, D2, explicit_domain="waymo.com")
-    assert trustpilot.parse_trustpilot_response(out)[0]["date"] == dates.get_date_range(1)[0]
+    # get_date_range(1) is (yesterday, today); a live record is dated today.
+    assert trustpilot.parse_trustpilot_response(out)[0]["date"] == dates.get_date_range(1)[1]

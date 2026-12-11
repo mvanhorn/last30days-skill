@@ -22,7 +22,8 @@ PROSE_LABELS = [
 # The invitation closes a report, so it runs to the end of the text. Reports
 # saved before the closing "Just ask." line was dropped stop at that line.
 INVITATION_PATTERN = re.compile(
-    r"^(?:---\nI'm now an expert|I've compared ).*?(?:Just ask\.$|\Z)",
+    r"^(?:---\nI'm now an expert|I've compared [^\n]*\. Some things you could ask:)"
+    r".*?(?:Just ask\.$|\Z)",
     re.MULTILINE | re.DOTALL,
 )
 EVIDENCE_BLOCK_PATTERN = re.compile(r"<!-- EVIDENCE FOR SYNTHESIS.*?<!-- END EVIDENCE FOR SYNTHESIS -->", re.DOTALL)
@@ -657,11 +658,29 @@ def _strip_non_meta_comments(text: str) -> str:
     return "".join(out)
 
 
+_FENCE_PATTERN = re.compile(r"(`{3,}|~{3,})(.*)")
+
+
+def _opening_fence(line: str) -> str | None:
+    match = _FENCE_PATTERN.fullmatch(line.strip())
+    if match is None:
+        return None
+    marker, info = match.groups()
+    if marker[0] == "`" and "`" in info:
+        return None
+    return marker
+
+
+def _closes_fence(line: str, marker: str) -> bool:
+    stripped = line.strip()
+    return stripped.startswith(marker) and not stripped.strip(marker[0])
+
+
 def _strip_html_comments_outside_code(md: str) -> str:
     lines = md.splitlines(keepends=True)
     out: list[str] = []
     prose_chunk: list[str] = []
-    in_code = False
+    fence = None
 
     def flush_prose() -> None:
         if prose_chunk:
@@ -669,16 +688,14 @@ def _strip_html_comments_outside_code(md: str) -> str:
             prose_chunk.clear()
 
     for line in lines:
-        if line.strip().startswith("```"):
-            if not in_code:
-                flush_prose()
-                in_code = True
-                out.append(line)
-            else:
-                out.append(line)
-                in_code = False
+        if fence is not None:
+            out.append(line)
+            if _closes_fence(line, fence):
+                fence = None
             continue
-        if in_code:
+        fence = _opening_fence(line)
+        if fence is not None:
+            flush_prose()
             out.append(line)
         else:
             prose_chunk.append(line)
@@ -701,7 +718,7 @@ def _markdown_to_html(
     out: list[str] = []
     paragraph: list[str] = []
     list_type: str | None = None
-    in_code = False
+    fence = None
     code_lines: list[str] = []
     index = 0
 
@@ -723,11 +740,11 @@ def _markdown_to_html(
         line = lines[index]
         stripped = line.strip()
 
-        if in_code:
-            if stripped.startswith("```"):
+        if fence is not None:
+            if _closes_fence(line, fence):
                 out.append(f"<pre><code>{html.escape(chr(10).join(code_lines))}</code></pre>")
                 code_lines = []
-                in_code = False
+                fence = None
             else:
                 code_lines.append(line)
             index += 1
@@ -739,10 +756,10 @@ def _markdown_to_html(
             stripped = stripped[:-1].rstrip()
             line = stripped
 
-        if stripped.startswith("```"):
+        fence = _opening_fence(line)
+        if fence is not None:
             flush_paragraph()
             close_list()
-            in_code = True
             code_lines = []
             index += 1
             continue
@@ -831,10 +848,11 @@ def _markdown_to_html(
             index += 1
             continue
 
+        close_list()
         paragraph.append(line)
         index += 1
 
-    if in_code:
+    if fence is not None:
         out.append(f"<pre><code>{html.escape(chr(10).join(code_lines))}</code></pre>")
     flush_paragraph()
     close_list()
@@ -851,7 +869,7 @@ def _protect_engine_footers(
     lines = md.splitlines()
     out: list[str] = []
     index = 0
-    in_code = False
+    fence = None
     in_untrusted = False
     start_marker, end_marker = untrusted_bounds if untrusted_bounds is not None else (None, None)
 
@@ -870,31 +888,24 @@ def _protect_engine_footers(
             continue
         if end_marker is not None and stripped == end_marker:
             in_untrusted = False
-            if in_code:
+            if fence is not None:
                 # Close any unclosed code fence left inside untrusted synthesis
                 # so it cannot swallow the real engine footer appended after it.
-                out.append("```")
-                in_code = False
+                out.append(fence)
+                fence = None
             index += 1
             continue
 
-        if in_untrusted:
-            if stripped.startswith("```"):
-                in_code = not in_code
+        if fence is not None:
             out.append(line)
+            if _closes_fence(line, fence):
+                fence = None
             index += 1
             continue
 
-        if in_code:
-            out.append(line)
-            if stripped.startswith("```"):
-                in_code = False
-            index += 1
-            continue
-
-        if stripped == "```text":
+        if not in_untrusted and stripped == "```text":
             end_index = index + 1
-            while end_index < len(lines) and not lines[end_index].strip().startswith("```"):
+            while end_index < len(lines) and not _closes_fence(lines[end_index], "```"):
                 end_index += 1
             if end_index < len(lines) and lines[end_index].strip() == "```":
                 block = "\n".join(lines[index : end_index + 1])
@@ -905,18 +916,13 @@ def _protect_engine_footers(
                     out.append("")
                     index = end_index + 1
                     continue
+        fence = _opening_fence(line)
+        if fence is not None:
             out.append(line)
-            in_code = True
             index += 1
             continue
 
-        if stripped.startswith("```"):
-            out.append(line)
-            in_code = True
-            index += 1
-            continue
-
-        if _PASS_THROUGH_FOOTER_START.fullmatch(line):
+        if not in_untrusted and _PASS_THROUGH_FOOTER_START.fullmatch(line):
             end_index = index + 1
             while end_index < len(lines) and not _PASS_THROUGH_FOOTER_END.fullmatch(lines[end_index]):
                 end_index += 1
@@ -1078,6 +1084,43 @@ def _safe_library_href(url: str) -> str | None:
     return escaped
 
 
+def _render_inline_links(escaped: str, code_prefix: str) -> str:
+    if "](" not in escaped:
+        return escaped
+
+    closing_parens: dict[int, int] = {}
+    open_parens: list[int] = []
+    # Pair delimiters once so unclosed destinations do not rescan the same suffix.
+    for delimiter in re.finditer(r"[()]|\s+", escaped):
+        if delimiter[0] == "(":
+            open_parens.append(delimiter.start())
+        elif delimiter[0] == ")":
+            if open_parens:
+                closing_parens[open_parens.pop()] = delimiter.start()
+        else:
+            open_parens.clear()
+
+    link_start = re.compile(r"\[([^\]]+)\]\(")
+    parts: list[str] = []
+    copied_until = search_from = 0
+    while match := link_start.search(escaped, search_from):
+        start = match.end()
+        search_from = start
+        end = closing_parens.get(start - 1)
+        if end is None or end == start:
+            continue
+        search_from = end + 1
+        url = escaped[start:end]
+        # Never allow an inline code span to expand into markup inside href.
+        if code_prefix in url or not _is_safe_link_url(url):
+            continue
+        parts.append(escaped[copied_until:match.start()])
+        parts.append(f'<a href="{url}" rel="noopener noreferrer">{match[1]}</a>')
+        copied_until = search_from
+    parts.append(escaped[copied_until:])
+    return "".join(parts)
+
+
 def _inline_markdown(text: str) -> str:
     escaped = html.escape(text, quote=True)
     nonce = secrets.token_hex(12)
@@ -1091,17 +1134,7 @@ def _inline_markdown(text: str) -> str:
 
     escaped = re.sub(r"`([^`]+)`", code_replace, escaped)
     escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
-
-    def link_replace(match: re.Match[str]) -> str:
-        label = match.group(1)
-        url = match.group(2)
-        # Never allow an inline code span inside a link destination to expand
-        # into `<code>...</code>` inside `href="..."`.
-        if code_prefix in url or not _is_safe_link_url(url):
-            return f"[{label}]({url})"
-        return f'<a href="{url}" rel="noopener noreferrer">{label}</a>'
-
-    escaped = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", link_replace, escaped)
+    escaped = _render_inline_links(escaped, code_prefix)
     if code_tokens:
         token_re = re.compile(rf"{re.escape(code_prefix)}\d+__")
         escaped = token_re.sub(

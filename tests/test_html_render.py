@@ -146,6 +146,30 @@ class HtmlRenderSnapshotTests(unittest.TestCase):
 
 
 class HtmlRenderBehaviorTests(unittest.TestCase):
+    def test_html_keeps_inner_fences_and_comments_inside_longer_code_blocks(self):
+        report = _report("fenced examples", ["Example"])
+        for fence in ("````", "~~~"):
+            with self.subTest(fence=fence):
+                synthesis = (
+                    f"{fence}markdown\n"
+                    "```python\n# Example\n<!-- This line is part of the example. -->\n"
+                    f"```\n{fence}\n\n## After the example"
+                )
+                rendered = html_render.render_html(report, synthesis_md=synthesis)
+                self.assertIn(
+                    "<pre><code>```python\n# Example\n"
+                    "&lt;!-- This line is part of the example. --&gt;\n```</code></pre>",
+                    rendered,
+                )
+                self.assertIn("<h2>After the example</h2>", rendered)
+                self.assertIn('<div class="engine-footer">', rendered)
+
+    def test_html_closes_an_unfinished_long_fence_before_the_engine_footer(self):
+        report = _report("fenced examples", ["Example"])
+        rendered = html_render.render_html(report, synthesis_md="````text\n```\nExample")
+        self.assertIn("<pre><code>```\nExample</code></pre>", rendered)
+        self.assertIn('<div class="engine-footer">', rendered)
+
     def test_prose_label_promotion(self):
         md = html_render._promote_prose_labels("What I learned:")
         rendered = html_render._markdown_to_html(md)
@@ -488,7 +512,56 @@ REPORT_BODY = (
 )
 
 
+def test_citation_url_keeps_balanced_parentheses():
+    text = html_render._markdown_to_html(
+        "[Paper](https://example.test/wiki/Article_(journal)?lang=en&view=full)."
+    )
+    assert 'href="https://example.test/wiki/Article_(journal)?lang=en&amp;view=full"' in text
+    assert "</a>.</p>" in text
+
+
+def test_nested_citation_keeps_full_destination_and_following_link():
+    rendered = html_render.render_html(
+        _report("Paper search", ["One"]),
+        synthesis_md=(
+            "See [Paper](https://example.test/search?filter=(and(type:paper,year:2026))&view=full). "
+            "Then [Index](https://example.test/index)."
+        ),
+    )
+    assert (
+        '<p>See <a href="https://example.test/search?filter=(and(type:paper,year:2026))&amp;view=full"'
+        ' rel="noopener noreferrer">Paper</a>. '
+        'Then <a href="https://example.test/index" rel="noopener noreferrer">Index</a>.</p>'
+    ) in rendered
+
+
+def test_unclosed_citation_leaves_following_link_intact():
+    text = html_render._markdown_to_html(
+        "[Draft](https://example.test/search?filter=(alpha) then [Index](https://example.test/index)."
+    )
+    assert (
+        "<p>[Draft](https://example.test/search?filter=(alpha) then "
+        '<a href="https://example.test/index" rel="noopener noreferrer">Index</a>.</p>'
+    ) in text
+
+
 class InvitationStripTests(unittest.TestCase):
+    def test_comparison_invitation_does_not_discard_synthesis_prose(self):
+        synthesis = (
+            "I've compared the changelogs across both projects.\n\n"
+            "## Compatibility details\n\n"
+            "Both retain the old API.\n\n"
+            + COMPARISON_INVITATION
+        )
+        rendered = html_render.render_html_comparison(
+            [("App A", _report("App A", ["One"])), ("App B", _report("App B", ["Two"]))],
+            synthesis_md=synthesis,
+        )
+        self.assertIn("I&#x27;ve compared the changelogs across both projects.", rendered)
+        self.assertIn("<h2>Compatibility details</h2>", rendered)
+        self.assertIn("Both retain the old API.", rendered)
+        self.assertNotIn("Some things you could ask", rendered)
+
     def test_old_reports_lose_each_expert_invitation(self):
         for name, invitation in EXPERT_INVITATIONS.items():
             with self.subTest(shape=name):
@@ -551,6 +624,14 @@ class InvitationStripTests(unittest.TestCase):
         self.assertIn("<strong>The apology letter</strong>", rendered)
         self.assertIn("Closing pattern stays in the brief", rendered)
         self.assertIn('<div class="engine-footer">', rendered)
+
+
+def test_report_blocks_after_a_list_render_outside_the_list():
+    result = html_render._markdown_to_html(
+        "- First item\nFollow-up prose\n\n1. Ranked result\n🌐 last30days · today"
+    )
+    assert "</ul>\n<p>Follow-up prose</p>" in result
+    assert '</ol>\n<div class="badge">' in result
 
 
 class HtmlCliIntegrationTests(unittest.TestCase):

@@ -1,9 +1,9 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | العربية | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md)
+[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | العربية | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md)
 
 <p align="center">
-  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days: البحث في أحاديث الناس وتفاعلهم باستخدام وكيل ذكاء اصطناعي" />
+  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days: محرك البحث الاجتماعي الوكيل رقم 1 الذي يبحث في أحاديث الناس وتفاعلهم" />
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@
   </a>
 </p>
 
-**محرك بحث يقوده وكيل ذكاء اصطناعي، ويستند ترتيب نتائجه إلى تصويت الناس وتفاعلهم، وحتى الأموال التي يضعونها وراء توقعاتهم**
+**محرك البحث الاجتماعي الوكيل رقم 1 — يرتّب النتائج حسب تصويت الناس، الإعجابات، المشاهدات، والأموال الحقيقية، لا المحررين.**
 
 تشرح هذه النسخة مسار العمل الحالي في الإصدار الرابع `v4`، أما المرجع المعتمد للأوامر وطريقة الإعداد الأحدث فهو [ملف المهارة](skills/last30days/SKILL.md)
 
@@ -284,7 +284,7 @@ git clone https://github.com/mvanhorn/last30days-skill.git
 ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 ```
 
-يحافظ الرابط الرمزي على اتصال النسخة المثبتة بملفات المشروع أثناء تعديلها، ولإنشاء ملف `.skill` من الكود المصدري المخصص لـ`claude.ai`، شغل `bash skills/last30days/scripts/build-skill.sh` للحصول على `dist/last30days.skill`
+يحافظ الرابط الرمزي على اتصال النسخة المثبتة بملفات المشروع أثناء تعديلها، ولإنشاء ملف `.skill` من الكود المصدري المخصص لـ`claude.ai`، شغل `bash skills/last30days/scripts/build-skill.sh` للحصول على `dist/last30days.skill`. على Windows، شغّل `py -3 -I scripts/build_skill.py` في PowerShell.
 
 تعمل مصادر Reddit وتعليقاته وHacker News وPolymarket وGitHub مباشرة، إلى جانب طلبات براءات الاختراع وصفحات التوظيف لموضوع شركة، وعند أول استخدام يرشدك معالج الإعداد إلى بقية المصادر، ومنها أدوات arXiv وTechmeme المجانية
 
@@ -331,6 +331,8 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 ## الإعدادات
 
 **أين تحفظ نتائج البحث؟** يستخدم `LAST30DAYS_MEMORY_DIR` المسار `~/Documents/Last30Days/` افتراضيا، وعلى Windows المسار `C:\Users\<you>\Documents\Last30Days\`، ويمكن تغييره عبر متغير البيئة أو `--save-dir <path>` في تشغيل محدد، كما يتيح `--output <file>` تحديد ملف نتيجة بعينه وفقا للصيغة التي تختارها باستخدام `--emit`، و`--save-suffix=<name>` لحفظ نسخ متعددة من الموضوع نفسه، وينتج كل تشغيل مع `--save-dir` ملفا بصيغة `<slug>-raw[-suffix].md`، ولرؤية عمليات الكتابة المخطط لها مسبقا استخدم `--preflight`
+
+**حفظ الملخص بعد كل دور.** تسجّل إضافة Claude Code خطاف `Stop` (`.claude-plugin/hooks.json`) يشغّل `scripts/capture_brief_hook.py` بعد كل دور. يعمل محليا فقط: عندما ينتهي الدور بملخص last30days مكتمل، يحفظ نسخة منه في `LAST30DAYS_MEMORY_DIR`، ولا يكتب شيئا في الأدوار الأخرى. اضبط `LAST30DAYS_AUTO_CAPTURE=off` لإيقافه. لا تحصل المضيفات الأخرى على هذا الخطاف إلا إذا شغّلت `setup --install-hooks`.
 
 **مخرجات منظمة للوكلاء والأتمتة:** اطلب من `/last30days` إخراج JSON للحصول على ملف تعريف الوكيل المستقر ذي الإصدار المحدد، وإذا كنت تستخدم السكربت مباشرة لأغراض التطوير أو الأتمتة فنفذ `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json`، وأضف `--json-profile=raw` فقط عندما تحتاج إلى بيانات `Report` الداخلية دون ترقيم إصدار، وتفاصيل الحقول في [مرجع تصدير JSON](docs/reference/json-export.md)
 

@@ -431,3 +431,17 @@ def test_sources_search_did_not_drop_never_warn(plan_sources, config, capsys):
             external_plan=plan_with(plan_sources),
         )
     assert "--search dropped" not in capsys.readouterr().err
+
+
+def test_unavailable_lanes_do_not_consume_external_plan_slots():
+    raw = plan_with(["instagram"], ["pinterest"], ["reddit"], ["hackernews"])
+    raw["intent"] = "concept"
+    plan = planner._sanitize_plan(
+        raw,
+        "test topic", ["reddit", "hackernews"], None, "default",
+        honor_plan_sources=True,
+    )
+    assert [(query.label, query.sources) for query in plan.subqueries] == [
+        ("part-2", ["reddit"]),
+        ("part-3", ["hackernews"]),
+    ]

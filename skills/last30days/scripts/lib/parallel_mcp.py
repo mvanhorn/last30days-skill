@@ -708,9 +708,7 @@ def search(
             continue
         if parsed_url.scheme not in ("http", "https") or not parsed_url.netloc:
             continue
-        raw_date = row.get("publish_date")
-        parsed_date = dates.parse_date(raw_date[:10]) if isinstance(raw_date, str) else None
-        pub_date = parsed_date.date().isoformat() if parsed_date else None
+        pub_date = dates.provider_publication_day(row.get("publish_date"))
         # Match the paid grounding backends: only dated evidence inside the
         # requested window qualifies, including when --as-of is historical.
         if not pub_date or not date_range[0] <= pub_date <= date_range[1]:

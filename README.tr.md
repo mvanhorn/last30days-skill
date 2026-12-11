@@ -1,9 +1,9 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | Türkçe | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md)
+[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | Türkçe | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md)
 
 <p align="center">
-  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - an AI agent-led search engine that searches people, not editors" />
+  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - the #1 agentic social search engine that searches people, not editors" />
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@
   </a>
 </p>
 
-**Editörlerin değil; artı oyların, beğenilerin ve gerçek paranın belirlediği, yapay zekâ ajanının yönettiği bir arama motoru.**
+**1 numaralı ajantik sosyal arama motoru — editörlerin değil; artı oyların, beğenilerin, izlenmelerin ve gerçek paranın belirlediği arama.**
 
 Bu README güncel v4 işlem hattını anlatır. En güncel komut ve kurulum davranışı için esas kaynak olan çalışma zamanı beceri tanımı [skills/last30days/SKILL.md](skills/last30days/SKILL.md) dosyasındadır.
 
@@ -275,7 +275,7 @@ git clone https://github.com/mvanhorn/last30days-skill.git
 ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 ```
 
-Sembolik bağlantı, düzenleme sırasında kurulumu çalışma ağacıyla eş tutar; tekrar kopyalamak gerekmez. `claude.ai` için `.skill` dosyasını kaynaktan derleyin: `bash skills/last30days/scripts/build-skill.sh`, `dist/last30days.skill` üretir.
+Sembolik bağlantı, düzenleme sırasında kurulumu çalışma ağacıyla eş tutar; tekrar kopyalamak gerekmez. `claude.ai` için `.skill` dosyasını kaynaktan derleyin: `bash skills/last30days/scripts/build-skill.sh`, `dist/last30days.skill` üretir. Windows’ta PowerShell üzerinden `py -3 -I scripts/build_skill.py` komutunu çalıştırın.
 
 Reddit (yorumlarla), Hacker News, Polymarket ve GitHub hemen çalışır; şirket konularında patent başvuruları ve kariyer sayfaları da. Ayar gerekmez. `/last30days` komutunu bir kez çalıştırın; sihirbaz ücretsiz arXiv ve Techmeme CLI'leri dahil diğer kaynakları 30 saniyede açar.
 
@@ -324,6 +324,8 @@ Kaynak başına anahtar tablosu, akıl yürütme sağlayıcı önceliği ve web 
 İlk gün bilmek isteyeceğiniz noktalar:
 
 **Araştırma dosyalarının kayıt yeri.** `LAST30DAYS_MEMORY_DIR` varsayılanı `~/Documents/Last30Days/` yoludur (Windows: `C:\Users\<you>\Documents\Last30Days\`). Kabukta bu değişkeni istediğiniz yola ayarlayın veya çalıştırma başına `--save-dir <path>` verin. `--emit` ile seçilen biçimde tam dosya yolu gerekiyorsa `--output <file>` kullanın. Aynı konunun farklı sürümlerini (ör. müşteri bazında) ayırmak için `--save-suffix=<name>` kullanın. Her `--save-dir` çalışması `<slug>-raw[-suffix].md` üretir. Yazma planını araştırmasız incelemek için `python3 skills/last30days/scripts/last30days.py --preflight` çalıştırabilirsiniz.
+
+**Her turdan sonra brief kaydı.** Claude Code eklentisi, her turdan sonra `scripts/capture_brief_hook.py` çalıştıran bir `Stop` kancası (`.claude-plugin/hooks.json`) kaydeder. Yalnızca makinenizde çalışır: bir tur tamamlanmış bir last30days brief'iyle biterse bir kopyasını `LAST30DAYS_MEMORY_DIR` içine kaydeder, diğer turlarda hiçbir şey yazmaz. Kapatmak için `LAST30DAYS_AUTO_CAPTURE=off` ayarlayın. Diğer host'lar bu kancayı yalnızca `setup --install-hooks` çalıştırırsanız alır.
 
 **Ajanlar ve iş akışları için yapılandırılmış çıktı.** Kararlı, sürümlenmiş ajan profili almak için `/last30days` becerisinden makinece okunabilir JSON isteyin. Betik veya geliştirmede doğrudan motor kullanımı için `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json` çalıştırın. Sürümlenmemiş dahili `Report` dökümü gerektiğinde `--json-profile=raw` ekleyin. [JSON alanları ve sürümleme politikasını](docs/reference/json-export.md) inceleyin.
 

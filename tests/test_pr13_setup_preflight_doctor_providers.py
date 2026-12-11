@@ -233,6 +233,7 @@ class TestHigh064PermissionPreflight:
             "BRIGHTDATA_API_KEY": "dummy-brightdata-064",
             "GROQ_API_KEY": "dummy-groq-064",
             "DEEPLINE_API_KEY": "dummy-deepline-064",
+            "TREG_API_KEY": "dummy-treg-064",
             "LAST30DAYS_API_KEY": "dummy-hosted-064",
             "LAST30DAYS_PUBLISH_PASSWORD": "dummy-publish-064",
         }
@@ -251,6 +252,7 @@ class TestHigh064PermissionPreflight:
             "brightdata",
             "groq",
             "deepline",
+            "treg",
             "hosted_api",
             "publish_password",
         ):

@@ -194,6 +194,11 @@ def matches_person_identity(
         parts.append(transcript)
     for field in ("transcript_highlights", "comment_insights"):
         parts.extend(value for value in metadata.get(field) or [] if isinstance(value, str))
+    for chapter in metadata.get("chapters") or []:
+        if isinstance(chapter, dict):
+            ch_title = chapter.get("title")
+            if isinstance(ch_title, str):
+                parts.append(ch_title)
     for comment in metadata.get("top_comments") or []:
         if isinstance(comment, str):
             parts.append(comment)
