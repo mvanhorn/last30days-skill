@@ -298,6 +298,41 @@ fn relevance_scoring_and_hashtags() {
     );
 }
 
+#[test]
+fn relevance_hashtag_edges_and_adjacent_query_words() {
+    for (query, tag, expected) in [
+        ("claude", "claudecode", 1.0),
+        ("code", "claudecode", 1.0),
+        ("ai", "mountains", 0.0),
+        ("claude code", "best_claude_code", 0.93),
+        ("OpenAI", "best_OpenAI_tools", 1.0),
+        ("ChatGPT", "new_ChatGPT_tips", 1.0),
+        ("OpenAI", "bestOpenAITools", 1.0),
+        ("ChatGPT", "newChatGPTTips", 1.0),
+        ("GitHubCopilot", "dailyGitHubCopilotNews", 1.0),
+        ("OpenAI", "bestReopenAITools", 0.0),
+        ("OpenAI", "bestOpenAirtime", 0.0),
+        ("OpenAI", "İstanbulOpenAITools", 1.0),
+        ("ai", "best_OpenAI_tools", 0.47),
+        ("ai", "open_ai_tools", 0.47),
+        ("ai", "open_mountains_tools", 0.0),
+        ("claude", "bestClaudeCode", 1.0),
+        ("ai", "openAITools", 0.47),
+        ("code claude", "bestClaudeCodeTips", 0.93),
+        ("claude code", "bestclaudecode", 0.93),
+        ("latest claude code", "bestclaudecodetips", 0.70),
+        ("code claude", "bestclaudecodetips", 0.0),
+        ("ai tools", "mountains", 0.0),
+    ] {
+        let query = PreparedQuery::new(query);
+        approx_eq(
+            token_overlap_relevance(&query, &format!("#{tag}"), &[tag.to_owned()]),
+            expected,
+            1e-9,
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Ported from tests/test_signals_v3.py
 // ---------------------------------------------------------------------------
