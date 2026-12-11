@@ -105,7 +105,7 @@ def test_install_default_pp_sources_covers_default_on_set(monkeypatch):
     # opt-in (INCLUDE_SOURCES=trustpilot) and intentionally excluded here.
     monkeypatch.setattr(sw.shutil, "which", lambda name: f"/usr/bin/{name}")
     out = sw.install_default_pp_sources()
-    assert set(out.keys()) == {"arxiv", "techmeme", "yahoo_finance"}
+    assert set(out.keys()) == {"arxiv", "techmeme", "news_rss", "yahoo_finance"}
     assert "trustpilot" not in out
     for entry in out.values():
         assert entry["action"] == "already_installed"

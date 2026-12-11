@@ -1,9 +1,9 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | فارسی | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md)
+[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | فارسی | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md)
 
 <p align="center">
-  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - یک موتور جستجو با هدایت ایجنت هوش مصنوعی که بر اساس مردم جستجو می‌کند، نه ویراستاران" />
+  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - برترین موتور جستجوی اجتماعی ایجنتی که بر اساس مردم جستجو می‌کند، نه ویراستاران" />
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@
   </a>
 </p>
 
-**یک موتور جستجو با هدایت ایجنت هوش مصنوعی، رتبه‌بندی‌شده بر اساس رأی‌های مثبت (Upvotes)، لایک‌ها و پول واقعی — نه نظر ویراستاران.**
+**برترین موتور جستجوی اجتماعی ایجنتی — رتبه‌بندی‌شده بر اساس رأی‌های مثبت (Upvotes)، لایک‌ها، بازدیدها و پول واقعی، نه نظر ویراستاران.**
 
 این README روند کاری نسخه ۴ (v4) فعلی را دنبال می‌کند. مشخصات اجرایی اسکیل در [skills/last30days/SKILL.md](skills/last30days/SKILL.md) قرار دارد که مرجع اصلی آخرین رفتار دستورات و راه‌اندازی است.
 
@@ -271,7 +271,7 @@ git clone https://github.com/mvanhorn/last30days-skill.git
 ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 ```
 
-پیوند نمادین (Symlink) نسخه نصب‌شده را هنگام ویرایش با درخت کاری شما همگام نگه می‌دارد — بدون نیاز به کپی مجدد. برای `claude.ai`، فایل `.skill` را از سورس بسازید: اجرای `bash skills/last30days/scripts/build-skill.sh` فایل `dist/last30days.skill` را تولید می‌کند.
+پیوند نمادین (Symlink) نسخه نصب‌شده را هنگام ویرایش با درخت کاری شما همگام نگه می‌دارد — بدون نیاز به کپی مجدد. برای `claude.ai`، فایل `.skill` را از سورس بسازید: اجرای `bash skills/last30days/scripts/build-skill.sh` فایل `dist/last30days.skill` را تولید می‌کند. در ویندوز، `py -3 -I scripts/build_skill.py` را در PowerShell اجرا کنید.
 
 ردیت (با کامنت‌ها)، Hacker News، Polymarket و GitHub بلافاصله کار می‌کنند، به همراه ثبت اختراعات و صفحات استخدام برای موضوع شرکتی. بدون نیاز به پیکربندی. یک بار `/last30days` را اجرا کنید تا ویزارد راه‌اندازی در ۳۰ ثانیه منابع بیشتری از جمله ابزارهای رایگان CLI آرکایو (arXiv) و Techmeme را فعال کند.
 

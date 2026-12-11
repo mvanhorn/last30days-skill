@@ -1,9 +1,9 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | Українська
+[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | Українська | [Bahasa Indonesia](README.id.md)
 
 <p align="center">
-  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days — пошуковик під керуванням ШІ-агента, який шукає серед людей, а не редакторів" />
+  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days — агентний соціальний пошуковик № 1, який шукає серед людей, а не редакторів" />
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@
   </a>
 </p>
 
-**Пошуковик під керуванням ШІ-агента, де результати ранжуються за апвоутами, лайками та реальними грошима — а не редакторами.**
+**Агентний соціальний пошуковик № 1 — результати ранжуються за апвоутами, лайками, переглядами та реальними грошима, а не редакторами.**
 
 Цей README описує поточний конвеєр v4. Специфікація скіла зберігається у [skills/last30days/SKILL.md](skills/last30days/SKILL.md) — саме вона є першоджерелом актуальної поведінки команд і налаштування.
 
@@ -271,7 +271,7 @@ git clone https://github.com/mvanhorn/last30days-skill.git
 ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 ```
 
-Символічне посилання синхронізує встановлений скіл із вашою робочою копією під час редагування — повторне копіювання не потрібне. Для `claude.ai` зберіть файл `.skill` із вихідного коду: `bash skills/last30days/scripts/build-skill.sh` створить `dist/last30days.skill`.
+Символічне посилання синхронізує встановлений скіл із вашою робочою копією під час редагування — повторне копіювання не потрібне. Для `claude.ai` зберіть файл `.skill` із вихідного коду: `bash skills/last30days/scripts/build-skill.sh` створить `dist/last30days.skill`. У Windows виконайте `py -3 -I scripts/build_skill.py` в PowerShell.
 
 Reddit (із коментарями), Hacker News, Polymarket і GitHub працюють одразу, плюс патентні заявки та сторінки вакансій для тем про компанії. Нуль конфігурації. Запустіть `/last30days` один раз, і майстер налаштування за 30 секунд відкриє більше джерел, зокрема безплатні CLI для arXiv та Techmeme.
 

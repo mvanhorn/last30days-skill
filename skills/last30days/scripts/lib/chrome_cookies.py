@@ -75,6 +75,7 @@ CHROMIUM_BROWSER_PROFILES: dict[str, tuple[Path, str]] = {
     "opera": (_APP_SUPPORT / "com.operasoftware.Opera", "Opera Safe Storage"),
     "arc": (_APP_SUPPORT / "Arc" / "User Data", "Arc Safe Storage"),
     "dia": (_APP_SUPPORT / "Dia" / "User Data", "Dia Safe Storage"),
+    "ardia": (_APP_SUPPORT / "com.ardia.browser" / "Chromium", "Ardia Safe Storage"),
     "chromium": (_APP_SUPPORT / "Chromium", "Chromium Safe Storage"),
 }
 

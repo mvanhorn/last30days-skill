@@ -63,6 +63,50 @@ def _normalize_url(url: str) -> str:
     return urlunparse((parsed.scheme.lower(), netloc, parsed.path.rstrip("/"), "", query, ""))
 
 
+_YT_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def youtube_video_id_from_url(url: str) -> str | None:
+    """Extract a validated YouTube video ID from watch, youtu.be, or live URLs."""
+    if not url:
+        return None
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        return None
+    netloc = parsed.netloc.lower()
+    for prefix in ("www.", "m.", "music."):
+        if netloc.startswith(prefix):
+            netloc = netloc[len(prefix):]
+    path = parsed.path.rstrip("/")
+    vid: str | None = None
+    if netloc == "youtu.be":
+        seg = path.lstrip("/").split("/", 1)[0]
+        vid = seg or None
+    elif netloc == "youtube.com":
+        if path == "/watch":
+            vals = parse_qs(parsed.query).get("v")
+            vid = vals[0] if vals else None
+        elif path.startswith(("/live/", "/shorts/", "/embed/")):
+            parts = path.strip("/").split("/")
+            vid = parts[1] if len(parts) >= 2 else None
+    if vid and _YT_VIDEO_ID_RE.fullmatch(vid):
+        return vid
+    return None
+
+
+def _canonical_youtube_url(url: str) -> str | None:
+    """Canonicalize YouTube video URLs to ``https://youtube.com/watch?v=<id>``.
+
+    Strips ``t=``, ``si=``, ``feature=`` while keeping the exact normalized
+    candidate ID shape used by existing cached reports.
+    """
+    vid = youtube_video_id_from_url(url)
+    if not vid:
+        return None
+    return f"https://youtube.com/watch?v={vid}"
+
+
 def candidate_key(
     item: schema.SourceItem,
     *,
@@ -73,6 +117,10 @@ def candidate_key(
             poly_key = polymarket_url_key(item, polymarket_eids_by_url)
             if poly_key is not None:
                 return poly_key
+        if item.source in ("youtube", "podcasts"):
+            yt_key = _canonical_youtube_url(item.url)
+            if yt_key is not None:
+                return yt_key
         # Every URL form of one Reddit thread (old., redd.it, a comment
         # permalink) is one candidate, keyed by the thread id.
         return reddit_refs.thread_key(item.url) or _normalize_url(item.url)
@@ -104,10 +152,15 @@ def source_item_key(
 # top-N), the copy that won a comment slot must survive de-duplication.
 _ENRICHMENT_KEYS = (
     "top_comments",
+    "github_search_body",
+    "github_review",
+    "github_merge_actor",
     "comment_insights",
     "transcript_highlights",
     "transcript_snippet",
     "transcript",
+    "chapters",
+    "timestamped_highlights",
 )
 
 
@@ -211,6 +264,7 @@ _POLYMARKET_MATCH_BUNDLE_KEYS = (
     "outcome_prices",
     "outcome_questions",
     "outcome_market_ids",
+    "lead_market_id",
     "outcomes_remaining",
     "price_movement",
     "selection_score",
@@ -311,6 +365,47 @@ def _merge_polymarket_match_bundle(
     return True
 
 
+def _keep_github_repo_snapshot(existing: schema.SourceItem, incoming: schema.SourceItem) -> schema.SourceItem | None:
+    """Keep one inventory reading and return the other copy for independent enrichment."""
+    if existing.source != "github" or incoming.source != "github":
+        return None
+    mine = schema.GITHUB_REPO_COUNTERS.intersection(existing.engagement or {})
+    theirs = schema.GITHUB_REPO_COUNTERS.intersection(incoming.engagement or {})
+    if not mine and not theirs:
+        return None
+
+    if not mine or not theirs:
+        # A failed enrichment on another repo card cannot replace a reading.
+        unmeasured = incoming if mine else existing
+        if not schema.github_repo_counter_fields(unmeasured):
+            return None
+        prefer_incoming = bool(theirs)
+    else:
+        before = schema.github_repo_count_time(existing)
+        after = schema.github_repo_count_time(incoming)
+        if before == after:
+            prefer_incoming = len(theirs) > len(mine)
+        else:
+            prefer_incoming = after is not None and (before is None or after > before)
+    if not prefer_incoming:
+        return incoming
+
+    # Keep the attachment identity used by the stream. The prose, release/event
+    # date and inventory belong to the selected card, including an observed zero.
+    previous = _clone_source_item(existing)
+    existing.title = incoming.title
+    existing.body = incoming.body
+    existing.snippet = incoming.snippet
+    existing.author = incoming.author
+    existing.container = incoming.container
+    existing.published_at = incoming.published_at
+    existing.date_confidence = incoming.date_confidence
+    existing.why_relevant = incoming.why_relevant
+    existing.metadata = copy.deepcopy(incoming.metadata or {})
+    existing.engagement = dict(incoming.engagement or {})
+    return previous
+
+
 def merge_source_items(
     existing: schema.SourceItem,
     incoming: schema.SourceItem,
@@ -337,6 +432,10 @@ def merge_source_items(
     eng_before = dict(existing.engagement)
     eng_src_before = existing.metadata.get("engagement_source")
     comments_before = existing.metadata.get("top_comments")
+
+    other_repo_snapshot = _keep_github_repo_snapshot(existing, incoming)
+    if other_repo_snapshot is not None:
+        incoming = other_repo_snapshot
 
     reddit = existing.source == "reddit" and incoming.source == "reddit"
     if reddit:
@@ -386,6 +485,8 @@ def merge_source_items(
                 else theirs
             )
     for field_name, value in (incoming.engagement or {}).items():
+        if other_repo_snapshot is not None and field_name in schema.GITHUB_REPO_COUNTERS:
+            continue
         if reddit and field_name == "score":
             continue
         if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -403,7 +504,7 @@ def merge_source_items(
         from . import signals
 
         existing.engagement_score = signals.engagement_score(existing)
-    if not polymarket_match_preserved:
+    if not polymarket_match_preserved and other_repo_snapshot is None:
         if len(incoming.body or "") > len(existing.body or ""):
             existing.body = incoming.body
         # A reel or TikTok fetched twice can come back once with its spoken
@@ -836,6 +937,10 @@ def _pin_snippet_to_primary_submission(candidate: schema.Candidate) -> None:
     """
     primary = schema.candidate_primary_item(candidate)
     if primary is None:
+        return
+    if primary.source == "github" and schema.GITHUB_REPO_COUNTERS.intersection(primary.engagement or {}):
+        candidate.title = primary.title
+        candidate.snippet = primary.snippet or ""
         return
     primary_key = source_item_key(primary)
     if any(
