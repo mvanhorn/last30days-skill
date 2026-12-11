@@ -63,20 +63,28 @@ _EXPLANATORY_NOUN = (
     r"(?:tutorials?|guides?|explanations?|explainers?|understanding|analysis"
     r"|overviews?|studies|study|research|algorithm|science|breakdown)"
 )
+_EXPLANATORY_MODIFIER = r"(?!(?:on|of|about|into|to|for|behind)\b)[\w-]+\s+"
 _EXPLANATORY_PREFIX_FRAME = re.compile(
-    r"^\s*(?:(?:an?|the)\s+(?:[\w-]+\s+){0,3})?"
+    r"^\s*(?:(?:an?|the)\s+(?:" + _EXPLANATORY_MODIFIER + r")*)?"
     + _EXPLANATORY_NOUN
-    + r"\s+(?:on|of|about|into|to|for|behind)\s+(?:[\w-]+\s+){0,3}$",
+    + r"\s+(?:on|of|about|into|to|for|behind)\s+(?:"
+    + _EXPLANATORY_MODIFIER
+    + r")*$",
     re.IGNORECASE,
 )
 _EXPLANATORY_REQUEST_OBJECT = re.compile(
-    r"\b(?:an?|the)\s+(?:[\w-]+\s+){0,3}"
+    r"\b(?:an?|the)\s+(?:" + _EXPLANATORY_MODIFIER + r")*"
     + _EXPLANATORY_NOUN
-    + r"\s+(?:on|of|about|into|to|for|behind)\s+(?:[\w-]+\s+){0,3}$",
+    + r"\s+(?:on|of|about|into|to|for|behind)\s+(?:"
+    + _EXPLANATORY_MODIFIER
+    + r")*$",
     re.IGNORECASE,
 )
 _EXPLANATORY_PREFIX_CLAUSE = re.compile(
-    r"\b(?:explaining|analyzing|discussing|understanding)\s+$", re.IGNORECASE
+    r"\b(?:explaining|analyzing|discussing|understanding)\s+(?:"
+    + _EXPLANATORY_MODIFIER
+    + r")*$",
+    re.IGNORECASE,
 )
 _EXPLANATORY_PREFIX_VERB = re.compile(
     r"\b[\w-]+\s+(?:generate|generates|generated|generating|make|makes|made|making"

@@ -766,6 +766,13 @@ def test_ordinary_topics_keep_the_story_quote_line(monkeypatch, topic, intent):
     ("An analysis of TikTok recommendations for users", "concept", False),
     ("A tutorial on algorithmic recommendations", "how_to", False),
     ("A practical guide to AI recommendations", "how_to", False),
+    ("A guide to highly personalized real-time social recommendations", "how_to", False),
+    ("The algorithm behind highly personalized real-time social recommendations", "concept", False),
+    ("Please give me a breakdown of highly personalized real-time social recommendations", "concept", False),
+    ("A very detailed practical beginner guide to recommendations", "how_to", False),
+    ("An article explaining AI recommendations", "concept", False),
+    ("A guide to extremely highly personalized real-time social product recommendations", "how_to", False),
+    ("A very detailed practical beginner illustrated travel guide to recommendations", "how_to", False),
     ("TikTok recommendation algorithm", "concept", False),
     ("what are the best CRMs for startups", "factual", True),
 ])
