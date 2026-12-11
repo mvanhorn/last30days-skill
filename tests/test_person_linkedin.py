@@ -568,6 +568,27 @@ class TestTreg:
         assert ctx.linkedin_status == "checked"
         assert ctx.linkedin_url == TREG_URL
 
+    def test_empty_experience_headline_rejects_former_employer_mentions(self):
+        ctx = _ctx(employer=EMPLOYER)
+        for bad_headline in (
+            "Former Northwind Freight employee, left in 2004",
+            "Ex-Northwind Freight | Founder at OtherCo",
+            "Northwind Freight alum",
+            "Previously at Northwind Freight",
+            "Enthusiastic reader of Northwind Freight news",
+        ):
+            profile = {"headline": bad_headline, "current_roles": [], "history": []}
+            assert person_linkedin._verify(profile, ctx) == ""
+
+        for good_headline in (
+            "Northwind Freight",
+            "VP Operations at Northwind Freight",
+            "Marketing @ Northwind Freight | Boston",
+            "Advisor | Northwind Freight",
+        ):
+            profile = {"headline": good_headline, "current_roles": [], "history": []}
+            assert person_linkedin._verify(profile, ctx) == "profile headline matches employer"
+
     def test_lookup_candidates_that_all_fail_verification_are_rejected(self, fake):
         http_fake = fake(
             treg_people=[

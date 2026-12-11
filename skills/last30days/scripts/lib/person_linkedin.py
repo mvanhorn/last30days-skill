@@ -166,6 +166,36 @@ def _ended_recently(role: dict, today: date | None = None) -> bool:
     return max(years) >= today.year - RECENT_POSITION_YEARS
 
 
+_FORMER_EMPLOYER_RE = re.compile(
+    r"(?i)(?:\b(?:former|formerly|previously|prev|past|retired|alum|alumni|alumnus|alumna|left)\b|\bex[-/\s])"
+)
+_HEADLINE_CLAUSE_SPLIT_RE = re.compile(r"[|•·;—–,]")
+_CURRENT_AT_RE = re.compile(r"(?i)(?:@|\bat\b)\s*(.+)$")
+
+
+def _headline_shows_current_employer(headline: str, ctx: PersonContext) -> bool:
+    """True when an empty-experience profile's headline clearly states current
+    employment at the run's employer (exact employer clause or 'Role at/@
+    Employer'), rejecting former/ex/alumni mentions."""
+    for raw_clause in _HEADLINE_CLAUSE_SPLIT_RE.split(headline or ""):
+        clause = raw_clause.strip()
+        if not clause or not _names_run_employer(clause, ctx):
+            continue
+        if _FORMER_EMPLOYER_RE.search(clause):
+            continue
+        clause_key = company_names.name_key(clause)
+        if any(
+            company_names.name_key(v) == clause_key
+            for v in (ctx.employer_name, ctx.employer_domain, ctx.email_domain)
+            if v and company_names.name_key(v)
+        ):
+            return True
+        at_match = _CURRENT_AT_RE.search(clause)
+        if at_match and _names_run_employer(at_match.group(1), ctx):
+            return True
+    return False
+
+
 def _verify(profile: dict, ctx: PersonContext) -> str:
     """A plain-words basis when a current or recent position matches, else ""."""
     for role in profile.get("current_roles") or []:
@@ -180,7 +210,7 @@ def _verify(profile: dict, ctx: PersonContext) -> str:
             return f"profile recent position matches {matched}"
     if not (profile.get("current_roles") or profile.get("history")):
         headline = str(profile.get("headline") or "").strip()
-        if headline and _names_run_employer(headline, ctx):
+        if headline and _headline_shows_current_employer(headline, ctx):
             return "profile headline matches employer"
     return ""
 
