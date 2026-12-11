@@ -79,6 +79,16 @@ def pytest_configure(config):
     config.add_cleanup(home.cleanup)
     patch = pytest.MonkeyPatch()
     config.add_cleanup(patch.undo)
+
+    # Local test servers are owned by the offline network guard. Keep ambient
+    # developer proxies from intercepting those requests, while preserving any
+    # effective existing bypasses. Individual proxy tests can still override this.
+    bypass = os.environ.get("no_proxy", os.environ.get("NO_PROXY", ""))
+    local_bypass = bypass if bypass == "*" else ",".join(
+        filter(None, (bypass, "localhost", "127.0.0.1", "::1", "[::1]"))
+    )
+    patch.setenv("NO_PROXY", local_bypass)
+    patch.setenv("no_proxy", local_bypass)
     _isolate_environment(patch, Path(home.name))
 
 
