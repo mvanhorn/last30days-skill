@@ -35,9 +35,92 @@ _REGISTERS_WITHOUT_QUOTE_LINES = frozenset({"exec"})
 # "best X", "top X", "what X should I use", "recommended X". The engine is
 # handed no query type, only the topic and the plan's intent, so the topic's
 # own words are the signal.
-_RECOMMENDATION_TOPIC = re.compile(
+_STRONG_RECOMMENDATION_TOPIC = re.compile(
     r"^\s*(?:what(?:'s| is| are)?\s+(?:the\s+)?)?(?:best|top|recommended)\b"
-    r"|\bshould i (?:use|buy|get|pick|choose)\b|\brecommendations?\b",
+    r"|\bshould i (?:use|buy|get|pick|choose)\b",
+    re.IGNORECASE,
+)
+_DIRECT_RECOMMENDATION_REQUEST = re.compile(
+    r"^\s*(?:(?:please\s+)?recommend\b"
+    r"|(?:can|could|would)\s+you\s+(?:please\s+)?recommend\b)",
+    re.IGNORECASE,
+)
+_FACTUAL_BEST_REQUEST = re.compile(r"^\s*what(?:'s| is| are)\s+the\s+best\b", re.IGNORECASE)
+_NOUN_RECOMMENDATION_TOPIC = re.compile(
+    r"\brecommendations?(?:\s+(?:for|on|about)\b|(?=\s*[?.!]*\s*$))"
+    r"|\brecommendations?\s+(?:under|over|below|above|around|within)\s+"
+    r"(?:(?:[$£€]\s*|(?:USD|EUR|GBP|CAD)\s+))?\d"
+    r"|\brecommendations?\s*,?\s+please\b"
+    r"|\brecommendations?\s+(?:with|without)\b",
+    re.IGNORECASE,
+)
+_EXPLANATORY_TOPIC = re.compile(
+    r"^\s*(?:(?:an?|the)\s+)?(?:(?:please|(?:can|could|would)\s+you)\s+)?"
+    r"(?:how|why|explain)\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_RECOMMENDATION_REQUEST = re.compile(
+    r"^\s*(?:(?:please\s+)?(?:make|generate|give|suggest)\b"
+    r"|(?:can|could|would)\s+you\s+(?:please\s+)?(?:make|generate|give|suggest)\b"
+    r"|i\s+(?:need|want)\b)",
+    re.IGNORECASE,
+)
+_EXPLANATORY_NOUN = (
+    r"(?:tutorials?|guides?|explanations?|explainers?|understanding|analysis"
+    r"|overviews?|studies|study|research|algorithm|science|breakdown)"
+)
+_EXPLANATORY_HEADING = re.compile(
+    r"^\s*(?:[\w-]+\s+)*" + _EXPLANATORY_NOUN + r"\s*:\s*\S",
+    re.IGNORECASE,
+)
+_PURCHASE_GUIDE_HEADING = re.compile(
+    r"^\s*(?:[\w-]+\s+)*(?:buyer|buying|product|shopping)\s+guides?\s*:\s*\S",
+    re.IGNORECASE,
+)
+_MONEY_NUMBER = r"[\d,]+(?:\.\d+)?[kKmM]?"
+_BUDGET_GUIDE_HEADING = re.compile(
+    r"^\s*(?:[\w-]+\s+)*guides?\s*:.*\brecommendations?\s+"
+    r"(?:under|over|below|above|around|within)\s+"
+    r"(?:[$£€]\s*" + _MONEY_NUMBER
+    + r"|(?:USD|EUR|GBP|CAD)\s+" + _MONEY_NUMBER
+    + r"|" + _MONEY_NUMBER + r"\s*(?:dollars?|euros?|pounds?|USD|EUR|GBP|CAD)\b)",
+    re.IGNORECASE,
+)
+_EXPLANATORY_MODIFIER = r"(?!(?:on|of|about|into|to|for|behind)\b)[\w-]+\s+"
+_EXPLANATORY_PREFIX_FRAME = re.compile(
+    r"^\s*(?:(?:an?|the)\s+(?:" + _EXPLANATORY_MODIFIER + r")*)?"
+    + _EXPLANATORY_NOUN
+    + r"\s+(?:on|of|about|into|to|for|behind)\s+(?:"
+    + _EXPLANATORY_MODIFIER
+    + r")*$",
+    re.IGNORECASE,
+)
+_EXPLANATORY_REQUEST_OBJECT = re.compile(
+    r"\b(?:an?|the)\s+(?:" + _EXPLANATORY_MODIFIER + r")*"
+    + _EXPLANATORY_NOUN
+    + r"\s+(?:on|of|about|into|to|for|behind)\s+(?:"
+    + _EXPLANATORY_MODIFIER
+    + r")*$",
+    re.IGNORECASE,
+)
+_EXPLANATORY_PREFIX_CLAUSE = re.compile(
+    r"\b(?:explaining|analyzing|discussing|understanding)\s+(?:"
+    + _EXPLANATORY_MODIFIER
+    + r")*$",
+    re.IGNORECASE,
+)
+_EXPLANATORY_PREFIX_VERB = re.compile(
+    r"\b[\w-]+\s+(?:generate|generates|generated|generating|make|makes|made|making"
+    r"|produce|produces|produced|producing|create|creates|created|creating"
+    r"|rank|ranks|ranked|ranking|uses|using)\b",
+    re.IGNORECASE,
+)
+_EXPLANATORY_PREFIX_CONNECTOR = re.compile(
+    r"(?:^|\s)(?:on|of|about|into|behind)\s+$", re.IGNORECASE
+)
+_TECHNICAL_CONTEXT = re.compile(
+    r"\b(?:user|personal|browsing|watch|purchase)\s+history\b"
+    r"|\b(?:sparse|personal|user|training)\s+data\b|\bcold[- ]start\b",
     re.IGNORECASE,
 )
 # Plan intents under which a topic that opens "Top ..." or "Best ..." is a
@@ -49,9 +132,37 @@ _NOT_RECOMMENDATION_INTENTS = frozenset(
 
 def is_recommendation_run(intent: str | None, *topics: str | None) -> bool:
     """Whether a run's topic asks for recommended picks."""
-    if (intent or "").strip().lower() in _NOT_RECOMMENDATION_INTENTS:
-        return False
-    return any(_RECOMMENDATION_TOPIC.search(topic or "") for topic in topics)
+    normalized_intent = (intent or "").strip().lower()
+    for topic in topics:
+        value = topic or ""
+        if normalized_intent == "factual" and _FACTUAL_BEST_REQUEST.search(value):
+            return True
+        if normalized_intent in _NOT_RECOMMENDATION_INTENTS:
+            continue
+        if _STRONG_RECOMMENDATION_TOPIC.search(value) or _DIRECT_RECOMMENDATION_REQUEST.search(value):
+            return True
+        match = _NOUN_RECOMMENDATION_TOPIC.search(value)
+        if not match or _EXPLANATORY_TOPIC.search(value):
+            continue
+        if _EXPLANATORY_HEADING.search(value) and not (
+            _PURCHASE_GUIDE_HEADING.search(value)
+            or _BUDGET_GUIDE_HEADING.search(value)
+        ):
+            continue
+        prefix = value[:match.start()]
+        if (_EXPLANATORY_PREFIX_FRAME.search(prefix)
+                or _EXPLANATORY_REQUEST_OBJECT.search(prefix)
+                or _EXPLANATORY_PREFIX_CLAUSE.search(prefix)
+                or _EXPLANATORY_PREFIX_CONNECTOR.search(prefix)):
+            continue
+        if _EXPLICIT_RECOMMENDATION_REQUEST.search(prefix):
+            return True
+        if _EXPLANATORY_PREFIX_VERB.search(prefix):
+            continue
+        if normalized_intent == "concept" and _TECHNICAL_CONTEXT.search(value[match.start():]):
+            continue
+        return True
+    return False
 
 
 def _has_heading(rendered: str, heading: str) -> bool:
