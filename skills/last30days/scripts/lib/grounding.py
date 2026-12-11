@@ -82,8 +82,7 @@ def brave_search(
     for i, r in enumerate(web if include_news else web[:count]):
         if not isinstance(r, dict) or not public_host.is_public_address_syntax(r.get("url")):
             continue
-        raw_date = r.get("page_age")
-        pub_date = _normalize_date(raw_date[:10]) if isinstance(raw_date, str) else None
+        pub_date = dates.provider_publication_day(r.get("page_age"))
         if _known_date_out_of_range(pub_date, date_range):
             continue
         items.append({
@@ -195,8 +194,7 @@ def exa_search(
         url = r.get("url", "")
         if not url:
             continue
-        raw_date = r.get("publishedDate") or ""
-        pub_date = _normalize_date(raw_date.split("T")[0] if "T" in raw_date else raw_date[:10]) if raw_date else None
+        pub_date = dates.provider_publication_day(r.get("publishedDate"))
         if date_range and _known_date_out_of_range(pub_date, date_range):
             continue
         metadata = {}
@@ -300,6 +298,8 @@ def serper_search(
 
 def parallel_search(
     query: str, date_range: tuple[str, str], api_key: str, count: int = 5,
+    *, deadline_monotonic: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> tuple[list[dict], dict]:
     current_window = date_range[1] >= datetime.now(timezone.utc).date().isoformat()
     data = http.request(
@@ -313,6 +313,7 @@ def parallel_search(
             },
         },
         timeout=15,
+        deadline_monotonic=deadline_monotonic, cancel=cancel,
     )
     items = []
     for i, r in enumerate((data.get("results", []))[:count]):
@@ -321,8 +322,7 @@ def parallel_search(
         url = r.get("url", "")
         if not url:
             continue
-        raw_date = r.get("publish_date") or ""
-        pub_date = _normalize_date(raw_date[:10]) if raw_date else None
+        pub_date = dates.provider_publication_day(r.get("publish_date"))
         if _known_date_out_of_range(pub_date, date_range):
             continue
         if pub_date is None and not current_window:
@@ -507,13 +507,14 @@ def web_search(
     query: str,
     date_range: tuple[str, str],
     config: dict,
-    backend: str = "auto",
+    backend: str | None = None,
     *,
     include_news: bool = False,
     deadline_monotonic: float | None = None,
     cancel: threading.Event | None = None,
 ) -> tuple[list[dict], dict]:
     """Run web search with the specified or auto-detected backend."""
+    backend = env.web_backend(config, backend)
     if backend != "auto":
         return _web_search_with(
             backend,

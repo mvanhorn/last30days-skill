@@ -324,6 +324,41 @@ class TestSearchPodcastsEndToEnd:
             "attempts": 0, "failures": 0, "target": 0, "blocked": 0, "sc_rescued": 0,
         }
 
+    def test_unspaced_cjk_title_matches_topic(self):
+        video = _make_video(
+            video_id="cjkPod00001",
+            title="苹果公司最新动态",
+            chapters=[],
+            automatic_captions={},
+        )
+        off_topic = _make_video(
+            video_id="cjkPod00002",
+            title="菠萝种植技巧",
+            chapters=[],
+            automatic_captions={},
+        )
+        fake_res = subproc.SubprocResult(
+            returncode=0,
+            stdout="\n".join(json.dumps(v) for v in (video, off_topic)),
+            stderr="",
+        )
+
+        with (
+            patch.object(youtube_yt, "is_ytdlp_installed", return_value=True),
+            patch.object(youtube_yt, "_run_ytdlp", return_value=fake_res),
+        ):
+            out = podcasts.search_podcasts(
+                "苹果", "2026-11-06", "2026-12-06",
+                today=_dt.date(2026, 12, 6),
+            )
+
+        assert [item["video_id"] for item in out["items"]] == ["cjkPod00001"]
+
+    def test_mixed_cjk_topic_preserves_latin_word_boundaries(self):
+        terms = podcasts._extract_topic_terms("AI 苹果")
+        assert podcasts._text_matches_topic("AI 苹果公司发布会", "AI 苹果", terms) is True
+        assert podcasts._text_matches_topic("OpenAI 苹果发布会", "AI 苹果", terms) is False
+
     def test_person_run_evergreen_fallback_and_as_of_upper_bound(self):
         older = _make_video(
             video_id="oldGuest001",

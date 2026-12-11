@@ -1104,14 +1104,98 @@ def without_sources(report: Report, excluded_sources: set[str]) -> Report:
 DISCOVERY_EXPORT_SCHEMA_VERSION = "1.1"
 
 
+_GITHUB_OUTCOME_LABELS = {
+    "merged": "PR merged",
+    "closed_unmerged": "PR closed unmerged",
+    "unmerged": "PR unmerged as of",
+    "no_merge_recorded": "PR with no recorded merge",
+    "issue_closed": "Issue closed",
+    "issue": "Issue",
+    "pull_request": "Pull request",
+}
+
+
+def github_search_item(candidate: Candidate) -> SourceItem | None:
+    """Return the issue or PR whose URL the report actually cites."""
+    if candidate.source != "github" or not candidate.url:
+        return None
+    return next((item for item in candidate.source_items
+                 if item.source == "github" and item.url == candidate.url
+                 and isinstance((item.metadata or {}).get("github_search_outcome"), dict)), None)
+
+
+def github_search_status(item: SourceItem | None) -> str:
+    outcome = (item.metadata or {}).get("github_search_outcome") if item else None
+    if not isinstance(outcome, dict):
+        return ""
+    state = outcome.get("state")
+    label = _GITHUB_OUTCOME_LABELS.get(state) if isinstance(state, str) else None
+    if not label or state in ("issue", "pull_request", "no_merge_recorded"):
+        return label or ""
+    when = dates.parse_date(outcome.get("date"))
+    if not when:
+        return ""
+    status = f"{label} {when.date()}"
+    actor = item.metadata.get("github_merge_actor")
+    if state == "merged" and isinstance(actor, dict) and actor.get("date") == when.date().isoformat():
+        login = actor.get("login")
+        if isinstance(login, str) and re.fullmatch(r"[A-Za-z0-9_-]+(?:\[bot\])?", login):
+            bot_label = " (bot)" if actor.get("is_bot") and not login.endswith("[bot]") else ""
+            return f"{status} by {login}{bot_label}"
+    return status
+
+
+def github_review_evidence(item: SourceItem | None) -> tuple[str, str, str] | None:
+    """Return the review citation saved for this submission, including its original verdict."""
+    review = (item.metadata or {}).get("github_review") if item else None
+    if not isinstance(review, dict) or not all(
+        isinstance(review.get(key), str) and review[key] for key in ("author", "date", "state", "excerpt", "url")
+    ):
+        return None
+    if not re.fullmatch(re.escape(item.url) + r"#pullrequestreview-[0-9]+", review["url"]):
+        return None
+    label = f"Review by {review['author']} ({review['state']}, {review['date']})"
+    return label, review["excerpt"], review["url"]
+
+
 def _agent_summary(candidate: Candidate) -> str:
-    primary = candidate_primary_item(candidate)
-    return (
+    search_item = github_search_item(candidate)
+    primary = search_item or candidate_primary_item(candidate)
+    summary = (
         candidate.snippet
         or (primary.snippet if primary else "")
         or candidate.explanation
         or (primary.body if primary else "")
     )
+    if search_item:
+        body = search_item.metadata.get("github_search_body")
+        comments = search_item.metadata.get("top_comments")
+        if isinstance(body, str) and isinstance(comments, (list, tuple)):
+            discussion = []
+            for comment in comments[:3]:
+                if not isinstance(comment, dict):
+                    continue
+                excerpt = str(comment.get("excerpt") or "").strip()
+                if not excerpt:
+                    continue
+                author = " ".join(str(comment.get("author") or "").split())
+                label = f"Comment by {author}" if author else "Comment"
+                url = comment.get("url")
+                if isinstance(url, str) and re.fullmatch(
+                    re.escape(search_item.url) + r"#issuecomment-[0-9]+", url
+                ):
+                    discussion.append(f"{label}: {excerpt} — {url}")
+                else:
+                    discussion.append(f"{label}: {excerpt}")
+            if discussion:
+                summary = "\n".join(part for part in [body, *discussion] if part)
+        if review := github_review_evidence(search_item):
+            label, excerpt, url = review
+            summary = "\n".join(filter(None, [summary, f"{label}: {excerpt} — {url}"]))
+    status = github_search_status(search_item)
+    if status and summary:
+        return f"{status}. {summary}"
+    return status or summary
 
 
 def _agent_engagement(candidate: Candidate) -> dict[str, float | int]:

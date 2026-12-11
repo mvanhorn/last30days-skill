@@ -430,6 +430,11 @@ pub fn parse_ymd_days(date_str: &str) -> Result<i64, CoreError> {
 }
 
 /// Calculates recency score (`0..=100`) relative to `reference_days`.
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "the integer division bounds the result to 0..=100"
+)]
 pub fn recency_score_from_days(
     published_at: Option<&str>,
     max_days: i64,
@@ -442,19 +447,13 @@ pub fn recency_score_from_days(
         return 0;
     };
     let age = reference_days - pub_days;
-    if age < 0 {
+    if age < 0 || (age == 0 && max_days == 0) {
         return 100;
     }
     if max_days <= 0 || age >= max_days {
         return 0;
     }
-    #[expect(
-        clippy::as_conversions,
-        clippy::cast_precision_loss,
-        reason = "age and max_days are small day counts"
-    )]
-    let fraction = 1.0 - (age as f64) / (max_days as f64);
-    f64_to_i32_trunc(100.0 * fraction)
+    (100 * i128::from(max_days - age) / i128::from(max_days)) as i32
 }
 
 /// Computes freshness score (`0..=100`) for `item`.

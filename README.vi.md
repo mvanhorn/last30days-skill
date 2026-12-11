@@ -1,6 +1,6 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | Tiếng Việt | [Русский](README.ru.md) | [Українська](README.uk.md)
+[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | Tiếng Việt | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md)
 
 <p align="center">
   <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - the #1 agentic social search engine that searches people, not editors" />
@@ -277,7 +277,7 @@ git clone https://github.com/mvanhorn/last30days-skill.git
 ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 ```
 
-Liên kết tượng trưng giữ bản cài đặt đồng bộ với cây làm việc của bạn khi bạn chỉnh sửa — không cần sao chép lại. Với `claude.ai`, dựng file `.skill` từ nguồn: `bash skills/last30days/scripts/build-skill.sh` tạo ra `dist/last30days.skill`.
+Liên kết tượng trưng giữ bản cài đặt đồng bộ với cây làm việc của bạn khi bạn chỉnh sửa — không cần sao chép lại. Với `claude.ai`, dựng file `.skill` từ nguồn: `bash skills/last30days/scripts/build-skill.sh` tạo ra `dist/last30days.skill`. Trên Windows, chạy `py -3 -I scripts/build_skill.py` trong PowerShell.
 
 Reddit (kèm bình luận), Hacker News, Polymarket và GitHub hoạt động ngay lập tức, cộng thêm hồ sơ bằng sáng chế và trang tuyển dụng cho một chủ đề công ty. Không cần cấu hình. Chạy `/last30days` một lần và trình hướng dẫn thiết lập mở khóa thêm nguồn trong 30 giây, bao gồm các CLI arXiv và Techmeme miễn phí.
 

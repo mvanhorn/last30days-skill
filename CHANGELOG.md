@@ -9,6 +9,37 @@ This project uses [towncrier](https://towncrier.readthedocs.io/). Upcoming notes
 
 <!-- towncrier release notes start -->
 
+## [4.10.0] - 2026-12-10
+
+### Added
+
+- Added a keyless YouTube Podcasts source (`podcasts`) built on `yt-dlp` that searches long-form (>19m) episodes using YouTube's Long+Date filters, extracts chapter titles and timestamped `.vtt` transcript quotes with clickable `&t=<seconds>s` jump links (excluding sponsor-read windows and music-brand interviews), supports optional `--podcast-channels` targeting (up to 3 handles or channel IDs on single-topic runs), deduplicates overlapping video IDs against `youtube`, and surfaces podcast episodes in compact rendering, quote pools, footers, and `doctor`.
+- Research that prioritizes recent evidence can include dated news from the same Brave or Serper response alongside ordinary web results.
+- `TREG_API_KEY` adds treg (`treg.to`) as a second paid backend for three lanes. The opt-in `amazon` source runs on treg when the Bright Data CLI is unavailable (amazon.com storefront only), with the same product stats, review quotes and rating drift, and `--diagnose` reports the serving backend as `amazon_backend`. The opt-in `linkedin` source runs on treg when no ScrapeCreators key is set. Person runs read the LinkedIn profile and the person's own posts through treg (posts first), and without a Deepline key look a profile up by name when an employer or work email domain is known, keeping only candidates that pass the employer check. Incumbent backends keep priority, and each run caps treg calls per endpoint.
+
+### Fixed
+
+- Report Juejin searches as partial when a later page fails after returning usable articles. ([#1688](https://github.com/mvanhorn/last30days-skill/issues/1688))
+- Local ranking recognizes selected GitHub repositories that describe the requested tool capability. Repository cards label the combined open issue and pull request total, and synthetic snapshot dates are excluded from the recent-evidence count. Historical reports date repository counters and keep the latest measured counts together when duplicate cards merge. Cards preserve verified activity when GitHub omits counters. Report footers show measured zeros and coverage when only some cards have counts. Freshness checks date star counts when GitHub supplies them during research and verification. Older reports with whole counts stored as text retain those measurements in follow-ups and exports.
+  Selected repositories remain eligible when star counts are missing. Historical cards can recover their saved description, and issue labels no longer inflate repository count coverage. ([#1717](https://github.com/mvanhorn/last30days-skill/issues/1717))
+- A search result whose `snippet` or `title` is JSON `null` no longer turns into the literal string "None" in competitor discovery, and the same nulls are normalized to empty strings for Brave and Serper results before they reach the rest of the pipeline. ([#1756](https://github.com/mvanhorn/last30days-skill/issues/1756))
+- Library search now lists distinct saved reports even when they share a topic, date, and headline. ([#1809](https://github.com/mvanhorn/last30days-skill/issues/1809))
+- Resolved actionable `skills.sh` security audit triggers (#1813): replaced legacy `di.gg` shortlinks with canonical `digg.com` URLs, guarded host envelope cleanup traps against deleting pre-existing ambient environment directories in `references/grok-bot-x.md` and `references/research-runbook.md`, clarified `SKILL.md` coverage-qualification and setup credential-boundary language, removed remaining `https://x.ai/cli/install.sh` references in favor of `@xai-official/grok`, and documented post-turn brief-capture hooks and `library harvest` in `SECURITY.md`. ([#1813](https://github.com/mvanhorn/last30days-skill/issues/1813))
+- Hacker News comment excerpts preserve angle brackets in quoted code and comparisons.
+- Keep comparison synthesis prose when an ordinary sentence begins with the follow-up invitation wording.
+- Keep repeated planner labels from combining independent retrieval and ranking streams.
+- Keep the original entity labels and column count in comparison tables, even when labels contain comparison words or pipes.
+- Keep valid publication and matched-comment dates usable when ranking candidates with incomplete date evidence.
+- Library search now finds the same saved reports when accented query text is pasted with decomposed accents.
+- Open a valid weekly briefing when the daily archive for that date contains unreadable data.
+- Preserve usable external-plan queries when earlier entries name unavailable sources.
+- Record scheduled research as failed when its subprocess cannot start or its output cannot be decoded, so launch failures no longer stop the rest of the watchlist.
+- Reject impossible research lookback windows at the CLI boundary with an actionable error.
+- Trustpilot brand lookups preserve non-ASCII letters, so comparing names such as North 東京 and North 北京 retrieves each brand’s own review page.
+- Watchlist runs now report invalid saved query lists and skip blank entries left by older versions when choosing a search term.
+- Windows setup and doctor now report where to find Grok and Bright Data when npm's global directory is missing from the host PATH. Setup also recognizes existing Digg, arXiv, Techmeme and Yahoo Finance executables in Go's bin directories and the user's local bin directory.
+
+
 ## [4.9.0] - 2026-12-02
 
 ### Added

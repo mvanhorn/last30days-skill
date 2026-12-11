@@ -377,7 +377,7 @@ def render_library_search(
         "",
     ]
     for (topic, published), run_matches in groups.items():
-        lines.extend([f"## {topic} - {published.isoformat()}", ""])
+        lines.extend([f"## {_safe_title(topic)} - {published.isoformat()}", ""])
         for match in run_matches:
             label = "Saved brief" if match.source_kind == "brief" else "Store sighting"
             engagement = ""
@@ -385,7 +385,7 @@ def render_library_search(
                 engagement = (
                     f"; {_format_library_engagement(match.engagement)} engagement"
                 )
-            lines.append(f"- **{label}:** {match.headline}{engagement}")
+            lines.append(f"- **{label}:** {_safe_title(match.headline)}{engagement}")
             if match.snippet and match.snippet != match.headline:
                 lines.append(f"  {match.snippet}")
             location = match.url or match.source_path
@@ -3220,7 +3220,8 @@ def _render_candidate(
     *,
     digest_urls: Collection[str] = (),
 ) -> list[str]:
-    primary = schema.candidate_primary_item(candidate)
+    search_item = schema.github_search_item(candidate)
+    primary = search_item or schema.candidate_primary_item(candidate)
     duration_label = None
     if primary and primary.source == "podcasts":
         raw_dur = (primary.metadata or {}).get("duration_seconds")
@@ -3228,6 +3229,7 @@ def _render_candidate(
             duration_label = f"{int(raw_dur) // 60}m"
     detail_parts = [
         _format_date(primary),
+        schema.github_search_status(search_item),
         _format_actor(primary),
         duration_label,
         _format_engagement(primary),
@@ -3272,27 +3274,37 @@ def _render_candidate(
     in_digest = bool(
         primary and primary.source == "jobs" and candidate.url in digest_urls
     )
-    if candidate.snippet and not in_digest:
+    comments = _top_comments_list(primary)
+    evidence = candidate.snippet
+    if search_item and comments:
+        body = search_item.metadata.get("github_search_body")
+        if isinstance(body, str):
+            evidence = body
+    if evidence and not in_digest:
         lines.append(
-            f"   - Evidence: {_format_untrusted_evidence(candidate.snippet, 360)}"
+            f"   - Evidence: {_format_untrusted_evidence(evidence, 360)}"
+        )
+    if review := schema.github_review_evidence(search_item):
+        label, excerpt, url = review
+        lines.append(
+            f"   - {_safe_title(label)}: {_format_untrusted_evidence(excerpt, 300)} — {_markdown_url_link(url)}"
         )
     comment_source = _comment_source(primary) if primary else None
-    for tc in _top_comments_list(primary):
+    for tc in comments:
         excerpt = str(tc.get("excerpt") or tc.get("body") or tc.get("text") or "")
         vote_label = _vote_label_for(comment_source) if comment_source else "upvotes"
         attribution = _comment_attribution(comment_source, tc.get("author"))
         vote_part = _format_vote_part(tc.get("score", ""), vote_label)
-        # HN comment lines carry their own link: the candidate URL above is
-        # the article, not where the quote was said.
-        hn_link = (
+        # Link feedback to its discussion, separately from the submission above.
+        comment_link = (
             _sanitize_url_for_single_line_output(_comment_link(primary, tc))
-            if primary is not None and primary.source == "hackernews"
+            if primary is not None and (primary.source == "hackernews" or search_item is not None)
             else ""
         )
         lines.append(
             f"   - {attribution}{vote_part}: "
             f"{_format_untrusted_evidence(excerpt.strip(), 240)}"
-            + (f" — {hn_link}" if hn_link else "")
+            + (f" — {comment_link}" if comment_link else "")
         )
     for post in _digg_posts_for(primary):
         lines.append(f"   - {_format_digg_quote(post)}")
@@ -3960,6 +3972,7 @@ _FOOTER_SOURCES: list[tuple[str, str, str, str, list[tuple[str, str]]]] = [
             ("open_issues", "open issues/PRs"),
             ("total_prs", "total PRs"),
             ("contributed_prs", "contributed PRs"),
+            ("sampled_contributed_prs", "sampled contributed PRs"),
             ("comments", "comments"),
         ],
     ),
@@ -4127,6 +4140,14 @@ def _build_source_footer_lines(
             continue
         parts: list[str] = []
         counted = _on_topic_items(report, items)
+        if source_key == "instagram":
+            kinds = [(item.metadata or {}).get("instagram_media_type", "reel") for item in items]
+            if any(kind in ("photo", "carousel", "video") for kind in kinds):
+                item_word = "post"
+                for kind in ("photo", "carousel", "video", "reel"):
+                    count = kinds.count(kind)
+                    if count:
+                        parts.append(f"{count} {kind}{'s' if count != 1 else ''}")
         for eng_key, word in engagement_fields:
             total = _sum_engagement(counted, eng_key)
             if total > 0 and _is_finite_number(total):
@@ -4872,6 +4893,7 @@ ENGAGEMENT_DISPLAY: dict[str, list[tuple[str, str]]] = {
         ("open_issues", "open"),
         ("total_prs", "PRs"),
         ("contributed_prs", "contrib"),
+        ("sampled_contributed_prs", " sampled PRs"),
         ("comments", "cmt"),
     ],
     "perplexity": [("citations", "cite")],

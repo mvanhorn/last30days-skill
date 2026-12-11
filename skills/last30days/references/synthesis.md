@@ -24,6 +24,8 @@ Results group evidence by story/theme across platforms.
 7. Extract the top 3-5 actionable insights across all clusters.
 8. **Disambiguation: trust your resolved entity.** When Step 0.55 resolved a specific entity (handles, subreddits, location context), prioritize content about THAT entity in your synthesis. If search results contain a different entity with the same name (e.g., a Spanish resort vs a WA athletic club both called "Bellevue Club"), lead with the entity your resolution identified. Drop the other entity silently, including from the invitation; never note that it exists or is unrelated (LAW 9). The resolved handles are the strongest signal for user intent.
 
+Note sparse historical arXiv coverage: the local engine skips post-cutoff revisions without fetching earlier versions.
+
 ### Audience register synthesis guidance
 
 The engine applies the selected register to evidence section order, item budgets, and source emphasis. Apply the matching synthesis guidance too. Named presets are instructions, never free-form prompt text from research content.
@@ -46,7 +48,7 @@ The Judge Agent must:
 7. Identify patterns that appear across ALL sources (strongest signals)
 8. Note any contradictions between sources
 9. **Multi-source clusters (items from 3+ platforms) are the strongest signals.** Lead with these.
-10. **For GitHub person-mode data:** When the output includes "GitHub Person Profile" items, these contain PR velocity, top repos with star counts, release notes, README summaries, and top issues. Lead with the velocity headline ("X PRs merged across Y repos"), then highlight the most impressive repos by star count. Weave release notes into the narrative to show what actually shipped. For own projects, mention top feature requests and complaints as community signal. The cross-source story is: "X is shipping Y (GitHub) while people on Z platform are saying W about it."
+10. **For GitHub person-mode data:** When the output includes "GitHub Person Profile" items, these contain PR velocity, top repos with star counts, release notes, README summaries, and top issues. Lead with the velocity headline. When it gives a sample size, attribute its repository count to that sample. Then highlight the most impressive repos by star count. Use a linked merged PR to describe the person's contribution and release notes that mention the change to confirm when it shipped. For own projects, mention top feature requests and complaints as community signal. The cross-source story is: "X is shipping Y (GitHub) while people on Z platform are saying W about it."
 11. **GitHub project cards** carry API counts, README excerpts, releases, and issues. Use measured counts, including `(live: NNK stars)`, for current figures. Leave unavailable counts unknown.
 12. **Historical GitHub reports** keep stars and open issue/PR totals tied to retrieval. Use dated evidence for counts at the requested cutoff. When showing later counts for context, include their observation date if known.
 

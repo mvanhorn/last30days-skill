@@ -70,6 +70,8 @@ DIAGNOSE_TOP_KEYS = {
     "has_github",
     "brightdata_installed",
     "brightdata_authenticated",
+    # Which backend serves Amazon (brightdata, treg, or null).
+    "amazon_backend",
     "trustpilot_can_run",
     "x_pending_browser_auth",
     "available_sources",
@@ -118,7 +120,7 @@ PREFLIGHT_CREDENTIALS_KEYS = {
     # Computed inside permission_preflight from config, never surfaced through
     # diagnose.providers (whose key set above stays frozen).
     "x_bearer", "x_cookies", "brave", "exa", "serper", "parallel", "bluesky",
-    "truthsocial", "apify", "xquik", "brightdata", "groq", "deepline",
+    "truthsocial", "apify", "xquik", "brightdata", "groq", "deepline", "treg",
     "hosted_api", "publish_password",
 }
 PREFLIGHT_NETWORK_KEYS = {
@@ -200,6 +202,30 @@ class DiagnoseShapeCompat(unittest.TestCase):
     def test_top_level_key_set_is_frozen_with_keys_configured(self):
         payload = self._diagnose(FAKE_KEYED_CONFIG)
         self.assertEqual(DIAGNOSE_TOP_KEYS, set(payload.keys()))
+
+    def test_amazon_backend_names_the_serving_backend(self):
+        treg_key = {"TREG_API_KEY": "dummy-treg-secret-000"}
+        cases = (
+            ("bright data ready", True, {}, "brightdata"),
+            ("treg wins over bright data", True, treg_key, "treg"),
+            ("bright data serves the store treg cannot", True,
+             {**treg_key, "LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.co.uk"}, "brightdata"),
+            ("treg only", False, treg_key, "treg"),
+            ("treg on another store", False,
+             {**treg_key, "LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.co.uk"}, None),
+            ("neither", False, {}, None),
+        )
+        for label, bd_ready, extra, expected in cases:
+            with self.subTest(label):
+                rc, out = _run_cli(
+                    ["--diagnose"],
+                    {**FAKE_KEYLESS_CONFIG, **extra},
+                    extra_patches=(
+                        mock.patch("lib.brightdata.is_available", return_value=bd_ready),
+                    ),
+                )
+                self.assertEqual(0, rc)
+                self.assertEqual(expected, json.loads(out)["amazon_backend"])
 
     def test_nested_shapes_are_frozen(self):
         payload = self._diagnose(FAKE_KEYLESS_CONFIG)

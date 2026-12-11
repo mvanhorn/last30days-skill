@@ -25,6 +25,7 @@ from typing import Any, Dict, List
 from urllib.parse import parse_qs, urlparse
 
 from . import cjk, log, subproc
+from .fusion import _normalize_url
 from .relevance import token_overlap_relevance
 
 
@@ -388,10 +389,9 @@ def parse_news_rss_response(
         url = _best_url(rec)
         if not url:
             continue
-        url_key = url.rstrip("/").lower()
+        url_key = _normalize_url(url)
         if url_key in seen_urls:
             continue
-        seen_urls.add(url_key)
 
         publisher = _clean_publisher(str(rec.get("publisher") or ""))
         domain = str(rec.get("publisher_domain") or "").strip()
@@ -429,6 +429,8 @@ def parse_news_rss_response(
         else:
             rel = 0.7
 
+        # An off-topic entry must not hide a relevant copy of the same link.
+        seen_urls.add(url_key)
         rank_decay = max(0.0, 0.10 - idx * 0.005)
         cluster_bonus = min(0.10, max(0, cluster_count - 1) * 0.03)
         relevance = round(min(1.0, max(0.2, rel * 0.85 + rank_decay + cluster_bonus)), 2)

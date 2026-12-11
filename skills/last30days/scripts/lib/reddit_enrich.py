@@ -406,6 +406,27 @@ def extract_comment_insights(comments: List[Dict], limit: int = 7) -> List[str]:
     return insights
 
 
+def comments_through(item: Dict[str, Any], to_date: Optional[str]) -> Dict[str, Any]:
+    """Remove known later replies and derive insights from the retained quotes only."""
+    comments = item.get("top_comments")
+    if not to_date or not isinstance(comments, list):
+        return item
+
+    kept = []
+    for comment in comments:
+        created = None
+        if isinstance(comment, dict):
+            created = dates.parse_date(comment.get("date")) or dates.parse_date(comment.get("created_utc"))
+        # Older stored replies can lack a date. Keep their existing attribution.
+        if created is None or created.date().isoformat() <= to_date:
+            kept.append(comment)
+    if len(kept) == len(comments):
+        return item
+
+    texts = [{"body": c.get("body") or c.get("excerpt")} for c in kept if isinstance(c, dict)]
+    return {**item, "top_comments": kept, "comment_insights": extract_comment_insights(texts)}
+
+
 def enrich_reddit_item(
     item: Dict[str, Any],
     mock_thread_data: Optional[Dict] = None,
