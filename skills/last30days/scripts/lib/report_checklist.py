@@ -67,6 +67,10 @@ _EXPLANATORY_HEADING = re.compile(
     r"^\s*(?:[\w-]+\s+)*" + _EXPLANATORY_NOUN + r"\s*:\s*\S",
     re.IGNORECASE,
 )
+_PURCHASE_GUIDE_HEADING = re.compile(
+    r"^\s*(?:[\w-]+\s+)*(?:buyer|buying|product|shopping)\s+guides?\s*:\s*\S",
+    re.IGNORECASE,
+)
 _EXPLANATORY_MODIFIER = r"(?!(?:on|of|about|into|to|for|behind)\b)[\w-]+\s+"
 _EXPLANATORY_PREFIX_FRAME = re.compile(
     r"^\s*(?:(?:an?|the)\s+(?:" + _EXPLANATORY_MODIFIER + r")*)?"
@@ -123,7 +127,9 @@ def is_recommendation_run(intent: str | None, *topics: str | None) -> bool:
         if _STRONG_RECOMMENDATION_TOPIC.search(value):
             return True
         match = _NOUN_RECOMMENDATION_TOPIC.search(value)
-        if not match or _EXPLANATORY_TOPIC.search(value) or _EXPLANATORY_HEADING.search(value):
+        if not match or _EXPLANATORY_TOPIC.search(value):
+            continue
+        if _EXPLANATORY_HEADING.search(value) and not _PURCHASE_GUIDE_HEADING.search(value):
             continue
         prefix = value[:match.start()]
         if (_EXPLANATORY_PREFIX_FRAME.search(prefix)
