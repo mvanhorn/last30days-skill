@@ -40,6 +40,11 @@ _STRONG_RECOMMENDATION_TOPIC = re.compile(
     r"|\bshould i (?:use|buy|get|pick|choose)\b",
     re.IGNORECASE,
 )
+_DIRECT_RECOMMENDATION_REQUEST = re.compile(
+    r"^\s*(?:(?:please\s+)?recommend\b"
+    r"|(?:can|could|would)\s+you\s+(?:please\s+)?recommend\b)",
+    re.IGNORECASE,
+)
 _FACTUAL_BEST_REQUEST = re.compile(r"^\s*what(?:'s| is| are)\s+the\s+best\b", re.IGNORECASE)
 _NOUN_RECOMMENDATION_TOPIC = re.compile(
     r"\brecommendations?(?:\s+(?:for|on|about)\b|(?=\s*[?.!]*\s*$))"
@@ -72,11 +77,13 @@ _PURCHASE_GUIDE_HEADING = re.compile(
     r"^\s*(?:[\w-]+\s+)*(?:buyer|buying|product|shopping)\s+guides?\s*:\s*\S",
     re.IGNORECASE,
 )
+_MONEY_NUMBER = r"[\d,]+(?:\.\d+)?[kKmM]?"
 _BUDGET_GUIDE_HEADING = re.compile(
     r"^\s*(?:[\w-]+\s+)*guides?\s*:.*\brecommendations?\s+"
     r"(?:under|over|below|above|around|within)\s+"
-    r"(?:[$£€]\s*[\d,]+(?:\.\d+)?|(?:USD|EUR|GBP|CAD)\s+[\d,]+(?:\.\d+)?"
-    r"|[\d,]+(?:\.\d+)?\s*(?:dollars?|euros?|pounds?|USD|EUR|GBP|CAD)\b)",
+    r"(?:[$£€]\s*" + _MONEY_NUMBER
+    + r"|(?:USD|EUR|GBP|CAD)\s+" + _MONEY_NUMBER
+    + r"|" + _MONEY_NUMBER + r"\s*(?:dollars?|euros?|pounds?|USD|EUR|GBP|CAD)\b)",
     re.IGNORECASE,
 )
 _EXPLANATORY_MODIFIER = r"(?!(?:on|of|about|into|to|for|behind)\b)[\w-]+\s+"
@@ -132,7 +139,7 @@ def is_recommendation_run(intent: str | None, *topics: str | None) -> bool:
             return True
         if normalized_intent in _NOT_RECOMMENDATION_INTENTS:
             continue
-        if _STRONG_RECOMMENDATION_TOPIC.search(value):
+        if _STRONG_RECOMMENDATION_TOPIC.search(value) or _DIRECT_RECOMMENDATION_REQUEST.search(value):
             return True
         match = _NOUN_RECOMMENDATION_TOPIC.search(value)
         if not match or _EXPLANATORY_TOPIC.search(value):
