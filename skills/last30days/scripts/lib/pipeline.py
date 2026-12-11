@@ -3465,6 +3465,7 @@ def run(
                 person_items = github.search_github_person(
                     github_user, from_date, to_date,
                     depth=depth, token=_github_token,
+                    deadline=_research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS),
                 )
                 if person_items:
                     normalized = _normalize_score_dedupe(
