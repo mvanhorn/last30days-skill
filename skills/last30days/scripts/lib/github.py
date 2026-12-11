@@ -2,8 +2,8 @@
 
 Uses api.github.com/search/issues for issue/PR discovery and per-item comment
 enrichment. Search and repository metadata can use GITHUB_TOKEN or
-`gh auth token` for higher limits. Comments, READMEs, and releases use the
-anonymous REST tier because those responses do not certify repository visibility.
+`gh auth token` for higher limits. Comments, PR timelines, READMEs and releases
+use the anonymous REST tier because those responses do not certify repository visibility.
 """
 
 import json
@@ -458,12 +458,11 @@ def search_github(
                     continue
                 seen_ids.add(item_id)
                 merged.append(item)
-        # Both sub-queries are reaction-sorted; the merge is not, so re-sort
-        # before truncating or the second query's tail would outrank the
-        # first query's head.
+        # Keep both pages in reaction order. The parser applies the depth
+        # limit once it knows which results match the topic and date window.
         merged.sort(key=lambda i: (i.get("reactions") or {}).get("total_count", 0),
                     reverse=True)
-        data = {"items": merged[:count]} if merged else None
+        data = {"items": merged} if merged else None
         if failed_qualifiers:
             partition_failure = (
                 f"GitHub partition(s) failed: {', '.join(failed_qualifiers)}"
@@ -517,6 +516,71 @@ def search_github(
     return envelope
 
 
+def _search_outcome(item: dict, cutoff: str) -> dict[str, str]:
+    """What the GitHub row establishes about this issue or PR by the UTC cutoff."""
+    closed_on = _parse_date(item.get("closed_at")) if item.get("state") == "closed" else None
+    if cutoff and closed_on and closed_on > cutoff:
+        closed_on = None
+    if "pull_request" not in item:
+        return {"state": "issue_closed", "date": closed_on} if closed_on else {"state": "issue"}
+
+    pr = item["pull_request"]
+    if isinstance(pr, dict) and "merged_at" in pr:
+        merged_on = _parse_date(pr["merged_at"])
+        if merged_on:
+            if not cutoff or merged_on <= cutoff:
+                return {"state": "merged", "date": merged_on}
+            return {"state": "unmerged", "date": cutoff}
+        if pr["merged_at"] is None:
+            if closed_on:
+                return {"state": "closed_unmerged", "date": closed_on}
+            # A null describes the response. It cannot predict a future merge
+            # or establish whether the PR was open before a close/reopen.
+            return {"state": "no_merge_recorded"}
+    return {"state": "pull_request"}
+
+
+_SEARCH_BODY_PREAMBLE = re.compile(
+    r"[ \t]*\r?\n"  # Blank separator.
+    r"| {0,3}<!--[\s\S]*?-->"  # Complete HTML comment.
+    r"| {0,3}(?:!\[[^\]\r\n]*\]\([^()\s]+\)|<img(?=[\s/>])[^<>]*>)"
+    r"[ \t]*(?:\r?\n|\Z)",  # Image on its own line.
+    re.IGNORECASE,
+)
+_BODY_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+([^\r\n]+)\r?\n", re.MULTILINE)
+
+
+def _search_body_preview(body: str) -> str:
+    """Put source text ahead of a leading image or comment block when the body is clipped."""
+    excerpt = body[:300]
+    if len(body) <= len(excerpt):
+        return excerpt
+    pos = 0
+    while match := _SEARCH_BODY_PREAMBLE.match(body, pos):
+        pos = match.end()
+    if not body[:pos].strip():
+        return excerpt
+    rest = body[pos:]
+    if not rest.strip():
+        return excerpt
+
+    # When the old excerpt showed only markup, prefer the author's description
+    # over an opening reference list. Keep references that were already visible.
+    first = _BODY_HEADING.match(rest) if pos >= len(excerpt) else None
+    if first and re.search(r"\breferences\b", first.group(1), re.IGNORECASE):
+        following = _BODY_HEADING.search(rest, first.end(), len(excerpt))
+        if (
+            following
+            and following.group(1).strip().casefold() in {"description", "summary"}
+            and not re.search(r"(?m)^ {0,3}(?:`{3}|~{3})", rest[:following.start()])
+        ):
+            rest = rest[following.end():].lstrip("\r\n") or rest
+    recovered = rest[:400]  # The existing normalized GitHub snippet budget.
+    # Another comment can close a generated review block or introduce more
+    # template instructions. That mixed block is not a plain source excerpt.
+    return excerpt if "<!--" in recovered else recovered
+
+
 def parse_github_response(
     response: Dict[str, Any],
     topic: Optional[str] = None,
@@ -544,12 +608,15 @@ def parse_github_response(
 
     items: List[Dict[str, Any]] = []
     off_topic = 0
-    for i, item in enumerate(raw_items[:count]):
+    for i, item in enumerate(raw_items):
         html_url = item.get("html_url", "")
         repo = _parse_repo_from_url(html_url)
         title = item.get("title", "")
         if not _clears_topical_floor(floor_topic, title, repo):
             off_topic += 1
+            continue
+        date = _parse_date(item.get("created_at"))
+        if from_date and to_date and date is not None and not (from_date <= date <= to_date):
             continue
         body_text = item.get("body") or ""
         reactions_total = item.get("reactions", {}).get("total_count", 0) if isinstance(item.get("reactions"), dict) else 0
@@ -568,12 +635,12 @@ def parse_github_response(
             "id": f"GH{i + 1}",
             "title": title,
             "url": html_url,
-            "date": _parse_date(item.get("created_at")),
+            "date": date,
             "author": author,
             "source": "github",
             "score": reactions_total,
             "container": repo,
-            "snippet": body_text[:300] if body_text else "",
+            "snippet": _search_body_preview(body_text),
             "relevance": relevance,
             "why_relevant": f"GitHub {'PR' if is_pr else 'issue'}: {title[:60]}",
             "engagement": {
@@ -583,24 +650,20 @@ def parse_github_response(
             "metadata": {
                 "labels": labels,
                 "state": state,
+                "github_search_outcome": _search_outcome(item, to_date),
                 "comment_count": comment_count,
                 "reactions": reactions_total,
                 "is_pr": is_pr,
             },
         })
+        if len(items) == count:
+            break
 
     if off_topic:
         _log(
-            f"Dropped {off_topic} of {off_topic + len(items)} results not about "
+            f"Dropped {off_topic} of {i + 1} results not about "
             f"'{_truncate_diagnostic(floor_topic)}'"
         )
-
-    # Date filter
-    if from_date and to_date:
-        items = [
-            item for item in items
-            if item.get("date") is None or (from_date <= item["date"] <= to_date)
-        ]
 
     items.sort(key=lambda x: x.get("relevance", 0), reverse=True)
     return items
@@ -614,7 +677,7 @@ def enrich_with_comments(
     stopped: Optional[Callable[[], bool]] = None,
     to_date: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Fetch public comments for top items by reactions and attach to metadata."""
+    """Enrich the most-reacted-to results with public discussion and PR merge attribution."""
     if not items:
         return items
     if stopped is not None and stopped():
@@ -642,23 +705,30 @@ def enrich_with_comments(
     try:
         futures = {
             executor.submit(
-                _fetch_item_comments,
-                items[idx]["url"],
+                _fetch_discussion,
+                items[idx],
                 timeout=req_timeout,
+                deadline=deadline,
                 as_of=as_of,
+                stopped=stopped,
             ): idx
             for idx in to_enrich
         }
 
+        def attach(future):
+            item = items[futures[future]]
+            metadata = item["metadata"]
+            metadata.pop("github_review", None)
+            metadata.pop("github_merge_actor", None)
+            try:
+                metadata.update(future.result())
+            except (KeyError, TypeError, OSError) as exc:
+                _log(f"Comment enrichment failed for {item.get('url', '?')}: {type(exc).__name__}: {exc}")
+                metadata["top_comments"] = []
+
         if deadline is None and stopped is None:
             for future in as_completed(futures):
-                idx = futures[future]
-                try:
-                    comments = future.result(timeout=15)
-                    items[idx]["metadata"]["top_comments"] = comments
-                except (KeyError, TypeError, OSError) as exc:
-                    _log(f"Comment enrichment failed for {items[idx].get('url', '?')}: {type(exc).__name__}: {exc}")
-                    items[idx]["metadata"]["top_comments"] = []
+                attach(future)
         else:
             pending = set(futures)
             while pending:
@@ -673,13 +743,7 @@ def enrich_with_comments(
                     step = 0.1
                 done, pending = futures_wait(pending, timeout=step, return_when=FIRST_COMPLETED)
                 for future in done:
-                    idx = futures[future]
-                    try:
-                        comments = future.result(timeout=0)
-                        items[idx]["metadata"]["top_comments"] = comments
-                    except (KeyError, TypeError, OSError) as exc:
-                        _log(f"Comment enrichment failed for {items[idx].get('url', '?')}: {type(exc).__name__}: {exc}")
-                        items[idx]["metadata"]["top_comments"] = []
+                    attach(future)
             for future in pending:
                 future.cancel()
     finally:
@@ -714,7 +778,10 @@ def _fetch_item_comments(
     # support reaction sorting, so fetch its largest page and rank locally.
     api_url = f"https://api.github.com/repos/{path}/comments?per_page=100"
 
-    data = _fetch_json(api_url, timeout=timeout)
+    return _rank_issue_comments(_fetch_json(api_url, timeout=timeout), max_comments, as_of)
+
+
+def _rank_issue_comments(data: Any, max_comments: int, as_of: Optional[str]) -> List[Dict[str, Any]]:
     if not data or not isinstance(data, list):
         return []
 
@@ -754,6 +821,123 @@ def _fetch_item_comments(
     # Python's sort is stable, preserving API order for reaction-count ties.
     comments.sort(key=lambda comment: comment["score"], reverse=True)
     return comments[:max_comments]
+
+
+def _fetch_discussion(
+    item: Dict[str, Any], *, timeout: float, deadline: Optional[float], as_of: Optional[str],
+    stopped: Optional[Callable[[], bool]],
+) -> Dict[str, Any]:
+    """A short PR timeline supplies the same issue comments plus published reviews."""
+    url = item["url"]
+    match = re.fullmatch(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/([0-9]+)", url)
+    if not match:
+        return {"top_comments": _fetch_item_comments(url, timeout=timeout, as_of=as_of)}
+
+    api = f"https://api.github.com/repos/{match[1]}/issues/{match[2]}"
+    end = time.monotonic() + timeout
+    if deadline is not None:
+        end = min(end, deadline)
+
+    def time_left() -> float:
+        return 0.0 if stopped and stopped() else max(0.0, end - time.monotonic())
+
+    events = []
+    complete = False
+    for suffix in ("", "&page=2"):
+        remaining = time_left()
+        if not remaining:
+            break
+        page = _fetch_json(f"{api}/timeline?per_page=100{suffix}", timeout=remaining)
+        if not isinstance(page, list):
+            break
+        events.extend(event for event in page if isinstance(event, dict))
+        if len(page) < 100:
+            complete = True
+            break
+
+    comments = [event for event in events if event.get("event") == "commented"]
+    # Commits and reviews can occupy both pages of a busy PR. Preserve the
+    # original first 100 issue comments from which the reaction ranking selects.
+    if not complete and len(comments) < 100 and (remaining := time_left()):
+        dedicated = _fetch_json(f"{api}/comments?per_page=100", timeout=remaining)
+        if isinstance(dedicated, list):
+            comments = dedicated
+    result = {"top_comments": _rank_issue_comments(comments[:100], 5, as_of)}
+    merger = _timeline_merger(events, as_of)
+    if merger:
+        result["github_merge_actor"] = merger
+    review = _project_review(events, url, item.get("author"), as_of, merger)
+    if review:
+        result["github_review"] = review
+    return result
+
+
+_REVIEW_ACKNOWLEDGEMENTS = {
+    "approved", "lgtm", "lgtm thanks", "looks good", "looks good to me", "nice", "thanks", "thank you", "thx",
+}
+
+
+def _timeline_merger(events: List[Dict[str, Any]], as_of: Optional[str]) -> Optional[Dict[str, Any]]:
+    for event in events:
+        actor = event.get("actor")
+        if event.get("event") != "merged" or not isinstance(actor, dict):
+            continue
+        login = actor.get("login")
+        day = _parse_date(event.get("created_at"))
+        if isinstance(login, str) and login and day and (not as_of or day <= as_of):
+            return {"login": login, "date": day, "is_bot": _is_bot_user(actor)}
+    return None
+
+
+def _project_review(
+    events: List[Dict[str, Any]], url: str, submitter: Optional[str], as_of: Optional[str],
+    merger: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, str]]:
+    """Prefer a published review by the recorded merger, then by another project member."""
+    merger_login = merger["login"].casefold() if merger and not merger["is_bot"] else ""
+    best = None
+    best_key = None
+    submitter_login = str(submitter or "").casefold()
+    for event in events:
+        state = str(event.get("state") or "").lower()
+        if event.get("event") != "reviewed" or state not in ("approved", "commented", "changes_requested"):
+            continue
+        user = event.get("user")
+        if not isinstance(user, dict) or _is_bot_user(user):
+            continue
+        author = str(user.get("login") or "").strip()
+        if not author or author.casefold() == submitter_login:
+            continue
+        by_merger = author.casefold() == merger_login
+        if not by_merger and event.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR"):
+            continue
+        submitted = dates.parse_date(event.get("submitted_at"))
+        if not submitted:
+            continue
+        day = submitted.date().isoformat()
+        if as_of:
+            edited = _parse_date(event.get("updated_at"))
+            if day > as_of or not edited or edited > as_of:
+                continue
+        body = event.get("body")
+        link = event.get("html_url")
+        if not isinstance(body, str) or not isinstance(link, str):
+            continue
+        body = body.strip()
+        if not re.fullmatch(re.escape(url) + r"#pullrequestreview-[0-9]+", link):
+            continue
+        if len(body) <= 80:
+            words = re.findall(r"\w+", re.sub(r"@[\w-]+", "", body.casefold()))
+            if not words or body == "+1" or " ".join(words) in _REVIEW_ACKNOWLEDGEMENTS:
+                continue
+        key = (by_merger, submitted)
+        if best_key is None or key >= best_key:
+            best_key = key
+            best = {
+                "author": author, "date": day, "state": state.replace("_", " "),
+                "excerpt": body[:300] + "..." if len(body) > 300 else body, "url": link,
+            }
+    return best
 
 
 def _is_bot_user(user: Any) -> bool:
