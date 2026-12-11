@@ -271,7 +271,7 @@ git clone https://github.com/mvanhorn/last30days-skill.git
 ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 ```
 
-پیوند نمادین (Symlink) نسخه نصب‌شده را هنگام ویرایش با درخت کاری شما همگام نگه می‌دارد — بدون نیاز به کپی مجدد. برای `claude.ai`، فایل `.skill` را از سورس بسازید: اجرای `bash skills/last30days/scripts/build-skill.sh` فایل `dist/last30days.skill` را تولید می‌کند.
+پیوند نمادین (Symlink) نسخه نصب‌شده را هنگام ویرایش با درخت کاری شما همگام نگه می‌دارد — بدون نیاز به کپی مجدد. برای `claude.ai`، فایل `.skill` را از سورس بسازید: اجرای `bash skills/last30days/scripts/build-skill.sh` فایل `dist/last30days.skill` را تولید می‌کند. در ویندوز، `py -3 -I scripts/build_skill.py` را در PowerShell اجرا کنید.
 
 ردیت (با کامنت‌ها)، Hacker News، Polymarket و GitHub بلافاصله کار می‌کنند، به همراه ثبت اختراعات و صفحات استخدام برای موضوع شرکتی. بدون نیاز به پیکربندی. یک بار `/last30days` را اجرا کنید تا ویزارد راه‌اندازی در ۳۰ ثانیه منابع بیشتری از جمله ابزارهای رایگان CLI آرکایو (arXiv) و Techmeme را فعال کند.
 

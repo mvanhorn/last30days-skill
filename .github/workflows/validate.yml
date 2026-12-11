@@ -47,6 +47,9 @@ jobs:
       - name: Set up Python
         run: uv python install 3.12
 
+      - name: Test native skill packaging on Windows
+        run: uv run pytest tests/test_skill_progressive_disclosure.py -k "skill_archive or packaged_runtime"
+
       - name: Run Windows subprocess tests
         env:
           PYTHONPATH: ${{ github.workspace }}/skills/last30days/scripts

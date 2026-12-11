@@ -1,5 +1,5 @@
 # Exclude non-runtime files from `git archive` output.
-# Used by skills/last30days/scripts/build-skill.sh to produce a
+# Used by scripts/build_skill.py to produce a
 # claude.ai-upload-ready .skill file from the canonical skills/last30days tree.
 # See docs/plans/2026-04-14-001-fix-skill-upload-200-file-limit-plan.md.
 
@@ -20,7 +20,7 @@ assets/        export-ignore
 # NOTE: skills/ and .claude-plugin/ are NOT export-ignored here because
 # Claude Code's /plugin install fetches this same git archive tarball.
 # Removing those from the archive (as v3.0.1 did) silently breaks installs.
-# claude.ai-bundle-specific exclusions live in scripts/build-skill.sh.
+# claude.ai-bundle-specific exclusions live in scripts/build_skill.py.
 
 # Historical + repo-only manifests
 SPEC.md            export-ignore
