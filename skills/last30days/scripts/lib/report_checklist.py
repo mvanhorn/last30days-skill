@@ -40,10 +40,13 @@ _RECOMMENDATION_TOPIC = re.compile(
     r"|\bshould i (?:use|buy|get|pick|choose)\b"
     r"|\brecommendations?(?:\s+(?:for|on|about)\b|(?=\s*[?.!]*\s*$))"
     r"|\brecommendations?\s+(?:under|over|below|above|around|within)\s+[$£€]?\d"
-    r"|\brecommendations?\s*,?\s+please\b"
-    r"|^\s*recommendations?\s+(?:with|without)\b",
+    r"|\brecommendations?\s*,?\s+please\b",
     re.IGNORECASE,
 )
+_RECOMMENDATION_WITH_MODIFIER = re.compile(
+    r"\brecommendations?\s+(?:with|without)\b", re.IGNORECASE
+)
+_EXPLANATORY_TOPIC = re.compile(r"^\s*(?:how|why)\b", re.IGNORECASE)
 # Plan intents under which a topic that opens "Top ..." or "Best ..." is a
 # name or a news story, not a request for picks.
 _NOT_RECOMMENDATION_INTENTS = frozenset(
@@ -53,9 +56,20 @@ _NOT_RECOMMENDATION_INTENTS = frozenset(
 
 def is_recommendation_run(intent: str | None, *topics: str | None) -> bool:
     """Whether a run's topic asks for recommended picks."""
-    if (intent or "").strip().lower() in _NOT_RECOMMENDATION_INTENTS:
+    normalized_intent = (intent or "").strip().lower()
+    if normalized_intent in _NOT_RECOMMENDATION_INTENTS:
         return False
-    return any(_RECOMMENDATION_TOPIC.search(topic or "") for topic in topics)
+    for topic in topics:
+        value = topic or ""
+        if _RECOMMENDATION_TOPIC.search(value):
+            return True
+        if (
+            normalized_intent != "concept"
+            and not _EXPLANATORY_TOPIC.search(value)
+            and _RECOMMENDATION_WITH_MODIFIER.search(value)
+        ):
+            return True
+    return False
 
 
 def _has_heading(rendered: str, heading: str) -> bool:

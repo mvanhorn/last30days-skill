@@ -654,17 +654,21 @@ def test_quote_pool_keeps_hacker_news_comments_with_no_or_zero_points():
 # --- round 2: recommendation runs, copy wording, quote text, story floor ------
 
 
+@pytest.mark.parametrize("intent", ["general", "product"])
 @pytest.mark.parametrize("topic", [
     "best noise cancelling headphones", "Top AI coding agents", "what are the best CRMs for startups",
     "what vector database should I use", "recommended standing desks",
     "laptop recommendations", "recommendations for headphones",
     "laptop recommendations under $1000", "headphone recommendations please",
     "recommendations with long battery life", "headphone recommendations, please",
+    "laptop recommendations with long battery life",
+    "headphone recommendations without noise cancellation",
 ])
-def test_recommendation_run_checklist_leaves_out_story_quote_and_headline_lines(monkeypatch, topic):
+def test_recommendation_run_checklist_leaves_out_story_quote_and_headline_lines(monkeypatch, topic, intent):
     report = _mixed_pool_report()
     report.topic = topic
     report.query_plan.raw_topic = topic
+    report.query_plan.intent = intent
     block = _checklist(_stdout(report, monkeypatch, claude_code=True))
     assert '> "quote"' not in block
     assert "bold headline phrase" not in block
@@ -678,8 +682,12 @@ def test_recommendation_run_checklist_leaves_out_story_quote_and_headline_lines(
     ("Sundar Pichai best moments", "opinion"),
     ("TikTok recommendation algorithm", "concept"),
     ("YouTube recommendation system", "concept"),
+    ("Recommendations without user history", "concept"),
     ("How TikTok generates recommendations without user history", "concept"),
+    ("How TikTok generates recommendations without user history", "general"),
+    ("TikTok generates recommendations without user history", "concept"),
     ("Why apps make recommendations with sparse data", "concept"),
+    ("Why apps make recommendations with sparse data", "general"),
     ("How platforms make recommendations under privacy limits", "concept"),
     # A name that opens "Top" or "Best", under a plan that says it is news.
     ("Top Gun Maverick sequel news", "breaking_news"),
