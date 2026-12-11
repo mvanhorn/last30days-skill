@@ -203,6 +203,7 @@ def detect_symbols(topic: str, *, resolve: bool = True, max_symbols: int = 2) ->
 # --------------------------------------------------------------------------- #
 
 _DEPTH = {"quick": 30, "default": 60, "deep": 120}
+_MAX_STREAM_PAGES = 5  # Four 30-message pages for deep mode plus one for overlap.
 
 
 def _is_explicit_symbol(value: str) -> bool:
@@ -217,7 +218,7 @@ def _is_explicit_symbol(value: str) -> bool:
 
 
 def _append_unique_messages(
-    messages: list[dict[str, Any]], batch: list[Any], seen_ids: set[str],
+    messages: list[dict[str, Any]], batch: list[Any], seen_ids: set[str], target: int,
 ) -> None:
     for message in batch:
         if not isinstance(message, dict):
@@ -229,6 +230,8 @@ def _append_unique_messages(
                 continue
             seen_ids.add(key)
         messages.append(message)
+        if len(messages) >= target:
+            break
 
 
 def _next_cursor(data: dict[str, Any], seen: set[str]) -> int | str | None:
@@ -243,6 +246,8 @@ def _next_cursor(data: dict[str, Any], seen: set[str]) -> int | str | None:
     key = str(value)
     if key in seen:
         raise ValueError("StockTwits returned a repeated cursor")
+    if len(seen) + 1 >= _MAX_STREAM_PAGES:
+        raise ValueError(f"StockTwits sample incomplete at the {_MAX_STREAM_PAGES}-page limit")
     seen.add(key)
     return value
 
@@ -285,10 +290,7 @@ def search_stocktwits(
                 raise ValueError("StockTwits symbol stream was not returned")
             if watchlist is None:
                 watchlist = (data.get("symbol") or {}).get("watchlist_count")
-            batch = data["messages"]
-            if not batch:
-                break
-            _append_unique_messages(messages, batch, seen_ids)
+            _append_unique_messages(messages, data["messages"], seen_ids, target)
             if len(messages) >= target:
                 break
             cursor_max = _next_cursor(data, seen_cursors)
@@ -424,10 +426,7 @@ def refetch_datum(item: Any, datum_key: str) -> dict[str, Any]:
         data = http.request("GET", url, **request_kwargs)
         if not isinstance(data, dict) or not isinstance(data.get("messages"), list):
             raise KeyError("StockTwits symbol stream was not returned")
-        batch = data["messages"]
-        if not batch:
-            break
-        _append_unique_messages(messages, batch, seen_ids)
+        _append_unique_messages(messages, data["messages"], seen_ids, target)
         if len(messages) >= target:
             break
         cursor_max = _next_cursor(data, seen_cursors)
