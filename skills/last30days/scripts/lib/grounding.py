@@ -300,6 +300,8 @@ def serper_search(
 
 def parallel_search(
     query: str, date_range: tuple[str, str], api_key: str, count: int = 5,
+    *, deadline_monotonic: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> tuple[list[dict], dict]:
     current_window = date_range[1] >= datetime.now(timezone.utc).date().isoformat()
     data = http.request(
@@ -313,6 +315,7 @@ def parallel_search(
             },
         },
         timeout=15,
+        deadline_monotonic=deadline_monotonic, cancel=cancel,
     )
     items = []
     for i, r in enumerate((data.get("results", []))[:count]):

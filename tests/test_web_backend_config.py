@@ -89,17 +89,18 @@ def test_none_pin_disables_search_and_is_reported_by_doctor():
 
 
 def test_shortform_pin_does_not_fall_back_to_other_paid_providers(monkeypatch):
-    from lib import shortform_oss
+    from lib import parallel_mcp, shortform_oss
 
     config = {"LAST30DAYS_WEB_BACKEND": "parallel-mcp", "SERPER_API_KEY": "key"}
     calls = []
     def fail_selected(*args, **kwargs):
-        calls.append(kwargs["backend"])
+        calls.append((args, kwargs))
         raise RuntimeError("unavailable")
-    monkeypatch.setattr(grounding, "web_search", fail_selected)
+    monkeypatch.setattr(parallel_mcp, "search", fail_selected)
     monkeypatch.setattr(shortform_oss, "_serper_links", lambda *args, **kwargs: pytest.fail("unexpected paid fallback"))
     assert shortform_oss.discover_urls("tiktok", "example", config, 3) == ([], "none")
-    assert calls == ["parallel-mcp"]
+    assert len(calls) == 1
+    assert calls[0][1]["count"] == 3
 
 
 def test_company_discovery_does_not_call_exa_under_another_pin(monkeypatch):
