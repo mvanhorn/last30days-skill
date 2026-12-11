@@ -55,7 +55,7 @@ _EXPLANATORY_TOPIC = re.compile(
 )
 _EXPLANATORY_PREFIX_VERB = re.compile(
     r"\b(?:generate|generates|generated|make|makes|made|produce|produces|produced"
-    r"|create|creates|created|rank|ranks|ranked|use|uses|used|work|works|worked)\b",
+    r"|create|creates|created|rank|ranks|ranked|use|uses|used|work|works|worked)\s+$",
     re.IGNORECASE,
 )
 _EXPLANATORY_PREFIX_CONNECTOR = re.compile(r"(?:^|\s)(?:on|of|about|into)\s", re.IGNORECASE)
