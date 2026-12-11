@@ -4,24 +4,10 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import date, datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
 
 from . import dates, reddit_enrich, schema, x_envelope
-
-
-def _parse_iso_day(value: str | None) -> str | None:
-    text = str(value or "").strip()
-    if not text:
-        return None
-    try:
-        if len(text) == 10:
-            return date.fromisoformat(text).isoformat()
-        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
-        return (dt.astimezone(timezone.utc) if dt.tzinfo else dt).date().isoformat()
-    except (ValueError, OverflowError):
-        return None
 
 
 def _matched_date_in_window(
@@ -34,11 +20,11 @@ def _matched_date_in_window(
         return False
     if not from_date and not to_date:
         return True
-    iso = _parse_iso_day(text)
+    iso = dates.iso_day(text)
     if not iso:
         return False
-    start = _parse_iso_day(from_date) if from_date else None
-    end = _parse_iso_day(to_date) if to_date else None
+    start = dates.iso_day(from_date) if from_date else None
+    end = dates.iso_day(to_date) if to_date else None
     if start and iso < start:
         return False
     if end and iso > end:
@@ -65,7 +51,7 @@ def filter_by_date_range(
             ):
                 filtered.append(item)
             continue
-        published_day = _parse_iso_day(item.published_at)
+        published_day = dates.iso_day(item.published_at)
         if published_day is None or not from_date <= published_day <= to_date:
             # A Reddit comment-search hit stays when the comment it matched is
             # in the window, even on an older thread (the thread date is kept).

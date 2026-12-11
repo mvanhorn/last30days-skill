@@ -506,7 +506,7 @@ def _item_to_rust_signal(item: schema.SourceItem) -> dict[str, object]:
         "title": item.title or "",
         "body": item.body or "",
         "snippet": item.snippet or "",
-        "published_at": item.published_at if isinstance(item.published_at, str) else None,
+        "published_at": dates.iso_day(item.published_at),
         "date_kind": "snapshot" if meta.get("date_is_snapshot") else "event",
         "hashtags": hashtags,
         "labels": labels,
