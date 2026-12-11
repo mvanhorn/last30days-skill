@@ -144,6 +144,10 @@ def parse_lookback_days_arg(value: str) -> int:
             f"expected an integer number of days, got {value!r}"
         ) from exc
     if not 0 <= days <= discovery_handoff.MAX_LOOKBACK_DAYS:
+        try:
+            dates.get_date_range(days)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(str(exc)) from exc
         raise argparse.ArgumentTypeError(
             f"expected 0-{discovery_handoff.MAX_LOOKBACK_DAYS} days, got {days}"
         )
