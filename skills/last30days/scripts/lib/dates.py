@@ -70,6 +70,11 @@ def get_date_range(days: int = 30, as_of_date: Optional[str] = None) -> Tuple[st
     return from_date.isoformat(), to_date.isoformat()
 
 
+def historical_cutoff(to_date: Optional[str]) -> Optional[str]:
+    """Only a window ending before the current UTC day needs historical lookup."""
+    return to_date if to_date and to_date < get_date_range(0)[1] else None
+
+
 def _local_now() -> datetime:
     """The reader's clock, with its UTC offset."""
     return datetime.now().astimezone()
@@ -179,6 +184,15 @@ def parse_date(date_str: Optional[str]) -> Optional[datetime]:
         return dt.replace(tzinfo=timezone.utc)
     except (ValueError, OverflowError):
         return None
+
+
+def provider_publication_day(value: object) -> Optional[str]:
+    """Read the UTC day of a provider timestamp, including legacy date-prefixed labels."""
+    if not isinstance(value, str):
+        return None
+    raw = value.strip()
+    parsed = parse_date(raw) or parse_date(raw[:10])
+    return parsed.date().isoformat() if parsed else None
 
 
 def timestamp_to_date(ts: Optional[float]) -> Optional[str]:
