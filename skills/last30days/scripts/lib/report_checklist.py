@@ -43,7 +43,8 @@ _STRONG_RECOMMENDATION_TOPIC = re.compile(
 _FACTUAL_BEST_REQUEST = re.compile(r"^\s*what(?:'s| is| are)\s+the\s+best\b", re.IGNORECASE)
 _NOUN_RECOMMENDATION_TOPIC = re.compile(
     r"\brecommendations?(?:\s+(?:for|on|about)\b|(?=\s*[?.!]*\s*$))"
-    r"|\brecommendations?\s+(?:under|over|below|above|around|within)\s+[$£€]?\d"
+    r"|\brecommendations?\s+(?:under|over|below|above|around|within)\s+"
+    r"(?:(?:[$£€]\s*|(?:USD|EUR|GBP|CAD)\s+))?\d"
     r"|\brecommendations?\s*,?\s+please\b"
     r"|\brecommendations?\s+(?:with|without)\b",
     re.IGNORECASE,
@@ -73,7 +74,9 @@ _PURCHASE_GUIDE_HEADING = re.compile(
 )
 _BUDGET_GUIDE_HEADING = re.compile(
     r"^\s*(?:[\w-]+\s+)*guides?\s*:.*\brecommendations?\s+"
-    r"(?:under|over|below|above|around|within)\s+[$£€]?\d",
+    r"(?:under|over|below|above|around|within)\s+"
+    r"(?:[$£€]\s*[\d,]+(?:\.\d+)?|(?:USD|EUR|GBP|CAD)\s+[\d,]+(?:\.\d+)?"
+    r"|[\d,]+(?:\.\d+)?\s*(?:dollars?|euros?|pounds?|USD|EUR|GBP|CAD)\b)",
     re.IGNORECASE,
 )
 _EXPLANATORY_MODIFIER = r"(?!(?:on|of|about|into|to|for|behind)\b)[\w-]+\s+"
