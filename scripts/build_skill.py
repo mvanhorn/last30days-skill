@@ -29,7 +29,9 @@ def build() -> None:
             [
                 "git", "-c", "core.autocrlf=input", "archive", "--format=zip", "--prefix=last30days/",
                 f"--output={archive}", "HEAD:skills/last30days",
-                ":(exclude)assets", ":(exclude)scripts/compare.sh",
+                ":(exclude)assets", ":(exclude)agents",
+                ":(exclude)scripts/build-skill.sh", ":(exclude)scripts/compare.sh",
+                ":(exclude)scripts/evaluate_search_quality.py",
                 ":(exclude)scripts/verify_v3.py", ":(exclude,glob)scripts/test[-_]*",
             ],
             cwd=ROOT, check=True,

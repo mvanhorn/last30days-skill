@@ -63,6 +63,50 @@ def _normalize_url(url: str) -> str:
     return urlunparse((parsed.scheme.lower(), netloc, parsed.path.rstrip("/"), "", query, ""))
 
 
+_YT_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def youtube_video_id_from_url(url: str) -> str | None:
+    """Extract a validated YouTube video ID from watch, youtu.be, or live URLs."""
+    if not url:
+        return None
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        return None
+    netloc = parsed.netloc.lower()
+    for prefix in ("www.", "m.", "music."):
+        if netloc.startswith(prefix):
+            netloc = netloc[len(prefix):]
+    path = parsed.path.rstrip("/")
+    vid: str | None = None
+    if netloc == "youtu.be":
+        seg = path.lstrip("/").split("/", 1)[0]
+        vid = seg or None
+    elif netloc == "youtube.com":
+        if path == "/watch":
+            vals = parse_qs(parsed.query).get("v")
+            vid = vals[0] if vals else None
+        elif path.startswith(("/live/", "/shorts/", "/embed/")):
+            parts = path.strip("/").split("/")
+            vid = parts[1] if len(parts) >= 2 else None
+    if vid and _YT_VIDEO_ID_RE.fullmatch(vid):
+        return vid
+    return None
+
+
+def _canonical_youtube_url(url: str) -> str | None:
+    """Canonicalize YouTube video URLs to ``https://youtube.com/watch?v=<id>``.
+
+    Strips ``t=``, ``si=``, ``feature=`` while keeping the exact normalized
+    candidate ID shape used by existing cached reports.
+    """
+    vid = youtube_video_id_from_url(url)
+    if not vid:
+        return None
+    return f"https://youtube.com/watch?v={vid}"
+
+
 def candidate_key(
     item: schema.SourceItem,
     *,
@@ -73,6 +117,10 @@ def candidate_key(
             poly_key = polymarket_url_key(item, polymarket_eids_by_url)
             if poly_key is not None:
                 return poly_key
+        if item.source in ("youtube", "podcasts"):
+            yt_key = _canonical_youtube_url(item.url)
+            if yt_key is not None:
+                return yt_key
         # Every URL form of one Reddit thread (old., redd.it, a comment
         # permalink) is one candidate, keyed by the thread id.
         return reddit_refs.thread_key(item.url) or _normalize_url(item.url)
@@ -108,6 +156,8 @@ _ENRICHMENT_KEYS = (
     "transcript_highlights",
     "transcript_snippet",
     "transcript",
+    "chapters",
+    "timestamped_highlights",
 )
 
 

@@ -56,6 +56,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from . import (
+    amazon,
     backends,
     brightdata,
     deepline,
@@ -68,6 +69,7 @@ from . import (
     proxy,
     reddit_health,
     rust_accel,
+    treg,
     trustpilot,
     x_api,
 )
@@ -179,6 +181,7 @@ SOURCE_ORDER = (
     "reddit",
     "x",
     "youtube",
+    "podcasts",
     "web",
     "hackernews",
     "polymarket",
@@ -217,6 +220,7 @@ SOURCE_ORDER = (
 # works without it), so its absence is a note, never a failure.
 CLI_DEPENDENCIES = {
     "youtube": "yt-dlp",
+    "podcasts": "yt-dlp",
     "digg": "digg-pp-cli",
     "techmeme": "techmeme-pp-cli",
     "news_rss": "news-rss-pp-cli",
@@ -237,6 +241,7 @@ KEY_PRESENCE_VARS = (
     "XQUIK_API_KEY",
     "X_BEARER_TOKEN",
     "DEEPLINE_API_KEY",
+    "TREG_API_KEY",
     "BRIGHTDATA_API_KEY",
     "BRAVE_API_KEY",
     "EXA_API_KEY",
@@ -824,6 +829,50 @@ def _youtube_record(config):
     return record
 
 
+def _podcasts_record(config):
+    """Long-form YouTube podcast search (strictly yt-dlp, no ScrapeCreators fallback)."""
+    from . import youtube_yt
+
+    requires = "yt-dlp on the agent-subprocess PATH (or LAST30DAYS_YOUTUBE_SSH_HOST)"
+    raw_ssh = (config or {}).get("LAST30DAYS_YOUTUBE_SSH_HOST")
+    with youtube_yt.ssh_host_scope(raw_ssh):
+        ssh_host = youtube_yt._ytdlp_ssh_host()
+    if ssh_host:
+        return _record(
+            status=health.OK,
+            detail=f"via SSH host {ssh_host}",
+            requires=requires,
+            note="long-form YouTube podcast search via remote yt-dlp",
+        )
+    probe = health.probe_dependency("yt-dlp")
+    if probe.ok:
+        if probe.outdated:
+            entry = prescriptions.get("podcasts", "ytdlp_stale")
+            return _record(
+                status=health.DEGRADED,
+                fix=probe.prescription or _fix_text(entry),
+                detail=probe.detail,
+                requires=requires,
+                note="yt-dlp is stale; upgrade it so podcast transcripts keep working",
+            )
+        return _record(status=health.OK, detail=probe.detail, requires=requires)
+    if probe.status == health.MISSING:
+        entry = prescriptions.get("podcasts", "ytdlp_missing")
+        fix = _fix_text(entry) if entry else probe.prescription
+        if not probe.off_path:
+            return _record(
+                status="unconfigured",
+                fix=fix,
+                detail=probe.detail,
+                requires=requires,
+                note="requires yt-dlp (no ScrapeCreators fallback)",
+            )
+        return _record(status=probe.status, fix=fix, detail=probe.detail, requires=requires)
+    entry = prescriptions.get("podcasts", "ytdlp_broken")
+    fix = _fix_text(entry) if entry else probe.prescription
+    return _record(status=probe.status, fix=fix, detail=probe.detail, requires=requires)
+
+
 def _web_record(config):
     return _chained_record("web", config)
 
@@ -1010,14 +1059,55 @@ def _trustpilot_record(config):
     return record
 
 
+def _amazon_on_treg(config) -> bool:
+    """True when treg, not the Bright Data CLI, serves Amazon this setup."""
+    try:
+        return amazon.backend(config) == amazon.TREG
+    except Exception:
+        return False
+
+
+def _cli_not_needed(source: str, config) -> bool:
+    """A CLI dependency a source does not use with its active backend.
+
+    Amazon on treg needs no brightdata binary, so its missing CLI is neither
+    a required-CLI record nor a probe that would read the source as broken.
+    """
+    return source == "amazon" and _amazon_on_treg(config)
+
+
 def _amazon_record(config):
-    """Amazon buyer signals: CLI-gated, auth-gated, AND opt-in-gated.
+    """Amazon buyer signals: backend-gated AND opt-in-gated.
 
     Unlike the other CLI-gated sources, a present binary is not enough --
     the Bright Data CLI owns its own login, AND pipeline.available_sources()
-    requires INCLUDE_SOURCES=amazon (or --search amazon). Report those states
+    requires INCLUDE_SOURCES=amazon (or --search amazon). Without the CLI,
+    TREG_API_KEY serves the amazon.com storefront. Report those states
     separately so doctor and the pipeline agree.
     """
+    if _amazon_on_treg(config):
+        requires = "TREG_API_KEY (amazon.com storefront) + INCLUDE_SOURCES=amazon"
+        detail = "treg serves Amazon (TREG_API_KEY set); the brightdata CLI is not needed"
+        if "amazon" in env.include_sources(config):
+            return _record(
+                status=health.OK, active_backend=amazon.TREG, detail=detail, requires=requires,
+            )
+        return _record(
+            status="opt-in",
+            active_backend=amazon.TREG,
+            fix="add amazon to INCLUDE_SOURCES (or request it via --search amazon)",
+            note="treg key set; opt-in, never auto-activates",
+            detail=detail,
+            requires=requires,
+        )
+    record = _amazon_brightdata_record(config)
+    reason = amazon.treg_unavailable_reason(config)
+    if reason:
+        record["note"] = f"{record['note']}; {reason}" if record.get("note") else reason
+    return record
+
+
+def _amazon_brightdata_record(config):
     probe = health.probe_dependency(brightdata.CLI_BIN)
     requires = f"{brightdata.CLI_BIN} on the agent-subprocess PATH, logged in + INCLUDE_SOURCES=amazon"
     if probe.ok:
@@ -1154,7 +1244,20 @@ def _meta_ads_record(config):
 def _linkedin_record(config):
     requires = "SCRAPECREATORS_API_KEY + INCLUDE_SOURCES=linkedin"
     if not config.get("SCRAPECREATORS_API_KEY"):
-        return _record(status="unconfigured", requires=requires, fix=_sc_fix())
+        if not treg.is_available(config):
+            return _record(status="unconfigured", requires=requires, fix=_sc_fix())
+        # The pipeline runs LinkedIn on treg when only TREG_API_KEY is set.
+        requires = "TREG_API_KEY + INCLUDE_SOURCES=linkedin"
+        if "linkedin" in env.include_sources(config):
+            return _record(
+                status=health.OK, requires=requires, active_backend=amazon.TREG,
+                note="will use: treg (no ScrapeCreators key set)",
+            )
+        return _record(
+            status="opt-in", requires=requires, active_backend=amazon.TREG,
+            fix="add linkedin to INCLUDE_SOURCES (or request it via --search linkedin)",
+            note="treg key present; power-user opt-in, never auto-activates",
+        )
     if "linkedin" in env.include_sources(config):
         return _record(status=health.OK, requires=requires)
     return _record(
@@ -1167,18 +1270,31 @@ def _linkedin_record(config):
 def _deepline_record(config):
     """Person-run lanes (LinkedIn profile and posts, name lookup).
 
-    Uses the run's own availability check, so doctor and a person run agree.
+    Deepline or treg covers them. Uses the run's own availability checks, so
+    doctor and a person run agree.
     """
-    requires = "DEEPLINE_API_KEY; used by person runs only"
-    if not deepline.is_available(config):
+    requires = "DEEPLINE_API_KEY or TREG_API_KEY; used by person runs only"
+    has_deepline = deepline.is_available(config)
+    has_treg = treg.is_available(config)
+    if not has_deepline and not has_treg:
         return _record(
             status="unconfigured", requires=requires,
-            fix="set DEEPLINE_API_KEY to read LinkedIn profiles and posts in person runs",
+            fix="set DEEPLINE_API_KEY or TREG_API_KEY to read LinkedIn profiles and posts in person runs",
         )
-    return _record(
-        status=health.OK, requires=requires,
-        note="key present; paid calls run only for a person run",
-    )
+    if has_deepline and has_treg:
+        note = (
+            "deepline and treg keys present; treg reads the person's posts first, "
+            "Deepline keeps the name lookup; paid calls run only for a person run"
+        )
+    elif has_treg:
+        note = (
+            "treg key present; reads profiles and posts when LinkedIn is opted in "
+            "or a URL is supplied, and looks a profile up only with an employer "
+            "or work email; paid calls run only for a person run"
+        )
+    else:
+        note = "deepline key present; paid calls run only for a person run"
+    return _record(status=health.OK, requires=requires, note=note)
 
 
 def _pinterest_record(config):
@@ -1296,6 +1412,7 @@ _SOURCE_BUILDERS: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
     "reddit": _reddit_record,
     "x": _x_record,
     "youtube": _youtube_record,
+    "podcasts": _podcasts_record,
     "web": _web_record,
     "hackernews": _hackernews_record,
     "polymarket": _polymarket_record,
@@ -1716,11 +1833,20 @@ def _permissions_block(config: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _is_excluded(source: str, excluded: set[str]) -> bool:
-    return source in excluded
+    return source in excluded or (source == "podcasts" and "youtube" in excluded)
 
 
 def _excluded_record(source: str, config: Dict[str, Any]) -> Dict[str, Any]:
-    tokens = env.excluded_source_tokens(source, config) or [source]
+    raw_excluded = env.exclude_sources(config)
+    inherited_youtube = (
+        source == "podcasts"
+        and "podcasts" not in raw_excluded
+        and "youtube" in raw_excluded
+    )
+    if inherited_youtube:
+        tokens = env.excluded_source_tokens("youtube", config) or ["youtube"]
+    else:
+        tokens = env.excluded_source_tokens(source, config) or [source]
     token_list = ", ".join(tokens)
     if len(tokens) == 1:
         fix_tokens = tokens[0]
@@ -1739,9 +1865,14 @@ def _excluded_record(source: str, config: Dict[str, Any]) -> Dict[str, Any]:
             pin_flag=descriptor.pin_flag,
             pinned=False,
         )
+    note = (
+        f"excluded via EXCLUDE_SOURCES ({token_list}); pass --search podcasts to override"
+        if inherited_youtube
+        else f"excluded via EXCLUDE_SOURCES ({token_list})"
+    )
     return _record(
         status="excluded",
-        note=f"excluded via EXCLUDE_SOURCES ({token_list})",
+        note=note,
         fix=f"remove {fix_tokens} from EXCLUDE_SOURCES to re-enable",
         **extra,
     )
@@ -1792,15 +1923,22 @@ def build_report(config: Dict[str, Any]) -> Dict[str, Any]:
 
     # U3: annotate each CLI-dependent source with its binary's health so the
     # per-source marker and the dedicated CLI-health block can render (R2).
+    # Cache per binary name so sources sharing one CLI (e.g. youtube + podcasts
+    # sharing yt-dlp) do not spawn duplicate probes.
+    cli_probes: Dict[str, Any] = {}
     for source, cli_name in CLI_DEPENDENCIES.items():
-        if _is_excluded(source, excluded):
+        if _is_excluded(source, excluded) or _cli_not_needed(source, config):
             continue
         record = sources.get(source)
         if record is None:
             continue
-        try:
-            probe = health.probe_dependency(cli_name)
-        except Exception:
+        if cli_name not in cli_probes:
+            try:
+                cli_probes[cli_name] = health.probe_dependency(cli_name)
+            except Exception:
+                cli_probes[cli_name] = None
+        probe = cli_probes[cli_name]
+        if probe is None:
             continue
         record["cli"] = {
             "name": cli_name,
@@ -1967,15 +2105,24 @@ def _sub_lane_lines(record: Dict[str, Any]) -> List[str]:
 
 
 def _cli_health_lines(report: Dict[str, Any]) -> List[str]:
-    """Dedicated CLI-health block (R2): one row per CLI-dependent source,
-    plus a note naming the keyless sources that need no CLI at all.
+    """Dedicated CLI-health block (R2): one row per unique CLI binary,
+    grouping sources that share a binary, plus a note naming keyless sources.
     """
     sources = report.get("sources") or {}
-    rows: List[str] = []
+    grouped: Dict[str, Dict[str, Any]] = {}
     for source in SOURCE_ORDER:
         cli = (sources.get(source) or {}).get("cli")
         if not cli:
             continue
+        name = cli["name"]
+        if name not in grouped:
+            grouped[name] = {"cli": cli, "sources": [source]}
+        else:
+            grouped[name]["sources"].append(source)
+    rows: List[str] = []
+    for name, entry in grouped.items():
+        cli = entry["cli"]
+        source_list = ", ".join(entry["sources"])
         ok = cli.get("status") == health.OK
         glyph = "✓" if ok else "✗"
         detail = cli.get("detail") or cli.get("status")
@@ -1985,7 +2132,7 @@ def _cli_health_lines(report: Dict[str, Any]) -> List[str]:
                 tail = " (installed off-PATH)"
             elif cli.get("optional"):
                 tail = " (optional)"
-        rows.append(f"  {glyph} {cli['name']} — {source}{tail}: {detail}")
+        rows.append(f"  {glyph} {name} — {source_list}{tail}: {detail}")
     if not rows:
         return []
     return (
@@ -2382,6 +2529,7 @@ def _config_fingerprint(config: Dict[str, Any]) -> str:
         "corpus_dirs": permission_preflight._configured_corpus_dirs(config),
         "pins": {var: str(config.get(var) or "") for var in _FINGERPRINT_PIN_VARS},
         "include_sources": str(config.get("INCLUDE_SOURCES") or ""),
+        "amazon_domain": str(config.get("LAST30DAYS_AMAZON_DOMAIN") or ""),
         "exclude_sources": str(config.get("EXCLUDE_SOURCES") or ""),
         "trustpilot_no_browser": _cfg_or_env(trustpilot.NO_BROWSER_ENV),
         "telegram_sources": _cfg_or_env("TELEGRAM_SOURCES"),
@@ -2844,19 +2992,32 @@ def _probe_sources(config: Dict[str, Any], timeout: int) -> Dict[str, Dict[str, 
     """Probe the probeable sources concurrently, each capped at ``timeout``.
 
     A source that blows its deadline resolves to a probe-failure for that
-    source only (never a hung command); other probes are unaffected.
+    source only (never a hung command); other probes are unaffected. Sources
+    sharing one CLI binary (e.g. youtube and podcasts sharing yt-dlp) run a
+    single probe and share its result.
     """
     excluded = env.exclude_sources(config)
     names = tuple(
         name for name in _probeable_sources()
-        if not _is_excluded(name, excluded)
+        if not _is_excluded(name, excluded) and not _cli_not_needed(name, config)
     )
     results: Dict[str, Dict[str, Any]] = {}
+    cli_lead: Dict[str, str] = {}
+    cli_aliases: Dict[str, List[str]] = {}
+    to_submit: List[str] = []
+    for name in names:
+        if name not in _HTTP_PROBE_URLS and name in CLI_DEPENDENCIES:
+            cli_name = CLI_DEPENDENCIES[name]
+            if cli_name in cli_lead:
+                cli_aliases.setdefault(cli_lead[cli_name], []).append(name)
+                continue
+            cli_lead[cli_name] = name
+        to_submit.append(name)
     with concurrent.futures.ThreadPoolExecutor(
-        max_workers=min(8, len(names) or 1)
+        max_workers=min(8, len(to_submit) or 1)
     ) as pool:
         futures = {
-            name: pool.submit(_probe_source, name, config, timeout) for name in names
+            name: pool.submit(_probe_source, name, config, timeout) for name in to_submit
         }
         for name, fut in futures.items():
             try:
@@ -2871,6 +3032,8 @@ def _probe_sources(config: Dict[str, Any], timeout: int) -> Dict[str, Dict[str, 
                 }
             if res is not None:
                 results[name] = res
+                for alias in cli_aliases.get(name, ()):
+                    results[alias] = dict(res)
     return results
 
 
@@ -2967,7 +3130,7 @@ def run(
         excluded = env.exclude_sources(config)
         probeable = tuple(
             name for name in _probeable_sources()
-            if not _is_excluded(name, excluded)
+            if not _is_excluded(name, excluded) and not _cli_not_needed(name, config)
         )
         sys.stderr.write(
             f"[last30days] doctor live probe: checking {len(probeable)} free/CLI "
