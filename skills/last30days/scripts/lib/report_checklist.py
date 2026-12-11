@@ -59,9 +59,20 @@ _EXPLICIT_RECOMMENDATION_REQUEST = re.compile(
     r"|i\s+(?:need|want)\b)",
     re.IGNORECASE,
 )
+_EXPLANATORY_NOUN = (
+    r"(?:tutorials?|guides?|explanations?|explainers?|understanding|analysis"
+    r"|overviews?|studies|study|research|algorithm|science|breakdown)"
+)
 _EXPLANATORY_PREFIX_FRAME = re.compile(
-    r"\b(?:tutorials?|guides?|explanations?|explainers?|understanding|analysis"
-    r"|overviews?|studies|study|research)\s+(?:on|of|about|into|to|for)\s+$",
+    r"^\s*(?:(?:an?|the)\s+(?:[\w-]+\s+){0,3})?"
+    + _EXPLANATORY_NOUN
+    + r"\s+(?:on|of|about|into|to|for|behind)\s+(?:[\w-]+\s+){0,3}$",
+    re.IGNORECASE,
+)
+_EXPLANATORY_REQUEST_OBJECT = re.compile(
+    r"\b(?:an?|the)\s+(?:[\w-]+\s+){0,3}"
+    + _EXPLANATORY_NOUN
+    + r"\s+(?:on|of|about|into|to|for|behind)\s+(?:[\w-]+\s+){0,3}$",
     re.IGNORECASE,
 )
 _EXPLANATORY_PREFIX_CLAUSE = re.compile(
@@ -104,6 +115,7 @@ def is_recommendation_run(intent: str | None, *topics: str | None) -> bool:
             continue
         prefix = value[:match.start()]
         if (_EXPLANATORY_PREFIX_FRAME.search(prefix)
+                or _EXPLANATORY_REQUEST_OBJECT.search(prefix)
                 or _EXPLANATORY_PREFIX_CLAUSE.search(prefix)
                 or _EXPLANATORY_PREFIX_CONNECTOR.search(prefix)):
             continue
