@@ -974,7 +974,7 @@ def _fetch_repo_info(repo: str, token: str, *, failure_out: Optional[List[str]] 
 
 def _format_stars(n: int) -> str:
     """Format star count as human-readable (e.g., 349K, 2.9K, 42)."""
-    if n >= 1_000_000:
+    if n >= 999_500:  # rounds to 1000K otherwise
         return f"{n / 1_000_000:.1f}M"
     if n >= 1_000:
         return f"{n / 1_000:.0f}K" if n >= 10_000 else f"{n / 1_000:.1f}K"
