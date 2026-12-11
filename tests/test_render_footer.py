@@ -8,6 +8,8 @@ failure signal stays visible in the evidence blocks (## Partial Coverage /
 footer.
 """
 
+import pytest
+
 from lib import health, render, schema
 
 
@@ -143,6 +145,54 @@ def test_invalid_saved_headline_can_fall_back_to_valid_market_odds():
     entry = render._polymarket_footer_entry(item)
     assert entry is not None
     assert entry[1] == "45%"
+
+
+def test_invalid_yes_and_matched_prices_leave_explicit_no_odds():
+    item = schema.SourceItem(
+        item_id="market", source="polymarket", title="Will Nova launch?",
+        body="", url="https://example.test/market",
+        metadata={
+            "headline": {"question": "Will Nova launch?", "price": 1.25},
+            "outcome_prices": [["Yes", 1.25], ["No", 0.55]],
+            "matched_market": {"rank": 1, "price": 1.25, "label": "Nova"},
+        },
+    )
+    text = render.render_compact(_report(items_by_source={"polymarket": [item]}))
+    assert "📊 Polymarket: 1 market │ Nova launch: No 55%" in text
+    assert "📊 Polymarket · Nova launch: No at 55% — https://example.test/market" in text
+
+
+@pytest.mark.parametrize(("price", "expected"), [
+    (-0.1, ""),
+    (1.25, ""),
+    (0, "📊 Polymarket · Winner: Team 0%"),
+    (0.145, "📊 Polymarket · Winner: Team 14.5%"),
+    (1, "📊 Polymarket · Winner: Team 100%"),
+])
+def test_standalone_matched_market_requires_a_probability(price, expected):
+    item = schema.SourceItem(
+        item_id="market", source="polymarket", title="Winner",
+        body="", url="https://example.test/market",
+        metadata={"matched_market": {"rank": 1, "price": price, "label": "Team"}},
+    )
+    assert render._polymarket_odds_line(item, "2026") == expected
+
+
+def test_invalid_saved_odds_cannot_hide_a_valid_matched_price():
+    item = schema.SourceItem(
+        item_id="market", source="polymarket", title="Winner",
+        body="", url="https://example.test/market",
+        metadata={
+            "matched_market": {"rank": 1, "price": 0.145, "label": "Team"},
+            "odds": {"kind": "outcomes", "parts": [
+                {"label": "Team", "price": 1.25},
+                {"label": "Rival", "price": 0.5, "move": [2, "today"]},
+            ]},
+        },
+    )
+    assert render._polymarket_odds_line(item, "2026") == (
+        "📊 Polymarket · Winner: Team 14.5% · Rival at 50% (up 2 pts today)"
+    )
 
 
 def test_footer_preserves_save_path_when_all_sources_empty():
