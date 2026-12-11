@@ -1,0 +1,465 @@
+"""treg client: request shape, extraction, retries, budgets, and key plumbing.
+
+HTTP is mocked at ``urllib.request.urlopen``; assertions read what the client
+sends across that boundary and what it returns. Fixtures are fictional people.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import threading
+import time
+import urllib.error
+import urllib.request
+
+import pytest
+
+from lib import auth_safety, deepline, doctor, env, http, treg, usage
+
+PROFILE_URL = "https://www.linkedin.com/in/dana-okafor-nwf"
+HANDLE = "dana-okafor-nwf"
+
+PROFILE_RAW = {
+    "element": {
+        "firstName": "Dana",
+        "lastName": "Okafor",
+        "headline": "VP Operations at Northwind Freight",
+        "linkedinUrl": PROFILE_URL,
+        "publicIdentifier": HANDLE,
+        "location": {"linkedinText": "Columbus, Ohio, United States"},
+        "currentPosition": [
+            {"position": "VP Operations", "companyName": "Northwind Freight", "startDate": {"text": "Mar 2024"}},
+        ],
+        "experience": [
+            {
+                "position": "VP Operations",
+                "companyName": "Northwind Freight",
+                "companyLinkedinUrl": "https://www.linkedin.com/company/northwind-freight/",
+                "startDate": {"text": "Mar 2024"},
+                "endDate": {"text": "Present"},
+            },
+            {
+                "position": "Director of Dispatch",
+                "companyName": "Contoso Logistics",
+                "startDate": {"text": "Jan 2019"},
+                "endDate": {"text": "Feb 2024"},
+            },
+        ],
+    },
+    "status": 200,
+}
+
+POSTS_RAW = {
+    "elements": [
+        {
+            "id": "7300000000000000001",
+            "linkedinUrl": "https://www.linkedin.com/posts/dana-okafor-nwf_activity-1",
+            "content": "We cut dock wait times by 30% this quarter.",
+            "postedAt": {"timestamp": 1762000000000, "date": "2025-11-01T12:26:40.000Z"},
+            "author": {"publicIdentifier": HANDLE, "name": "Dana Okafor"},
+            "engagement": {"likes": 41, "comments": 6, "shares": 2},
+        }
+    ],
+    "status": 200,
+}
+
+
+def _routed(raw: dict, provider: str = "harvestapi", output: dict | None = None) -> dict:
+    """A routed treg answer: ``{output, raw, _treg}``."""
+    return {
+        "output": output or {},
+        "raw": raw,
+        "_treg": {"provider": provider, "served_by": f"{provider}.linkedin.user", "charged_micro": 1000},
+    }
+
+
+class _Response:
+    def __init__(self, payload, status=200):
+        self.status = status
+        self._body = json.dumps(payload).encode("utf-8")
+        self.headers = {}
+
+    def read(self, size=-1):
+        return self._body
+
+    def geturl(self):
+        return ""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _http_error(code: int, body: str = "") -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("https://treg.to", code, "fixture", hdrs={}, fp=io.BytesIO(body.encode()))
+
+
+class _Transport:
+    """Scripted urlopen: each step is a payload dict or an exception."""
+
+    def __init__(self, *steps):
+        self.steps = list(steps)
+        self.requests: list[dict] = []
+        self._lock = threading.Lock()
+
+    def __call__(self, req, timeout=None):
+        with self._lock:
+            self.requests.append(
+                {
+                    "url": req.full_url,
+                    "method": req.get_method(),
+                    "headers": {k.lower(): v for k, v in req.header_items()},
+                    "body": json.loads(req.data.decode("utf-8")) if req.data else None,
+                }
+            )
+            step = self.steps.pop(0) if self.steps else {"rows": []}
+        if callable(step):
+            step = step()
+        if isinstance(step, BaseException):
+            raise step
+        return _Response(step)
+
+
+@pytest.fixture
+def transport(monkeypatch):
+    def install(*steps):
+        fake = _Transport(*steps)
+        monkeypatch.setattr(urllib.request, "urlopen", fake)
+        return fake
+
+    return install
+
+
+def _client(caps=None) -> treg.TregClient:
+    return treg.TregClient("treg-test-token", caps)
+
+
+def _deadline(seconds: float = 60.0) -> float:
+    return time.monotonic() + seconds
+
+
+# -- request shape and extraction ---------------------------------------------
+
+
+def test_profile_read_sends_token_route_headers_and_parses_roles(transport):
+    fake = transport(_routed(PROFILE_RAW))
+
+    result = _client().get_profile(HANDLE, deadline_monotonic=_deadline())
+
+    request = fake.requests[0]
+    assert request["method"] == "POST"
+    assert request["url"] == "https://treg.to/call/treg.linkedin.user.profile"
+    assert request["headers"]["x-treg-token"] == "treg-test-token"
+    assert request["headers"]["x-treg-route-prefer"] == "harvestapi"
+    assert request["body"] == {"linkedin_handle": HANDLE}
+    assert result["status"] == "ok"
+    profile = result["data"]
+    assert profile["name"] == "Dana Okafor"
+    assert [r["company"] for r in profile["current_roles"]] == ["Northwind Freight"]
+    assert [r["company"] for r in profile["history"]] == ["Northwind Freight", "Contoso Logistics"]
+
+
+def test_posts_read_parses_posts_with_engagement(transport):
+    transport(_routed(POSTS_RAW))
+
+    result = _client().get_posts(HANDLE, deadline_monotonic=_deadline())
+
+    assert result["status"] == "ok"
+    post = result["data"]["posts"][0]
+    assert post["date"] == "2025-11-01"
+    assert post["engagement"] == {"likes": 41, "comments": 6, "shares": 2}
+
+
+def test_person_read_served_by_another_provider_is_an_error(transport):
+    transport(_routed({"rows": [{"name": "Dana Okafor"}]}, provider="crawl4ai"))
+
+    result = _client().get_profile(HANDLE, deadline_monotonic=_deadline())
+
+    assert result["status"] == "error"
+    assert "crawl4ai" in result["detail"]
+    assert result["data"] is None
+
+
+def test_amazon_reviews_send_asin_and_cap_the_limit(transport):
+    fake = transport({"rows": [{"asin": "B0F5HSNDXF", "rating": 5.0, "date": "2026-12-04"}]})
+
+    result = _client().amazon_reviews("B0F5HSNDXF", limit=50, deadline_monotonic=_deadline())
+
+    assert fake.requests[0]["url"] == "https://treg.to/call/crawl4ai.amazon.product.reviews"
+    assert fake.requests[0]["body"] == {"product": "B0F5HSNDXF", "limit": treg.MAX_REVIEW_LIMIT}
+    assert "x-treg-route-prefer" not in fake.requests[0]["headers"]
+    assert result["status"] == "ok"
+    assert result["data"][0]["rating"] == 5.0
+
+
+def test_amazon_search_sends_keywords_for_the_us_store(transport):
+    fake = transport({"rows": [{"asin": "B0CNY1YVDD", "title": "Air Fryer"}]})
+
+    result = _client().amazon_search("air fryer", deadline_monotonic=_deadline())
+
+    assert fake.requests[0]["url"] == "https://treg.to/call/crawl4ai.amazon.search.products"
+    assert fake.requests[0]["body"] == {"keywords": "air fryer", "country": "us"}
+    assert result["data"][0]["asin"] == "B0CNY1YVDD"
+
+
+def test_linkedin_search_reads_anyapi_posts(transport):
+    fake = transport({"output": {"data": {"posts": [{"id": "1", "text": "hello"}]}, "found": True}})
+
+    result = _client().linkedin_search("Figma", "last-month", deadline_monotonic=_deadline())
+
+    assert fake.requests[0]["body"] == {"query": "Figma", "datePosted": "last-month"}
+    assert result == {"status": "ok", "data": [{"id": "1", "text": "hello"}], "detail": ""}
+
+
+def test_people_search_sends_name_as_query_params_and_parses_candidates(transport):
+    fake = transport(
+        {
+            "elements": [
+                {
+                    "firstName": "Dana",
+                    "lastName": "Okafor",
+                    "headline": "VP Operations",
+                    "linkedinUrl": PROFILE_URL,
+                    "currentPosition": [{"companyName": "Northwind Freight"}],
+                },
+                {"firstName": "No", "lastName": "Url"},
+            ]
+        }
+    )
+
+    result = _client().search_people("Dana Okafor", deadline_monotonic=_deadline())
+
+    assert "search=Dana+Okafor" in fake.requests[0]["url"]
+    # treg answers 400 to a POST or any body on this endpoint.
+    assert fake.requests[0]["method"] == "GET"
+    assert fake.requests[0]["body"] is None
+    assert "content-type" not in fake.requests[0]["headers"]
+    assert result["status"] == "ok"
+    assert result["data"] == [
+        {"url": PROFILE_URL, "name": "Dana Okafor", "text": "VP Operations Northwind Freight"}
+    ]
+
+
+def test_unexpected_response_shape_is_an_error_not_an_exception(transport):
+    transport({"something": "else"})
+    result = _client().amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())
+    assert result["status"] == "error"
+
+
+# -- retries, failures, budgets -----------------------------------------------
+
+
+def test_5xx_is_retried_once_then_succeeds(transport):
+    fake = transport(_http_error(502), {"rows": []})
+    result = _client().amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())
+    assert len(fake.requests) == 2
+    assert result["status"] == "ok"
+
+
+def test_5xx_is_not_retried_after_the_run_stopped(transport):
+    fake = transport(_http_error(502), {"rows": []})
+    client = _client()
+    first_attempt = client._attempt
+
+    def attempt_then_stop(*args, **kwargs):
+        outcome = first_attempt(*args, **kwargs)
+        client.stopped = "out of credits"
+        return outcome
+
+    client._attempt = attempt_then_stop
+    result = client.amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())
+
+    assert len(fake.requests) == 1
+    assert result["status"] != "ok"
+
+
+@pytest.mark.parametrize(
+    ("read", "raw"),
+    [("get_profile", {"status": 200}), ("get_posts", {"status": 200})],
+)
+def test_person_reply_missing_its_field_is_an_error(transport, read, raw):
+    transport(_routed(raw))
+    result = getattr(_client(), read)(HANDLE, deadline_monotonic=_deadline())
+    assert result["status"] == "error"
+    assert result["data"] is None
+
+
+def test_person_posts_reply_with_an_empty_list_is_ok(transport):
+    transport(_routed({"elements": [], "status": 200}))
+    result = _client().get_posts(HANDLE, deadline_monotonic=_deadline())
+    assert result["status"] == "ok"
+    assert result["data"]["posts"] == []
+
+
+def test_client_timeout_is_not_retried(transport):
+    fake = transport(TimeoutError("timed out"), {"rows": []})
+    result = _client().amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())
+    assert len(fake.requests) == 1
+    assert result["status"] == "timeout"
+
+
+@pytest.mark.parametrize(
+    ("code", "status"),
+    [(401, "auth failed"), (429, "rate limited"), (402, "out of credits")],
+)
+def test_http_failures_map_to_the_deepline_status_strings(transport, code, status):
+    transport(_http_error(code, '{"error": "fixture"}'))
+    result = _client().get_profile(HANDLE, deadline_monotonic=_deadline())
+    assert result["status"] == status
+    assert status in (deepline.AUTH_FAILED, deepline.RATE_LIMITED, deepline.OUT_OF_CREDITS)
+
+
+def test_402_stops_every_later_call_in_the_run(transport):
+    fake = transport(_http_error(402, '{"error": "insufficient credits"}'), {"rows": []})
+    client = _client()
+
+    first = client.linkedin_search("Figma", "last-month", deadline_monotonic=_deadline())
+    second = client.amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())
+
+    assert first["status"] == second["status"] == "out of credits"
+    assert len(fake.requests) == 1
+    assert client.stopped == "out of credits"
+
+
+def test_cap_refuses_a_call_without_a_request(transport):
+    fake = transport({"rows": []}, {"rows": []})
+    client = _client({treg.AMAZON_SEARCH: 1})
+
+    client.amazon_search("air fryer", deadline_monotonic=_deadline())
+    second = client.amazon_search("air fryer", deadline_monotonic=_deadline())
+
+    assert second["status"] == "over budget"
+    assert len(fake.requests) == 1
+
+
+def test_concurrent_calls_cannot_exceed_a_cap(transport):
+    fake = transport(*[{"rows": []} for _ in range(10)])
+    client = _client({treg.AMAZON_REVIEWS: 3})
+    results = []
+
+    def pull():
+        results.append(client.amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline()))
+
+    threads = [threading.Thread(target=pull) for _ in range(10)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert len(fake.requests) == 3
+    assert sum(r["status"] == "ok" for r in results) == 3
+
+
+def test_call_is_skipped_when_deadline_is_too_close(transport):
+    fake = transport({"rows": []})
+    result = _client().amazon_reviews("B0F5HSNDXF", deadline_monotonic=time.monotonic() + 1)
+    assert result["status"] == "timeout"
+    assert fake.requests == []
+
+
+def test_malformed_key_is_auth_failed_without_a_request(transport):
+    fake = transport({"rows": []})
+    client = treg.shared({"TREG_API_KEY": "bad\nkey"})
+    result = client.amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())
+    assert result["status"] == "auth failed"
+    assert fake.requests == []
+
+
+def test_comparison_runs_scale_topic_caps_only():
+    caps = treg.caps_for({"_comparison_entity_count": 3})
+    assert caps[treg.AMAZON_SEARCH] == 3
+    assert caps[treg.LINKEDIN_SEARCH] == 6
+    assert caps[treg.PROFILE] == 2
+    assert caps[treg.LOOKUP] == 1
+
+
+def test_copies_made_after_the_client_share_its_caps_and_stop(transport):
+    fake = transport(_http_error(402, "{}"))
+    config = {"TREG_API_KEY": "treg-test-token"}
+    treg.shared(config)
+    stream, retry = dict(config), dict(config)
+
+    treg.shared(stream).amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())
+    result = treg.shared(retry).amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())
+
+    assert result["status"] == "out of credits"
+    assert len(fake.requests) == 1
+
+
+def test_shared_client_is_one_per_config():
+    config = {"TREG_API_KEY": "treg-test-token"}
+    assert treg.shared(config) is treg.shared(config)
+    assert treg.shared({}) is None
+
+
+# -- handles and dates --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("url", "handle"),
+    [
+        (PROFILE_URL, HANDLE),
+        ("https://www.linkedin.com/in/dana-okafor-nwf/", HANDLE),
+        ("https://www.linkedin.com/in/fran%C3%A7ois-dupont-1a2b3c", "fran\u00e7ois-dupont-1a2b3c"),
+        ("https://www.linkedin.com/company/northwind-freight", ""),
+        ("https://evil.example/in/dana-okafor-nwf", ""),
+        (None, ""),
+    ],
+)
+def test_handle_from_url(url, handle):
+    assert treg.handle_from_url(url) == handle
+
+
+def test_iso_date_from_epoch_seconds_and_millis():
+    assert treg.iso_date_from_epoch(1796331870) == "2026-12-03"
+    assert treg.iso_date_from_epoch(1796331870000) == "2026-12-03"
+    assert treg.iso_date_from_epoch("x") == ""
+
+
+# -- safety plumbing ----------------------------------------------------------
+
+
+def test_treg_token_is_scrubbed_from_error_text():
+    scrubbed = auth_safety.scrub_secrets("send failed: X-Treg-Token: abc123secret")
+    assert "abc123secret" not in scrubbed
+
+
+def test_treg_token_is_dropped_on_cross_origin_redirect():
+    assert "x-treg-token" in http._CROSS_ORIGIN_AUTH_HEADERS
+
+
+def test_treg_host_is_a_paid_host_for_usage():
+    assert usage._PAID_HOSTS["treg.to"] == "treg"
+
+
+def test_env_file_key_is_seen_by_run_and_doctor():
+    env.CONFIG_FILE.write_text("TREG_API_KEY=treg-from-dotenv\n", encoding="utf-8")
+    env.CONFIG_FILE.chmod(0o600)
+
+    config = env.get_config()
+
+    assert config["TREG_API_KEY"] == "treg-from-dotenv"
+    assert treg.is_available(config) is True
+    assert "TREG_API_KEY" in doctor.KEY_PRESENCE_VARS
+
+
+def test_people_search_reads_the_live_position_string(transport):
+    transport(
+        {
+            "elements": [
+                {
+                    "name": "Dana Okafor",
+                    "position": "Principal Product Manager at Northwind Freight",
+                    "linkedinUrl": PROFILE_URL,
+                }
+            ]
+        }
+    )
+    result = _client().search_people("Dana Okafor", deadline_monotonic=_deadline())
+    assert result["data"] == [
+        {"url": PROFILE_URL, "name": "Dana Okafor",
+         "text": "Principal Product Manager at Northwind Freight"}
+    ]

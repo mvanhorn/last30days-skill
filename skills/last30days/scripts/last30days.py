@@ -9,6 +9,7 @@ import argparse
 import atexit
 import datetime
 import hashlib
+import io
 import json
 import os
 import re
@@ -57,7 +58,7 @@ if os.name == "nt":
 SCRIPT_DIR = Path(__file__).parent.resolve()
 sys.path.insert(0, str(SCRIPT_DIR))
 
-from lib import company_resolve, competitors as competitors_mod, corpus, dates, discovery_handoff, env, fetch_memo, freshness, health, html_render, http, patents, permission_preflight, person, pipeline, proxy, reddit, reddit_arctic, reddit_discover, reddit_envelope, reddit_health, reddit_search, reddit_session, registers, render, report_checklist, schema, shortform_envelope, subproc, ui, web_search_keyless, x_envelope, yahoo_finance
+from lib import company_resolve, competitors as competitors_mod, corpus, dates, discovery_handoff, env, fetch_memo, freshness, health, html_render, http, patents, permission_preflight, person, pipeline, proxy, reddit, reddit_arctic, reddit_discover, reddit_envelope, reddit_health, reddit_search, reddit_session, registers, render, report_checklist, schema, shortform_envelope, subproc, treg, ui, web_search_keyless, x_envelope, yahoo_finance
 from lib.private_files import replace_private_text
 
 atexit.register(subproc.cleanup_children)
@@ -126,10 +127,36 @@ def parse_as_of_date_arg(value: str) -> str:
         raise argparse.ArgumentTypeError(str(exc)) from exc
     return parsed
 
-
 def _research_lookback_days(value: int | None) -> int:
     """An omitted research window uses 30 days. Zero selects just the end date."""
     return 30 if value is None else value
+
+
+def parse_lookback_days_arg(value: str) -> int:
+    """Validate --days/--lookback-days as an integer window in 0..3650.
+
+    Zero is accepted: it asks for a single-day (as-of/today) window, which the
+    saved-report cache uses to match a same-day report. The --discover handoff
+    caps the same quantity at ``discovery_handoff.MAX_LOOKBACK_DAYS``; the
+    research path used the raw int, where a negative value inverts the window
+    (from_date after to_date, so every dated item is filtered out) and a huge
+    value overflows ``timedelta`` with an unhandled OverflowError traceback.
+    """
+    try:
+        days = int(value)
+    except (TypeError, ValueError) as exc:
+        raise argparse.ArgumentTypeError(
+            f"expected an integer number of days, got {value!r}"
+        ) from exc
+    if not 0 <= days <= discovery_handoff.MAX_LOOKBACK_DAYS:
+        try:
+            dates.get_date_range(days)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(str(exc)) from exc
+        raise argparse.ArgumentTypeError(
+            f"expected 0-{discovery_handoff.MAX_LOOKBACK_DAYS} days, got {days}"
+        )
+    return days
 
 
 def resolve_requested_sources(args_search: str | None, config: dict) -> list[str] | None:
@@ -843,7 +870,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help=(
             "Leg 2 of the discovery protocol: resume from the nominations "
-            "bundle, applying the host judgments file at PATH. Requires "
+            "bundle, applying host judgments from PATH or - for stdin. Requires "
             "--discover"
         ),
     )
@@ -860,7 +887,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--angles",
         metavar="PATH",
         help=(
-            "Optional host angles file for --discover --finalize (omitting it "
+            "Host angles from PATH or - for stdin for --discover --finalize (omitting it "
             "ships the brief without angle lines)"
         ),
     )
@@ -1018,7 +1045,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Use at most one Perplexity Deep Research run. Direct PERPLEXITY_API_KEY uses the Agent API background path; OPENROUTER_API_KEY keeps the synchronous Sonar fallback; cannot be combined with competitor or vs-mode.")
     parser.add_argument("--hiring-signals", action="store_true",
                         help="Analyze public jobs/careers postings as evidence-backed company focus signals.")
-    parser.add_argument("--plan", help="JSON query plan (skips internal LLM planner). Can be a JSON string, a file path, or - for stdin.")
+    parser.add_argument("--plan", help="JSON query plan as a string, file, or - for stdin. When multiple inputs use -, send one object with the corresponding plan, reddit_threads and/or shortform_urls fields.")
     parser.add_argument("--save-suffix", help="Suffix for saved output filename (e.g., 'gemini' → kanye-west-raw-gemini.md)")
     parser.add_argument("--subreddits", help="Comma-separated broad/category subreddit names to search (e.g., SaaS,Entrepreneur)")
     parser.add_argument("--dedicated-subreddits", help="Comma-separated entity-home subreddit names (e.g., Kanye,WestSubEver). Pulled in full (top+hot+new) and exempt from the relevance floor since the whole sub is the topic.")
@@ -1026,13 +1053,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--tiktok-hashtags", help="Comma-separated TikTok hashtags without # (e.g., tella,screenrecording)")
     parser.add_argument("--tiktok-creators", help="Comma-separated TikTok creator handles (e.g., TellaHQ,taborplace)")
     parser.add_argument("--ig-creators", help="Comma-separated Instagram creator handles (e.g., tella.tv,laborstories)")
+    parser.add_argument("--podcast-channels", help="Comma-separated YouTube podcast @handles or UC channel IDs for targeted episode inspection (max 3, single-topic runs only)")
     parser.add_argument(
         "--days",
         "--lookback-days",
         dest="lookback_days",
-        type=int,
+        type=parse_lookback_days_arg,
         default=None,
-        help="Number of days to look back for research (default: 30, watchlist uses 90)",
+        help=(
+            "Number of days to look back for research, 0-3650 "
+            "(default: 30, watchlist uses 90)"
+        ),
     )
     parser.add_argument(
         "--as-of",
@@ -1119,7 +1150,8 @@ def build_parser() -> argparse.ArgumentParser:
             "(--amazon-query='June Oven'), and a brand searches brand-plus-category "
             "(--amazon-query='Weber grill', not 'Weber' -- a bare brand keyword lands "
             "on an ad-heavy page that can miss the brand's own bestsellers). "
-            "Requires the brightdata CLI on PATH and logged in."
+            "Runs on the brightdata CLI (on PATH and logged in) when it is available, "
+            "else on TREG_API_KEY (amazon.com storefront only)."
         ),
     )
     parser.add_argument(
@@ -2005,7 +2037,7 @@ def _cache_research_options(
         "search", "quick", "deep", "mock", "web_backend", "perplexity_search_type",
         "hiring_signals", "x_handle", "x_related", "official_site", "no_x_handle",
         "subreddits", "dedicated_subreddits", "devto_tags", "tiktok_hashtags",
-        "tiktok_creators", "ig_creators", "max_results", "max_per_source",
+        "tiktok_creators", "ig_creators", "podcast_channels", "max_results", "max_per_source",
         "max_source_fetches", "auto_resolve", "github_user", "github_repo", "ticker",
         "company", "jobs_board",
         "trustpilot_domain", "amazon_query", "meta_ads_page", "telegram_sources",
@@ -2870,11 +2902,11 @@ def _run_discover_nominate(args: argparse.Namespace, config: dict[str, object]) 
         discovery_handoff.pending_report_path(state_dir).unlink(missing_ok=True)
     print(discovery_handoff.build_host_digest(bundle))
     print(
-        "\nJudgments file schema (leg 2): "
+        "\nJudgments JSON (leg 2): "
         f'{{"bundle_id": "{bundle.bundle_id}", "judgments": '
         '[{"id": "n1", "name": "<short topic name>", "junk": false, '
         '"worthiness": 0-100}, ...]}. '
-        "Then resume with: --discover --judgments <path>."
+        "Then resume with: --discover --judgments - (stdin) or supply a path."
     )
     return _discovery_strict_exit_code(result.source_status, config)
 
@@ -2967,12 +2999,12 @@ def _run_discover_resume(args: argparse.Namespace, config: dict[str, object]) ->
     print("\nAngle inputs by nomination id:")
     print(json.dumps(result.angle_inputs, indent=2))
     print(
-        "\nWrite the angles file (leg 3): "
+        "\nSend angles as JSON (leg 3): "
         f'{{"bundle_id": "{bundle.bundle_id}", "angles": '
         '[{"id": "n1", "podcast": "<one-sentence hook>", '
         '"x_article": "<one-sentence hook>"}, ...]} - one row per topic id '
         "above.\n"
-        "Then finalize with: --discover --finalize --angles <path>."
+        "Then finalize with: --discover --finalize --angles - (stdin) or supply a path."
     )
     return _discovery_strict_exit_code(report.source_status, config)
 
@@ -4660,6 +4692,7 @@ def _unsupported_hosted_options(args: argparse.Namespace) -> list[str]:
         ("--tiktok-hashtags", args.tiktok_hashtags is not None),
         ("--tiktok-creators", args.tiktok_creators is not None),
         ("--ig-creators", args.ig_creators is not None),
+        ("--podcast-channels", args.podcast_channels is not None),
         ("--github-user", args.github_user is not None),
         ("--github-repo", args.github_repo is not None),
         ("--employer", args.employer is not None),
@@ -4684,6 +4717,56 @@ def _unsupported_hosted_options(args: argparse.Namespace) -> list[str]:
         (f"--emit={args.emit}", args.emit not in {"compact", "md", "json"}),
     )
     return [flag for flag, requested in options if requested]
+
+
+class _ResearchStdin:
+    """Route one JSON document when multiple research inputs select stdin."""
+
+    def __init__(self, args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+        self.fields = {
+            name for name in ("plan", "reddit_threads", "shortform_urls")
+            if getattr(args, name) == "-"
+        }
+        self.parser = parser
+        self.document: dict | None = None
+
+    def section(self, name: str) -> io.BytesIO | None:
+        # Defer the read until an enabled source or the planner needs its input.
+        if len(self.fields) < 2 or name not in self.fields:
+            return None
+        if self.document is None:
+            limit = len(self.fields) * reddit_envelope.MAX_BYTES + 1024
+            try:
+                raw = getattr(sys.stdin, "buffer", sys.stdin).read(limit + 1)
+                if isinstance(raw, str):
+                    raw = raw.encode("utf-8")
+                if len(raw) > limit:
+                    self.parser.error("combined research stdin exceeds the size limit")
+                document = json.loads(raw.decode("utf-8"))
+            except (OSError, ValueError, RecursionError, AttributeError) as exc:
+                self.parser.error(f"cannot read combined research stdin as UTF-8 JSON: {exc}")
+            # A second flag can be ignored by --search or EXCLUDE_SOURCES.
+            # Preserve the original bytes of a bare plan or envelope for the
+            # first consumer. A second active consumer will report its missing field.
+            if (isinstance(document, dict) and self.fields.isdisjoint(document)
+                    and ("subqueries" in document or "schema" in document)):
+                self.document = {}
+                return io.BytesIO(raw)
+            if not isinstance(document, dict) or document.keys() - self.fields:
+                self.parser.error("combined research stdin expects an object with fields for the flags set to -: "
+                                  + ", ".join(sorted(self.fields)))
+            self.document = document
+        part = self.document.get(name)
+        if not isinstance(part, dict):
+            self.parser.error(f"combined research stdin requires a JSON object in '{name}'")
+        try:
+            data = json.dumps(part, ensure_ascii=False, allow_nan=False, sort_keys=True,
+                              separators=(",", ":")).encode("utf-8")
+        except (ValueError, RecursionError) as exc:
+            self.parser.error(f"invalid JSON in combined research stdin field '{name}': {exc}")
+        if len(data) > reddit_envelope.MAX_BYTES:
+            self.parser.error(f"combined research stdin field '{name}' exceeds the 1 MiB limit")
+        return io.BytesIO(data)
 
 
 def _main(
@@ -4874,13 +4957,14 @@ def _main(
         config["_CORPUS_DIRS"] = [str(path) for path in resolved_corpus_dirs]
     if _config_truthy(config.get("LAST30DAYS_CORPUS_IN_EXPORT")):
         config["_CORPUS_IN_EXPORT"] = True
+    research_stdin = _ResearchStdin(args, parser)
     external_plan = None
     if args.plan:
         import json as _json
         plan_str = args.plan
         if plan_str == "-":
             try:
-                stdin_buffer = getattr(sys.stdin, "buffer", None)
+                stdin_buffer = research_stdin.section("plan") or getattr(sys.stdin, "buffer", None)
                 plan_str = (
                     stdin_buffer.read().decode("utf-8")
                     if stdin_buffer is not None else sys.stdin.read()
@@ -5509,6 +5593,44 @@ def _main(
         config["_devto_tags"] = cli_devto_tags
         if requested_sources is not None and "devto" not in requested_sources:
             requested_sources = [*requested_sources, "devto"]
+    if args.podcast_channels is not None:
+        from lib import podcasts as _podcasts
+        if not topic:
+            sys.stderr.write("[last30days] --podcast-channels requires a research topic.\n")
+            return 2
+        if _comparison_requested(args, topic):
+            sys.stderr.write(
+                "[last30days] --podcast-channels applies to a single-topic run; "
+                "omit it on comparison or --competitors runs.\n"
+            )
+            return 2
+        valid_pod_ch, invalid_pod_ch = _podcasts.parse_podcast_channels(
+            args.podcast_channels, cap=_podcasts.MAX_PODCAST_CHANNELS,
+        )
+        if invalid_pod_ch:
+            sys.stderr.write(
+                "[last30days] --podcast-channels received invalid YouTube handle/channel ID(s): "
+                + ", ".join(invalid_pod_ch)
+                + "\n"
+            )
+            return 2
+        excluded_for_pod = env.exclude_sources(config)
+        if "podcasts" in excluded_for_pod:
+            sys.stderr.write(
+                "[last30days] --podcast-channels ignored: podcasts is excluded via EXCLUDE_SOURCES.\n"
+            )
+        elif (
+            "youtube" in excluded_for_pod
+            and (requested_sources is None or "podcasts" not in requested_sources)
+        ):
+            sys.stderr.write(
+                "[last30days] --podcast-channels ignored: podcasts is suppressed by "
+                "EXCLUDE_SOURCES=youtube (pass --search podcasts to override).\n"
+            )
+        elif valid_pod_ch:
+            config["_podcast_channels"] = valid_pod_ch
+            if requested_sources is not None and "podcasts" not in requested_sources:
+                requested_sources = [*requested_sources, "podcasts"]
     # Host-fetched X envelope: validated before diagnose so a present
     # envelope plans X in (available_sources) and a bad one fails closed here.
     x_posts_envelope: x_envelope.Envelope | None = None
@@ -5556,7 +5678,9 @@ def _main(
             )
             return 2
         try:
-            reddit_threads_envelope = reddit_envelope.read(args.reddit_threads, topic)
+            reddit_threads_envelope = reddit_envelope.read(
+                args.reddit_threads, topic, stdin=research_stdin.section("reddit_threads"),
+            )
         except reddit_envelope.EnvelopeContractError as exc:
             sys.stderr.write(f"[last30days] {exc.message}\n")
             return 2
@@ -5587,7 +5711,9 @@ def _main(
             )
             return 2
         try:
-            shortform_urls_envelope = shortform_envelope.read(args.shortform_urls, topic)
+            shortform_urls_envelope = shortform_envelope.read(
+                args.shortform_urls, topic, stdin=research_stdin.section("shortform_urls"),
+            )
         except shortform_envelope.EnvelopeContractError as exc:
             sys.stderr.write(f"[last30days] {exc.message}\n")
             return 2
@@ -5784,7 +5910,7 @@ def _main(
 
         if args.auto_resolve and not external_plan:
             from lib import resolve
-            resolution = resolve.auto_resolve(auto_resolve_topic, config)
+            resolution = resolve.auto_resolve(auto_resolve_topic, config, date_range=requested_window)
             if resolution.get("subreddits") and not subreddits:
                 subreddits = resolution["subreddits"]
                 sys.stderr.write(f"[AutoResolve] Subreddits: {', '.join(subreddits)}\n")
@@ -5831,7 +5957,8 @@ def _main(
         # homepage; the homepage wins over a handle auto-resolve picked by
         # counting mentions in search results.
         official_site = (args.official_site or "").strip() or auto_official_site
-        if official_site and not args.mock:
+        # Today's homepage cannot establish which account the site linked at a past cutoff.
+        if official_site and not args.mock and not dates.historical_cutoff(args.as_of_date):
             from lib import resolve as resolve_lib
             socials = resolve_lib.official_site_socials(official_site)
             if socials["x_handle"] and (not args.x_handle or x_handle_from_auto):
@@ -6120,6 +6247,7 @@ def _main(
                     return 2
                 discovered = competitors_mod.discover_competitors(
                     topic, comp_count, config, lookback_days=args.lookback_days,
+                    as_of_date=args.as_of_date,
                     is_company=(
                         not main_company.get("company_via_person")
                         and main_company.get("company_peer_discovery")
@@ -6170,6 +6298,10 @@ def _main(
             # Snapshot an immutable-by-convention base dict before fan-out
             # spawns worker threads so no thread iterates or mutates a shared
             # config concurrently.
+            # One treg client for the whole comparison, made after the entity
+            # count sets its caps and before the per-entity copies, so every
+            # entity shares those caps and a 402 stops them all.
+            treg.shared(config)
             peer_base_config = dict(config)
             main_run_config = dict(peer_base_config)
 
@@ -6244,7 +6376,7 @@ def _main(
                     and resolve_mod._has_backend(entity_config)
                 ):
                     try:
-                        r = resolve_mod.auto_resolve(entity, entity_config)
+                        r = resolve_mod.auto_resolve(entity, entity_config, date_range=requested_window)
                     except Exception as exc:
                         sys.stderr.write(
                             f"[Competitors] auto_resolve failed for {entity!r}: "
@@ -6417,6 +6549,7 @@ def _main(
         or args.auto_resolve
         or args.tiktok_creators
         or args.ig_creators
+        or args.podcast_channels
     )
     report.artifacts["pre_research_flags_present"] = pre_research_flags_present
 

@@ -359,15 +359,20 @@ def parse_profile(response: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _post_date(posted_at: Any) -> tuple[Optional[str], Optional[str], Optional[int]]:
+def _post_date(posted_at: Any) -> tuple[Optional[str], Optional[str], Optional[float]]:
     """(ISO timestamp, YYYY-MM-DD, epoch ms) from a ``postedAt`` object."""
     if not isinstance(posted_at, dict):
         return None, None, None
     stamp = posted_at.get("timestamp")
-    stamp = stamp if isinstance(stamp, int) and not isinstance(stamp, bool) else None
+    stamp = stamp if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) else None
     iso = _text(posted_at.get("date")) or None
     if iso is None and stamp is not None:
-        iso = datetime.datetime.fromtimestamp(stamp / 1000, tz=datetime.timezone.utc).isoformat()
+        try:
+            iso = datetime.datetime.fromtimestamp(stamp / 1000, tz=datetime.timezone.utc).isoformat()
+        except (ValueError, OverflowError, OSError):
+            # A nonsensical epoch (year > 9999, negative overflow) is a
+            # formatting problem in one post, not a reason to lose the page.
+            return None, None, None
     day = None
     if iso:
         try:

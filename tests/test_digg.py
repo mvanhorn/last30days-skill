@@ -100,6 +100,24 @@ def test_parse_first_post_age_invalid():
     assert digg._parse_first_post_age("d") is None
     assert digg._parse_first_post_age("-3d") is None
 
+
+def test_parse_first_post_age_huge_counts_do_not_overflow():
+    today = datetime(2026, 5, 9, tzinfo=timezone.utc)
+    for age in ("999999999999d", "99999999999999999999w", "9" * 30 + "m", "999999999999h"):
+        assert digg._parse_first_post_age(age, today=today) is None
+
+
+def test_parse_first_post_age_keeps_window_boundaries():
+    today = datetime(2026, 5, 9, tzinfo=timezone.utc)
+    assert digg._parse_first_post_age("720h", today=today) == (
+        today - timedelta(days=30)
+    ).date().isoformat()
+    assert digg._parse_first_post_age("4w", today=today) == (
+        today - timedelta(weeks=4)
+    ).date().isoformat()
+    assert digg._parse_first_post_age("721h", today=today) is None
+    assert digg._parse_first_post_age("5w", today=today) is None
+
 # === parse_digg_response ===
 
 

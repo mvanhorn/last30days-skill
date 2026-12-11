@@ -91,7 +91,7 @@ _ROUTES = {
 }
 
 # Provider auth headers. Every one is dropped from a proxied call.
-_PROVIDER_AUTH_HEADERS = frozenset({"authorization", "x-api-key"})
+_PROVIDER_AUTH_HEADERS = frozenset({"authorization", "x-api-key", "x-treg-token"})
 
 CHARGE_HEADER = "x-l30d-charge-credits"
 SESSION_HEADER = "X-L30D-Session"
