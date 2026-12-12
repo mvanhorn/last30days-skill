@@ -553,6 +553,7 @@ Only show lines for platforms where something was resolved. On the Reddit line, 
 - **For comparison queries**, each main-entity subquery should include TOPIC_A's product category: "tella screen recorder review" not just "tella review".
 - NEVER include temporal phrases in search_query: no "last 30 days", "recent", month names, year numbers
 - NEVER include meta-research phrases: no "news", "updates", "public appearances"
+- **NO SEARCH SMUGGLING:** never put a guessed answer, price, number, sentiment, verdict, or winner into `search_query` or `ranking_query` unless the user asked for that angle. Search the topic, not the conclusion you expect (e.g. `"seattle therapist hourly rates"`, not `"seattle therapists 250/hr"`).
 - Preserve exact proper nouns and entity strings from the topic
 - For comparison ("X vs Y"): create the host query plan for TOPIC_A only, following `comparison.md`; peer sub-runs plan independently. Keep peer targeting in `--competitors-plan` and head-to-head WebSearch supplements in the comparison flow.
 - For product queries: route to YouTube (reviews), Reddit (discussions), TikTok (demos)
@@ -720,6 +721,7 @@ Choose search queries based on QUERY_TYPE:
 
 For ALL query types:
 - **USE THE USER'S EXACT TERMINOLOGY** - don't substitute or add tech names based on your knowledge
+- **NO SEARCH SMUGGLING:** keep supplement queries neutral. Do not add a guessed answer, price, sentiment, verdict, or winner unless the user asked for that angle
 - EXCLUDE reddit.com, x.com, twitter.com (covered by script)
 - INCLUDE: blogs, tutorials, docs, news, GitHub repos
 
