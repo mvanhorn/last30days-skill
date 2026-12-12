@@ -42,6 +42,16 @@ _WORKING = (
 )
 
 
+def _versioned(version: tuple[int, int, int]) -> str:
+    """Fake interpreter: the probe sees `version`; a real run records its argv."""
+    shim = f"import sys; sys.version_info = {version + ('final', 0)!r}; exec(sys.argv[1])"
+    return (
+        f'[ "$1" = "-c" ] && exec "{sys.executable}" -c "{shim}" "$2"\n'
+        'IFS= read -r line\n'
+        'printf "%s\\n" "$0" "$@" "$line" > "$FAKE_PYTHON_OUT"\n'
+    )
+
+
 def _run(bin_dir: Path, *args: str, stdin: str = "") -> subprocess.CompletedProcess[str]:
     env = {"PATH": str(bin_dir), "FAKE_PYTHON_OUT": str(bin_dir / "out.txt")}
     return subprocess.run(
@@ -118,3 +128,24 @@ def test_silent_success_when_no_interpreter(tmp_path):
 def test_propagates_hook_exit_code(tmp_path):
     _fake(tmp_path, "python3", '[ "$1" = "-c" ] && exit 0\nexit 3\n')
     assert _run(tmp_path, "hook.py").returncode == 3
+
+
+@posix_only
+def test_skips_python_older_than_supported_minimum(tmp_path):
+    # `python3` is 3.9 (cannot run `dataclass(slots=True)`), `py -3` is 3.12.
+    _fake(tmp_path, "python3", _versioned((3, 9, 6)))
+    _fake(tmp_path, "python", _versioned((3, 9, 6)))
+    _fake(tmp_path, "py", '[ "$1" = "-3" ] || exit 1\nshift\n' + _versioned((3, 12, 0)))
+    result = _run(tmp_path, "hook.py")
+    assert result.returncode == 0, result.stderr
+    recorded = (tmp_path / "out.txt").read_text(encoding="utf-8").splitlines()
+    assert recorded[0].endswith("py")
+
+
+@posix_only
+def test_only_old_python_exits_silently(tmp_path):
+    _fake(tmp_path, "python3", _versioned((3, 11, 9)))
+    result = _run(tmp_path, "hook.py")
+    assert result.returncode == 0
+    assert result.stdout == "" and result.stderr == ""
+    assert not (tmp_path / "out.txt").exists()
