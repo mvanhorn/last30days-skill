@@ -580,6 +580,16 @@ class IntentModifierBreadthTests(unittest.TestCase):
         self.assertIn("use cases", prompt)
         self.assertIn("STRIP that phrase", prompt)
 
+    def test_prompt_includes_no_search_smuggling_rule(self):
+        prompt = planner._build_prompt(
+            topic="Seattle therapist hourly rates",
+            available_sources=["reddit", "x", "youtube"],
+            requested_sources=None,
+            depth="default",
+        )
+        self.assertIn("NO SEARCH SMUGGLING", prompt)
+        self.assertIn("unless the topic states it", prompt)
+
 
 class FallbackDefaultsTests(unittest.TestCase):
     """Unit 3: Deterministic fallback defaults and keyword_query quoting.
