@@ -308,3 +308,20 @@ def test_doctor_does_not_claim_inactive_claude_plugin_hook_is_active(tmp_path, m
     monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(REPO_ROOT))
     assert hook_installer.hook_status(home=tmp_path)["claude"]["status"] == "plugin-active"
 
+
+
+def test_claude_hook_command_runs_through_launcher_others_do_not(tmp_path):
+    script = tmp_path / "capture_brief_hook.py"
+    script.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+    for name in ("claude", "codex"):
+        (tmp_path / f".{name}").mkdir()
+
+    hook_installer.install_hooks("all", home=tmp_path, script_path=script)
+
+    claude = json.loads((tmp_path / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    command = claude["hooks"]["Stop"][0]["hooks"][0]["command"]
+    assert command == f'sh "{script.parent.resolve() / "run-python.sh"}" "{script.resolve()}"'
+    assert hook_installer.HOOK_MARKER in command
+    codex = json.loads((tmp_path / ".codex" / "hooks.json").read_text(encoding="utf-8"))
+    assert codex["hooks"]["Stop"][0]["hooks"][0]["command"] == f'python3 "{script.resolve()}"'
+    assert hook_installer.hook_status(home=tmp_path)["claude"]["status"] == "installed"
