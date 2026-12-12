@@ -67,7 +67,7 @@ _YT_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 def youtube_video_id_from_url(url: str) -> str | None:
-    """Extract a validated YouTube video ID from watch, youtu.be, or live URLs."""
+    """Extract a video ID from YouTube links, including privacy-enhanced embeds."""
     if not url:
         return None
     try:
@@ -83,6 +83,9 @@ def youtube_video_id_from_url(url: str) -> str | None:
     if netloc == "youtu.be":
         seg = path.lstrip("/").split("/", 1)[0]
         vid = seg or None
+    elif parsed.netloc.lower() in ("youtube-nocookie.com", "www.youtube-nocookie.com"):
+        if path.startswith("/embed/"):
+            vid = path.removeprefix("/embed/")
     elif netloc == "youtube.com":
         if path == "/watch":
             vals = parse_qs(parsed.query).get("v")
