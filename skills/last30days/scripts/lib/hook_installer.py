@@ -20,6 +20,7 @@ SUPPORTED_HARNESSES: tuple[str, ...] = (
     "grok",
 )
 HOOK_MARKER = "capture_brief_hook.py"
+LAUNCHER_NAME = "run-python.sh"
 ANTIGRAVITY_HOOK_NAME = "last30days-brief-capture"
 GEMINI_HOOK_NAME = "last30days-brief-capture"
 GROK_HOOK_FILENAME = "last30days-brief-capture.json"
@@ -70,7 +71,13 @@ def detect_local_harnesses(*, home: Path | str | None = None) -> list[str]:
     return [name for name in SUPPORTED_HARNESSES if (base / _HOST_DIRS[name]).is_dir()]
 
 
-def _command_string(script: Path) -> str:
+def _command_string(script: Path, harness: str = "") -> str:
+    # Claude Code runs hook commands through a POSIX shell on every platform
+    # (Git Bash on Windows), so it can use the launcher that skips the Microsoft
+    # Store `python3` placeholder. Other hosts keep the plain command.
+    if harness == "claude":
+        launcher = script.parent / LAUNCHER_NAME
+        return f'sh "{launcher}" "{script}"'
     return f'python3 "{script}"'
 
 
@@ -202,7 +209,7 @@ def _uninstall_grouped_event(path: Path, *, event: str) -> str:
 
 def _install_one(harness: str, home: Path, script: Path) -> dict[str, Any]:
     path = _config_path(harness, home)
-    command = _command_string(script)
+    command = _command_string(script, harness)
     note = ""
 
     if harness in {"claude", "codex"}:
