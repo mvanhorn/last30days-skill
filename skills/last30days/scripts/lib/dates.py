@@ -205,8 +205,11 @@ def provider_publication_day(value: object) -> Optional[str]:
     if not isinstance(value, str):
         return None
     raw = value.strip()
-    parsed = parse_date(raw) or parse_date(raw[:10])
-    return parsed.date().isoformat() if parsed else None
+    parsed = parse_date(raw)
+    if parsed:
+        return parsed.date().isoformat()
+    # Only a calendar date can prefix a label. Ten digits may be part of a longer ID.
+    return iso_day(raw[:10]) if len(raw) > 10 else None
 
 
 def timestamp_to_date(ts: Optional[float]) -> Optional[str]:
