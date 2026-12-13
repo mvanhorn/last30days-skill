@@ -77,6 +77,7 @@ KEYCHAIN_KEYS = (
     "OPENROUTER_API_KEY", "PERPLEXITY_API_KEY", "PARALLEL_API_KEY", "XQUIK_API_KEY",
     "XIAOHONGSHU_API_BASE", "GITHUB_TOKEN", "BRIGHTDATA_API_KEY",
     "X_BEARER_TOKEN", "DEEPLINE_API_KEY", "TREG_API_KEY",
+    "SOCIALFETCH_API_KEY",
 )
 
 # pass(1) integration: Linux/Unix analog of the Keychain source. Each key in
@@ -848,6 +849,12 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         # treg: one key for the treg backend behind Amazon reviews, LinkedIn
         # topic search, and LinkedIn person reads. Called directly, never proxied.
         ('TREG_API_KEY', None),
+        # Social Fetch: optional fallback for the keyed short-form and LinkedIn
+        # lanes, and for X when no X backend is configured (TikTok, Instagram,
+        # LinkedIn, YouTube, X). Called directly, never proxied. Existing
+        # provider keys always win when present.
+        ('SOCIALFETCH_API_KEY', None),
+        ('SOCIALFETCH_BASE_URL', None),
         # Bright Data CLI. Optional: the CLI normally owns its own auth via
         # `brightdata login`, so this only matters for users who prefer an
         # explicit key in a `.env` file or the keychain. Registered here so
@@ -2290,6 +2297,11 @@ def is_ytdlp_available() -> bool:
     return youtube_yt.is_ytdlp_installed()
 
 
+def is_socialfetch_available(config: dict[str, Any]) -> bool:
+    """True when the optional Social Fetch fallback key is configured."""
+    return bool(str(config.get('SOCIALFETCH_API_KEY') or '').strip())
+
+
 def is_youtube_comments_available(
     config: dict[str, Any], *, ytdlp_installed: bool | None = None,
 ) -> bool:
@@ -2495,14 +2507,19 @@ def is_shortform_oss_available(
 
 
 def is_tiktok_available(config: dict[str, Any]) -> bool:
-    """Check if TikTok source is available (ScrapeCreators or OSS fallback).
+    """Check if TikTok source is available (ScrapeCreators, OSS, or Social Fetch).
 
-    Returns True if SCRAPECREATORS_API_KEY is set, or if yt-dlp plus a
-    web-discovery backend can serve the keyless fallback. APIFY_API_TOKEN is
-    not a TikTok search backend (legacy alias only; it was never wired to an
-    Apify actor).
+    Returns True if SCRAPECREATORS_API_KEY is set, if yt-dlp plus a
+    web-discovery backend can serve the keyless fallback, or if the optional
+    SOCIALFETCH_API_KEY fallback is configured. APIFY_API_TOKEN is not a
+    TikTok search backend (legacy alias only; it was never wired to an Apify
+    actor).
     """
-    return bool(config.get('SCRAPECREATORS_API_KEY') or is_shortform_oss_available(config))
+    return bool(
+        config.get('SCRAPECREATORS_API_KEY')
+        or is_shortform_oss_available(config)
+        or is_socialfetch_available(config)
+    )
 
 
 def get_tiktok_token(config: dict[str, Any]) -> str:
@@ -2588,14 +2605,16 @@ def is_threads_available(config: dict[str, Any]) -> bool:
 
 
 def is_instagram_available(config: dict[str, Any]) -> bool:
-    """Check if Instagram source is available (ScrapeCreators or OSS fallback).
+    """Check if Instagram source is available (ScrapeCreators, OSS, or Social Fetch).
 
-    Returns True if SCRAPECREATORS_API_KEY is set, or if yt-dlp plus a
-    web-discovery backend can serve the keyless fallback.
+    Returns True if SCRAPECREATORS_API_KEY is set, if yt-dlp plus a
+    web-discovery backend can serve the keyless fallback, or if the optional
+    SOCIALFETCH_API_KEY fallback is configured.
     """
     return bool(
         config.get('SCRAPECREATORS_API_KEY')
         or is_shortform_oss_available(config, "instagram")
+        or is_socialfetch_available(config)
     )
 
 

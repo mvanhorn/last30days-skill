@@ -623,6 +623,12 @@ DESCRIPTORS: Dict[str, ChainDescriptor] = {
                 probe=_probe_ytdlp,
             ),
             _SC_SPEC,
+            BackendSpec(
+                name="socialfetch",
+                requires="SOCIALFETCH_API_KEY",
+                probe=_key_probe("socialfetch", "SOCIALFETCH_API_KEY", "SOCIALFETCH_API_KEY"),
+                paid=True,
+            ),
         ),
         pin_var=env.YOUTUBE_BACKEND_PIN_VAR,
         pin_values=env.YOUTUBE_BACKEND_PIN_VALUES,

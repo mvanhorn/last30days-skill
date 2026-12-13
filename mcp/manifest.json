@@ -45,6 +45,7 @@
         "BSKY_APP_PASSWORD": "${user_config.bsky_app_password}",
         "PARALLEL_API_KEY": "${user_config.parallel_api_key}",
         "SCRAPECREATORS_API_KEY": "${user_config.scrapecreators_api_key}",
+        "SOCIALFETCH_API_KEY": "${user_config.socialfetch_api_key}",
         "OPENROUTER_API_KEY": "${user_config.openrouter_api_key}",
         "X_BEARER_TOKEN": "${user_config.x_bearer_token}",
         "LAST30DAYS_X_BACKEND": "${user_config.last30days_x_backend}"
@@ -140,6 +141,13 @@
       "type": "string",
       "title": "SCRAPECREATORS_API_KEY",
       "description": "ScrapeCreators API key. Powers creator-focused social search across TikTok, Instagram, and YouTube. Get one at https://scrapecreators.com/.",
+      "sensitive": true,
+      "required": false
+    },
+    "socialfetch_api_key": {
+      "type": "string",
+      "title": "SOCIALFETCH_API_KEY",
+      "description": "Optional Social Fetch API key. Fallback for TikTok, Instagram, LinkedIn, YouTube, and X when ScrapeCreators, treg, yt-dlp, or an X backend is unavailable. Get one at https://www.socialfetch.dev/.",
       "sensitive": true,
       "required": false
     },

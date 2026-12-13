@@ -121,6 +121,7 @@ PREFLIGHT_CREDENTIALS_KEYS = {
     # diagnose.providers (whose key set above stays frozen).
     "x_bearer", "x_cookies", "brave", "exa", "serper", "parallel", "bluesky",
     "truthsocial", "apify", "xquik", "brightdata", "groq", "deepline", "treg",
+    "socialfetch",
     "hosted_api", "publish_password",
 }
 PREFLIGHT_NETWORK_KEYS = {
