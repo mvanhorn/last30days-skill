@@ -149,17 +149,26 @@ def _depth_limit(depth: str) -> int:
     return _DEPTH_LIMITS.get(depth, _DEPTH_LIMITS["default"])
 
 
-def _window_days(from_date: str, to_date: str) -> int:
+def _lookback_days(from_date: str) -> int:
+    """Days from the requested window start to today, for relative filters.
+
+    Social Fetch's date filters are anchored at the current date, not at the
+    requested window's end. Using the window length alone requests, say,
+    ``this_week`` for a week that ended a year ago, which returns current
+    posts that the exact client-side window check then drops. The lookback
+    lets each filter cover the requested start date (and therefore the whole
+    window) or, when no relative option reaches it, be omitted so the
+    provider searches all time.
+    """
     try:
         start = datetime.date.fromisoformat(from_date)
-        end = datetime.date.fromisoformat(to_date)
-        return max(1, (end - start).days + 1)
     except ValueError:
-        return 30
+        return 0
+    return max(0, (datetime.date.today() - start).days)
 
 
 def _reddit_timeframe(from_date: str, to_date: str) -> str:
-    days = _window_days(from_date, to_date)
+    days = _lookback_days(from_date)
     if days <= 1:
         return "day"
     if days <= 7:
@@ -171,26 +180,39 @@ def _reddit_timeframe(from_date: str, to_date: str) -> str:
     return "all"
 
 
-def _linkedin_date_posted(from_date: str, to_date: str) -> str:
-    days = _window_days(from_date, to_date)
+def _linkedin_date_posted(from_date: str, to_date: str) -> Optional[str]:
+    days = _lookback_days(from_date)
     if days <= 1:
         return "last-day"
     if days <= 7:
         return "last-week"
     if days <= 31:
         return "last-month"
-    return "last-year"
+    if days <= 366:
+        return "last-year"
+    return None
 
 
-def _youtube_upload_date(from_date: str, to_date: str) -> str:
-    days = _window_days(from_date, to_date)
+def _youtube_upload_date(from_date: str, to_date: str) -> Optional[str]:
+    days = _lookback_days(from_date)
     if days <= 1:
         return "today"
     if days <= 7:
         return "this_week"
     if days <= 31:
         return "this_month"
-    return "this_year"
+    if days <= 366:
+        return "this_year"
+    return None
+
+
+def _tiktok_date_posted(from_date: str, to_date: str) -> Optional[str]:
+    days = _lookback_days(from_date)
+    if days <= 31:
+        return "this-month"
+    if days <= 183:
+        return "last-6-months"
+    return None
 
 
 def search_reddit(
@@ -449,7 +471,7 @@ def search_tiktok(
         {
             "query": topic,
             "sortBy": "relevance",
-            "datePosted": "this-month" if _window_days(from_date, to_date) <= 31 else "last-6-months",
+            "datePosted": _tiktok_date_posted(from_date, to_date),
         },
         config,
         deadline=deadline,

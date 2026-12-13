@@ -173,8 +173,11 @@ class TestDescriptorRegistry:
         assert env.X_BACKEND_OPT_IN == ("grok", "xapi")
         # All known backends (auto + opt-in) for pin validation.
         assert env.X_BACKEND_KNOWN == ("bird", "xai", "xurl", "xquik", "grok", "xapi")
-        # Descriptor includes all backends (auto + opt-in) for doctor visibility.
-        assert tuple(s.name for s in d.backends) == env.X_BACKEND_ORDER + env.X_BACKEND_OPT_IN
+        # Descriptor includes all backends (auto + opt-in) for doctor visibility,
+        # plus the last-resort Social Fetch fallback appended after them.
+        assert tuple(s.name for s in d.backends) == (
+            env.X_BACKEND_ORDER + env.X_BACKEND_OPT_IN + ("socialfetch",)
+        )
         # Grok and xapi are marked opt-in in the descriptor.
         grok_spec = next(s for s in d.backends if s.name == "grok")
         assert grok_spec.opt_in is True

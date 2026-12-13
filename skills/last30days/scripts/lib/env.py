@@ -2302,6 +2302,24 @@ def is_socialfetch_available(config: dict[str, Any]) -> bool:
     return bool(str(config.get('SOCIALFETCH_API_KEY') or '').strip())
 
 
+def x_socialfetch_fallback(config: dict[str, Any]) -> bool:
+    """True when Social Fetch may serve the X lane as a last-resort fallback.
+
+    The fallback is only for an unpinned X lane on a host where automatic X
+    calls may use any backend. An official-only host (``x_policy``) limits
+    automatic X calls to its licensed providers, so Social Fetch must not be
+    advertised or called there; an explicit backend pin means the user chose
+    a specific backend and no fallback should spend credits behind it; and a
+    declared host connector lane already serves X through the host.
+    """
+    return (
+        is_socialfetch_available(config)
+        and not x_policy(config).official_only
+        and x_backend_pin(config) in ('', 'auto', 'none')
+        and not x_host_lane_declared(config)
+    )
+
+
 def is_youtube_comments_available(
     config: dict[str, Any], *, ytdlp_installed: bool | None = None,
 ) -> bool:
@@ -2846,6 +2864,10 @@ def get_x_source_status(config: dict[str, Any], probe: bool = False) -> dict[str
         source = pin if usable.get(pin) else None
     else:
         source = next((b for b in policy.auto_chain if usable.get(b)), None)
+    if source is None and x_socialfetch_fallback(config):
+        # The pipeline calls Social Fetch when no engine backend is available,
+        # so diagnose reports the same last-resort lane instead of no X source.
+        source = 'socialfetch'
 
     return {
         "source": source,

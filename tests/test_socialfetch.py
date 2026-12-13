@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 from pathlib import Path
 from unittest import mock
 
@@ -296,3 +297,86 @@ def test_missing_key_returns_a_clear_error_without_an_http_call():
     get.assert_not_called()
     assert result["items"] == []
     assert "SOCIALFETCH_API_KEY" in result["error"]
+
+
+def test_current_windows_keep_relative_date_filters():
+    end = dt.date.today()
+    start = end - dt.timedelta(days=6)
+    from_date, to_date = start.isoformat(), end.isoformat()
+    payload = _payload({"videos": [], "media": [], "posts": []})
+    with mock.patch.object(socialfetch.http, "get", return_value=payload) as get:
+        socialfetch.search_youtube("topic", from_date, to_date, config=CONFIG)
+        assert get.call_args.kwargs["params"]["uploadDate"] == "this_week"
+        socialfetch.search_linkedin("topic", from_date, to_date, config=CONFIG)
+        assert get.call_args.kwargs["params"]["datePosted"] == "last-week"
+        socialfetch.search_tiktok("topic", from_date, to_date, config=CONFIG)
+        assert get.call_args.kwargs["params"]["datePosted"] == "this-month"
+        socialfetch.search_reddit("topic", from_date, to_date, config=CONFIG)
+        assert get.call_args.kwargs["params"]["timeframe"] == "week"
+
+
+def test_historical_windows_do_not_request_current_posts():
+    end = dt.date.today() - dt.timedelta(days=800)
+    start = end - dt.timedelta(days=6)
+    from_date, to_date = start.isoformat(), end.isoformat()
+    payload = _payload({"videos": [], "media": [], "posts": []})
+    with mock.patch.object(socialfetch.http, "get", return_value=payload) as get:
+        socialfetch.search_youtube("topic", from_date, to_date, config=CONFIG)
+        assert "uploadDate" not in get.call_args.kwargs["params"]
+        socialfetch.search_linkedin("topic", from_date, to_date, config=CONFIG)
+        assert "datePosted" not in get.call_args.kwargs["params"]
+        socialfetch.search_tiktok("topic", from_date, to_date, config=CONFIG)
+        assert "datePosted" not in get.call_args.kwargs["params"]
+        socialfetch.search_reddit("topic", from_date, to_date, config=CONFIG)
+        assert get.call_args.kwargs["params"]["timeframe"] == "all"
+
+
+def test_socialfetch_x_fallback_respects_host_policy_and_pin(monkeypatch):
+    monkeypatch.setattr(env, "x_host_lane_declared", lambda _config: False)
+    assert env.x_socialfetch_fallback(CONFIG) is True
+    assert env.x_socialfetch_fallback(
+        {**CONFIG, "LAST30DAYS_HOST": env.GROK_BOT_HOST}
+    ) is False
+    assert env.x_socialfetch_fallback(
+        {**CONFIG, "LAST30DAYS_X_BACKEND": "bird"}
+    ) is False
+    assert env.x_socialfetch_fallback(
+        {**CONFIG, "LAST30DAYS_X_BACKEND": "auto"}
+    ) is True
+
+
+def test_x_resolution_offers_socialfetch_only_off_official_hosts(monkeypatch):
+    from lib import backends, doctor, health
+
+    monkeypatch.setattr(env, "x_host_lane_declared", lambda _config: False)
+
+    def fake_probe(spec, _config):
+        status = health.OK if spec.name == "socialfetch" else health.MISSING
+        return backends.BackendFinding(name=spec.name, status=status, requires=spec.requires)
+
+    monkeypatch.setattr(backends, "_run_probe", fake_probe)
+
+    allowed = backends.resolve("x", CONFIG)
+    assert allowed.active_backend == "socialfetch"
+    assert doctor._x_record(CONFIG)["active_backend"] == "socialfetch"
+
+    official_config = {**CONFIG, "LAST30DAYS_HOST": env.GROK_BOT_HOST}
+    official = backends.resolve("x", official_config)
+    assert "socialfetch" not in [finding.name for finding in official.findings]
+    assert doctor._x_record(official_config)["status"] == "unconfigured"
+
+
+def test_grok_bot_does_not_advertise_socialfetch_x():
+    config = {**CONFIG, "LAST30DAYS_HOST": env.GROK_BOT_HOST}
+    with (
+        mock.patch.object(env, "is_shortform_oss_available", lambda *_a, **_k: False),
+        mock.patch.object(env, "get_x_source", return_value=None),
+        mock.patch.object(env, "x_pending_browser_auth", return_value=False),
+        mock.patch.object(env, "x_host_lane_declared", return_value=False),
+        mock.patch.object(pipeline, "_resolve_ytdlp", return_value=(False, None)),
+        mock.patch.object(pipeline, "which", return_value=None),
+        mock.patch.object(env, "is_youtube_comments_available", return_value=False),
+    ):
+        sources = pipeline.available_sources(config)
+
+    assert "x" not in sources

@@ -591,6 +591,7 @@ _X_REQUIRES: Dict[str, str] = {
     "xurl": "xurl CLI installed + app-only bearer auth",
     "xquik": "XQUIK_API_KEY (xquik.com)",
     "xapi": "X_BEARER_TOKEN (X API v2)",
+    "socialfetch": "SOCIALFETCH_API_KEY (last-resort fallback)",
 }
 
 DESCRIPTORS: Dict[str, ChainDescriptor] = {
@@ -610,6 +611,17 @@ DESCRIPTORS: Dict[str, ChainDescriptor] = {
                 opt_in=name in _X_OPT_IN,
             )
             for name in env.X_BACKEND_ORDER + env.X_BACKEND_OPT_IN
+        ) + (
+            # Social Fetch only serves X when no other backend is available, so
+            # it is appended after every declared backend and is never pinned.
+            BackendSpec(
+                name="socialfetch",
+                requires=_X_REQUIRES["socialfetch"],
+                probe=_key_probe(
+                    "socialfetch", "SOCIALFETCH_API_KEY", _X_REQUIRES["socialfetch"],
+                ),
+                paid=True,
+            ),
         ),
         pin_var=env.X_BACKEND_PIN_VAR,
     ),
@@ -725,8 +737,11 @@ def _specs_for_policy(
     doctor visibility) is unchanged; on an official-only host the findings
     are the policy's chain in its order, plus the pinned backend when the
     pin names something outside it, so neither doctor JSON nor the chain
-    string carries a non-official backend unless it is pinned. Observation
-    only: this mirrors ``env.x_backend_chain``, it never alters it.
+    string carries a non-official backend unless it is pinned. Social Fetch
+    is appended to the X findings as an auto-selectable last resort only
+    when ``env.x_socialfetch_fallback`` allows it. Observation only: this
+    mirrors ``env.x_backend_chain`` (plus the pipeline's no-backend Social
+    Fetch fallback), it never alters runtime selection.
     """
     specs = list(descriptor.backends)
     if descriptor.source != "x":
@@ -734,7 +749,16 @@ def _specs_for_policy(
     policy = env.x_policy(config)
     auto_names = set(policy.auto_chain)
     if not policy.official_only:
+        # Social Fetch is auto-selectable only as the last-resort fallback on
+        # a host that may use any X backend; without that, drop it entirely.
+        if env.x_socialfetch_fallback(config):
+            auto_names.add("socialfetch")
+        else:
+            specs = [spec for spec in specs if spec.name != "socialfetch"]
         return specs, auto_names
+    # Official-only hosts may never fall back to Social Fetch, pinned or not:
+    # its finding would advertise a provider the runtime refuses to call.
+    specs = [spec for spec in specs if spec.name != "socialfetch"]
     by_name = {spec.name: spec for spec in specs}
     ordered = [by_name[name] for name in policy.auto_chain if name in by_name]
     norm_pin = pin.strip().lower() if isinstance(pin, str) and pin.strip() else ""

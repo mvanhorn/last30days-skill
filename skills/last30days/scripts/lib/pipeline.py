@@ -911,7 +911,7 @@ def available_sources(
                 x_pending = env.x_pending_browser_auth(config, local_only=local_only)
             if x_pending and health.probe_dependency("node").status == health.OK:
                 available.append("x")
-            elif env.is_socialfetch_available(config) and env.x_backend_pin(config) in ("", "auto", "none"):
+            elif env.x_socialfetch_fallback(config):
                 available.append("x")
         socialfetch_youtube = (
             env.is_socialfetch_available(config) and not env.youtube_backend_pin(config)
@@ -9088,10 +9088,7 @@ def _retrieve_stream_impl(
         if pinned:
             chain = [pinned] + [b for b in chain if b != pinned]
         if not chain:
-            if (
-                env.is_socialfetch_available(config)
-                and env.x_backend_pin(config) in ("", "auto", "none")
-            ):
+            if env.x_socialfetch_fallback(config):
                 deadline = _research_deadline(config, _x_chain_budget_seconds(config))
                 result = socialfetch.search_x(
                     x_query, from_date, to_date, depth=depth, config=config,
