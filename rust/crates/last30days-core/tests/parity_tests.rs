@@ -118,6 +118,44 @@ fn dedupe_normalize_text() {
 }
 
 #[test]
+fn dedupe_normalize_text_matches_python_word_class() {
+    // Python's `\w` excludes combining marks and circled letters that
+    // Unicode `Alphabetic` includes; letters and numbers outside ASCII stay.
+    assert_eq!(
+        normalize_text("\u{92d}\u{93e}\u{930}\u{924}"),
+        "\u{92d} \u{930}\u{924}",
+        "Devanagari vowel sign is a separator, as in Python"
+    );
+    assert_eq!(
+        normalize_text("\u{24b6}b \u{2460}"),
+        "b \u{2460}",
+        "circled letter dropped, circled digit kept"
+    );
+    assert_eq!(
+        normalize_text("\u{2177} caf\u{e9}_x"),
+        "\u{2177} caf\u{e9}_x",
+        "letter numbers, accented letters and underscore kept"
+    );
+
+    // Python's dedupe_items (similarity 0.76) collapses these two headlines.
+    let entries = vec![
+        DedupeEntry {
+            mode: DedupeMode::Fuzzy,
+            text: "\u{92d}\u{93e}\u{930}\u{924} \u{928}\u{947} \u{911}\u{938}\u{94d}\u{91f}\u{94d}\u{930}\u{947}\u{932}\u{93f}\u{92f}\u{93e} \u{915}\u{94b} \u{939}\u{930}\u{93e}\u{92f}\u{93e}".to_owned(),
+        },
+        DedupeEntry {
+            mode: DedupeMode::Fuzzy,
+            text: "\u{92d}\u{93e}\u{930}\u{924} \u{928} \u{906}\u{938}\u{94d}\u{91f}\u{94d}\u{930}\u{947}\u{932}\u{93f}\u{92f}\u{93e} \u{915} \u{939}\u{930}\u{93e}\u{92f}\u{93e}".to_owned(),
+        },
+    ];
+    assert_eq!(
+        dedupe_kept_indices(&entries, 0.7).unwrap(),
+        vec![0],
+        "near-duplicate Hindi headline dropped, as in Python"
+    );
+}
+
+#[test]
 fn dedupe_ngrams() {
     assert_eq!(
         ngrams("abcde", 3).unwrap(),
