@@ -847,6 +847,8 @@ class TestWriteApiKey:
             assert setup_wizard.write_api_key(env_path, "") is False
             assert not env_path.exists()
 
+    @pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0,
+                        reason="root can write into a 0500 directory, so the test cannot fail as root")
     def test_unwritable_target_returns_false(self):
         """Unwritable target dir -> False, no exception escapes."""
         with tempfile.TemporaryDirectory() as tmpdir:

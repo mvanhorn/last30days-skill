@@ -955,6 +955,13 @@ class TestHigh176TranscribeHardening:
             thread.join(2)
 
     def test_media_proxy_blocks_http_and_connect_ssrf_and_redirects(self) -> None:
+        # urllib skips the proxy for hosts in no_proxy (many sandboxes list 127.0.0.0/8), which
+        # would send the loopback redirect straight to the secret server. Clear the proxy
+        # variables so this test exercises the proxy, not the machine's environment.
+        with mock.patch.dict(os.environ, {"no_proxy": "", "NO_PROXY": ""}):
+            self._run_media_proxy_ssrf_checks()
+
+    def _run_media_proxy_ssrf_checks(self) -> None:
         secret_hits: list[str] = []
 
         class SecretHandler(BaseHTTPRequestHandler):

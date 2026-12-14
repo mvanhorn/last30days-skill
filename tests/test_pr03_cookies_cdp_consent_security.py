@@ -959,6 +959,8 @@ class TestHigh083BoxChromeLoginProfileDir:
             os.chmod(cache_dir, 0o700)
 
     @pytest.mark.skipif(os.name == "nt", reason="POSIX symlink fallback checks")
+    @pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0,
+                        reason="as root the test's ~/.cache symlink is root-owned, which the guard accepts by design")
     def test_exec_rejects_symlink_fallback_home_cache_dir(self, tmp_path, monkeypatch):
         fake_home = tmp_path / "home"
         fake_home.mkdir(mode=0o700)
