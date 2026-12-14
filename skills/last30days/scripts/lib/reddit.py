@@ -98,32 +98,6 @@ def _extract_dict_list(
     return valid
 
 
-def _is_finite_int(value: int) -> bool:
-    try:
-        return math.isfinite(float(value))
-    except OverflowError:
-        return False
-
-
-def _coerce_int_or_none(value: Any) -> Optional[int]:
-    if value is None or isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value if _is_finite_int(value) else None
-    if isinstance(value, float):
-        return int(value) if math.isfinite(value) else None
-    if isinstance(value, str):
-        text = value.strip()
-        if not text:
-            return None
-        try:
-            parsed = int(text)
-        except ValueError:
-            return None
-        return parsed if _is_finite_int(parsed) else None
-    return None
-
-
 def _coerce_int(value: Any, default: int = 0) -> int:
     coerced = _coerce_int_or_none(value)
     return default if coerced is None else coerced
@@ -164,6 +138,7 @@ def _coerce_text(value: Any) -> str:
     return value if isinstance(value, str) else str(value)
 
 from . import dates, health, http, log, snippet
+from .reddit_enrich import _coerce_int_or_none
 
 SCRAPECREATORS_BASE = "https://api.scrapecreators.com/v1/reddit"
 
