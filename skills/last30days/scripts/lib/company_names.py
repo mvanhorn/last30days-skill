@@ -50,8 +50,8 @@ def _structure_only(words: list[str]) -> bool:
 
 def name_key(name: str | None) -> str:
     """A name for comparison: case-folded, HTML entities decoded, punctuation
-    removed, whitespace collapsed, trailing legal designators dropped. The
-    last remaining word is never dropped."""
+    removed, whitespace collapsed, a leading "The" and trailing legal
+    designators dropped. The last remaining word is never dropped."""
     if not name:
         return ""
     text = html.unescape(str(name)).casefold()
@@ -59,6 +59,8 @@ def name_key(name: str | None) -> str:
     words = re.sub(r"[^\w\s]|_", " ", text).split()
     while len(words) > 1 and words[-1] in _DESIGNATORS:
         del words[-1]
+    if len(words) > 1 and words[0] == "the":
+        del words[0]
     return " ".join(words)
 
 
