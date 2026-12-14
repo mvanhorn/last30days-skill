@@ -67,7 +67,9 @@ def test_resolve_official_site_socials_is_linear_on_adversarial_html(adversarial
     with patch.object(resolve.http, "get_text", return_value=adversarial_html):
         socials = resolve.official_site_socials("acme.com")
     elapsed = time.monotonic() - started
-    assert elapsed < 0.25, f"official_site_socials took {elapsed:.4f}s (possible ReDoS)"
+    # The quadratic regex this replaced took over 5s on these inputs. 2s still
+    # catches that regression without flaking on slow shared CI runners.
+    assert elapsed < 2.0, f"official_site_socials took {elapsed:.4f}s (possible ReDoS)"
     if "x.com/acme" in adversarial_html:
         assert socials["x_handle"] == "acme"
     else:
