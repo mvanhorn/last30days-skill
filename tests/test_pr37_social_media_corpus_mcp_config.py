@@ -916,7 +916,7 @@ time.sleep(30)
         fake_bin = _write_fake_pdftotext(
             tmp_path,
             f"""
-import subprocess, sys, time
+import os, subprocess, sys, time
 # Detached descendant inherits stdout and survives proc.kill()/killpg(),
 # keeping the reader thread blocked inside BufferedReader.read().
 child = subprocess.Popen(
@@ -926,8 +926,10 @@ child = subprocess.Popen(
     stderr=subprocess.DEVNULL,
     start_new_session=True,
 )
-with open({str(pid_file)!r}, "w", encoding="utf-8") as fh:
+# Write then rename so the timeout kill can never leave an empty pid file.
+with open({str(pid_file) + '.tmp'!r}, "w", encoding="utf-8") as fh:
     fh.write(str(child.pid))
+os.replace({str(pid_file) + '.tmp'!r}, {str(pid_file)!r})
 time.sleep(30)
 """,
         )
