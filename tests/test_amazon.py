@@ -10,6 +10,7 @@ Nothing here spawns a subprocess or touches the network.
 from __future__ import annotations
 
 import sys
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -271,6 +272,15 @@ class TestReviewParsing:
 
 
 class TestEnrichmentLane:
+    @pytest.fixture
+    def release_reviews(self):
+        """Keep slow pulls pending through the deadline, then release them at teardown."""
+        release = threading.Event()
+        try:
+            yield release
+        finally:
+            release.set()
+
     def _products(self, n=4):
         return [
             {"asin": f"B00000000{i}", "url": f"https://www.amazon.com/dp/B00000000{i}",
@@ -360,18 +370,17 @@ class TestEnrichmentLane:
         assert sum(1 for p in out if p.get("top_comments")) == 2
         assert status is None  # partial success is not reported as status
 
-    def test_dropped_straggler_keeps_its_product_with_search_stats(self):
+    def test_dropped_straggler_keeps_its_product_with_search_stats(self, release_reviews):
         """A deadline drop must never delete the product from the report.
 
         Use a patched short LANE_DEADLINE to trigger the straggler case without
         relying on crumb budgets (which now skip the lane entirely).
         """
-        import time as _time
         import unittest.mock
 
         def slow(url):
             if url.endswith("B000000000"):
-                _time.sleep(3)
+                release_reviews.wait(timeout=10)
             return {"records": [review_record(2, 5)]}
 
         # Patch LANE_DEADLINE to 1s so the slow product times out but other
@@ -386,10 +395,9 @@ class TestEnrichmentLane:
         # Search-record stats survive on the dropped product.
         assert by_asin["B000000000"]["rating"] == 4.4
         assert by_asin["B000000000"]["num_ratings"] == 900
-        # One straggler dropped, so status should be "review lane timed out"
-        # (since all 3 pulls didn't complete, but some did)
-        # Actually, B000000001 completed, so status is None
-        # Let me check: if completed_count > 0, status is None
+        assert not by_asin["B000000000"].get("top_comments")
+        assert by_asin["B000000001"].get("top_comments")
+        assert status is None  # One completed pull counts as partial success.
 
     def test_exhausted_wall_clock_skips_the_lane_entirely(self):
         calls = []
@@ -456,13 +464,12 @@ class TestEnrichmentLane:
         assert captured_timeout[0] == amazon.LANE_DEADLINE
         assert status is None
 
-    def test_all_pulls_dropped_reports_timed_out_status(self):
+    def test_all_pulls_dropped_reports_timed_out_status(self, release_reviews):
         """When all pulls drop (none complete), status should be 'review lane timed out'."""
-        import time as _time
         import unittest.mock
 
         def very_slow(url):
-            _time.sleep(5)  # Longer than the deadline
+            release_reviews.wait(timeout=10)
             return {"records": [review_record(2, 5)]}
 
         # Use a very short deadline so all pulls time out
