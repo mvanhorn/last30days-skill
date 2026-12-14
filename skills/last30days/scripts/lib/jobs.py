@@ -3569,6 +3569,10 @@ def _paged_run(
             except http.HTTPError:
                 mark(index)
                 return None
+            except Exception:
+                # An unexpected error must stop the later pages too, not only the ones behind an HTTP failure.
+                mark(index)
+                raise
             try:
                 rows = parse(payload)[0] if payload is not None else []
             except BoardShapeError:
