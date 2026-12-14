@@ -12,6 +12,12 @@ on:
 
 permissions: {}
 
+# Only pull_request events trigger this workflow, so a newer push or label
+# change on the same PR supersedes the older check run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   guard:
     runs-on: ubuntu-latest
