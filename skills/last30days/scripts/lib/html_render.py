@@ -827,15 +827,16 @@ def _markdown_to_html(
         # `•` and an escaped `1\.` are the list-free markers the skill writes
         # in chat on Claude Code; an export copies that text and wants lists.
         unordered = re.match(r"^[-*•]\s+(.+)$", stripped)
-        ordered = re.match(r"^\d+(?:[.)]|\\\.)\s+(.+)$", stripped)
+        ordered = re.match(r"^(\d+)(?:[.)]|\\\.)\s+(.+)$", stripped)
         if unordered or ordered:
             flush_paragraph()
             next_type = "ul" if unordered else "ol"
             if list_type != next_type:
                 close_list()
-                out.append(f"<{next_type}>")
+                start = int(ordered.group(1)) if ordered and len(ordered.group(1)) <= 9 else 1
+                out.append(f'<ol start="{start}">' if start != 1 else f"<{next_type}>")
                 list_type = next_type
-            item = unordered.group(1) if unordered else ordered.group(1)
+            item = unordered.group(1) if unordered else ordered.group(2)
             out.append(f"<li>{_inline_markdown(item)}</li>")
             index += 1
             continue
