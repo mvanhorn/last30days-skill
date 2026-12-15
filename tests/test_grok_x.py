@@ -88,6 +88,40 @@ def test_placeholder_handle_is_rejected():
     assert grok_x.parse_x_response({"text": text}, "steipete", *WINDOW) == []
 
 
+def test_handleless_i_status_url_is_not_credited_to_i():
+    """x.com/i/status/<id> names no author. Its `i` path segment must not
+    become the post's handle, or the post is cited as @i, a real account."""
+    text = json.dumps([
+        {
+            "url": "https://x.com/i/status/2087568620465607078",
+            "text": "cli was a year ago.",
+            "likes": 5,
+        }
+    ])
+    assert grok_x.parse_x_response({"text": text}, "steipete", *WINDOW) == []
+
+
+def test_explicit_i_handle_in_block_is_kept():
+    text = _block("2087568620465607078", handle="i")
+    items = grok_x.parse_x_response({"text": text}, "steipete", *WINDOW)
+    assert len(items) == 1
+    assert items[0]["author_handle"] == "i"
+
+
+def test_i_status_url_keeps_explicit_handle():
+    text = json.dumps([
+        {
+            "url": "https://x.com/i/status/2087568620465607078",
+            "handle": "steipete",
+            "text": "cli was a year ago.",
+        }
+    ])
+    items = grok_x.parse_x_response({"text": text}, "steipete", *WINDOW)
+    assert len(items) == 1
+    assert items[0]["author_handle"] == "steipete"
+    assert items[0]["url"] == "https://x.com/steipete/status/2087568620465607078"
+
+
 def test_self_reported_non_execution_is_rejected():
     text = _block(
         "2087568620465607078",
