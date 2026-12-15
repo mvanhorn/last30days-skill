@@ -412,6 +412,16 @@ def fetch_captions(
     return captions
 
 
+def _filter_by_window(
+    items: List[Dict[str, Any]], from_date: str, to_date: str, source: str,
+) -> List[Dict[str, Any]]:
+    kept = [item for item in items if not item["date"] or from_date <= item["date"] <= to_date]
+    dropped = len(items) - len(kept)
+    if dropped:
+        _log(f"Filtered {dropped} videos outside date range for {source}")
+    return kept
+
+
 def search_and_enrich(
     topic: str,
     from_date: str,
@@ -459,7 +469,7 @@ def search_and_enrich(
             for hashtag in hashtags:
                 raw_items = _hashtag_search(hashtag, token, deadline=deadline, cancel=cancel)
                 parsed = _parse_items(raw_items, core_topic)
-                for item in parsed:
+                for item in _filter_by_window(parsed, from_date, to_date, f"#{hashtag}"):
                     vid = item.get("video_id", "")
                     if vid and vid not in seen_ids:
                         seen_ids.add(vid)
@@ -470,7 +480,7 @@ def search_and_enrich(
             for creator in creators:
                 raw_items = _profile_videos(creator, token, deadline=deadline, cancel=cancel)
                 parsed = _parse_items(raw_items, core_topic)
-                for item in parsed:
+                for item in _filter_by_window(parsed, from_date, to_date, f"@{creator}"):
                     vid = item.get("video_id", "")
                     if vid and vid not in seen_ids:
                         seen_ids.add(vid)
