@@ -1,1 +1,1 @@
-Avoid counting carried-over podcast caption lines as separate topic mentions, so a single mention cannot admit an unrelated episode.
+Avoid counting carried-over podcast caption lines as separate topic mentions, so a single mention cannot admit an unrelated episode. A new line after that carried prefix is still counted, even when it repeats a word from the line that was removed.

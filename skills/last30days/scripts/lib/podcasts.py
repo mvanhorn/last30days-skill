@@ -498,9 +498,10 @@ def parse_vtt_cues(vtt_text: str) -> List[Tuple[int, str]]:
         text = " ".join(cue_parts[overlap:]).strip()
         if not text:
             continue
-        if prev_text and text == prev_text:
-            continue
-        if prev_text and prev_text.endswith(text):
+        # A carried prefix is already removed. A later line can repeat a word from
+        # that prefix ("Apple" / "Apple") and still be a new mention. Only a cue
+        # with no novel lines is dropped when it repeats or trails the previous text.
+        if overlap == 0 and prev_text and (text == prev_text or prev_text.endswith(text)):
             continue
         cues.append((start_sec, text))
         prev_text = text

@@ -216,6 +216,44 @@ Now we discuss its performance.
             (timestamp, "Apple added a new chip. Now we discuss its performance."),
         ]
 
+    def test_novel_repeat_after_carried_line_stays_a_mention(self):
+        cues = podcasts.parse_vtt_cues("""WEBVTT
+
+00:00:10.000 --> 00:00:12.000
+Context
+Apple
+
+00:00:11.000 --> 00:00:13.000
+Apple
+Apple
+""")
+        assert cues == [
+            (10, "Context Apple"),
+            (11, "Apple"),
+        ]
+        _, passes, mentions = podcasts.extract_podcast_highlights(
+            video_id="abc123XYZ01",
+            title="Weekly tech roundup",
+            description="",
+            duration=2400,
+            chapters=[],
+            cues=cues,
+            topic="Apple",
+        )
+        assert mentions == 2
+        assert passes is True
+
+    def test_suffix_only_cue_without_new_lines_is_dropped(self):
+        cues = podcasts.parse_vtt_cues("""WEBVTT
+
+00:00:10.000 --> 00:00:12.000
+The hardest creative call of the year
+
+00:00:12.000 --> 00:00:14.000
+of the year
+""")
+        assert cues == [(10, "The hardest creative call of the year")]
+
 
 class TestNoiseSponsorAndHighlightExtraction:
     def test_apple_music_noise_dropped_for_apple_but_allowed_for_apple_music_or_zane_lowe(self):
