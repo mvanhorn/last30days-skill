@@ -531,7 +531,9 @@ def _fields_from_json_obj(obj: Any) -> Optional[Dict[str, Any]]:
         )
     match = _STATUS_URL_RE.search(url)
     if match:
-        handle = handle or match.group(1)
+        # An /i/status/ URL supplies only the post ID.
+        if not handle and match.group(1).lower() != "i":
+            handle = match.group(1)
         post_id = post_id or match.group(2)
     post_id_s = str(post_id or "").strip()
     if not post_id_s.isdigit():
