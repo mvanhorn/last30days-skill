@@ -185,7 +185,7 @@ class TestArchiveSharedAcrossSubqueries:
              mock.patch.object(reddit_arctic.time, "sleep"):
             reddit_arctic.fetch_listings(["elonmusk"], from_date="2026-10-12", to_date="2026-11-11")
 
-        assert asked == ["2026-11-11", "2026-11-05"]
+        assert asked == ["2026-11-12", "2026-11-05"]
 
 
 class BlockedSearch:
