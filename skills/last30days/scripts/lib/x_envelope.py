@@ -156,7 +156,8 @@ _PLACEHOLDER_HANDLES = frozenset(
     {"unknown", "n/a", "na", "none", "null", "user", "anonymous", "placeholder", "handle"}
 )
 _STATUS_URL_RE = re.compile(
-    r"^https?://(?:www\.|mobile\.)?(?:x\.com|twitter\.com)/(?P<handle>[A-Za-z0-9_]{1,15})/status(?:es)?/(?P<id>\d+)",
+    r"^https?://(?:www\.|mobile\.)?(?:x\.com|twitter\.com)/"
+    r"(?:(?P<i_web>i/web)|(?P<handle>[A-Za-z0-9_]{1,15}))/status(?:es)?/(?P<id>\d+)(?:[/?#].*)?$",
     re.IGNORECASE,
 )
 _TOPIC_STRIP = "\"'“”‘’ \t"
@@ -772,7 +773,7 @@ def _ingest_row(
     url_raw = row.get("url")
     if isinstance(url_raw, str) and url_raw.strip():
         match = _STATUS_URL_RE.match(url_raw.strip())
-        url_handle = match.group("handle").lower() if match else ""
+        url_handle = (match.group("handle") or "i").lower() if match else ""
         consistent = bool(match) and match.group("id") == post_id and (
             url_handle == "i" or not handle or url_handle == handle.lower()
         )
