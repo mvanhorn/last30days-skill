@@ -214,6 +214,15 @@ class CompetitorDiscoveryTests(unittest.TestCase):
         ]
         self.assertIn("Trello", self._run(rows, "Acme", 6))
 
+    def test_single_site_comparison_keeps_the_peer_across_separator_spellings(self):
+        for title in ("React VS Vue", "Vue Vs React", "React Versus Vue", "React vs. Vue"):
+            with self.subTest(title=title):
+                self.assertEqual(self._run(_serp([(title, "")]), "React"), ["Vue"])
+        self.assertEqual(self._run(_serp([("VS Code VS Cursor", "")]), "VS Code"), ["Cursor"])
+        self.assertEqual(self._run(_serp([("Support VS Code", "")]), "VS Code"), [])
+        self.assertEqual(self._run(_serp([("React VS Vue | VS Code", "")]), "React"), ["Vue", "VS Code"])
+        self.assertEqual(self._run(_serp([("Tools for Vue vs React vs Dash", "")]), "React"), ["Vue", "Dash"])
+
     def test_independent_headline_naming_the_same_pair_confirms_a_comparison(self):
         rows = [
             {"title": "AWS vs Azure vs Google Cloud: The Big Three", "url": "https://builder.example.com/one"},

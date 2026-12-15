@@ -208,7 +208,7 @@ def _comparison_snippet_peers(snippet: str, participants: set[str]) -> list[str]
 
 def _search_result_phrases(
     item: dict, topic_tokens: set[str], participants: set[str], *,
-    title_names: list[str] | None = None,
+    title_names: list[str] | None, related: bool,
 ) -> list[str]:
     """Mine each search field independently, preserving the only usable brand spelling."""
     title = item.get("title")
@@ -220,19 +220,22 @@ def _search_result_phrases(
         title = _ALTERNATIVE_USE_CASE.sub(r"\1", title)
         # Keep the row label. A blank corner cell starts a column-header row.
         snippet = _TABLE_FEATURE_CELLS.sub(r"\1", snippet)
+    _, separator, credit = title.rpartition("|")
     if title_names is None:
+        if related:
+            # Split "React VS Vue" without splitting a leading "VS Code" in another clause.
+            title = " | ".join(_VERSUS.sub(" vs ", part.strip()) for part in _TITLE_BREAK.split(title))
+        title_names = _CAPITALIZED_PHRASE.findall(title)
         snippet_phrases = _CAPITALIZED_PHRASE.findall(snippet)
     else:
         snippet_phrases = _comparison_snippet_peers(snippet, participants)
+    phrases = title_names + snippet_phrases
 
     # "Gamma vs Canva | Gamma.app" on gamma.app credits the publisher.
     # Keep a domain-only brand or a domain explicitly named by another site.
-    headline, separator, credit = title.rpartition("|")
     credit = credit.strip().lower().removeprefix("www.")
     if separator and "." in credit and credit == company_resolve._site_host(item.get("url")):
         brand_label = credit.split(".", 1)[0]
-        headline_phrases = title_names if title_names is not None else _CAPITALIZED_PHRASE.findall(headline)
-        phrases = headline_phrases + snippet_phrases
         publisher_is_topic = bool(_identity_token_set([brand_label]) & topic_tokens)
         brand_is_named = _candidate_ok(brand_label, topic_tokens) and any(
             _normalize_candidate(phrase).lower() == brand_label for phrase in phrases
@@ -242,8 +245,7 @@ def _search_result_phrases(
             spellings = {credit, f"www.{credit}"}
             return [phrase for phrase in phrases if spellings.isdisjoint(_brand_tokens(phrase))]
 
-    headline_phrases = title_names if title_names is not None else _CAPITALIZED_PHRASE.findall(title)
-    return headline_phrases + snippet_phrases
+    return phrases
 
 
 _VERSUS = re.compile(r"\s+(?:vs\.?|versus)\s+", re.IGNORECASE)
@@ -402,8 +404,8 @@ def _connected_comparisons(comparisons: dict[int, list[str]], topic_identity: st
 
 def _corroborated_titles(
     items: list[dict], hosts: list[str], topic: str, topic_tokens: set[str], aliases: dict[str, str],
-) -> dict[int, list[str]]:
-    """Confirm a comparison with another host's comparison or a field naming the pair."""
+) -> tuple[dict[int, list[str]], set[int]]:
+    """Return independently supported peers and the comparisons linked to the topic."""
     comparisons: dict[int, list[str]] = {}
     fields: list[tuple[str, set[str]]] = []
     publishers: dict[str, set[str]] = defaultdict(set)
@@ -456,7 +458,7 @@ def _corroborated_titles(
         ]
         if peers:
             confirmed[index] = peers
-    return confirmed
+    return confirmed, related
 
 
 def _extract_peer_entities(
@@ -469,7 +471,7 @@ def _extract_peer_entities(
     topic = _peer_spelling(topic, aliases)
     topic_tokens = _topic_tokens(topic)
     hosts = [company_resolve._site_host(item.get("url")) for item in items]
-    comparisons = _corroborated_titles(items, hosts, topic, topic_tokens, aliases)
+    comparisons, related = _corroborated_titles(items, hosts, topic, topic_tokens, aliases)
     participants = {name_key(name) for names in comparisons.values() for name in names}
     if participants:
         participants.add(name_key(topic))
@@ -490,7 +492,7 @@ def _extract_peer_entities(
             if _CAPITALIZED_PHRASE.fullmatch(standalone):
                 mentions[_peer_spelling(standalone, aliases).lower()].add(hosts[index])
         names_in_title = set(names or ())
-        phrases = _search_result_phrases(item, topic_tokens, participants, title_names=names)
+        phrases = _search_result_phrases(item, topic_tokens, participants, title_names=names, related=index in related)
         for raw in phrases:
             candidate = _peer_spelling(_normalize_candidate(raw), aliases)
             in_title = raw in names_in_title
