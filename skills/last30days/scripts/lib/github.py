@@ -1067,53 +1067,40 @@ def _add_repo_details(
 
 def _fetch_top_issues(
     repo: str, token: str, as_of: Optional[str] = None, *, failure_out: Optional[List[str]] = None,
-) -> Dict[str, Any]:
-    """Fetch top feature request (by reactions) and top complaint (by comments)."""
-    result: Dict[str, Any] = {}
-
-    # Top feature request: issues with enhancement label, sorted by reactions
-    issue_query = f"is:public repo:{repo} is:issue is:open"
+) -> list[str]:
+    """Describe each leading open issue once, using only its label and sort order."""
+    query = f"is:public repo:{repo} is:issue is:open"
     if as_of:
-        issue_query += f" created:<={as_of}"
-    feat_q = urllib.parse.quote(f"{issue_query} label:enhancement")
-    feat_url = f"{SEARCH_URL}?q={feat_q}&sort=reactions&order=desc&per_page=1"
-    feat_data = _fetch_json(feat_url, token=token, timeout=10, failure_out=failure_out)
-    if feat_data and feat_data.get("items"):
-        item = feat_data["items"][0]
-        result["top_feature_request"] = {
-            "title": item.get("title", ""),
-            "reactions": item.get("reactions", {}).get("total_count", 0) if isinstance(item.get("reactions"), dict) else 0,
-            "comments": item.get("comments") or 0,
-            "url": item.get("html_url", ""),
-        }
-    elif feat_data and feat_data.get("total_count", 0) == 0:
-        # No enhancement label; fall back to top issue by reactions
-        fallback_q = urllib.parse.quote(issue_query)
-        fallback_url = f"{SEARCH_URL}?q={fallback_q}&sort=reactions&order=desc&per_page=1"
-        fallback_data = _fetch_json(fallback_url, token=token, timeout=10, failure_out=failure_out)
-        if fallback_data and fallback_data.get("items"):
-            item = fallback_data["items"][0]
-            result["top_feature_request"] = {
-                "title": item.get("title", ""),
-                "reactions": item.get("reactions", {}).get("total_count", 0) if isinstance(item.get("reactions"), dict) else 0,
-                "comments": item.get("comments") or 0,
-                "url": item.get("html_url", ""),
-            }
+        query += f" created:<={as_of}"
 
-    # Top complaint: most-discussed open issue (by comments)
-    bug_q = urllib.parse.quote(issue_query)
-    bug_url = f"{SEARCH_URL}?q={bug_q}&sort=comments&order=desc&per_page=1"
-    bug_data = _fetch_json(bug_url, token=token, timeout=10, failure_out=failure_out)
-    if bug_data and bug_data.get("items"):
-        item = bug_data["items"][0]
-        result["top_complaint"] = {
-            "title": item.get("title", ""),
-            "reactions": item.get("reactions", {}).get("total_count", 0) if isinstance(item.get("reactions"), dict) else 0,
-            "comments": item.get("comments") or 0,
-            "url": item.get("html_url", ""),
-        }
+    def search(sort: str, qualifier: str = ""):
+        encoded = urllib.parse.quote(query + qualifier)
+        url = f"{SEARCH_URL}?q={encoded}&sort={sort}&order=desc&per_page=1"
+        return _fetch_json(url, token=token, timeout=10, failure_out=failure_out)
 
-    return result
+    reacted = search("reactions", " label:enhancement")
+    label = "enhancement, by reactions"
+    if _search_count(reacted) == 0:
+        reacted = search("reactions")
+        label = "by reactions"
+
+    lines = []
+    seen = set()
+    for basis, result in ((label, reacted), ("by comments", search("comments"))):
+        if not result or not result.get("items"):
+            continue
+        issue = result["items"][0]
+        key = issue.get("html_url") or issue.get("id")
+        if key and key in seen:
+            continue
+        seen.add(key)
+        reactions = issue.get("reactions")
+        count = reactions.get("total_count", 0) if isinstance(reactions, dict) else 0
+        lines.append(
+            f'  Open issue ({basis}): "{issue.get("title", "")}" '
+            f"({count} reactions, {issue.get('comments') or 0} comments)"
+        )
+    return lines
 
 
 def _is_public_repo(data: Any) -> bool:
@@ -1521,18 +1508,12 @@ def search_github_person(
 
             readme = enrichment.get("readme")
             releases = enrichment.get("releases", [])
-            top_issues = enrichment.get("top_issues", {})
 
             snippet_parts = [f"Own project: {repo_name} ({stars_label}, {issues_label})"]
             if desc:
                 snippet_parts.append(f"  {desc}")
             _add_repo_details(snippet_parts, releases, readme, as_of=as_of, counts_observed_at=observed_at)
-            feat = top_issues.get("top_feature_request")
-            if feat:
-                snippet_parts.append(f"  Top feature request: \"{feat['title']}\" ({feat['reactions']} reactions, {feat['comments']} comments)")
-            complaint = top_issues.get("top_complaint")
-            if complaint:
-                snippet_parts.append(f"  Top complaint: \"{complaint['title']}\" ({complaint['comments']} comments)")
+            snippet_parts.extend(enrichment.get("top_issues", []))
 
             idx += 1
             items.append({
@@ -1835,7 +1816,6 @@ def search_github_project(
 
             readme = enrichment.get("readme")
             releases = enrichment.get("releases", [])
-            top_issues = enrichment.get("top_issues", {})
 
             counts, stars_label, issues_label = _repo_card_counts(info)
             stars = counts.get("stars")
@@ -1850,12 +1830,7 @@ def search_github_project(
                 snippet_parts.append(f"  {desc}")
             _add_repo_details(snippet_parts, releases, readme, as_of=as_of,
                               counts_observed_at=observed_at, readme_limit=400)
-            feat = top_issues.get("top_feature_request")
-            if feat:
-                snippet_parts.append(f"  Top feature request: \"{feat['title']}\" ({feat['reactions']} reactions, {feat['comments']} comments)")
-            complaint = top_issues.get("top_complaint")
-            if complaint:
-                snippet_parts.append(f"  Top complaint: \"{complaint['title']}\" ({complaint['comments']} comments)")
+            snippet_parts.extend(enrichment.get("top_issues", []))
 
             items.append({
                 "id": f"GH{idx + 1}",
