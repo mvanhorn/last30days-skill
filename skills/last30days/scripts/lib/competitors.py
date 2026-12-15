@@ -223,8 +223,13 @@ def _search_result_phrases(
     _, separator, credit = title.rpartition("|")
     if title_names is None:
         if related:
-            # Split "React VS Vue" without splitting a leading "VS Code" in another clause.
-            title = " | ".join(_VERSUS.sub(" vs ", part.strip()) for part in _TITLE_BREAK.split(title))
+            # Only the first valid comparison supplies names. A subtitle may say "Support VS Code".
+            clauses = _TITLE_BREAK.split(title)
+            for i, clause in enumerate(clauses):
+                if _comparison_title_names(clause):
+                    clauses[i] = _VERSUS.sub(" vs ", clause.strip())
+                    break
+            title = " | ".join(clauses)
         title_names = _CAPITALIZED_PHRASE.findall(title)
         snippet_phrases = _CAPITALIZED_PHRASE.findall(snippet)
     else:

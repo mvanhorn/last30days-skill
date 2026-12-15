@@ -220,6 +220,7 @@ class CompetitorDiscoveryTests(unittest.TestCase):
                 self.assertEqual(self._run(_serp([(title, "")]), "React"), ["Vue"])
         self.assertEqual(self._run(_serp([("VS Code VS Cursor", "")]), "VS Code"), ["Cursor"])
         self.assertEqual(self._run(_serp([("Support VS Code", "")]), "VS Code"), [])
+        self.assertEqual(self._run(_serp([("VS Code VS Cursor | Support VS Code", "")]), "VS Code"), ["Cursor"])
         self.assertEqual(self._run(_serp([("React VS Vue | VS Code", "")]), "React"), ["Vue", "VS Code"])
         self.assertEqual(self._run(_serp([("Tools for Vue vs React vs Dash", "")]), "React"), ["Vue", "Dash"])
 
