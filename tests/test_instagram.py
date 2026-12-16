@@ -164,3 +164,22 @@ class TestInstagramTakenAtDate(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestInstagramTakenAtInvalidStrings(unittest.TestCase):
+    """Non-date strings must stay undated instead of yielding a fabricated slice (#1755)."""
+
+    def _date(self, taken_at):
+        items = _parse_items([{"id": "1", "caption": "Acme", "taken_at": taken_at}], "Acme")
+        return items[0]["date"]
+
+    def test_unparseable_text_is_undated_not_fabricated(self):
+        self.assertIsNone(self._date("12 Jan 2026"))
+        self.assertIsNone(self._date("not a date at all"))
+
+    def test_numeric_epoch_string_still_dated(self):
+        self.assertEqual("2025-06-15", self._date("1750000000"))
+
+    def test_date_only_and_iso_strings_still_dated(self):
+        self.assertEqual("2026-11-15", self._date("2026-11-15"))
+        self.assertEqual("2026-11-15", self._date("2026-11-15T12:00:00.000Z"))
