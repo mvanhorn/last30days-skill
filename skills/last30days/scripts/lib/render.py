@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import json
 import math
+import os
 import pathlib
 import re
 from collections import Counter
@@ -58,6 +59,12 @@ def _skill_version() -> str:
     (continue, not break). SKILL.md parsing accepts double-quoted, single-quoted, or
     unquoted YAML version scalars (delegated to skill_meta.read_skill_version).
     """
+    # A host that vendors the engine without its manifest (the MCP server)
+    # passes the version it was built with.
+    env_version = os.environ.get("LAST30DAYS_VERSION", "").strip()
+    if env_version:
+        return env_version
+
     here = pathlib.Path(__file__).resolve()
     for parent in here.parents:
         manifest = parent / ".claude-plugin" / "plugin.json"

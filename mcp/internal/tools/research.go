@@ -137,7 +137,7 @@ func makeResearchHandler(cfg Config) server.ToolHandlerFunc {
 		res, runErr := engine.Run(ctx, engine.RunOptions{
 			CacheDir: cacheDir,
 			Args:     runArgs,
-			ExtraEnv: researchExtraEnv(),
+			ExtraEnv: append(researchExtraEnv(), "LAST30DAYS_VERSION="+cfg.Version),
 		})
 		if runErr != nil {
 			if isDegradedReport(res, runErr, emit) {
