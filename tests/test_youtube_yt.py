@@ -2377,5 +2377,65 @@ class TestYouTubeDateWindowByFreshnessMode(unittest.TestCase):
         self.assertEqual(by_id["in1"]["duration"], 254)
 
 
+class TestYtdlpMetadataOnlyFlags(unittest.TestCase):
+    """yt-dlp calls never download media, so format errors must not fail them,
+    and search must not expand a channel card into every upload."""
+
+    def setUp(self):
+        youtube_yt.reset_search_cache()
+        self._env = mock.patch.dict(os.environ, {}, clear=False)
+        self._env.start()
+        os.environ.pop("LAST30DAYS_YOUTUBE_SSH_HOST", None)
+
+    def tearDown(self):
+        self._env.stop()
+        youtube_yt.reset_search_cache()
+
+    def _result(self, stdout=""):
+        from lib.subproc import SubprocResult
+        return SubprocResult(returncode=0, stdout=stdout, stderr="")
+
+    def _assert_search_flags(self, cmd):
+        self.assertIn("--ignore-no-formats-error", cmd)
+        idx = cmd.index("--compat-options")
+        self.assertEqual(cmd[idx + 1], "playlist-match-filter")
+        idx = cmd.index("--match-filters")
+        self.assertEqual(cmd[idx + 1], "ie_key!=?YoutubeTab")
+
+    def test_ytsearch_ignores_format_errors_and_skips_channels(self):
+        with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
+             mock.patch.object(youtube_yt.subproc, "run_with_timeout",
+                               return_value=self._result()) as run_mock:
+            youtube_yt.search_youtube("openai", "2026-02-01", "2026-03-01")
+        self._assert_search_flags(run_mock.call_args_list[0].args[0])
+
+    def test_upload_date_search_ignores_format_errors_and_skips_channels(self):
+        with mock.patch.object(youtube_yt.subproc, "run_with_timeout",
+                               return_value=self._result()) as run_mock:
+            youtube_yt._search_recent_uploads("openai", 8, "EgIIBA%3D%3D", 30)
+        self._assert_search_flags(run_mock.call_args.args[0])
+
+    def test_transcript_ignores_format_errors(self):
+        with tempfile.TemporaryDirectory() as temp_dir, \
+             mock.patch.object(youtube_yt.subproc, "run_with_timeout",
+                               return_value=self._result()) as run_mock:
+            _write_transcript_fixture(temp_dir)
+            youtube_yt._fetch_transcript_ytdlp("abc123", temp_dir)
+        self.assertIn("--ignore-no-formats-error", run_mock.call_args_list[0].args[0])
+
+    def test_ssh_transcript_ignores_format_errors(self):
+        with mock.patch.object(youtube_yt, "_run_ytdlp",
+                               return_value=self._result("WEBVTT\n")) as run_mock:
+            youtube_yt._fetch_transcript_ytdlp_via_ssh("abc123", "macmini")
+        self.assertIn("--ignore-no-formats-error", run_mock.call_args.args[0][-1])
+
+    def test_comments_ignore_format_errors(self):
+        with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
+             mock.patch.object(youtube_yt.subproc, "run_with_timeout",
+                               return_value=self._result("{}")) as run_mock:
+            youtube_yt._fetch_video_comments_ytdlp("abc123")
+        self.assertIn("--ignore-no-formats-error", run_mock.call_args.args[0])
+
+
 if __name__ == "__main__":
     unittest.main()
