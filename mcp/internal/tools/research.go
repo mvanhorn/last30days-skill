@@ -259,9 +259,11 @@ func researchExtraEnv() []string {
 const versionEnv = "LAST30DAYS_VERSION"
 
 // researchRunEnv returns a fresh env slice for a research run, adding the
-// server version when one is known.
+// server version when one is known. Release builds stamp the tag ("v1.2.3"),
+// and the badge adds its own "v", so the tag prefix is dropped here.
 func researchRunEnv(version string) []string {
 	extra := researchExtraEnv()
+	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
 	if version != "" {
 		extra = append(extra, versionEnv+"="+version)
 	}
