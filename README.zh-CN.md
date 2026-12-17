@@ -91,6 +91,10 @@ Google 聚合编辑选出的内容，`/last30days` 搜索真实的人。
 | **小红书（RED）** | 来自中国生活方式、产品和创作者的信号。当本机运行已登录的 x-mcp 浏览器插件或 `xiaohongshu-mcp` 服务时，通过 `--search xhs` 显式启用。 |
 | **Juejin** | 稀土掘金上关于新发布内容的中文开发者文章，按点赞、评论、收藏和浏览量排序。通过 `--search juejin` 或 `INCLUDE_SOURCES=juejin` 按需启用。免费，无需 API 密钥。 |
 | **V2EX** | 中文开发者论坛：热门节点中的主题与回复。通过 `--search v2ex` 或 `INCLUDE_SOURCES=v2ex` 按需启用。免费，无需 API 密钥。 |
+| **Bilibili** | 哔哩哔哩视频分享平台。按点赞、评论、收藏和浏览量排序，免费无需 API 密钥。启用 `--search bilibili` 或 `INCLUDE_SOURCES=bilibili`。 |
+| **Douyin** | 抖音短视频平台（抖音）。搜索短视频，免费无需 API 密钥。启用 `--search douyin` 或 `INCLUDE_SOURCES=douyin`。 |
+| **Weibo** | 微博微博客平台。搜索微博帖子，免费无需 API 密钥。启用 `--search weibo` 或 `INCLUDE_SOURCES=weibo`。 |
+| **Zhihu** | 知乎问答平台。搜索问题、文章和回答，免费无需 API 密钥。启用 `--search zhihu` 或 `INCLUDE_SOURCES=zhihu`。 |
 | **Bluesky** | 去中心化的社交内容层，搜索 Twitter 用户迁移后产生的 AT Protocol 帖子。 |
 | **Perplexity** | 受控 Agent API 综合结果、OpenRouter Sonar 回退、原始 Search API 数据和显式 Deep Research。 |
 | **DEV Community（dev.to）** | 通过无需密钥的公共 API 搜索开发者文章和热门评论。通过 `--devto-tags`、`--search devto` 或 `INCLUDE_SOURCES=devto` 按需启用。 |

@@ -29,6 +29,7 @@ _ORIGINAL_WHICH = which
 from . import (
     amazon,
     arxiv,
+    bilibili,
     bird_x,
     bluesky,
     brightdata,
@@ -39,6 +40,7 @@ from . import (
     deepline,
     devto,
     digg,
+    douyin,
     dripstack,
     entity_extract,
     env,
@@ -105,6 +107,9 @@ from . import (
     xquik,
     xurl_x,
     youtube_yt,
+    douyin,
+    weibo,
+    zhihu,
 )
 from .cluster import cluster_candidates
 from .cluster_diversity import diversify_clusters
@@ -138,6 +143,10 @@ SEARCH_ALIAS = {
     "meta-ads": "meta_ads",
     "podcast": "podcasts",
     "xquik": "x",  # xquik is a backend of the single "x" source, not its own source
+    "douyin": "douyin",
+    "zhihu": "zhihu",
+    "weibo": "weibo",
+    "bilibili": "bilibili",
 }
 
 # trustpilot is capped at 1: every subquery would use the identical company
@@ -152,6 +161,7 @@ MAX_SOURCE_FETCHES: dict[str, int] = {
     "x": 2, "jobs": 1, "linkedin": 1, "stocktwits": 1, "trustpilot": 1, "amazon": 1,
     "telegram": 1, "meta_ads": 1, "devto": 1, "v2ex": 1,
     "juejin": 1, "podcasts": 1,
+    "bilibili": 1, "douyin": 1, "weibo": 1, "zhihu": 1,
 }
 
 # Sources whose thin result is their normal success state, so the "<3 items"
@@ -966,6 +976,26 @@ def available_sources(
         requested_sources and "juejin" in requested_sources
     ):
         available.append("juejin")
+    # Douyin is opt-in via INCLUDE_SOURCES=douyin (keyless web search, site:douyin.com).
+    if "douyin" in include_sources or (
+        requested_sources and "douyin" in requested_sources
+    ):
+        available.append("douyin")
+    # Weibo is opt-in via INCLUDE_SOURCES=weibo.
+    if "weibo" in include_sources or (
+        requested_sources and "weibo" in requested_sources
+    ):
+        available.append("weibo")
+    # Zhihu is opt-in via INCLUDE_SOURCES=zhihu.
+    if "zhihu" in include_sources or (
+        requested_sources and "zhihu" in requested_sources
+    ):
+        available.append("zhihu")
+    # Bilibili is opt-in via INCLUDE_SOURCES=bilibili.
+    if "bilibili" in include_sources or (
+        requested_sources and "bilibili" in requested_sources
+    ):
+        available.append("bilibili")
     if which("digg-pp-cli"):
         available.append("digg")
     # arXiv is default-on when its Printing Press CLI is installed (zero auth).
@@ -9656,6 +9686,54 @@ def _retrieve_stream_impl(
         items = juejin.parse_juejin_response(result, query=relevance_topic)
         # Comment enrichment is deferred to _finalize_items_by_source so it
         # lands on the articles that survive relevance pruning.
+        if detail := result.get("partial_error"):
+            if items:
+                return items, _outcome_artifact(schema.PARTIAL, detail)
+            return items, _result_outcome_artifact(source, {"error": detail})
+        return items, _result_outcome_artifact(source, result)
+    if source == "bilibili":
+        relevance_topic = raw_topic or topic or subquery.search_query
+        result = bilibili.search_bilibili(
+            relevance_topic, from_date, to_date, depth=depth,
+            search_query=subquery.search_query,
+        )
+        items = bilibili.parse_bilibili_response(result, query=relevance_topic)
+        if detail := result.get("partial_error"):
+            if items:
+                return items, _outcome_artifact(schema.PARTIAL, detail)
+            return items, _result_outcome_artifact(source, {"error": detail})
+        return items, _result_outcome_artifact(source, result)
+    if source == "douyin":
+        relevance_topic = raw_topic or topic or subquery.search_query
+        result = douyin.search_douyin(
+            relevance_topic, from_date, to_date, depth=depth,
+            search_query=subquery.search_query,
+        )
+        items = douyin.parse_douyin_response(result, query=relevance_topic)
+        if detail := result.get("partial_error"):
+            if items:
+                return items, _outcome_artifact(schema.PARTIAL, detail)
+            return items, _result_outcome_artifact(source, {"error": detail})
+        return items, _result_outcome_artifact(source, result)
+    if source == "weibo":
+        relevance_topic = raw_topic or topic or subquery.search_query
+        result = weibo.search_weibo(
+            relevance_topic, from_date, to_date, depth=depth,
+            search_query=subquery.search_query,
+        )
+        items = weibo.parse_weibo_response(result, query=relevance_topic)
+        if detail := result.get("partial_error"):
+            if items:
+                return items, _outcome_artifact(schema.PARTIAL, detail)
+            return items, _result_outcome_artifact(source, {"error": detail})
+        return items, _result_outcome_artifact(source, result)
+    if source == "zhihu":
+        relevance_topic = raw_topic or topic or subquery.search_query
+        result = zhihu.search_zhihu(
+            relevance_topic, from_date, to_date, depth=depth,
+            search_query=subquery.search_query,
+        )
+        items = zhihu.parse_zhihu_response(result, query=relevance_topic)
         if detail := result.get("partial_error"):
             if items:
                 return items, _outcome_artifact(schema.PARTIAL, detail)

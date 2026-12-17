@@ -194,7 +194,11 @@ The source table covers the engine's research sources and optional comment or tr
 | Hacker News | none | always on | yes |
 | dev.to | none | **off by default**, with no traffic to dev.to unless activated. `--devto-tags=<t1,t2>` (the host infers 1-3 tags for tech topics) turns it on for that run, like `--trustpilot-domain`. `INCLUDE_SOURCES=devto` or `--search devto` turns it on without tags, running only the keyword search. Queries up to 1/2/3 tags (quick/default/deep) plus one keyword search whose hits must pass relevance, then fetches comments for the top 3 surviving articles. Comments containing link shorteners are dropped as spam. `EXCLUDE_SOURCES=devto` wins | yes (public Forem API, no key) |
 | V2EX | none | **off by default**, with no traffic to V2EX or SOV2EX unless activated. `INCLUDE_SOURCES=v2ex` or `--search v2ex` turns it on. Searches topics created in the window through SOV2EX (`www.sov2ex.com`, the community-run V2EX search index; 10/20/40 topics at quick/default/deep, every query term required, hits must pass relevance), then fetches replies for the top 3 surviving topics from the V2EX API (`www.v2ex.com`, about 120 requests an hour per IP). `EXCLUDE_SOURCES=v2ex` wins | yes (public APIs, no key) |
-| Juejin (掘金) | none | **off by default**, with no traffic to Juejin unless activated. `INCLUDE_SOURCES=juejin` or `--search juejin` turns it on. Searches articles through Juejin's public web API (`api.juejin.cn`), which has no date filter and returns recent articles in no strict order, so it pages through 1/3/5 pages of 20 (quick/default/deep), keeps in-window articles whose text passes relevance, and ranks them by likes, comments, saves and views (10/20/30 kept). Then fetches the most-liked comments for the top 3 articles that have comments; bot comments and the author's own are dropped. `EXCLUDE_SOURCES=juejin` wins | yes (public API, no key) |
+| Bilibili | none | **off by default**, with no traffic to Bilibili unless activated. `INCLUDE_SOURCES=bilibili` or `--search bilibili` turns it on. Searches videos via `api.bilibili.com/x/web-interface/search/type`, keeps in-window articles whose text passes relevance, ranks by likes/comments/saves/views (10/20/30 kept), attaches most-liked comments for top 3, drops bot/author comments. `EXCLUDE_SOURCES=bilibili` wins | yes (public API, no key) |
+| Douyin | none | **off by default**, with no traffic to Douyin unless activated. `INCLUDE_SOURCES=douyin` or `--search douyin` turns it on. Keyless web search on `www.douyin.com/search` for short videos, estimates engagement from metadata, computes topic overlap relevance, sorts by engagement mix score then relevance, keeps up to 20 rows. Supports date range filters. Free, no API key. |
+| Weibo | none | **off by default**, with no traffic to Weibo unless activated. `INCLUDE_SOURCES=weibo` or `--search weibo` turns it on. Keyless JSON endpoint `m.weibo.cn/api/container/getIndex` for posts; pagination by since_id/containerid/query; keeps in-window posts matching relevance, ranks by engagement mix, keeps up to 20 rows. Free, no API key (OAuth optional). |
+| Zhihu | none | **off by default**, with no traffic to Zhihu unless activated. `INCLUDE_SOURCES=zhihu` or `--search zhihu` turns it on. Keyless JSON endpoint `www.zhihu.com/api/v4/search_v3` for questions/articles/answers; pages by offset/correction/lc_idx/q/t/filter_fields/drill_down_query; keeps unique items, drops malformed timestamps/extreme counts, ranks by engagement mix, keeps up to 20 rows. Free, no API key. |
+
 | Polymarket | none | always on | yes |
 | StockTwits | none | auto-on for ticker/crypto topics only (gated by symbol detection); never registered for non-financial topics | yes (public API, ~200 req/hr per IP) |
 | DripStack | none | opt-in only: per run with `--search dripstack`, or persistently with `INCLUDE_SOURCES=dripstack` in `.env`. Searches premium financial newsletters and analyst writeups via a free, public search API — no key needed. Never active without the opt-in. | yes when opted in (public API, no auth) |
@@ -312,6 +316,12 @@ INCLUDE_SOURCES=tiktok,instagram
 # INCLUDE_SOURCES=tiktok,instagram,v2ex
 # Juejin (Chinese developer articles) is opt-in, keyless: add juejin to INCLUDE_SOURCES.
 # INCLUDE_SOURCES=tiktok,instagram,juejin
+# Bilibili, Douyin, Weibo, Zhihu (Chinese platform sources) are opt-in, keyless:
+# add the names you want to INCLUDE_SOURCES.
+# INCLUDE_SOURCES=tiktok,instagram,bilibili
+# INCLUDE_SOURCES=tiktok,instagram,douyin
+# INCLUDE_SOURCES=tiktok,instagram,weibo
+# INCLUDE_SOURCES=tiktok,instagram,zhihu
 # Add perplexity to INCLUDE_SOURCES when you want the paid Perplexity source.
 # PERPLEXITY_API_KEY=<your-perplexity-key>
 # INCLUDE_SOURCES=tiktok,instagram,perplexity
