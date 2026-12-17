@@ -216,6 +216,17 @@ class BoilerplateThemeTests(unittest.TestCase):
                          themes_of(themed, "Data Center Program Manager") & KEYWORD_THEMES)
         self.assertEqual({"data and analytics"}, themes_of(themed, "Data Analyst") & KEYWORD_THEMES)
 
+    def test_hyphenated_departments_theme_like_spaced_ones(self):
+        themed = hiring_signals._theme_items([
+            job("Engineer", "Engineer\nBuild things.", "Machine-Learning"),
+            job("Technician", "Technician\nMaintain racks.", "Data-Center"),
+        ])
+        self.assertEqual({"ai and machine learning"},
+                         themes_of(themed, "Engineer") & KEYWORD_THEMES)
+        data_center = themes_of(themed, "Technician") & KEYWORD_THEMES
+        self.assertEqual({"infrastructure and reliability"}, data_center)
+        self.assertNotIn("data and analytics", themes_of(themed, "Technician"))
+
 
 class DistinctEvidenceTests(unittest.TestCase):
     def _items(self) -> list[schema.SourceItem]:
