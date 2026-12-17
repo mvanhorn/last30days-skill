@@ -803,7 +803,7 @@ MOCK_AVAILABLE_SOURCES = [
 # LAST30DAYS_DEFAULT_SEARCH. Superset of MOCK_AVAILABLE_SOURCES so live-only
 # sources without mock fixtures (e.g. StockTwits) are accepted on the CLI
 # without altering mock-mode source availability.
-KNOWN_SEARCH_SOURCES: frozenset[str] = frozenset(MOCK_AVAILABLE_SOURCES) | {"stocktwits"}
+KNOWN_SEARCH_SOURCES: frozenset[str] = frozenset(MOCK_AVAILABLE_SOURCES) | {"stocktwits", "bilibili", "douyin", "weibo", "zhihu"}
 
 
 def normalize_requested_sources(sources: list[str] | None) -> list[str] | None:
@@ -5528,6 +5528,15 @@ def _finalize_items_by_source(
                 items = _merge_replayed_enrichment(items, replayed)
             elif time.monotonic() < finalization_deadline:
                 juejin.enrich_source_items(items, deadline=finalization_deadline)
+                http.fixture_source_record(enrichment_request, schema.to_dict(items))
+            else:
+                http.fixture_source_record(enrichment_request, [])
+        if source == "bilibili" and items and not mock:
+            matched, replayed = http.fixture_source_replay(enrichment_request)
+            if matched:
+                items = _merge_replayed_enrichment(items, replayed)
+            elif time.monotonic() < finalization_deadline:
+                bilibili.enrich_source_items(items, deadline=finalization_deadline)
                 http.fixture_source_record(enrichment_request, schema.to_dict(items))
             else:
                 http.fixture_source_record(enrichment_request, [])

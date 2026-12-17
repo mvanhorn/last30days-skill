@@ -88,6 +88,10 @@ Bir CEO ile görüşecekseniz son 30 gündeki tüm gönderilerini ve YouTube dö
 | **Xiaohongshu (RED)** | Çin'den yaşam tarzı, ürün ve içerik üreticisi sinyalleri. Yerelde giriş yapılmış x-mcp tarayıcı eklentisi veya `xiaohongshu-mcp` hizmeti çalışırken `--search xhs` ile açıkça istenir. |
 | **Juejin** | Yeni çıkanlar üzerine Çinli geliştirici yazıları; beğeni, yorum, kaydetme ve görüntülenmeye göre sıralanır. `--search juejin` veya `INCLUDE_SOURCES=juejin` ile etkinleştirin. Ücretsiz, API anahtarı gerekmez. |
 | **V2EX** | Çin'in geliştirici forumu: öne çıkan konulardan başlıklar ve yanıtlar. `--search v2ex` veya `INCLUDE_SOURCES=v2ex` ile etkinleştirin. Ücretsiz, API anahtarı gerekmez. |
+| **Bilibili** | Bilibili: Çin video paylaşım platformu. Beğeni, yorum, kaydetme, görüntülenmeye göre sıralama. `--search bilibili` veya `INCLUDE_SOURCES=bilibili` ile etkinleştirin. Ücretsiz, API anahtarı gerekmez. |
+| **Douyin** | Douyin: Çin kısa video platformu. `--search douyin` veya `INCLUDE_SOURCES=douyin` ile etkinleştirin. Ücretsiz, API anahtarı gerekmez. |
+| **Weibo** | Weibo: Çin mikroblog yazıları. `--search weibo` veya `INCLUDE_SOURCES=weibo` ile etkinleştirin. Ücretsiz, API anahtarı gerekmez. |
+| **Zhihu** | Zhihu: Çin soru-cevap içeriği. `--search zhihu` veya `INCLUDE_SOURCES=zhihu` ile etkinleştirin. Ücretsiz, API anahtarı gerekmez. |
 | **Bluesky** | Merkeziyetsiz sosyal katman. Twitter sonrası göçten gelen AT Protocol gönderileri. |
 | **Perplexity** | Kontrollü Agent API sentezi, yedek OpenRouter Sonar, ham Search API satırları ve açıkça istenen Deep Research. |
 | **DEV Community (dev.to)** | Genel, anahtarsız API üzerinden geliştirici yazıları ve öne çıkan yorumlar. `--devto-tags`, `--search devto` veya `INCLUDE_SOURCES=devto` ile etkinleştirin. |

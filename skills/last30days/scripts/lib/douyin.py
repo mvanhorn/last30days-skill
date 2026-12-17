@@ -100,10 +100,12 @@ def search_douyin(
         return {"videos": []}
 
     site_query = f"site:douyin.com {query}"
+    from_date_str = from_date or "1970-01-01"
+    to_date_str = to_date or "2099-12-31"
     try:
         items, _ = keyless_search(
             site_query,
-            ("1970-01-01", "2099-12-31"),
+            (from_date_str, to_date_str),
             {},
             20,
             deadline_monotonic=time.monotonic() + SEARCH_BUDGET_SECONDS,
@@ -113,6 +115,7 @@ def search_douyin(
         return {"videos": [], "error": f"search: {exc}"}
 
     rows: list[dict[str, Any]] = []
+    is_historical = to_date and from_date and datetime.date.today().isoformat() < to_date
     for item in items:
         url = item.get("url", "")
         if not url:
@@ -120,7 +123,9 @@ def search_douyin(
         text = _clean(item.get("title", ""))
         if not text:
             continue
-        # Estimate engagement from web search metadata if available
+        # Reject undated results for historical runs
+        if is_historical and not item.get("date"):
+            continue
         likes = _int(item.get("likes") or item.get("digg_count") or 0)
         comments = _int(item.get("comments") or item.get("cmts") or 0)
         views = _int(item.get("views") or item.get("play_count") or 0)
@@ -159,7 +164,7 @@ def parse_douyin_response(response: dict[str, Any], query: str = "") -> list[dic
         items.append({
             "id": str(row.get("id", "")),
             "title": str(row.get("title", "")),
-            "url": VIDEO_URL.format(aid=row.get("aid", row.get("id", ""))),
+            "url": str(row.get("url", "")),
             "author": str(row.get("author", "")),
             "date": str(row.get("date", ""))[:10] if row.get("date") else "",
             "text": str(row.get("text", ""))[:500],

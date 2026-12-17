@@ -88,6 +88,10 @@ Jika Anda akan bertemu seorang CEO, sudahkah Anda membaca semua tweet dan transk
 | **Xiaohongshu (RED)** | Sinyal gaya hidup, produk, dan kreator dari Tiongkok. Diminta secara eksplisit dengan `--search xhs` saat plugin browser x-mcp yang sudah login atau layanan `xiaohongshu-mcp` berjalan secara lokal. |
 | **Juejin** | Tulisan developer Tiongkok tentang apa yang baru dirilis, diurutkan berdasarkan like, komentar, simpanan, dan view. Opt-in dengan `--search juejin` atau `INCLUDE_SOURCES=juejin`. Gratis, tanpa API key. |
 | **V2EX** | Forum developer Tiongkok: thread dan balasan dari topik-topik teratas. Opt-in dengan `--search v2ex` atau `INCLUDE_SOURCES=v2ex`. Gratis, tanpa API key. |
+| **Bilibili** | Bilibili: platform video Tiongkok. Di peringkatkan berdasarkan like, komentar, simpanan, dan view. --search bilibili atau INCLUDE_SOURCES=bilibili. Gratis, tanpa API key. |
+| **Douyin** | Douyin: platform video pendek Tiongkok. --search douyin atau INCLUDE_SOURCES=douyin. Gratis, tanpa API key. |
+| **Weibo** | Weibo: posting microblog Tiongkok. --search weibo atau INCLUDE_SOURCES=weibo. Gratis, tanpa API key. |
+| **Zhihu** | Zhihu: konten soal-jawab Tiongkok. --search zhihu atau INCLUDE_SOURCES=zhihi. Gratis, tanpa API key. |
 | **Bluesky** | Lapisan sosial terdesentralisasi. Post AT Protocol dari migrasi pasca-Twitter. |
 | **Perplexity** | Sintesis Agent API yang terkontrol, fallback OpenRouter Sonar, baris mentah Search API, dan Deep Research yang eksplisit. |
 | **DEV Community (dev.to)** | Artikel developer dan komentar teratas lewat API publik tanpa key. Opt-in dengan `--devto-tags`, `--search devto`, atau `INCLUDE_SOURCES=devto`. |

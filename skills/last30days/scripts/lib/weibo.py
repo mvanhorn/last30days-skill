@@ -42,6 +42,17 @@ def _log(msg: str) -> None:
     log.source_log("Weibo", msg, tty_only=False)
 
 
+def _get(url: str, deadline: float | None = None) -> Any:
+    return http.request(
+        "GET", url, timeout=15, retries=2,
+        deadline_monotonic=min(
+            time.monotonic() + REQUEST_DEADLINE_SECONDS,
+            deadline if deadline is not None else float("inf"),
+        ),
+        owned_get=True,
+    )
+
+
 def _epoch(day: str | None, *, end_of_day: bool = False) -> int | None:
     """UTC epoch seconds for the start (or end) of an ISO date."""
     try:

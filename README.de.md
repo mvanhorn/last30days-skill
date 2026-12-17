@@ -88,6 +88,10 @@ Wenn du dich mit einem CEO triffst: Hast du alle Tweets und YouTube-Transkripte 
 | **Xiaohongshu (RED)** | Chinesische Signale zu Lifestyle, Produkten und Creators. Wird ausdrücklich mit `--search xhs` angefordert, wenn lokal ein eingeloggtes x-mcp-Browser-Plugin oder ein `xiaohongshu-mcp`-Dienst läuft. |
 | **Juejin** | Chinesische Entwicklerartikel zu frisch Veröffentlichtem, gewichtet nach Likes, Kommentaren, Speicherungen und Aufrufen. Aktivierung mit `--search juejin` oder `INCLUDE_SOURCES=juejin`. Kostenlos, ohne API-Schlüssel. |
 | **V2EX** | Das chinesische Entwicklerforum: Threads und Antworten aus den Top-Themen. Aktivierung mit `--search v2ex` oder `INCLUDE_SOURCES=v2ex`. Kostenlos, ohne API-Schlüssel. |
+| **Bilibili** | Chinesische Videoplattform: nach Aufrufen, Likes, Kommentaren und Favoriten sortiert. Opt in mit `--search bilibili` oder `INCLUDE_SOURCES=bilibili`. Kostenlos, ohne API-Schlüssel. |
+| **Douyin** | Chinesischer Kurzvideosdienst (TikTok-Klon): nach Likes, Kommentaren, Aufrufen sortiert. Opt in mit `--search douyin` oder `INCLUDE_SOURCES=douyin`. Kostenlos, ohne API-Schlüssel. |
+| **Weibo** | Chinesische Mikroblogging-Posts: nach Likes, Kommentaren, Aufrufen sortiert. Opt in mit `--search weibo` oder `INCLUDE_SOURCES=weibo`. Kostenlos, ohne API-Schlüssel. |
+| **Zhihu** | Chinesische Q&A-Inhalte: Fragen, Artikel und Antworten. Opt in mit `--search zhihu` oder `INCLUDE_SOURCES=zhihu`. Kostenlos, ohne API-Schlüssel. |
 | **Bluesky** | Die dezentrale soziale Ebene. AT-Protocol-Beiträge aus der Abwanderung nach Twitter. |
 | **Perplexity** | Gesteuerte Agent-API-Synthese, OpenRouter-Sonar-Fallback, Rohtreffer der Search API und explizite Deep Research. |
 | **DEV Community (dev.to)** | Entwicklerartikel und Top-Kommentare über die öffentliche API ohne Schlüssel. Aktivierung mit `--devto-tags`, `--search devto` oder `INCLUDE_SOURCES=devto`. |

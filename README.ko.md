@@ -88,6 +88,10 @@ CEO를 만나기 전에 그 사람의 최근 30일 치 트윗과 YouTube 영상 
 | **Xiaohongshu (RED)** | 중국의 라이프스타일, 제품, 크리에이터 트렌드. 로그인된 x-mcp 브라우저 플러그인이나 `xiaohongshu-mcp` 서비스가 로컬에서 실행 중일 때 `--search xhs`로 명시적으로 요청합니다. |
 | **Juejin** | 갓 출시된 제품과 기능을 다룬 중국 개발자들의 글을 좋아요, 댓글, 저장, 조회수를 기준으로 순위를 매겨 보여 줍니다. `--search juejin` 또는 `INCLUDE_SOURCES=juejin`으로 켤 수 있습니다. 무료, API 키 없음. |
 | **V2EX** | 중국 개발자 포럼. 인기 토픽의 스레드와 답글을 가져옵니다. `--search v2ex` 또는 `INCLUDE_SOURCES=v2ex`로 켤 수 있습니다. 무료, API 키 없음. |
+| **Bilibili** | Bilibili: 중국 비디오 공유 플랫폼. 좋아요, 댓글, 저장, 조회수로 순위 매김. `--search bilibili` 또는 `INCLUDE_SOURCES=bilibili`로 켤 수 있습니다. 무료, API 키 없음. |
+| **Douyin** | Douyin: 중국 단편 비디오 플랫폼. `--search douyin` 또는 `INCLUDE_SOURCES=douyin`로 켤 수 있습니다. 무료, API 키 없음. |
+| **Weibo** | Weibo: 중국 마이크로블로그 게시물. `--search weibo` 또는 `INCLUDE_SOURCES=weibo`로 켤 수 있습니다. 무료, API 키 없음. |
+| **Zhihu** | Zhihu: 중국 Q&A 콘텐츠. `--search zhihu` 또는 `INCLUDE_SOURCES=zhihu`로 켤 수 있습니다. 무료, API 키 없음. |
 | **Bluesky** | 탈중앙화 SNS. 트위터를 떠나 넘어온 사람들의 AT Protocol 게시물을 가져옵니다. |
 | **Perplexity** | Agent API로 만든 종합 답변, 대체 경로인 OpenRouter Sonar, Search API 원본 결과, 그리고 따로 요청하면 실행하는 Deep Research. |
 | **DEV Community (dev.to)** | 키 없이 쓰는 공개 API로 개발자 아티클과 상위 댓글을 가져옵니다. `--devto-tags`, `--search devto`, 또는 `INCLUDE_SOURCES=devto`로 켤 수 있습니다. |

@@ -88,6 +88,10 @@ Google агрегує редакторів. /last30days шукає серед л
 | **Xiaohongshu (RED)** | Китайські сигнали про стиль життя, продукти та авторів. Запитується явно через `--search xhs`, коли локально працює залогінений браузерний плагін x-mcp або сервіс `xiaohongshu-mcp`. |
 | **Juejin** | Статті китайських розробників про щойно випущене, відсортовані за лайками, коментарями, збереженнями та переглядами. Підключається через `--search juejin` або `INCLUDE_SOURCES=juejin`. Безплатно, без API-ключа. |
 | **V2EX** | Китайський форум розробників: треди та відповіді з топових тем. Підключається через `--search v2ex` або `INCLUDE_SOURCES=v2ex`. Безплатно, без API-ключа. |
+| **Bilibili** | Bilibili: китайська платформа обміну відео. Ранжировано за лайками, коментарями, збереженнями та переглядами. `--search bilibili` або `INCLUDE_SOURCES=bilibili`. Безплатно, без API-ключа. |
+| **Douyin** | Douyin: китайська платформа коротких відео. `--search douyin` або `INCLUDE_SOURCES=douyin`. Безплатно, без API-ключа. |
+| **Weibo** | Weibo: українські мікроблоги. `--search weibo` або `INCLUDE_SOURCES=weibo`. Безплатно, без API-ключа. |
+| **Zhihu** | Zhihu: китайський контент запитання-відповідь. `--search zhihu` або `INCLUDE_SOURCES=zhihu`. Безплатно, без API-ключа. |
 | **Bluesky** | Децентралізований соціальний шар. Пости в AT Protocol після міграції з Twitter. |
 | **Perplexity** | Керований синтез через Agent API, резервний OpenRouter Sonar, сирі рядки Search API та явний Deep Research. |
 | **DEV Community (dev.to)** | Статті розробників і топкоментарі через публічний API без ключа. Підключається через `--devto-tags`, `--search devto` або `INCLUDE_SOURCES=devto`. |
