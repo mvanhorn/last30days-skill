@@ -21,6 +21,7 @@ import itertools
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -2343,23 +2344,34 @@ class AmazonOnTreg(unittest.TestCase):
         sources = self._build({})["sources"]
         for name in ("amazon", "linkedin", "deepline"):
             with self.subTest(source=name):
+                self.assertIn("https://treg.to/install.sh", sources[name]["fix"])
                 self.assertIn("treg login --github --source last30days", sources[name]["fix"])
                 self.assertIn("setup --store-key TREG_API_KEY", sources[name]["fix"])
         other = self._build({"LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.co.uk"})
         self.assertNotIn("treg", other["sources"]["amazon"]["fix"])
 
+    @unittest.skipIf(sys.platform == "win32", "runs a POSIX shell pipeline")
     def test_the_documented_store_command_saves_the_key_treg_login_wrote(self):
         root = Path(__file__).resolve().parents[1]
-        self.assertIn(prescriptions.TREG_STORE_KEY_CLI, (root / "CONFIGURATION.md").read_text(encoding="utf-8"))
-        reader = re.match(r'python3 -c "(.*)" \| ', prescriptions.TREG_STORE_KEY_CLI).group(1)
+        command = prescriptions.TREG_STORE_KEY_CLI
+        self.assertIn(command, (root / "CONFIGURATION.md").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as home:
             (Path(home) / ".treg").mkdir()
             (Path(home) / ".treg" / "config.json").write_text('{"token": "dummy-treg-000"}', encoding="utf-8")
-            out = subprocess.run(
-                [sys.executable, "-c", reader], capture_output=True, text=True, check=True,
-                env={**os.environ, "HOME": home, "USERPROFILE": home},
-            ).stdout
-        self.assertEqual("dummy-treg-000", out.strip())
+            saved = Path(home) / "cfg" / ".env"
+            result = subprocess.run(
+                command.replace("python3 ", f"{shlex.quote(sys.executable)} "),
+                shell=True, cwd=root, capture_output=True, text=True, timeout=60,
+                env={
+                    **os.environ, "HOME": home, "LAST30DAYS_CONFIG_DIR": str(saved.parent),
+                    "LAST30DAYS_SKIP_KEYCHAIN": "1",
+                },
+            )
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual("dummy-treg-000", env.load_env_file(saved).get("TREG_API_KEY"))
+            self.assertEqual(0o600, saved.stat().st_mode & 0o777)
+        self.assertIn("TREG_API_KEY=****", result.stdout)
+        self.assertNotIn("dummy-treg-000", result.stdout + result.stderr)
 
     def test_live_probe_skips_the_amazon_cli_on_treg(self):
         probed = []
