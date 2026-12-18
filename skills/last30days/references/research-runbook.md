@@ -198,7 +198,7 @@ Resolve every applicable flag before running the engine. Use the pre-engine isol
 
 **Checkpoint before running the engine:** your Bash command must include every flag from the checklist that applies to this topic. For a person who ships code (the Peter Steinberger class), that is MINIMUM `--x-handle` AND `--github-user` AND `--subreddits`, and typically `--x-related` too. A command with only `--x-handle` on a person topic is a pre-flight skip and a Step 0.5 regression.
 
-**Working person:** pass `--employer` (current or most recent), `--linkedin` and `--email` only as the user gave them, never asked for. Name alone: pass `--person`; say an employer would sharpen the result. Pass a LinkedIn URL you find by search as `--linkedin-candidate`. Never import handles or employers from a hedged or uncertain profile. Background searches keep a page only when the full name and a verified anchor share a passage.
+**Working person:** pass `--employer` (current or most recent), `--linkedin` and `--email` only as the user gave them, never asked for. Name alone: pass `--person`; say an employer would sharpen it. A LinkedIn URL you find by search goes in `--linkedin-candidate`. Never import handles or employers from a hedged or uncertain profile. Background keeps a page only when the full name and a verified anchor share a passage.
 
 ---
 
