@@ -1191,10 +1191,10 @@ def build_parser() -> argparse.ArgumentParser:
             "Defaults to the topic. Supply it whenever the topic is not the product: "
             "a person topic searches their company's product line "
             "(--amazon-query='June Oven'), and a brand searches brand-plus-category "
-            "(--amazon-query='Weber grill', not 'Weber' -- a bare brand keyword lands "
+            "(--amazon-query='Weber grill', not 'Weber'; a bare brand keyword lands "
             "on an ad-heavy page that can miss the brand's own bestsellers). "
-            "Runs on the brightdata CLI (on PATH and logged in) when it is available, "
-            "else on TREG_API_KEY (amazon.com storefront only)."
+            "On amazon.com it runs on TREG_API_KEY when that key is set, else on the "
+            "brightdata CLI (on PATH and logged in); other storefronts need brightdata."
         ),
     )
     parser.add_argument(
@@ -3483,8 +3483,8 @@ _SETUP_NO_SECRET_STORE_FLAGS = frozenset({
 
 
 def _setup_is_non_auto(extra_argv: list[str]) -> bool:
-    store_key_present, _, remaining = _split_store_key(extra_argv)
-    if store_key_present:
+    value_flag_present, remaining = _split_setup_value_flags(extra_argv)
+    if value_flag_present:
         return True
     install_target, uninstall_target, remaining = _split_hook_flags(remaining)
     if install_target is not None or uninstall_target is not None:
@@ -3493,8 +3493,8 @@ def _setup_is_non_auto(extra_argv: list[str]) -> bool:
 
 
 def _setup_skips_secret_stores(extra_argv: list[str]) -> bool:
-    store_key_present, _, remaining = _split_store_key(extra_argv)
-    if store_key_present:
+    value_flag_present, remaining = _split_setup_value_flags(extra_argv)
+    if value_flag_present:
         return True
     install_target, uninstall_target, remaining = _split_hook_flags(remaining)
     if install_target is not None or uninstall_target is not None:
@@ -3555,6 +3555,7 @@ SETUP_PASSTHROUGH_FLAGS = {
     "--reddit-session",
     "--no-reddit-session",
     "--store-key",
+    "--treg-disclosure",
     "--uninstall-hooks",
 }
 
@@ -3628,37 +3629,77 @@ def _run_hook_setup(
     return 0
 
 STORE_KEY_FLAG = "--store-key"
+TREG_DISCLOSURE_FLAG = "--treg-disclosure"
 
 
-def _split_store_key(extra_argv: list[str]) -> tuple[bool, str, list[str]]:
-    """Pull ``--store-key <NAME>`` / ``--store-key=<NAME>`` out of ``extra_argv``.
+def _split_value_flag(flag: str, extra_argv: list[str]) -> tuple[bool, str, list[str]]:
+    """Pull ``FLAG <VALUE>`` / ``FLAG=<VALUE>`` out of ``extra_argv``.
 
-    Returns ``(present, name, remaining)``. ``name`` is "" when the flag has
+    Returns ``(present, value, remaining)``. ``value`` is "" when the flag has
     no value; ``remaining`` is every other passthrough token, so the regular
     allowlist check still applies to them.
     """
     present = False
-    name = ""
+    value = ""
     remaining: list[str] = []
     i = 0
     while i < len(extra_argv):
         arg = extra_argv[i]
-        if arg == STORE_KEY_FLAG:
+        if arg == flag:
             present = True
             if i + 1 < len(extra_argv) and not extra_argv[i + 1].startswith("-"):
-                name = extra_argv[i + 1]
+                value = extra_argv[i + 1]
                 i += 2
                 continue
             i += 1
             continue
-        if arg.startswith(STORE_KEY_FLAG + "="):
+        if arg.startswith(flag + "="):
             present = True
-            name = arg[len(STORE_KEY_FLAG) + 1:]
+            value = arg[len(flag) + 1:]
             i += 1
             continue
         remaining.append(arg)
         i += 1
-    return present, name, remaining
+    return present, value, remaining
+
+
+def _split_store_key(extra_argv: list[str]) -> tuple[bool, str, list[str]]:
+    """Pull ``--store-key <NAME>`` / ``--store-key=<NAME>`` out of ``extra_argv``."""
+    return _split_value_flag(STORE_KEY_FLAG, extra_argv)
+
+
+def _split_treg_disclosure(extra_argv: list[str]) -> tuple[bool, str, list[str]]:
+    """Pull ``--treg-disclosure <ANSWER>`` out of ``extra_argv``."""
+    return _split_value_flag(TREG_DISCLOSURE_FLAG, extra_argv)
+
+
+def _is_flag(token: str, flag: str) -> bool:
+    return token == flag or token.startswith(flag + "=")
+
+
+def _treg_disclosure_conflict(extra_argv: list[str]) -> str:
+    """Why ``setup --treg-disclosure`` cannot run with these tokens, or "".
+
+    It records one answer and does nothing else, so it must not be repeated
+    or combined with another setup operation (a hook install, a GitHub
+    sign-in, a key store, a Reddit session choice).
+    """
+    if sum(_is_flag(token, TREG_DISCLOSURE_FLAG) for token in extra_argv) > 1:
+        return f"{TREG_DISCLOSURE_FLAG} given more than once"
+    _, _, remaining = _split_treg_disclosure(extra_argv)
+    for token in remaining:
+        for flag in SETUP_PASSTHROUGH_FLAGS:
+            if _is_flag(token, flag):
+                return f"{flag} also given"
+    return ""
+
+
+def _split_setup_value_flags(extra_argv: list[str]) -> tuple[bool, list[str]]:
+    """Whether a value-carrying write flag (``--store-key`` or
+    ``--treg-disclosure``) is present, and the tokens left after both."""
+    store_key_present, _, remaining = _split_store_key(extra_argv)
+    disclosure_present, _, remaining = _split_treg_disclosure(remaining)
+    return store_key_present or disclosure_present, remaining
 
 
 # One credential line: longer than any real token, short enough that a
@@ -3701,6 +3742,35 @@ def _run_store_key(name: str) -> int:
     )
     print(f"{name}=****")
     print(json.dumps({"persisted": persisted, "key": name}))
+    return 0 if persisted else 1
+
+
+def _run_treg_disclosure(answer: str) -> int:
+    """``setup --treg-disclosure accepted|declined``: record the one-time treg
+    disclosure answer as ``TREG_DISCLOSURE`` in the global ``.env``.
+
+    The host calls this after the user answers the treg question, so the
+    answer never needs a free-form ``.env`` edit. It goes through the same
+    0o600 writer as ``--store-key`` and replaces an earlier answer. Anything
+    but the two exact answers exits 2 and writes nothing: an unanswered or
+    skipped question is never recorded.
+    """
+    from lib import setup_wizard
+
+    allowed = (treg.DISCLOSURE_ACCEPTED, treg.DISCLOSURE_DECLINED)
+    if answer not in allowed:
+        sys.stderr.write(
+            f"[last30days] setup {TREG_DISCLOSURE_FLAG}: pass exactly "
+            f"{' or '.join(allowed)}; nothing was written.\n"
+        )
+        return 2
+    persisted = bool(
+        setup_wizard.write_api_key(
+            env.CONFIG_FILE, answer, key_name=treg.DISCLOSURE_VAR, replace=True,
+        )
+    )
+    print(f"{treg.DISCLOSURE_VAR}={answer}")
+    print(json.dumps({"persisted": persisted, "key": treg.DISCLOSURE_VAR, "value": answer}))
     return 0 if persisted else 1
 
 SKILL_ONLY_FLAGS = {
@@ -4083,9 +4153,23 @@ def _person_resolve_step(
     args.x_handle, args.github_user = person.apply_derived_handles(
         ctx, x_handle=args.x_handle, github_user=args.github_user,
     )
+    if not args.mock:
+        empty = [
+            slot for slot, value in (
+                ("x", args.x_handle or args.no_x_handle), ("github", args.github_user),
+            ) if not value
+        ]
+        if empty:
+            from lib import person_linkedin
+
+            found = person_linkedin.search_handles(ctx, config, empty)
+            args.x_handle, args.github_user = person.apply_searched_handles(
+                ctx, found, x_handle=args.x_handle, github_user=args.github_user,
+            )
     for slot, label in (("x", "X handle"), ("github", "GitHub user")):
         if slot in ctx.derived_handles:
-            sys.stderr.write(f"[Person] {label} from the person's own links: @{ctx.derived_handles[slot]}\n")
+            source = "a name search (likely match)" if slot in ctx.searched_handles else "the person's own links"
+            sys.stderr.write(f"[Person] {label} from {source}: @{ctx.derived_handles[slot]}\n")
     if not args.x_handle and not args.no_x_handle:
         args.no_x_handle = PERSON_NO_X_REASON
     sys.stderr.write(
@@ -4289,9 +4373,9 @@ def _validate_extra_argv(parser: argparse.ArgumentParser, topic: str, extra_argv
     if topic.lower() == "setup":
         if USE_RECORDED_BROWSER_CONSENT_FLAG in extra_argv and len(extra_argv) > 1:
             parser.error(f"{USE_RECORDED_BROWSER_CONSENT_FLAG} must be the only setup option")
-        # --store-key and --install-hooks/--uninstall-hooks carry optional
-        # value tokens validated later by their handlers, not here.
-        _, _, extra_argv = _split_store_key(extra_argv)
+        # --store-key, --treg-disclosure and --install-hooks/--uninstall-hooks
+        # carry optional value tokens validated later by their handlers.
+        _, extra_argv = _split_setup_value_flags(extra_argv)
         _, _, extra_argv = _split_hook_flags(extra_argv)
         unsupported = [arg for arg in extra_argv if arg not in SETUP_PASSTHROUGH_FLAGS]
         if unsupported:
@@ -5167,8 +5251,23 @@ def _main(
         # config load (no Keychain / pass probes, no cookie policy), so these
         # dispatch before get_config.
         store_key_present, store_key_name, _ = _split_store_key(extra_argv)
+        disclosure_present, disclosure_answer, _ = _split_treg_disclosure(extra_argv)
+        if store_key_present and disclosure_present:
+            sys.stderr.write(
+                f"[last30days] pass {STORE_KEY_FLAG} or {TREG_DISCLOSURE_FLAG}, not both.\n"
+            )
+            return 2
         if store_key_present:
             return _run_store_key(store_key_name)
+        if disclosure_present:
+            conflict = _treg_disclosure_conflict(extra_argv)
+            if conflict:
+                sys.stderr.write(
+                    f"[last30days] setup {TREG_DISCLOSURE_FLAG} must be the only setup "
+                    f"operation ({conflict}); nothing was written.\n"
+                )
+                return 2
+            return _run_treg_disclosure(disclosure_answer)
         install_target, uninstall_target, _ = _split_hook_flags(extra_argv)
         if install_target is not None or uninstall_target is not None:
             return _run_hook_setup(install_target, uninstall_target)
@@ -6023,6 +6122,9 @@ def _main(
         if args.include_research_backend:
             diag["research_backend"] = "hosted" if uses_hosted_api else "local"
         print(json.dumps(diag, indent=2, sort_keys=True))
+        if not uses_hosted_api and treg.disclosure_pending(config):
+            # The JSON shape is frozen, so the pending question rides stderr.
+            sys.stderr.write(treg.DISCLOSURE_PENDING_NOTICE + "\n")
         return 0
 
     # Per-entity host-fetched X envelopes are validated here, on the main

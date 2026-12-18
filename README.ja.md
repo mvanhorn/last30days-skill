@@ -22,7 +22,7 @@
 
 **No.1のエージェント型ソーシャル検索エンジン — 編集者ではなく、アップボート・いいね・再生数・実際に動いたお金でランク付けします。**
 
-このREADMEは現行のv4パイプラインについて説明しています。実行時のスキル仕様は [skills/last30days/SKILL.md](skills/last30days/SKILL.md) にあり、コマンドとセットアップの挙動についてはそちらが最新かつ正式なものです。
+このREADMEは現行のv5パイプラインについて説明しています。実行時のスキル仕様は [skills/last30days/SKILL.md](skills/last30days/SKILL.md) にあり、コマンドとセットアップの挙動についてはそちらが最新かつ正式なものです。
 
 **Claude Code(推奨 — マーケットプレイス経由で自動更新):**
 ```
@@ -80,7 +80,7 @@ CEOと会うとして、直近30日間のツイートと YouTube の文字起こ
 | **arXiv** | 話題の裏側にある論文。対象期間に出た新しい研究が、無料・APIキーなしで手に入ります。`arxiv-pp-cli` が PATH にあると自動的に有効になります(初回セットアップでインストールされます)。 |
 | **Techmeme** | テックニュースの編集レイヤーを、対象の30日間に絞って取得します。無料・APIキーなし。`techmeme-pp-cli` が PATH にあると自動的に有効になります(初回セットアップでインストールされます)。 |
 | **Yahoo Finance** | 企業に対する市場の評価。対象の30日間の株価の変動を、米国上場銘柄では S&P 500 と並べて示します。無料・APIキーなし。トピックが上場企業またはその経営トップで、`yahoo-finance-pp-cli` が PATH にあるときに表示されます(初回セットアップでインストールされます)。 |
-| **LinkedIn** | ビジネス面のシグナル。投稿と記事を拾い、記事は強いシグナルとして重み付けします。 |
+| **LinkedIn** | ビジネス面のシグナル。投稿と記事を拾い、記事は強いシグナルとして重み付けします。treg のキーがあれば既定で有効です。 |
 | **Meta Ads** | ブランドが費用を払って発信しているメッセージ。今月配信を開始した Meta 広告のコピー、プロモコード、音声の書き起こしを拾います。 |
 | **StockTwits** | トレーダーの温度感。調べる対象が銘柄コードや暗号資産のときに自動で有効になります。 |
 | **Threads** | Twitter 以後のテキストの層。クリエイターやブランドの会話です。 |
@@ -94,7 +94,7 @@ CEOと会うとして、直近30日間のツイートと YouTube の文字起こ
 | **Truth Social** | `TRUTHSOCIAL_TOKEN` で投稿を検索します。認証情報の設定後に利用できます。 |
 | **Telegram** | 指定した公開チャンネルの投稿。任意で有効にし、`SCRAPECREATORS_API_KEY` とチャンネル一覧が必要です。キーワードによるチャンネル発見は行いません。 |
 | **Trustpilot** | 企業の TrustScore、レビュー件数、顧客の声の AI 要約。任意で有効にし、PATH 上の `trustpilot-pp-cli` と利用可能なセッションが必要です。 |
-| **Amazon** | 商品の評価、価格、カスタマーレビュー。任意で有効にし、認証済みの `brightdata` CLI が必要です。Bright Data のクレジットを使用します。 |
+| **Amazon** | 商品の評価、価格、カスタマーレビュー。treg のキーがあれば、商品や買い物に関する質問で amazon.com を調べます。ほかのストアには認証済みの `brightdata` CLI が必要で、Bright Data のクレジットを使用します。 |
 | **DripStack** | 公開 API で金融ニュースレターとアナリストの記事を検索します。キーは不要です。`--search dripstack` または `INCLUDE_SOURCES=dripstack` で有効にします。 |
 | **求人 / 採用ページ** | 企業が何を採用しているかを、その企業自身の採用ページから読み取ります(Workday、Apple、Amazon、Google、Microsoft、Netflix、Oracle など)。企業トピックでは自動的に読み込まれ、未発表の何かを匂わせる職種は Jobs Page Secret Signals になります。`--hiring-signals`、`--search jobs`、または調査計画でも選択できます。 |
 | **特許** | 企業が出願した米国特許の新規公開を、製品が出る前に何を作っているかを示す根拠として扱います。無料、API キー不要。トピックが企業のときに表示されます。出願が Patent Secret Signal になるのは、その企業らしくない場合、またはまだ出荷も発表もしていないものを説明している場合だけです。 |
@@ -126,6 +126,15 @@ CEOと会うとして、直近30日間のツイートと YouTube の文字起こ
 **手早く学ぶために。** `/last30days Nano Banana Pro prompting` — JSON で構造化したプロンプトが、タグの寄せ集めに取って代わりつつあります。@pictsbyai の入れ子形式は「コンセプトの混線」を防ぎます。作り直すより、編集を前提にしたワークフローのほうが結果が出ます。そのうえで、コミュニティが「これは効く」と言った内容をそのまま使って、実運用向けのプロンプトを書いてくれます。
 
 ## 最近の変更
+
+v5 は 2 つの用途のために作りました。買う前に商品を確かめること、そして会う前に相手とその会社を調べることです。新しく加わる根拠は Amazon のレビューと LinkedIn で、treg 経由で読み取ります。
+
+- 買う前に: 商品について尋ねると、Reddit、YouTube、TikTok の声に加えて、Amazon (amazon.com) の評価、価格、レビュー本文がレポートに入ります。
+- 会う前に: 人物の調査 (`--employer`、`--linkedin`、`--email`) では、その人の LinkedIn プロフィール、職歴、最近の投稿を、会社の動きと並べて読み取ります。
+- サインインは 1 回: 初回セットアップで、ScrapeCreators の手順のすぐ後に `treg login --github --source last30days` (GitHub でのサインイン) を提案します。このキーがあれば LinkedIn は既定で有効になり、Amazon は商品や買い物に関する質問のときだけ実行されます。
+- 費用: 呼び出しは treg のチーム残高から請求されます。カタログ価格でおおよそ、LinkedIn の人物検索 1 回 $0.001-0.004、LinkedIn の投稿検索 1 回 $0.002-0.004、Amazon の商品検索 1 回 $0.0135、レビュー取得 1 回 $0.00015 です。$10 で人物検索なら約 2,500 回、既定の深さの Amazon 調査 (検索 1 回とレビュー取得 3 回) なら 650-700 回ほどです。
+- すでに treg のキーをお持ちの場合: v5 の初回実行で一度だけ確認します。回答は `~/.config/last30days/.env` に `TREG_DISCLOSURE` (`accepted` または `declined`) として保存され、その行を書き換えれば変更できます。断った場合は v4 の挙動のままです。
+- アップグレードの前に: `EXCLUDE_SOURCES=linkedin` は、Deepline での検索も含め、人物に関する LinkedIn の読み取りをすべて止めるようになりました。
 
 v4 は、企業が発表する前にその動きを読み取り、すべてのレポートをより引用しやすくします。
 
@@ -293,6 +302,7 @@ Reddit(コメント込み)、Hacker News、Polymarket、GitHub はすぐに使�
 | YouTube | `brew install yt-dlp` | 無料 |
 | Bluesky | bsky.app のアプリパスワード | 無料 |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + YouTube のコメント | ScrapeCreators のキー | 1万リクエストまで無料、以降は従量課金 |
+| LinkedIn (投稿と人物) + Amazon レビュー (amazon.com) | treg のキー: 初回セットアップで `treg login --github --source last30days` を提案 | treg のチーム残高から呼び出しごとに請求: LinkedIn の検索 1 回約 $0.001-0.004、Amazon の検索 1 回 $0.0135、レビュー取得 1 回 $0.00015 |
 | キーなしの TikTok（Instagram は限定的） | `yt-dlp`。ScrapeCreators のキーがないときに使われます。取得件数は少なめで、コメントは取得しません | 無料 |
 | Xiaohongshu(RED) | ログイン済みの x-mcp ブラウザプラグインか `xiaohongshu-mcp` サービスを動かしたうえで、実行ごとに `--search xhs` を付けるか `.env` に `INCLUDE_SOURCES=xiaohongshu` を設定して有効化します。last30days は `http://localhost:18060`、次に `http://host.docker.internal:18060` の順に自動で接続を試し、独自のURLを使う場合は `XIAOHONGSHU_API_BASE` を指定します | last30days 側のAPIキーは不要。ローカルのブラウザセッションのサービス次第です |
 | DripStack(有料の金融ニュースレター) | 任意で有効化: 実行ごとに `--search dripstack`、または `.env` に `INCLUDE_SOURCES=dripstack` | キー不要。無料の公開検索APIを使います |
@@ -376,6 +386,8 @@ PRの出し方は [CONTRIBUTING.md](CONTRIBUTING.md)、コミュニティの貢�
 ## データの取り扱い
 
 デフォルトでは、ツールはすべてあなたのマシン上で動作します。利用する検索API（Reddit、ScrapeCreatorsなど）以外、データは外部に送信されません。
+
+**treg。** treg のキーがあると、treg (`treg.to`) は検索クエリを受け取り、人物の調査では名前、勤務先、LinkedIn のハンドルも受け取ります。呼び出しは treg のチーム残高から請求されます。`~/.config/last30days/.env` で `TREG_DISCLOSURE=declined` にすると LinkedIn と Amazon は明示的に有効にしたときだけ動き、`EXCLUDE_SOURCES=linkedin,amazon` で両方を止められます。
 
 **リランキング。** デフォルトの `auto` モードでは、エンジンは利用可能な認証情報を使って推論プロバイダーを選択します。これには、別のツール用に設定されたものを含め、シェルから引き継がれたキー（`OPENAI_API_KEY`、`XAI_API_KEY`、`OPENROUTER_API_KEY`、`GOOGLE_API_KEY`、`GEMINI_API_KEY`、または `GOOGLE_GENAI_API_KEY`）が含まれます。プロバイダーが選択された場合、エンジンは関連性スコア付けのために研究テーマと絞り込んだスニペットをそのプロバイダーへ送信します。利用可能な推論プロバイダーがない場合、スコア付けはローカルに留まります。選択順とリランキングをローカルに保つ方法については、[推論プロバイダーの優先順位](CONFIGURATION.md#reasoning-provider-priority) を参照してください。
 

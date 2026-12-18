@@ -2523,6 +2523,38 @@ class TestLinkedinAvailability(unittest.TestCase):
         sources = pipeline.available_sources({"INCLUDE_SOURCES": "linkedin"})
         self.assertNotIn("linkedin", sources)
 
+    def test_accepted_treg_key_alone_makes_linkedin_default_on(self):
+        config = {"TREG_API_KEY": "treg-test-token", "TREG_DISCLOSURE": "accepted"}
+        with patch.object(pipeline.brightdata, "is_available", return_value=False):
+            sources = pipeline.available_sources(config)
+        self.assertIn("linkedin", sources)
+        # Amazon stays a per-run host request (KTD1).
+        self.assertNotIn("amazon", sources)
+
+    def test_unaccepted_treg_key_keeps_linkedin_opt_in(self):
+        for answer in (None, "declined", "ACCEPT"):
+            config = {"TREG_API_KEY": "treg-test-token"}
+            if answer:
+                config["TREG_DISCLOSURE"] = answer
+            self.assertNotIn("linkedin", pipeline.available_sources(config))
+            self.assertIn("linkedin", pipeline.available_sources(config, ["linkedin"]))
+
+    def test_accepted_disclosure_without_a_treg_key_changes_nothing(self):
+        sources = pipeline.available_sources(
+            {"SCRAPECREATORS_API_KEY": "test-key", "TREG_DISCLOSURE": "accepted"}
+        )
+        self.assertNotIn("linkedin", sources)
+
+    def test_exclude_sources_beats_an_accepted_treg_key(self):
+        config = {
+            "TREG_API_KEY": "treg-test-token", "TREG_DISCLOSURE": "accepted",
+            "EXCLUDE_SOURCES": "linkedin,amazon",
+        }
+        with patch.object(pipeline.brightdata, "is_available", return_value=False):
+            sources = pipeline.available_sources(config, ["linkedin", "amazon"])
+        self.assertNotIn("linkedin", sources)
+        self.assertNotIn("amazon", sources)
+
 
 class TestKeylessGroundingAvailability(unittest.TestCase):
     """Grounding (general web) availability is host-aware.
@@ -2693,7 +2725,9 @@ class TestAmazonSourceGating:
 class TestAmazonOnTreg:
     """Without Bright Data, TREG_API_KEY runs the amazon source on amazon.com."""
 
-    TREG = {"TREG_API_KEY": "treg-test-token"}
+    # An accepted disclosure: a bare treg key no longer serves Amazon.
+    TREG = {"TREG_API_KEY": "treg-test-token", "TREG_DISCLOSURE": "accepted"}
+    KEY_ONLY = {"TREG_API_KEY": "treg-test-token"}
 
     @pytest.fixture
     def treg_http(self, monkeypatch):
@@ -2766,9 +2800,52 @@ class TestAmazonOnTreg:
 
     def test_treg_only_with_opt_in_is_available(self):
         with patch.object(pipeline.brightdata, "is_available", return_value=False):
-            assert "amazon" in pipeline.available_sources(dict(self.TREG), ["amazon"])
-            durable = {**self.TREG, "INCLUDE_SOURCES": "amazon"}
+            durable = {**self.KEY_ONLY, "INCLUDE_SOURCES": "amazon"}
             assert "amazon" in pipeline.available_sources(durable, None)
+            assert "amazon" in pipeline.available_sources(dict(durable), ["amazon"])
+
+    @pytest.mark.parametrize("extra,backend", [
+        ({"TREG_DISCLOSURE": "accepted"}, "treg"),
+        ({"TREG_DISCLOSURE": "declined"}, None),
+        ({}, None),
+        ({"INCLUDE_SOURCES": "amazon"}, "treg"),
+        ({"TREG_DISCLOSURE": "declined", "INCLUDE_SOURCES": "amazon"}, "treg"),
+    ])
+    def test_treg_amazon_backend_needs_consent(self, extra, backend):
+        # A treg key alone is no consent: --diagnose reports no backend, so
+        # the host never asks for a paid Amazon run, and --search amazon
+        # cannot reach treg either.
+        config = {**self.KEY_ONLY, **extra}
+        with patch.object(pipeline.brightdata, "is_available", return_value=False):
+            diag = pipeline.diagnose(dict(config), None, safe=True)
+            available = pipeline.available_sources(dict(config), ["reddit", "amazon"])
+        assert diag["amazon_backend"] == backend
+        assert ("amazon" in available) == (backend is not None)
+
+    def test_unconsented_treg_key_leaves_bright_data_unchanged(self):
+        with patch.object(pipeline.brightdata, "is_available", return_value=True):
+            for extra in ({}, {"TREG_DISCLOSURE": "declined"}):
+                diag = pipeline.diagnose({**self.KEY_ONLY, **extra}, None, safe=True)
+                assert diag["amazon_backend"] == "brightdata"
+            diag = pipeline.diagnose(dict(self.TREG), None, safe=True)
+            assert diag["amazon_backend"] == "treg"
+
+    def test_accepted_treg_key_still_needs_a_per_run_amazon_request(self):
+        accepted = {**self.TREG, "TREG_DISCLOSURE": "accepted"}
+        with patch.object(pipeline.brightdata, "is_available", return_value=False):
+            assert "amazon" not in pipeline.available_sources(dict(accepted), None)
+            assert "amazon" not in pipeline.available_sources(dict(accepted), ["reddit", "linkedin"])
+            assert "amazon" in pipeline.available_sources(dict(accepted), ["reddit", "amazon"])
+
+    def test_accepted_treg_on_another_marketplace_without_bright_data_is_off(self, treg_http):
+        requests = treg_http({})
+        config = {
+            **self.TREG, "TREG_DISCLOSURE": "accepted",
+            "LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.de",
+        }
+        with patch.object(pipeline.brightdata, "is_available", return_value=False):
+            assert "amazon" not in pipeline.available_sources(config, ["amazon"])
+        assert requests == []
 
     def test_other_marketplace_on_treg_only_is_unavailable(self, treg_http):
         requests = treg_http({})

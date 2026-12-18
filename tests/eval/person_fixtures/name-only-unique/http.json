@@ -68,6 +68,37 @@
           }
         }
       ]
+    },
+    "google": {
+      "Wendell Strand site:x.com": [
+        {
+          "url": "https://x.com/wstrand_fx",
+          "title": "Wendell Strand (@wstrand_fx) / X",
+          "snippet": "Partnerships at Saltmarsh Ferries."
+        },
+        {
+          "url": "https://x.com/wstrand_fx/status/1",
+          "title": "Wendell Strand on X",
+          "snippet": ""
+        }
+      ],
+      "Wendell Strand github": [
+        {
+          "url": "https://github.com/wstrand-fixture",
+          "title": "Wendell Strand wstrand-fixture",
+          "snippet": ""
+        },
+        {
+          "url": "https://github.com/wstrand-fixture/tides",
+          "title": "wstrand-fixture/tides",
+          "snippet": ""
+        },
+        {
+          "url": "https://github.com/wendell-s",
+          "title": "Wendell Stranden wendell-s",
+          "snippet": "A near-miss name."
+        }
+      ]
     }
   }
 }

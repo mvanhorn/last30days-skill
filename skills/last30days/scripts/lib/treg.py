@@ -41,10 +41,19 @@ import time
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import unquote, urlsplit
 
-from . import auth_safety, deepline, health, http, log
+import json
+from datetime import datetime, timezone
+
+from . import auth_safety, deepline, env, health, http, log, private_files
 
 API_BASE = "https://treg.to/call"
 KEY_VAR = "TREG_API_KEY"
+# The one-time treg disclosure answer (see ``disclosure``).
+DISCLOSURE_VAR = "TREG_DISCLOSURE"
+DISCLOSURE_ACCEPTED = "accepted"
+DISCLOSURE_DECLINED = "declined"
+# Written when treg answers 402, removed after the next call treg answers.
+BALANCE_FILENAME = "treg-balance.json"
 
 # Endpoints, all routed: treg picks the provider.
 AMAZON_SEARCH = "treg.amazon.search.products"
@@ -53,6 +62,7 @@ LINKEDIN_SEARCH = "treg.linkedin.search.posts"
 PROFILE = "treg.linkedin.user.profile"
 POSTS = "treg.linkedin.user.posts"
 LOOKUP = "treg.linkedin.search.people"
+GOOGLE_SEARCH = "treg.google.serp.organic"
 
 # The provider whose payload the person-read parsers understand. treg's
 # Route-Prefer header is a preference, not a pin, so answers from any other
@@ -88,6 +98,7 @@ DEFAULT_CAPS: Dict[str, int] = {
     POSTS: 2,
     PROFILE: 2,
     LOOKUP: 2,
+    GOOGLE_SEARCH: 2,
 }
 _PER_ENTITY = frozenset({AMAZON_SEARCH, AMAZON_REVIEWS, LINKEDIN_SEARCH, POSTS})
 
@@ -123,6 +134,83 @@ def _key(config: Dict[str, Any]) -> tuple[Optional[str], Optional[str]]:
 def is_available(config: Dict[str, Any]) -> bool:
     """The single availability check shared by the run and doctor."""
     return bool(str(config.get(KEY_VAR) or "").strip())
+
+
+def disclosure(config: Dict[str, Any]) -> str:
+    """The saved disclosure answer: "accepted", "declined", or "" (not yet asked).
+
+    Any other value reads as not yet asked, so a typo never turns defaults on.
+    """
+    value = str(config.get(DISCLOSURE_VAR) or "").strip().lower()
+    return value if value in (DISCLOSURE_ACCEPTED, DISCLOSURE_DECLINED) else ""
+
+
+def is_accepted(config: Dict[str, Any]) -> bool:
+    """A treg key with the disclosure accepted: LinkedIn runs by default and
+    person runs read through treg without a LinkedIn opt-in. Without it the
+    key keeps v4.10.0 behavior (every lane opt-in)."""
+    return is_available(config) and disclosure(config) == DISCLOSURE_ACCEPTED
+
+
+def disclosure_pending(config: Dict[str, Any]) -> bool:
+    """A treg key whose one-time disclosure has not been answered yet."""
+    return is_available(config) and not disclosure(config)
+
+
+# Printed to stderr by ``--diagnose`` (whose JSON shape is frozen) while the
+# disclosure is pending. The host asks once and records the answer; nothing
+# turns on until it is accepted.
+DISCLOSURE_PENDING_NOTICE = (
+    "[last30days] treg-disclosure-pending: a TREG_API_KEY is set but the one-time "
+    "treg question is unanswered, so LinkedIn and Amazon stay opt-in. Ask its "
+    "existing-key question (setup-wizard.md, \"treg offer\") and record the answer with "
+    "`setup --treg-disclosure accepted` or `declined`."
+)
+
+
+def _balance_path():
+    return env.CONFIG_DIR / BALANCE_FILENAME if env.CONFIG_DIR is not None else None
+
+
+def out_of_balance() -> Optional[str]:
+    """When the last treg answer was a 402, its time (ISO 8601); else None."""
+    path = _balance_path()
+    if path is None or not path.exists():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(payload, dict) or payload.get("state") != health.PAYMENT_REQUIRED:
+        return None
+    return str(payload.get("at") or "") or None
+
+
+def balance_marker_state() -> str:
+    """The marker's presence and mtime ("" when absent), for cache keys."""
+    path = _balance_path()
+    try:
+        return f"{path.stat().st_mtime_ns}" if path is not None and path.exists() else ""
+    except OSError:
+        return ""
+
+
+def _record_balance(out: bool) -> None:
+    """Persist (or clear) the out-of-balance marker doctor reads. Never raises."""
+    path = _balance_path()
+    if path is None:
+        return
+    try:
+        if out:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            private_files.replace_private_text(
+                path, json.dumps({"state": health.PAYMENT_REQUIRED, "at": at}),
+            )
+        elif path.exists():
+            path.unlink()
+    except OSError as exc:
+        _log(f"could not save treg balance state: {type(exc).__name__}")
 
 
 def caps_for(config: Dict[str, Any]) -> Dict[str, int]:
@@ -217,6 +305,7 @@ class TregClient:
         self._free = True
         self._free_spent: set[str] = set()
         self.free_used_up = False
+        self._balance_checked = False
 
     def calls_made(self, endpoint: str) -> int:
         with self._lock:
@@ -299,6 +388,17 @@ class TregClient:
             headers=_ROUTE_HEADERS, sensitive=True, extract=_people,
         )
 
+    # -- Google ---------------------------------------------------------
+
+    def google_search(self, query: str, *, deadline_monotonic: Optional[float]) -> Dict[str, Any]:
+        """Google organic results. ``data`` is the routed row list
+        (``url``, ``title``, ``snippet``). The query may hold a person's name,
+        so the call is marked sensitive."""
+        return self.call(
+            GOOGLE_SEARCH, {"q": query}, deadline_monotonic=deadline_monotonic,
+            headers=_ROUTE_HEADERS, sensitive=True, extract=_output_rows("results"),
+        )
+
     # -- transport ------------------------------------------------------
 
     def _claim(self, endpoint: str) -> Optional[Dict[str, Any]]:
@@ -354,6 +454,7 @@ class TregClient:
             outcome = self._call_paid(url, body, request_headers, deadline_monotonic, sensitive)
         if outcome["status"] != OK:
             return self._finish(endpoint, outcome, started)
+        self._balance_ok()
 
         response = outcome["data"]
         charged = None
@@ -451,6 +552,15 @@ class TregClient:
             return _result(ERROR, detail=detail), False
         return _result(OK, response), False
 
+    def _balance_ok(self) -> None:
+        """A paid answer clears a saved 402 marker, once per client."""
+        # File writes stay under the lock so a sibling 402 cannot be erased.
+        with self._lock:
+            if self._balance_checked or self.stopped == OUT_OF_CREDITS:
+                return
+            self._balance_checked = True
+            _record_balance(False)
+
     def _failure(self, exc: "http.HTTPError"):
         code = exc.status_code
         state = exc.outcome_state
@@ -458,6 +568,8 @@ class TregClient:
         if state == health.PAYMENT_REQUIRED or code == 402:
             with self._lock:
                 self.stopped = OUT_OF_CREDITS
+                self._balance_checked = True
+                _record_balance(True)
             return _result(OUT_OF_CREDITS, detail=detail), False
         if state == health.AUTH_FAILED:
             return _result(AUTH_FAILED, detail=detail), False

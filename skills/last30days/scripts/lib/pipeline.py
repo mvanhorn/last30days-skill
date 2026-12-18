@@ -1004,9 +1004,13 @@ def available_sources(
     # consent pattern as Perplexity). Unlike tiktok/instagram, which are
     # offered during SKILL.md Step 0 onboarding, LinkedIn is power-user-only
     # and must not silently activate for existing SCRAPECREATORS_API_KEY
-    # holders. TREG_API_KEY runs it when no ScrapeCreators key is set.
+    # holders. TREG_API_KEY runs it when no ScrapeCreators key is set. An
+    # accepted treg disclosure is the consent that makes it default-on; a
+    # ScrapeCreators key, when set, still serves the search.
     if (config.get("SCRAPECREATORS_API_KEY") or treg.is_available(config)) and (
-        "linkedin" in include_sources or (requested_sources and "linkedin" in requested_sources)
+        "linkedin" in include_sources
+        or (requested_sources and "linkedin" in requested_sources)
+        or treg.is_accepted(config)
     ):
         available.append("linkedin")
     # The person's own LinkedIn posts: a person run only, with a profile read
@@ -1032,7 +1036,9 @@ def available_sources(
     # for it: the model per-run via --search, or the user durably via
     # INCLUDE_SOURCES=amazon. Never inferred from topic shape: the engine
     # misroutes most shopping phrasings, and auto-firing would spend a key
-    # owner's credits on runs that have nothing to do with products.
+    # owner's credits on runs that have nothing to do with products. An
+    # accepted treg disclosure does not change this: the host asks per run
+    # for product topics, so planner and fallback runs never reach Amazon.
     if amazon.backend(config) is not None and (
         "amazon" in include_sources or (requested_sources and "amazon" in requested_sources)
     ):
@@ -3620,6 +3626,10 @@ def run(
         # stream, so retrieval, thin retry and finalize agree and a treg run
         # shares one capped client.
         amazon.run_backend(config)
+    if "linkedin" in available:
+        # Same for LinkedIn: whether a proxied ScrapeCreators key or treg
+        # serves depends on the run's --search list, known only here.
+        linkedin.run_search_backend(config, requested_sources)
     if not jobs_past_window and "jobs" in available and any(
         "jobs" in subquery.sources for subquery in plan.subqueries
     ):
@@ -5931,13 +5941,16 @@ def _person_posts_mode(
     """How this run reads the person's posts: "treg", "stored", "deepline", or None.
 
     Only a person run whose LinkedIn profile was read from an anchored URL
-    qualifies. treg goes first when its key is set and the treg consent rule
-    holds (LinkedIn opted in or the URL supplied, and linkedin not excluded).
+    qualifies, and never with linkedin in EXCLUDE_SOURCES (on any backend).
+    treg goes first when its key is set and the treg consent rule holds
+    (LinkedIn opted in, the URL supplied, or the treg disclosure accepted).
     Otherwise a ScrapeCreators profile read already returned the posts
     ("stored"), or a Deepline key reads them ("deepline").
     """
     ctx = config.get("_person")
     if ctx is None or ctx.linkedin_status != person.LINKEDIN_CHECKED or not ctx.linkedin_url:
+        return None
+    if person_linkedin.linkedin_excluded(config):
         return None
     profile = ctx.profile or {}
     if person_linkedin.treg_allowed(
@@ -6384,6 +6397,16 @@ def _paid_lanes_asked_for(
     ]
 
 
+def _linkedin_on_only_by_treg(
+    config: dict[str, Any], requested_sources: list[str] | None,
+) -> bool:
+    """LinkedIn is available only because of an accepted treg disclosure:
+    neither INCLUDE_SOURCES nor --search asked for it."""
+    if "linkedin" in env.include_sources(config) or "linkedin" in (requested_sources or ()):
+        return False
+    return treg.is_accepted(config)
+
+
 def _backfill_lane_can_run(
     source: str,
     config: dict[str, Any] | None,
@@ -6422,6 +6445,12 @@ def _ensure_unplanned_lanes_in_host_plan(
     missing = []
     for source in candidates:
         if source not in available or source in planned or source in missing:
+            continue
+        if source == "linkedin" and source not in asked and _linkedin_on_only_by_treg(
+            config or {}, requested_sources,
+        ):
+            # The host judges LinkedIn's relevance; an accepted treg key
+            # alone never backfills it into a plan that left it out.
             continue
         if source in asked or _backfill_lane_can_run(
             source, config, requested_sources, trustpilot_domain,
@@ -9707,8 +9736,9 @@ def _retrieve_stream_impl(
             )
     if source == "linkedin":
         token = config.get("SCRAPECREATORS_API_KEY", "")
-        if not token and treg.is_available(config):
-            # No ScrapeCreators key: the same search and author enrichment on treg.
+        if linkedin.run_search_backend(config) == linkedin.TREG:
+            # No personal ScrapeCreators key (or only the proxy, with LinkedIn
+            # on through the treg disclosure): search and enrich on treg.
             li_deadline = time.monotonic() + linkedin.SEARCH_BUDGET_SECONDS
             research_deadline = config.get("_research_deadline")
             if isinstance(research_deadline, (int, float)):

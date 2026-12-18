@@ -64,6 +64,8 @@ Auto setup gives you the core sources free in about 30 seconds:
 
 Want TikTok and Instagram too? ScrapeCreators adds those (10,000 free calls, scrapecreators.com). No kickbacks, no affiliation.
 
+Want LinkedIn posts and people, and Amazon reviews for shopping questions? Setup then offers a treg sign-in with GitHub; calls are billed to your treg team's balance.
+
 Power users can turn on more sources in the Manual Setup guide (LinkedIn, Bluesky, Perplexity, and others) - each needs its own credential, so they are off by default."""
 
 

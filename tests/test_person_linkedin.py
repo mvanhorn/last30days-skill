@@ -33,6 +33,7 @@ TREG_PROFILE = f"{TREG}/treg.linkedin.user.profile"
 TREG_LOOKUP = f"{TREG}/treg.linkedin.search.people"
 TREG_KEY = {"TREG_API_KEY": "treg-test-token"}
 TREG_OPTED_IN = {**TREG_KEY, "INCLUDE_SOURCES": "linkedin"}
+TREG_ACCEPTED = {**TREG_KEY, "TREG_DISCLOSURE": "accepted"}
 TREG_URL = "https://www.linkedin.com/in/dana-okafor-nwf"
 NAMESAKE_URL = "https://www.linkedin.com/in/dana-okafor-chef"
 FIXTURES = Path(__file__).parent / "fixtures" / "treg"
@@ -754,8 +755,69 @@ class TestTreg:
         ctx = _ctx(linkedin=TREG_URL)
         _resolve(ctx, {**TREG_OPTED_IN, "EXCLUDE_SOURCES": "linkedin"})
         assert http_fake.calls == []
-        assert ctx.linkedin_status == "no key"
+        assert ctx.linkedin_status == "excluded"
         assert TREG_URL in ctx.anchors
+
+    @pytest.mark.parametrize("config", [
+        {**TREG_ACCEPTED},
+        {**DEEPLINE_KEY},
+        {**DEEPLINE_KEY, **TREG_ACCEPTED},
+        {**SC_KEY, "INCLUDE_SOURCES": "linkedin"},
+        {**DEEPLINE_KEY, **EXA_KEY},
+    ])
+    @pytest.mark.parametrize("flags", [{"linkedin": TREG_URL}, {"employer": EMPLOYER}])
+    def test_excluded_linkedin_blocks_every_backend(self, fake, config, flags):
+        http_fake = fake(
+            lookup=LOOKUP_URL, profiles={TREG_URL: _profile(TREG_URL, "Northwind Freight")},
+            treg_people=[_person_row(TREG_URL, "VP Operations", "Northwind Freight")],
+        )
+        ctx = _ctx(**flags)
+        _resolve(ctx, {**config, "EXCLUDE_SOURCES": "linkedin"})
+        assert http_fake.calls == []
+        assert ctx.linkedin_status == "excluded"
+        assert ctx.profile == {}
+
+    def test_accepted_disclosure_is_consent_without_an_opt_in(self, fake):
+        http_fake = fake(
+            treg_people=[_person_row(TREG_URL, "VP Operations", "Northwind Freight")],
+            treg_profiles={"dana-okafor-nwf": _treg_profile()},
+        )
+        ctx = _ctx(employer=EMPLOYER)
+        _resolve(ctx, TREG_ACCEPTED)
+        assert len(http_fake.to(TREG_LOOKUP)) == 1
+        assert http_fake.treg_profile_reads == ["dana-okafor-nwf"]
+        assert ctx.linkedin_status == "checked"
+        assert ctx.profile["source"] == "treg"
+
+    @pytest.mark.parametrize("answer", ["declined", "", "yes"])
+    def test_unaccepted_disclosure_keeps_the_opt_in(self, fake, answer):
+        http_fake = fake()
+        ctx = _ctx(employer=EMPLOYER)
+        _resolve(ctx, {**TREG_KEY, "TREG_DISCLOSURE": answer})
+        assert http_fake.calls == []
+        assert ctx.linkedin_status == "no key"
+
+    def test_accepted_treg_with_deepline_keeps_the_deepline_lookup(self, fake):
+        http_fake = fake(lookup=LOOKUP_URL, profiles={LOOKUP_URL: _profile(LOOKUP_URL, "Northwind Freight")})
+        ctx = _ctx(employer=EMPLOYER)
+        _resolve(ctx, {**DEEPLINE_KEY, **TREG_ACCEPTED})
+        assert len(http_fake.lookups) == 1
+        assert http_fake.treg_calls == []
+        assert ctx.profile["source"] == "deepline"
+
+    def test_accepted_treg_with_deepline_keeps_the_deepline_supplied_read(self, fake):
+        http_fake = fake(profiles={TREG_URL: _profile(TREG_URL, "Northwind Freight")})
+        ctx = _ctx(linkedin=TREG_URL)
+        _resolve(ctx, {**DEEPLINE_KEY, **TREG_ACCEPTED})
+        assert http_fake.profile_reads == [TREG_URL]
+        assert http_fake.treg_calls == []
+
+    def test_accepted_personal_email_alone_makes_no_treg_lookup(self, fake):
+        http_fake = fake()
+        ctx = _ctx(email="dana@gmail.com")
+        _resolve(ctx, TREG_ACCEPTED)
+        assert http_fake.calls == []
+        assert ctx.linkedin_status == "profile not found"
 
     def test_personal_email_alone_makes_no_treg_lookup(self, fake):
         http_fake = fake()

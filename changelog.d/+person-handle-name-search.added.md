@@ -1,0 +1,1 @@
+A person run with a treg key now finds the person's X and GitHub handles by name when the host passed none and their own links named none. It searches `<name> site:x.com` and `<name> github` through treg's Google search and uses a profile only when its title carries the exact name and no second profile does. The report labels these handles a likely match found by name search.

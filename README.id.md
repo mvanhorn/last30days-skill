@@ -22,7 +22,7 @@
 
 **Mesin pencari sosial agentik #1 — dinilai berdasarkan upvote, like, view, dan uang sungguhan, bukan oleh editor.**
 
-README ini mengikuti pipeline v4 saat ini. Spesifikasi runtime skill ada di [skills/last30days/SKILL.md](skills/last30days/SKILL.md), yang menjadi sumber kebenaran untuk perilaku perintah dan setup terbaru.
+README ini mengikuti pipeline v5 saat ini. Spesifikasi runtime skill ada di [skills/last30days/SKILL.md](skills/last30days/SKILL.md), yang menjadi sumber kebenaran untuk perilaku perintah dan setup terbaru.
 
 **Claude Code (direkomendasikan — update otomatis lewat marketplace):**
 ```
@@ -80,7 +80,7 @@ Jika Anda akan bertemu seorang CEO, sudahkah Anda membaca semua tweet dan transk
 | **arXiv** | Paper di balik hype. Riset baru dalam rentang waktu tersebut, gratis, tanpa API key. Aktif otomatis jika `arxiv-pp-cli` ada di PATH (setup pertama kali akan menginstalnya). |
 | **Techmeme** | Lapisan editorial berita teknologi, dibatasi pada 30 hari Anda. Gratis, tanpa API key. Aktif otomatis jika `techmeme-pp-cli` ada di PATH (setup pertama kali akan menginstalnya). |
 | **Yahoo Finance** | Cara pasar membaca sebuah perusahaan. Pergerakan harga saham selama 30 hari Anda, berdampingan dengan S&P 500 untuk saham yang tercatat di AS. Gratis, tanpa API key. Muncul jika topik Anda adalah perusahaan tercatat atau orang yang memimpinnya dan `yahoo-finance-pp-cli` ada di PATH (setup pertama kali akan menginstalnya). |
-| **LinkedIn** | Sinyal profesional. Post dan artikel, dengan artikel diberi bobot sebagai sinyal tinggi. |
+| **LinkedIn** | Sinyal profesional. Post dan artikel, dengan artikel diberi bobot sebagai sinyal tinggi. Aktif secara default dengan key treg. |
 | **Meta Ads** | Apa yang dibayar sebuah brand untuk disampaikan. Materi iklan Meta yang aktif dan diluncurkan bulan ini, lengkap dengan copy, kode promo, dan transkrip ucapan. |
 | **StockTwits** | Sentimen trader. Aktif otomatis jika topik Anda adalah ticker atau kripto. |
 | **Threads** | Lapisan teks pasca-Twitter. Percakapan dari kreator dan brand. |
@@ -94,7 +94,7 @@ Jika Anda akan bertemu seorang CEO, sudahkah Anda membaca semua tweet dan transk
 | **Truth Social** | Post dicari dengan `TRUTHSOCIAL_TOKEN`; tersedia jika sudah terautentikasi. |
 | **Telegram** | Post publik dari channel tertentu. Opt-in; membutuhkan `SCRAPECREATORS_API_KEY` dan daftar channel. Tanpa penemuan berdasarkan kata kunci. |
 | **Trustpilot** | TrustScore perusahaan, jumlah ulasan, dan ringkasan AI dari feedback pelanggan. Opt-in; membutuhkan `trustpilot-pp-cli` di PATH dan sesi yang dapat digunakan. |
-| **Amazon** | Rating produk, harga, dan ulasan pelanggan. Opt-in; membutuhkan CLI `brightdata` yang sudah terautentikasi dan menggunakan kredit Bright Data Anda. |
+| **Amazon** | Rating produk, harga, dan ulasan pelanggan. Dengan key treg, amazon.com berjalan untuk pertanyaan tentang produk dan belanja; toko lain membutuhkan CLI `brightdata` yang sudah terautentikasi dan menggunakan kredit Bright Data Anda. |
 | **DripStack** | Newsletter keuangan dan tulisan analis lewat API publik tanpa key. Opt-in dengan `--search dripstack` atau `INCLUDE_SOURCES=dripstack`. |
 | **Halaman lowongan / karier** | Posisi apa yang sedang direkrut sebuah perusahaan, dibaca dari halaman kariernya sendiri (Workday, Apple, Amazon, Google, Microsoft, Netflix, Oracle, dan lainnya). Riset tentang perusahaan membacanya secara otomatis, dan posisi yang mengisyaratkan sesuatu yang belum diumumkan menjadi Jobs Page Secret Signals. Juga dipilih dengan `--hiring-signals`, `--search jobs`, atau rencana riset. |
 | **Paten** | Pengajuan paten AS terbaru sebuah perusahaan, sebagai bukti apa yang sedang dibangunnya sebelum dirilis. Gratis, tanpa API key. Muncul jika topik Anda adalah perusahaan. Sebuah pengajuan baru menjadi Patent Secret Signal jika tidak sesuai dengan karakter perusahaan tersebut atau menggambarkan sesuatu yang belum dirilis atau diumumkan. |
@@ -126,6 +126,15 @@ Sintesis mengurutkan berdasarkan apa yang benar-benar direspons orang sungguhan.
 **Untuk mempelajari sesuatu dengan cepat.** `/last30days Nano Banana Pro prompting` - Prompt berstruktur JSON menggantikan tag soup. Format bersarang dari @pictsbyai mencegah "concept bleeding." Workflow edit-dulu mengalahkan regenerasi. Lalu ia menuliskan prompt siap produksi untuk Anda, menggunakan persis apa yang menurut komunitas berhasil.
 
 ## Yang baru
+
+v5 dibuat untuk dua pekerjaan: memeriksa produk sebelum membelinya, dan mencari tahu tentang seseorang dan perusahaannya sebelum rapat. Bukti barunya adalah ulasan Amazon dan LinkedIn, dibaca lewat treg:
+
+- Sebelum membeli: tanyakan sebuah produk dan laporan akan menambahkan rating, harga, dan ulasan tertulis dari Amazon (amazon.com) ke apa yang dikatakan Reddit, YouTube, dan TikTok.
+- Sebelum rapat: pencarian orang (`--employer`, `--linkedin`, atau `--email`) membaca profil LinkedIn, riwayat jabatan, dan post terbaru orang itu, di samping apa yang sedang dikerjakan perusahaannya.
+- Satu kali masuk: setup pertama menawarkan `treg login --github --source last30days` (masuk dengan GitHub) tepat setelah langkah ScrapeCreators. Dengan key itu, LinkedIn aktif secara default, dan Amazon hanya berjalan untuk pertanyaan tentang produk dan belanja.
+- Biaya: panggilan ditagihkan ke saldo tim treg Anda. Dengan harga katalog, kira-kira $0.001-0.004 per pencarian orang di LinkedIn, $0.002-0.004 per pencarian post LinkedIn, $0.0135 per pencarian produk Amazon, dan $0.00015 per pengambilan ulasan. $10 cukup untuk sekitar 2.500 pencarian orang, atau 650-700 pencarian Amazon dengan kedalaman default (satu pencarian plus tiga pengambilan ulasan).
+- Sudah punya key treg: run v5 pertama akan bertanya sekali. Jawabannya disimpan sebagai `TREG_DISCLOSURE` (`accepted` atau `declined`) di `~/.config/last30days/.env`; ubah baris itu untuk menggantinya. Menolak mempertahankan perilaku v4.
+- Sebelum upgrade: `EXCLUDE_SOURCES=linkedin` sekarang menghentikan setiap pembacaan LinkedIn tentang seseorang, termasuk pencarian Deepline.
 
 v4 membaca apa yang dilakukan sebuah perusahaan sebelum diumumkan, dan membuat setiap laporan lebih mudah dikutip:
 
@@ -289,6 +298,7 @@ Platform-platform ini tidak saling terhubung. X tidak tahu apa pendapat Reddit. 
 | YouTube | `brew install yt-dlp` | Gratis |
 | Bluesky | App password dari bsky.app | Gratis |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + komentar YouTube | Key ScrapeCreators | 10.000 panggilan gratis, lalu PAYG |
+| LinkedIn (post dan orang) + ulasan Amazon (amazon.com) | Key treg: setup pertama menawarkan `treg login --github --source last30days` | Ditagih per panggilan ke saldo tim treg Anda: sekitar $0.001-0.004 per pencarian LinkedIn, $0.0135 per pencarian Amazon, $0.00015 per pengambilan ulasan |
 | TikTok (dan Instagram, sebisanya) tanpa key | `yt-dlp`, digunakan jika key ScrapeCreators tidak diatur; hasil lebih sedikit, tanpa komentar | Gratis |
 | Xiaohongshu (RED) | Jalankan plugin browser x-mcp yang sudah login atau layanan `xiaohongshu-mcp` dan opt-in dengan `--search xhs` per run atau `INCLUDE_SOURCES=xiaohongshu` di `.env`; last30days otomatis memeriksa `http://localhost:18060` lalu `http://host.docker.internal:18060`, atau gunakan `XIAOHONGSHU_API_BASE` untuk URL kustom | Tanpa API key last30days; bergantung pada layanan sesi browser lokal Anda |
 | DripStack (newsletter keuangan premium) | Opt-in: `--search dripstack` per run, atau `INCLUDE_SOURCES=dripstack` di `.env` | Tanpa key; API pencarian publik gratis |
@@ -372,6 +382,8 @@ Lihat [CONTRIBUTING.md](CONTRIBUTING.md) untuk membuka PR, [CONTRIBUTORS.md](CON
 ## Penanganan data
 
 Secara default skill berjalan sepenuhnya di mesin Anda — tidak ada data yang keluar kecuali ke API pencarian yang Anda panggil (Reddit, ScrapeCreators, dll.).
+
+**treg.** Dengan key treg, treg (`treg.to`) menerima query pencarian Anda dan, pada pencarian orang, nama orang, pemberi kerja, dan handle LinkedIn. Panggilan ditagihkan ke saldo tim treg Anda. `TREG_DISCLOSURE=declined` di `~/.config/last30days/.env` membuat LinkedIn dan Amazon hanya berjalan jika diaktifkan secara eksplisit, dan `EXCLUDE_SOURCES=linkedin,amazon` mematikan keduanya.
 
 **Reranking.** Dalam mode default `auto`, engine menggunakan kredensial yang tersedia untuk memilih provider reasoning. Ini termasuk key yang diwarisi dari shell Anda (`OPENAI_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`, `GOOGLE_API_KEY`, `GEMINI_API_KEY`, atau `GOOGLE_GENAI_API_KEY`), termasuk key yang Anda atur untuk tool lain. Jika sebuah provider terpilih, engine mengirimkan topik riset dan cuplikan yang masuk shortlist ke provider tersebut untuk penilaian relevansi. Jika tidak ada provider reasoning yang tersedia, penilaian tetap dilakukan secara lokal. Lihat [prioritas provider reasoning](CONFIGURATION.md#reasoning-provider-priority) untuk urutan pemilihan dan cara menjaga reranking tetap lokal.
 

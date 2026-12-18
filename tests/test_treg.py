@@ -760,3 +760,82 @@ def test_no_free_retry_once_another_call_stopped_the_run_during_the_wait(transpo
 
     assert result["status"] == treg.OUT_OF_CREDITS
     assert _urls(fake) == [treg.AMAZON_REVIEWS + FREE]
+# --- The one-time disclosure: pending until answered, surfaced on --diagnose ---
+
+
+@pytest.mark.parametrize(
+    ("config", "pending"),
+    [
+        ({}, False),
+        ({"TREG_DISCLOSURE": "accepted"}, False),
+        ({"TREG_API_KEY": "dummy-treg-key"}, True),
+        ({"TREG_API_KEY": "dummy-treg-key", "TREG_DISCLOSURE": "bogus"}, True),
+        ({"TREG_API_KEY": "dummy-treg-key", "TREG_DISCLOSURE": "accepted"}, False),
+        ({"TREG_API_KEY": "dummy-treg-key", "TREG_DISCLOSURE": "declined"}, False),
+    ],
+)
+def test_disclosure_pending_only_for_a_key_without_an_answer(config, pending):
+    assert treg.disclosure_pending(config) is pending
+
+
+def _diagnose_stderr(config: dict, monkeypatch) -> tuple[int, dict, str]:
+    import contextlib
+    import sys
+    from contextlib import redirect_stderr, redirect_stdout
+    from unittest import mock
+
+    import last30days as cli
+
+    for name in ("LAST30DAYS_API_KEY", "LAST30DAYS_API_BASE"):
+        monkeypatch.delenv(name, raising=False)
+    status = {"installed": False, "authenticated": False, "username": None, "can_install": True}
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(mock.patch.object(cli.env, "get_config", return_value=dict(config)))
+        stack.enter_context(mock.patch("lib.bird_x.get_bird_status", return_value=status))
+        stack.enter_context(mock.patch("lib.bird_x.is_bird_installed", return_value=False))
+        stack.enter_context(mock.patch("lib.bird_x.set_credentials", lambda *a, **k: None))
+        stack.enter_context(mock.patch("lib.xurl_x.is_available", return_value=False))
+        stack.enter_context(mock.patch("lib.xurl_x.has_stored_auth", return_value=False))
+        stack.enter_context(mock.patch.object(sys, "argv", ["last30days.py", "--diagnose"]))
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            rc = cli.main()
+    return rc, json.loads(stdout.getvalue()), stderr.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("config", "surfaced"),
+    [
+        ({"TREG_API_KEY": "dummy-treg-key-not-real"}, True),
+        ({"TREG_API_KEY": "dummy-treg-key-not-real", "TREG_DISCLOSURE": "accepted"}, False),
+        ({"TREG_API_KEY": "dummy-treg-key-not-real", "TREG_DISCLOSURE": "declined"}, False),
+        ({"TREG_DISCLOSURE": "declined"}, False),
+        ({}, False),
+    ],
+)
+def test_diagnose_surfaces_a_pending_disclosure_on_stderr_only(config, surfaced, monkeypatch):
+    """A key with no answer prints the pending notice the host acts on; the
+    frozen --diagnose JSON carries no new key either way, and no key value
+    ever reaches the notice."""
+    rc, payload, err = _diagnose_stderr(config, monkeypatch)
+    assert rc == 0
+    assert "treg_disclosure" not in json.dumps(payload).lower()
+    assert ("treg-disclosure-pending" in err) is surfaced
+    assert "dummy-treg-key-not-real" not in err
+    if surfaced:
+        assert "setup --treg-disclosure accepted" in err
+
+
+def test_diagnose_on_the_hosted_route_does_not_ask(monkeypatch):
+    from lib import env as env_mod
+
+    monkeypatch.setattr(env_mod, "hosted_backend_configured", lambda *a, **k: True)
+    rc, _, err = _diagnose_stderr({"TREG_API_KEY": "dummy-treg-key-not-real"}, monkeypatch)
+    assert rc == 0
+    assert "treg-disclosure-pending" not in err
+
+
+def test_pending_notice_names_no_free_access():
+    lowered = treg.DISCLOSURE_PENDING_NOTICE.lower()
+    for word in ("free", "grant", "bonus", "credit"):
+        assert word not in lowered

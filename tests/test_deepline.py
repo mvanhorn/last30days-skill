@@ -571,3 +571,29 @@ def test_doctor_names_both_person_run_providers_when_both_keys_are_set():
     )
     assert record["status"] == "ok"
     assert "treg" in record["note"] and "Deepline" in record["note"]
+
+
+def test_doctor_names_treg_as_the_person_backend_when_accepted():
+    record = doctor._SOURCE_BUILDERS["deepline"](
+        {"TREG_API_KEY": "treg-test-token", "TREG_DISCLOSURE": "accepted"}
+    )
+    assert record["status"] == "ok"
+    assert record["active_backend"] == "treg"
+    assert "no LinkedIn opt-in" in record["note"]
+
+
+def test_doctor_keeps_deepline_as_the_lookup_backend_with_an_accepted_treg_key():
+    record = doctor._SOURCE_BUILDERS["deepline"](
+        {"TREG_API_KEY": "treg-test-token", "TREG_DISCLOSURE": "accepted", "DEEPLINE_API_KEY": "dl"}
+    )
+    assert record["status"] == "ok"
+    assert record["active_backend"] == "deepline"
+    assert "Deepline keeps the name lookup" in record["note"]
+
+
+def test_doctor_person_lane_is_excluded_with_linkedin():
+    record = doctor._SOURCE_BUILDERS["deepline"](
+        {"DEEPLINE_API_KEY": "dl", "EXCLUDE_SOURCES": "linkedin"}
+    )
+    assert record["status"] == "excluded"
+    assert "remove linkedin from EXCLUDE_SOURCES" in record["fix"]

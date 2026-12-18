@@ -2831,6 +2831,7 @@ _PERSON_BIO_FENCE = re.compile(r"^\s*<untrusted_content>\s*|\s*</untrusted_conte
 _LINKEDIN_STATUS_LINES = {
     person.LINKEDIN_CHECKED: "LinkedIn: checked",
     person.LINKEDIN_NO_KEY: "LinkedIn: not checked (no key)",
+    person.LINKEDIN_EXCLUDED: "LinkedIn: not checked (excluded)",
 }
 
 
@@ -2853,16 +2854,19 @@ def _person_links(profile_artifact: dict, profile: dict, bio: dict) -> list[str]
     """Handles and sites the profile or bio page named, each made safe."""
     links: list[str] = []
     handles = profile_artifact.get("derived_handles")
+    searched = profile_artifact.get("searched_handles")
+    searched = set(searched) if isinstance(searched, list) else set()
     for key, value in (handles if isinstance(handles, dict) else {}).items():
         value = str(value or "").strip()
         if not value:
             continue
+        hedge = " (likely match, found by name search)" if key in searched else ""
         if value.lower().startswith(("http://", "https://")):
             links.append(_markdown_url_link(value))
         elif key == "x":
-            links.append("X @" + _person_text(value.lstrip("@"), _PERSON_SHORT_CHARS))
+            links.append("X @" + _person_text(value.lstrip("@"), _PERSON_SHORT_CHARS) + hedge)
         elif key == "github":
-            links.append("GitHub " + _person_text(value, _PERSON_SHORT_CHARS))
+            links.append("GitHub " + _person_text(value, _PERSON_SHORT_CHARS) + hedge)
         else:
             links.append(_person_text(f"{key} {value}", _PERSON_SHORT_CHARS))
     for url in [*(bio.get("links") or []), *(profile.get("websites") or [])]:
@@ -3139,7 +3143,11 @@ def _person_profile_block(report: schema.Report) -> list[str]:
         links = _person_links(profile_artifact, profile, bio)
         if links:
             out.append(
-                "- Links found on the profile or bio page, not confirmed as this person's: "
+                (
+                    "- Links found on the profile, bio page or by name search, not confirmed as this person's: "
+                    if profile_artifact.get("searched_handles")
+                    else "- Links found on the profile or bio page, not confirmed as this person's: "
+                )
                 + ", ".join(links)
             )
 

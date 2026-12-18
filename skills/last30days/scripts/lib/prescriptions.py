@@ -49,6 +49,8 @@ TREG_STORE_KEY_CLI = (
     "print(json.loads((pathlib.Path.home()/'.treg/config.json').read_text())['token'])\" | "
     f"{ENGINE_CLI} setup --store-key TREG_API_KEY"
 )
+# Records the one-time treg disclosure answer (see ``treg.disclosure``).
+TREG_ACCEPT_CLI = f"{ENGINE_CLI} setup --treg-disclosure accepted"
 
 # U1 owns these remediation strings; reference them instead of restating.
 _YTDLP_BREW_INSTALL, _YTDLP_BREW_REINSTALL = health.static_prescription("yt-dlp", "brew")
@@ -88,7 +90,7 @@ REGISTRY: Dict[Tuple[str, str], Prescription] = dict((
         cause="TREG_API_KEY is not set",
         fix_nl=(
             f"get a treg key (paid per call): install the treg CLI if it is missing ({TREG_SETUP_URL}), "
-            f"run `{TREG_LOGIN_CLI}`, then store the key for last30days"
+            f"run `{TREG_LOGIN_CLI}`, store the key for last30days, then run `{TREG_ACCEPT_CLI}`"
         ),
         fix_cli=TREG_STORE_KEY_CLI,
         anchor="api-keys-env",

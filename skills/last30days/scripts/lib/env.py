@@ -848,6 +848,10 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         # treg: one key for the treg backend behind Amazon reviews, LinkedIn
         # topic search, and LinkedIn person reads. Called directly, never proxied.
         ('TREG_API_KEY', None),
+        # The treg disclosure answer: unset (not yet asked), "accepted" (LinkedIn
+        # default-on, treg person reads, host-run Amazon for product topics) or
+        # "declined" (v4.10.0 behavior: opt-in only). Never asked again once set.
+        ('TREG_DISCLOSURE', None),
         # Bright Data CLI. Optional: the CLI normally owns its own auth via
         # `brightdata login`, so this only matters for users who prefer an
         # explicit key in a `.env` file or the keychain. Registered here so

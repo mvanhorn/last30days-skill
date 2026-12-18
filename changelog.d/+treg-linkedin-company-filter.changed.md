@@ -1,1 +1,1 @@
-treg-backed LinkedIn people lookups now send structured firstName, lastName, and keywordsCompany filters (with a name-and-employer fallback when a profile hides experience rows), parse location text from search rows, and stop retrying after a daily-cap 429.
+treg-backed LinkedIn people lookups now send first name, last name, and company filters (with a name-and-employer fallback when a profile hides experience rows), parse location text from search rows, and stop retrying after a daily-cap 429.
