@@ -192,6 +192,9 @@ def _person_profile_block(rendered: str) -> str:
 
 # The block's own lines, as render.py prints them.
 _PERSON_CONFIRMED = re.compile(r"^- Identity basis: ", re.MULTILINE)
+# A confirmed block carries profile facts; an employer-anchored run whose
+# LinkedIn read failed or was skipped has a basis line but none of these.
+_PERSON_PROFILE_FACTS = re.compile(r"^- (?:Current role|LinkedIn headline|Earlier roles)\b", re.MULTILINE)
 _PERSON_HEDGED = re.compile(r"^- Identity: likely match, not confirmed\.", re.MULTILINE)
 # A basis naming a past role that ended recently (person_linkedin._verify).
 _PERSON_PAST_ROLE = re.compile(r"^- Identity basis: .*\brecent position matches\b", re.MULTILINE)
@@ -210,9 +213,16 @@ def _person_lines(rendered: str) -> list[str]:
     if not block:
         return []
     heading = f"`{_PERSON_PROFILE_HEADING}`"
-    confirmed = bool(_PERSON_CONFIRMED.search(block))
-    hedged = not confirmed and bool(_PERSON_HEDGED.search(block))
-    if confirmed:
+    anchored = bool(_PERSON_CONFIRMED.search(block))
+    confirmed = anchored and bool(_PERSON_PROFILE_FACTS.search(block))
+    hedged = not anchored and bool(_PERSON_HEDGED.search(block))
+    if anchored and not confirmed:
+        opening = (
+            f"• Person bio: {heading} has no profile facts (the LinkedIn read failed or was "
+            "skipped). Open with the person as the user named them and say their career could "
+            "not be read; state no role, start date or employer history."
+        )
+    elif confirmed:
         opening = (
             f"• Person bio: {heading} confirms the identity. Open with a bold lead naming the "
             "current role and organization, with a start date only when the block gives one, "

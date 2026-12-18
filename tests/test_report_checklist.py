@@ -110,3 +110,15 @@ def test_person_rules_leave_the_other_checklist_lines_unchanged():
     without = _bullets(_checklist(render.render_compact(_report())))
     assert [line for line in with_profile if line in without] == without
     assert len(with_profile) - len(without) <= 5
+
+
+def test_anchored_run_without_a_profile_states_no_role():
+    block = _person_checklist(
+        identity_status="not checked", linkedin_status="failed", match_basis=[],
+        profile={}, posts_read=False,
+    )
+    opening = _bullet(block, "Person bio:")
+    assert "has no profile facts" in opening
+    assert "state no role" in opening
+    assert "bold lead" not in block
+    assert "real date" not in block
