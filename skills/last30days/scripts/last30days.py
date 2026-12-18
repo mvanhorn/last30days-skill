@@ -21,7 +21,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from pathlib import Path
 from typing import NamedTuple
 
@@ -61,7 +61,7 @@ SCRIPT_DIR = Path(__file__).parent.resolve()
 sys.path.insert(0, str(SCRIPT_DIR))
 
 from lib import company_resolve, competitors as competitors_mod, corpus, dates, discovery_handoff, env, fetch_memo, freshness, health, html_render, http, patents, permission_preflight, person, pipeline, proxy, reddit, reddit_arctic, reddit_discover, reddit_envelope, reddit_health, reddit_search, reddit_session, registers, render, report_checklist, schema, shortform_envelope, subproc, treg, ui, web_search_keyless, x_envelope, yahoo_finance
-from lib.private_files import replace_private_text
+from lib.private_files import replace_private_text, replace_staged_file
 
 atexit.register(subproc.cleanup_children)
 
@@ -459,29 +459,28 @@ def save_rendered_output(
         old_mode = out_path.stat().st_mode
     except FileNotFoundError:
         old_mode = None
-    # Keep writing directly to special destinations such as /dev/null.
-    stage = (
-        tempfile.TemporaryDirectory(dir=out_path.parent, prefix=".report-")
-        if old_mode is None or stat.S_ISREG(old_mode)
-        else nullcontext(None)
-    )
-    with stage as staging_dir:
-        target = Path(staging_dir) / "output" if staging_dir is not None else out_path
-        if private and staging_dir is None:
-            target.chmod(0o600)
+    if old_mode is not None:
+        if not stat.S_ISREG(old_mode):
+            with os.fdopen(os.open(out_path, os.O_WRONLY), "w", encoding="utf-8") as handle:
+                handle.write(rendered_content)
+            return out_path
+        # Rename checks directory permissions, so check write access without truncating.
+        os.close(os.open(out_path, os.O_WRONLY | getattr(os, "O_NONBLOCK", 0)))
+
+    with tempfile.TemporaryDirectory(dir=out_path.parent, prefix=".report-") as staging_dir:
+        target = Path(staging_dir) / "output"
         fd = os.open(
             target,
-            os.O_CREAT | os.O_TRUNC | os.O_WRONLY,
+            os.O_CREAT | os.O_EXCL | os.O_WRONLY,
             0o600 if private else 0o644,
         )
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             if private:
                 target.chmod(0o600)
-            elif old_mode is not None and staging_dir is not None:
+            elif old_mode is not None:
                 target.chmod(stat.S_IMODE(old_mode))
             handle.write(rendered_content)
-        if staging_dir is not None:
-            os.replace(target, out_path)
+        replace_staged_file(target, out_path)
     return out_path
 
 

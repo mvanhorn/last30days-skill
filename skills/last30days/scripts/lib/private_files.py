@@ -182,6 +182,22 @@ def _resolve_parent_only(path: Path, *, allow_root_owner: bool = False) -> Path:
     return resolved
 
 
+def replace_staged_file(source: str | Path, destination: Path) -> None:
+    """Retry only when a Windows reader briefly blocks atomic replacement."""
+    for retries_left in range(3, -1, -1):
+        try:
+            os.replace(source, destination)
+            return
+        except OSError as exc:
+            if (
+                not retries_left
+                or os.name != "nt"
+                or getattr(exc, "winerror", None) != _WINDOWS_SHARING_VIOLATION
+            ):
+                raise
+            time.sleep(0.05)
+
+
 def replace_private_text(path: Path, content: str) -> None:
     """Publish UTF-8 text atomically from an owner-only temporary file."""
     if os.name == "posix":
@@ -197,19 +213,7 @@ def replace_private_text(path: Path, content: str) -> None:
                 os.fchmod(staged.fileno(), 0o600)
             staged.write(content)
         _reject_symlink_or_nonregular(path)
-        # On Windows, a reader without delete sharing can briefly block atomic replacement.
-        for retries_left in range(3, -1, -1):
-            try:
-                os.replace(staged.name, path)
-                break
-            except OSError as exc:
-                if (
-                    not retries_left
-                    or os.name != "nt"
-                    or getattr(exc, "winerror", None) != _WINDOWS_SHARING_VIOLATION
-                ):
-                    raise
-                time.sleep(0.05)
+        replace_staged_file(staged.name, path)
     finally:
         Path(staged.name).unlink(missing_ok=True)
 

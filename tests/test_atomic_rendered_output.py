@@ -1,10 +1,12 @@
 """An unsuccessful --output replacement leaves the existing report intact."""
 
 from contextlib import contextmanager
+from types import SimpleNamespace
 
 import pytest
 
 import last30days as cli
+from lib import private_files
 
 
 def test_explicit_output_keeps_previous_report_on_mid_write(tmp_path, monkeypatch):
@@ -56,3 +58,54 @@ def test_explicit_output_replaces_content_at_expected_mode(tmp_path, private, ex
 
     assert destination.read_text(encoding="utf-8") == "{}"
     assert destination.stat().st_mode & 0o777 == expected_mode
+
+
+@pytest.mark.skipif(cli.os.name != "posix", reason="POSIX file modes")
+def test_explicit_output_respects_read_only_file(tmp_path):
+    destination = tmp_path / "report.md"
+    destination.write_text("old", encoding="utf-8")
+    destination.chmod(0o444)
+    if cli.os.access(destination, cli.os.W_OK):
+        pytest.skip("Current user can write read-only files")
+
+    with pytest.raises(PermissionError):
+        cli.save_rendered_output("new", str(destination))
+    assert destination.read_text(encoding="utf-8") == "old"
+
+
+@pytest.mark.skipif(cli.os.name != "posix", reason="POSIX device file")
+def test_private_output_to_devnull_leaves_device_alone(monkeypatch):
+    def forbid(*args, **kwargs):
+        pytest.fail("must not chmod or replace a device")
+
+    monkeypatch.setattr(cli.Path, "chmod", forbid)
+    monkeypatch.setattr(cli.os, "replace", forbid)
+    cli.save_rendered_output("discard", cli.os.devnull, private=True)
+
+
+@pytest.mark.parametrize("failures", [1, 4])
+def test_output_retries_windows_sharing_violation(tmp_path, monkeypatch, failures):
+    destination = tmp_path / "report.md"
+    destination.write_text("old", encoding="utf-8")
+    attempts = 0
+
+    def replace(source, target):
+        nonlocal attempts
+        attempts += 1
+        if attempts <= failures:
+            error = PermissionError("file busy")
+            error.winerror = 32
+            raise error
+        cli.os.replace(source, target)
+
+    monkeypatch.setattr(private_files, "os", SimpleNamespace(name="nt", replace=replace))
+    if failures == 1:
+        cli.save_rendered_output("new", str(destination))
+        assert destination.read_text(encoding="utf-8") == "new"
+        assert attempts == 2
+    else:
+        with pytest.raises(PermissionError, match="file busy"):
+            cli.save_rendered_output("new", str(destination))
+        assert destination.read_text(encoding="utf-8") == "old"
+        assert attempts == 4
+    assert list(tmp_path.iterdir()) == [destination]
