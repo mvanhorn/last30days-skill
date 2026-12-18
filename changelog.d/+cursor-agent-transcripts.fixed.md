@@ -1,1 +1,0 @@
-`library harvest --source cursor` now finds Cursor agent transcripts under `~/.cursor/projects/<project>/agent-transcripts/` and reads their `message.content` parts, so finished Cursor briefs are saved instead of skipped.
