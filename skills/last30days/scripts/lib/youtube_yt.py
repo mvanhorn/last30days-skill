@@ -37,6 +37,22 @@ DEPTH_CONFIG = {
     "deep": 40,
 }
 
+# Every yt-dlp call here reads metadata, captions or comments, never media.
+# Some player clients (the default android one now needs a PO token) return
+# no playable formats, and yt-dlp then fails the whole video with
+# "Requested format is not available". Format errors are irrelevant here.
+_YTDLP_NO_FORMATS_OK = "--ignore-no-formats-error"
+
+# YouTube search can put a channel card first even with the videos-only
+# filter (searching "openai" returns the OpenAI channel). Without --flat-playlist
+# yt-dlp expands that channel into every upload and the search times out.
+# playlist-match-filter makes yt-dlp apply --match-filters to such
+# unresolved entries; "!=?" keeps resolved videos, which have no ie_key.
+_YTDLP_SKIP_CHANNEL_RESULTS = (
+    "--compat-options", "playlist-match-filter",
+    "--match-filters", "ie_key!=?YoutubeTab",
+)
+
 TRANSCRIPT_LIMITS = {
     "quick": 0,
     "default": 2,
@@ -981,6 +997,8 @@ def _search_recent_uploads(
         "--dump-json",
         "--no-warnings",
         "--no-download",
+        _YTDLP_NO_FORMATS_OK,
+        *_YTDLP_SKIP_CHANNEL_RESULTS,
     ]
     try:
         result = _run_ytdlp(_wrap_ytdlp_cmd(cmd), timeout=timeout)
@@ -1053,6 +1071,8 @@ def search_youtube(
         "--dump-json",
         "--no-warnings",
         "--no-download",
+        _YTDLP_NO_FORMATS_OK,
+        *_YTDLP_SKIP_CHANNEL_RESULTS,
     ]
     cmd = _wrap_ytdlp_cmd(cmd)
 
@@ -1403,7 +1423,7 @@ def _fetch_transcript_ytdlp_via_ssh(
         f"{extractor}"
         f"{proxy_flag}"
         f"--write-subs --write-auto-subs --sub-lang {sub_langs} --sub-format vtt "
-        "--skip-download --no-warnings "
+        f"--skip-download --no-warnings {_YTDLP_NO_FORMATS_OK} "
         f'-o "$TMPD/%(id)s" -- {quoted_url} >/dev/null || YTDLP_RC=$?; '
         'VTT=$(find "$TMPD" -maxdepth 1 -name "*.vtt" 2>/dev/null | head -1); '
         '[ -n "$VTT" ] && cat "$VTT"; '
@@ -1598,6 +1618,7 @@ def _fetch_transcript_ytdlp(
         "--sub-format", "vtt",
         "--skip-download",
         "--no-warnings",
+        _YTDLP_NO_FORMATS_OK,
         "-o", f"{temp_dir}/%(id)s",
         "--",
         watch_url,
@@ -2347,6 +2368,7 @@ def _ytdlp_comments_result(
         "--skip-download",
         "--dump-single-json",
         "--no-warnings",
+        _YTDLP_NO_FORMATS_OK,
         "--ignore-config",
         "--no-cookies-from-browser",
         "--extractor-args",
