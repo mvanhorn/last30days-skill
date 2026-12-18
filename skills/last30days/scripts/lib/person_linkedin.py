@@ -513,16 +513,10 @@ def _anchor_profile(ctx: PersonContext, url: str, profile: dict | None, source: 
     if profile is None:
         return
     _store_profile(ctx, profile, source)
-    # Every current position counts, except a board, advisor or investor
-    # seat: that is not the operating employer, so it neither anchors nor
-    # contradicts the run's employer.
     employers: list[str] = []
-    for role in profile.get("current_roles") or []:
+    for role in _operating_roles(profile):
         company = str(role.get("company") or "").strip()
-        if (
-            company and company not in employers
-            and person.classify_role_kind(role.get("title")) not in person.SIDE_KINDS
-        ):
+        if company and company not in employers:
             employers.append(company)
     for company in employers[:MAX_EMPLOYER_ANCHORS]:
         ctx.add_anchor(company)
@@ -909,6 +903,15 @@ def _use_likely_match(ctx: PersonContext, url: str, profile: dict, basis: str) -
     ctx.set_identity(person.IDENTITY_HEDGED, HEDGED_REASON)
 
 
+def _operating_roles(profile: dict) -> list[dict]:
+    """Current positions, less any board, advisor or investor seat: such a seat
+    is not the operating employer, so it neither anchors nor contradicts one."""
+    return [
+        role for role in profile.get("current_roles") or []
+        if person.classify_role_kind(role.get("title")) not in person.SIDE_KINDS
+    ]
+
+
 def _host_company_role(profile: dict, host_companies: list[str]) -> str:
     """The host company the profile names as a current operating employer, else "".
 
@@ -921,12 +924,11 @@ def _host_company_role(profile: dict, host_companies: list[str]) -> str:
     wanted.pop("", None)
     if not wanted:
         return ""
-    for role in profile.get("current_roles") or []:
-        if person.classify_role_kind(role.get("title")) in person.SIDE_KINDS:
-            continue
-        key = company_names.name_key(str(role.get("company") or ""))
+    for role in _operating_roles(profile):
+        company = str(role.get("company") or "")
+        key = company_names.name_key(company)
         if key in wanted:
-            return str(role.get("company") or "").strip() or wanted[key]
+            return company.strip() or wanted[key]
     return ""
 
 

@@ -259,9 +259,13 @@ def _result(status: str, data: Any = None, detail: str = "") -> Dict[str, Any]:
     return {"status": status, "data": data, "detail": detail}
 
 
+def _treg_meta(response: Dict[str, Any]) -> Dict[str, Any]:
+    meta = response.get("_treg")
+    return meta if isinstance(meta, dict) else {}
+
+
 def _served_by(response: Dict[str, Any]) -> str:
-    meta = response.get("_treg") if isinstance(response.get("_treg"), dict) else {}
-    return str(meta.get("provider") or "")
+    return str(_treg_meta(response).get("provider") or "")
 
 
 def _wrap_raw(response: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -692,7 +696,7 @@ def _posts_miss(response: Dict[str, Any]) -> bool:
     contradictory one stays an error, so a broken reply never reads as a
     person who posts nothing.
     """
-    meta = response.get("_treg") if isinstance(response.get("_treg"), dict) else {}
+    meta = _treg_meta(response)
     output = response.get("output") if isinstance(response.get("output"), dict) else {}
     return (
         meta.get("outcome") == "miss"
@@ -705,7 +709,6 @@ def _posts_miss(response: Dict[str, Any]) -> bool:
 
 
 def _posts(response: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """A profile's posts: harvestapi's posts, or none on a clean miss."""
     if _posts_miss(response):
         return {"posts": [], "next_token": None}
     return _parse_harvestapi_posts(response)
