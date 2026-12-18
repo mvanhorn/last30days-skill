@@ -6320,11 +6320,12 @@ def _main(
             # all that the flag did nothing.
             from lib import amazon as amazon_lib
 
-            # A treg key turns Amazon on by default, so the keyword alone runs it.
+            # A treg key turns Amazon on by default, so the keyword alone runs
+            # it, unless --search names a source set that leaves Amazon out.
             _amazon_requested = (
                 (requested_sources and "amazon" in requested_sources)
                 or "amazon" in str(config.get("INCLUDE_SOURCES") or "").lower()
-                or amazon_lib.backend(config) == amazon_lib.TREG
+                or (requested_sources is None and amazon_lib.backend(config) == amazon_lib.TREG)
             )
             if not _amazon_requested:
                 sys.stderr.write(

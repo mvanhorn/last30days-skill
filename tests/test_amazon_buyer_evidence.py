@@ -309,3 +309,27 @@ def test_a_mid_title_word_is_not_a_lead_brand():
         _product("K2", "Bentgo Kids Lunch Box", brand="", ratings=900),
     ]
     assert amazon._name_led_brand(pool, {"kids", "lunch", "box"}) == ""
+
+
+@pytest.mark.parametrize("search, warned", [(None, False), ("reddit", True), ("reddit,amazon", False)])
+def test_treg_keyword_warning_follows_the_search_set(tmp_path, monkeypatch, search, warned):
+    # A treg key runs Amazon from the keyword alone, but a --search set that
+    # leaves Amazon out still drops the keyword and must say so.
+    from unittest import mock
+
+    from lib import env
+    from tests.test_pr05_cli_privacy_readonly_fanout_security import _run_cli, _sample_report
+
+    monkeypatch.setattr(env, "CONFIG_DIR", tmp_path)
+    config = {"INCLUDE_SOURCES": "", "_BROWSER_COOKIE_MODE": "off", "TREG_API_KEY": "treg-test-token"}
+    argv = ["Weber grill", "--mock", "--quick", "--amazon-query", "Weber grill"]
+    if search:
+        argv += ["--search", search]
+    with mock.patch.object(cli.env, "get_config", return_value=config), \
+         mock.patch.object(cli.pipeline, "diagnose", return_value={"available_sources": ["reddit", "amazon"]}), \
+         mock.patch.object(cli.pipeline, "run", side_effect=lambda **kw: _sample_report(kw["topic"])), \
+         mock.patch.object(cli, "_show_runtime_ui"), \
+         mock.patch.object(cli, "_render_save_and_print", return_value=0):
+        rc, _out, err = _run_cli(argv)
+    assert rc == 0, err
+    assert ("Ignoring the keyword" in err) is warned
