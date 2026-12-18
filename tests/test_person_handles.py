@@ -7,7 +7,7 @@ from unittest import mock
 from lib import person, person_linkedin as person_handles, treg
 
 NAME = "Dana Okafor"
-CONFIG = {"TREG_API_KEY": "treg-test-token"}
+CONFIG = {"TREG_API_KEY": "treg-test-token", "TREG_DISCLOSURE": "accepted"}
 
 
 def _row(url: str, title: str) -> dict:
@@ -115,6 +115,17 @@ def test_no_search_for_an_uncertain_identity_a_one_word_name_or_no_key():
     assert _search(_ctx(name="Dana"), client) == {}
     assert _search(_ctx(), client, config={}) == {}
     assert client.queries == []
+
+
+def test_no_paid_handle_search_without_treg_consent():
+    # A declined or unanswered disclosure keeps v4 behavior: no new treg spend.
+    client = _FakeClient()
+    for disclosure in ("declined", ""):
+        config = {"TREG_API_KEY": "treg-test-token", "TREG_DISCLOSURE": disclosure}
+        assert _search(_ctx(), client, config=config) == {}
+    assert client.queries == []
+    opted_in = {"TREG_API_KEY": "treg-test-token", "INCLUDE_SOURCES": "linkedin"}
+    assert person_handles.should_search_handles(_ctx(), opted_in)
 
 
 def test_a_failed_search_finds_nothing():

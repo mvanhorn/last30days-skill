@@ -19,7 +19,7 @@ import time
 from typing import Any, Dict, List
 from urllib.parse import unquote, urlsplit
 
-from . import auth_safety, http, log, treg
+from . import auth_safety, http, log, proxy, treg
 
 SC_BASE = "https://api.scrapecreators.com/v1/linkedin"
 
@@ -722,6 +722,51 @@ def enrich_articles(
     if articles:
         _log(f"Found {len(articles)} article(s)")
     return articles
+
+
+# --- backend choice --------------------------------------------------------
+
+SCRAPECREATORS = "scrapecreators"
+TREG = "treg"
+_BACKEND_KEY = "_linkedin_backend"
+
+
+def _opted_in(config: Dict[str, Any], requested_sources=None) -> bool:
+    include = {
+        token.strip()
+        for token in str(config.get("INCLUDE_SOURCES") or "").lower().split(",")
+        if token.strip()
+    }
+    return "linkedin" in include or "linkedin" in set(requested_sources or ())
+
+
+def search_backend(config: Dict[str, Any], requested_sources=None) -> str | None:
+    """Which backend serves the LinkedIn topic search: "scrapecreators",
+    "treg", or None. Shared by the run and doctor.
+
+    A personal ScrapeCreators key keeps priority. The hosted proxy sentinel
+    does too when the user opted LinkedIn in, but when LinkedIn is on only
+    because the treg disclosure was accepted, treg serves it: that consent
+    covers treg, not the proxy.
+    """
+    sc_key = config.get("SCRAPECREATORS_API_KEY")
+    if not sc_key:
+        return TREG if treg.is_available(config) else None
+    if (
+        proxy.is_sentinel(sc_key)
+        and treg.is_accepted(config)
+        and not _opted_in(config, requested_sources)
+    ):
+        return TREG
+    return SCRAPECREATORS
+
+
+def run_search_backend(config: Dict[str, Any], requested_sources=None) -> str | None:
+    """The run's backend, picked once (with the run's --search list) and kept
+    on ``config`` so every stream copy agrees."""
+    if _BACKEND_KEY not in config:
+        config[_BACKEND_KEY] = search_backend(config, requested_sources)
+    return config[_BACKEND_KEY]
 
 
 # --- treg backend ---------------------------------------------------------

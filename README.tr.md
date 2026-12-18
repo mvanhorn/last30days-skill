@@ -22,7 +22,7 @@
 
 **1 numaralı ajantik sosyal arama motoru — editörlerin değil; artı oyların, beğenilerin, izlenmelerin ve gerçek paranın belirlediği arama.**
 
-Bu README güncel v4 işlem hattını anlatır. En güncel komut ve kurulum davranışı için esas kaynak olan çalışma zamanı beceri tanımı [skills/last30days/SKILL.md](skills/last30days/SKILL.md) dosyasındadır.
+Bu README güncel v5 işlem hattını anlatır. En güncel komut ve kurulum davranışı için esas kaynak olan çalışma zamanı beceri tanımı [skills/last30days/SKILL.md](skills/last30days/SKILL.md) dosyasındadır.
 
 **Claude Code (önerilen — pazar yeri üzerinden otomatik güncellenir):**
 ```
@@ -80,7 +80,7 @@ Bir CEO ile görüşecekseniz son 30 gündeki tüm gönderilerini ve YouTube dö
 | **arXiv** | Heyecanın arkasındaki makaleler. Seçilen zaman aralığındaki yeni araştırmalar; ücretsiz, anahtarsız. `arxiv-pp-cli` PATH üzerindeyse otomatik açılır (ilk kurulumda yüklenir). |
 | **Techmeme** | Son 30 güne göre filtrelenmiş teknoloji haberciliği. Ücretsiz, anahtarsız. `techmeme-pp-cli` PATH üzerindeyse otomatik açılır (ilk kurulumda yüklenir). |
 | **Yahoo Finance** | Piyasanın şirket hakkındaki görüşü. Son 30 günlük hisse hareketi; ABD'de işlem gören şirketler için S&P 500 karşılaştırması. Ücretsiz, anahtarsız. Konu halka açık bir şirket veya yöneticisiyse ve `yahoo-finance-pp-cli` PATH üzerindeyse gösterilir (ilk kurulumda yüklenir). |
-| **LinkedIn** | Profesyonel sinyaller. Gönderiler ve makaleler; makalelere daha yüksek ağırlık verilir. |
+| **LinkedIn** | Profesyonel sinyaller. Gönderiler ve makaleler; makalelere daha yüksek ağırlık verilir. treg anahtarıyla varsayılan olarak açıktır. |
 | **Meta Ads** | Markanın söylemek için para ödediği şeyler. Bu ay yayımlanan etkin reklamlar; metinler, promosyon kodları ve konuşma dökümleri. |
 | **StockTwits** | Yatırımcı duyarlılığı. Konu hisse kodu veya kriptoysa otomatik açılır. |
 | **Threads** | Twitter sonrası metin katmanı. İçerik üreticilerinin ve markaların konuşmaları. |
@@ -94,7 +94,7 @@ Bir CEO ile görüşecekseniz son 30 gündeki tüm gönderilerini ve YouTube dö
 | **Truth Social** | `TRUTHSOCIAL_TOKEN` ile aranan gönderiler; kimlik doğrulaması varsa kullanılabilir. |
 | **Telegram** | Belirtilen kanalların herkese açık gönderileri. İsteğe bağlıdır; `SCRAPECREATORS_API_KEY` ve kanal listesi gerekir. Anahtar sözcükle keşif yoktur. |
 | **Trustpilot** | Şirket TrustScore'u, yorum sayısı ve müşteri geri bildirimlerinin yapay zekâ özeti. İsteğe bağlıdır; PATH üzerinde `trustpilot-pp-cli` ve kullanılabilir oturum gerekir. |
-| **Amazon** | Ürün puanları, fiyatlar ve müşteri yorumları. İsteğe bağlıdır; giriş yapılmış `brightdata` CLI gerektirir ve Bright Data kredilerinizi kullanır. |
+| **Amazon** | Ürün puanları, fiyatlar ve müşteri yorumları. treg anahtarıyla ürün ve alışveriş sorularında amazon.com çalışır; diğer mağazalar giriş yapılmış `brightdata` CLI gerektirir ve Bright Data kredilerinizi kullanır. |
 | **DripStack** | Genel, anahtarsız API üzerinden finans bültenleri ve analist yazıları. `--search dripstack` veya `INCLUDE_SOURCES=dripstack` ile etkinleştirin. |
 | **İş ilanları / kariyer sayfaları** | Şirketin kendi kariyer sayfasından işe alım bilgileri (Workday, Apple, Amazon, Google, Microsoft, Netflix, Oracle vb.). Şirket araştırmasında otomatik okunur; duyurulmamış gelişmelere işaret eden roller, kariyer sayfası gizli sinyallerine dönüşür. `--hiring-signals`, `--search jobs` veya araştırma planıyla da seçilir. |
 | **Patentler** | Şirketin ürünü çıkmadan önce ne geliştirdiğine dair yeni ABD patent başvuruları. Ücretsiz, anahtarsız. Konu şirketse gösterilir. Yalnızca şirket için alışılmadık veya henüz piyasaya sürülmemiş ya da duyurulmamış bir şey anlatan başvurular patent gizli sinyali sayılır. |
@@ -126,6 +126,15 @@ Sentez, insanların gerçekten etkileşim kurduğu içeriklere göre sıralar. S
 **Hızla öğrenmek için.** `/last30days Nano Banana Pro prompting` — etiket yığınlarının yerini JSON yapılandırılmış istemler alıyor. @pictsbyai'nin iç içe biçimi “kavram karışmasını” önlüyor. Önce düzenlemeye dayalı akış, yeniden üretimden iyi sonuç veriyor. Ardından topluluğun işe yaradığını söylediği yöntemlerle size kullanıma hazır istem yazıyor.
 
 ## Yenilikler
+
+v5 iki iş için yapıldı: bir ürünü satın almadan önce kontrol etmek ve bir toplantıdan önce kişiyi ve şirketini araştırmak. Yeni kanıtlar Amazon yorumları ve LinkedIn'den gelir; ikisi de treg üzerinden okunur:
+
+- Satın almadan önce: bir ürünü sorun, rapor Reddit, YouTube ve TikTok'un söylediklerine Amazon'un (amazon.com) puanlarını, fiyatlarını ve yazılı yorumlarını ekler.
+- Toplantıdan önce: kişi araştırması (`--employer`, `--linkedin` veya `--email`) kişinin LinkedIn profilini, görev geçmişini ve son gönderilerini, şirketinin yaptıklarıyla yan yana okur.
+- Tek giriş: ilk kurulum, ScrapeCreators adımının hemen ardından `treg login --github --source last30days` (GitHub ile giriş) önerir. Bu anahtarla LinkedIn varsayılan olarak açıktır, Amazon ise yalnızca ürün ve alışveriş sorularında çalışır.
+- Maliyet: çağrılar treg ekip bakiyenizden düşülür. Katalog fiyatlarıyla yaklaşık olarak LinkedIn kişi araması başına 0,001-0,004 $, LinkedIn gönderi araması başına 0,002-0,004 $, Amazon ürün araması başına 0,0135 $ ve yorum çekme başına 0,00015 $. 10 $ yaklaşık 2.500 kişi aramasına ya da varsayılan derinlikte 650-700 Amazon sorgusuna (bir arama artı üç yorum çekme) yeter.
+- Zaten bir treg anahtarınız varsa: ilk v5 çalıştırması bir kez sorar. Cevap `~/.config/last30days/.env` dosyasına `TREG_DISCLOSURE` (`accepted` veya `declined`) olarak kaydedilir; değiştirmek için o satırı düzenleyin. Reddetmek v4 davranışını korur.
+- Güncellemeden önce: `EXCLUDE_SOURCES=linkedin` artık Deepline aramaları dahil, kişiyle ilgili her LinkedIn okumasını durdurur.
 
 v4, şirketin ne yaptığını duyurmadan önce okur ve raporlardan alıntı yapmayı kolaylaştırır:
 
@@ -293,6 +302,7 @@ Bu platformlar birbirine bağlı değil. X, Reddit'in ne düşündüğünü bilm
 | YouTube | `brew install yt-dlp` | Ücretsiz |
 | Bluesky | bsky.app uygulama parolası | Ücretsiz |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + YouTube yorumları | ScrapeCreators anahtarı | İlk 10.000 çağrı ücretsiz, sonra kullandıkça öde |
+| LinkedIn (gönderiler ve kişiler) + Amazon yorumları (amazon.com) | Bir treg anahtarı: ilk kurulum `treg login --github --source last30days` önerir | Çağrı başına treg ekip bakiyenizden: LinkedIn araması başına yaklaşık 0,001-0,004 $, Amazon araması başına 0,0135 $, yorum çekme başına 0,00015 $ |
 | Anahtarsız TikTok (Instagram sınırlı) | `yt-dlp`; ScrapeCreators anahtarı yoksa kullanılır; daha az sonuç, yorum yok | Ücretsiz |
 | Xiaohongshu (RED) | Giriş yapılmış x-mcp tarayıcı eklentisi veya `xiaohongshu-mcp` çalıştırıp her çalışmada `--search xhs` ya da `.env` içinde `INCLUDE_SOURCES=xiaohongshu` ile açın. last30days önce `http://localhost:18060`, sonra `http://host.docker.internal:18060` adresini dener; özel URL için `XIAOHONGSHU_API_BASE` kullanın | last30days API anahtarı gerekmez; yerel tarayıcı oturumu hizmetinize bağlıdır |
 | DripStack (ücretli finans bültenleri) | Her çalışmada `--search dripstack` veya `.env` içinde `INCLUDE_SOURCES=dripstack` ile açın | Anahtarsız, ücretsiz genel arama API'si |
@@ -376,6 +386,8 @@ PR açmak için [CONTRIBUTING.md](CONTRIBUTING.md), tüm topluluk katkıcıları
 ## Veri işleme
 
 Beceri varsayılan olarak tamamen bilgisayarınızda çalışır; çağırdığınız arama API'lerine (Reddit, ScrapeCreators vb.) gidenler dışında veri gönderilmez.
+
+**treg.** treg anahtarıyla treg (`treg.to`) arama sorgularınızı, kişi araştırmalarında ise isimleri, işverenleri ve LinkedIn kullanıcı adlarını alır. Çağrılar treg ekip bakiyenizden düşülür. `~/.config/last30days/.env` içindeki `TREG_DISCLOSURE=declined` LinkedIn ve Amazon'u yalnızca açıkça istendiğinde çalıştırır, `EXCLUDE_SOURCES=linkedin,amazon` ise ikisini de kapatır.
 
 **Yeniden sıralama.** Varsayılan `auto` modunda motor, bir akıl yürütme sağlayıcısı seçmek için mevcut kimlik bilgilerini kullanır. Buna başka bir araç için ayarladığınız anahtarlar da dahil olmak üzere kabuğunuzdan devralınan anahtarlar (`OPENAI_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`, `GOOGLE_API_KEY`, `GEMINI_API_KEY` veya `GOOGLE_GENAI_API_KEY`) dahildir. Bir sağlayıcı seçilirse motor, ilgi puanlaması için araştırma konunuzu ve ön elemeyi geçen içerik parçalarını o sağlayıcıya gönderir. Kullanılabilir akıl yürütme sağlayıcısı yoksa puanlama yerel kalır. Seçim sırası ve yeniden sıralamayı yerel tutma yöntemi için [akıl yürütme sağlayıcısı önceliği](CONFIGURATION.md#reasoning-provider-priority) bölümüne bakın.
 

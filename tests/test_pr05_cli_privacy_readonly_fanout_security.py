@@ -256,6 +256,7 @@ class TestConfigPolicyNoUnexpectedCookieReads:
             (["setup", "--reddit-session", "--allow-browser-cookies"], "off"),
             (["setup", "--no-reddit-session", "--allow-browser-cookies"], "off"),
             (["setup", "--store-key", "XAI_API_KEY", "--allow-browser-cookies"], "off"),
+            (["setup", "--treg-disclosure", "accepted", "--allow-browser-cookies"], "off"),
             (["setup", "--install-hooks", "--allow-browser-cookies"], "off"),
             # Positive controls: legitimate live flows still allow reads.
             (["some topic"], "read"),
@@ -747,6 +748,7 @@ class TestConfigPolicyNoUnexpectedCookieReads:
             (["setup", "--openclaw", "--reddit-session"], True),
             (["setup", "--github-start"], False),
             (["setup", "--store-key", "XAI_API_KEY", "--openclaw"], False),
+            (["setup", "--treg-disclosure", "declined", "--openclaw"], False),
             (["setup", "--install-hooks", "--openclaw"], False),
         ],
     )
@@ -959,6 +961,19 @@ class TestReadOnlyPreflightAndDiagnoseGuard:
         assert f"{flag} cannot be combined with the 'setup' command" in err
         assert not env_path.exists()
         stdin_read.assert_not_called()
+
+    @pytest.mark.parametrize("flag", ["--preflight", "--diagnose"])
+    def test_treg_disclosure_rejected_before_writing_env(self, tmp_path: Path, flag: str):
+        env_path = tmp_path / ".env"
+        with mock.patch.object(cli.env, "CONFIG_FILE", env_path), \
+             mock.patch.object(cli.env, "get_config", side_effect=AssertionError("must not load config")), \
+             mock.patch("lib.setup_wizard.write_api_key", side_effect=AssertionError("must not write")):
+            rc, out, err = _run_cli(["setup", "--treg-disclosure", "accepted", flag])
+
+        assert rc == 2
+        assert out == ""
+        assert f"{flag} cannot be combined with the 'setup' command" in err
+        assert not env_path.exists()
 
     @pytest.mark.parametrize("flag", ["--preflight", "--diagnose"])
     @pytest.mark.parametrize(

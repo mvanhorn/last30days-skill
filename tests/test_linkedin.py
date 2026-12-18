@@ -817,6 +817,80 @@ def test_doctor_reports_treg_backend_ready():
     assert both["active_backend"] is None
 
 
+_TREG_ACCEPTED = {"TREG_API_KEY": "treg-test-token", "TREG_DISCLOSURE": "accepted"}
+
+
+def test_accepted_treg_with_scrapecreators_searches_on_scrapecreators(treg_transport):
+    from lib import pipeline
+
+    fake = treg_transport()
+    config = dict(_TREG_ACCEPTED, SCRAPECREATORS_API_KEY="dummy-sc-key")
+    assert "linkedin" in pipeline.available_sources(dict(config))
+
+    with mock.patch("lib.linkedin.search_linkedin", return_value={"posts": []}) as sc_search, \
+            mock.patch("lib.linkedin.enrich_articles", return_value=[]):
+        _retrieve_linkedin(config)
+
+    assert sc_search.call_count == 1
+    assert fake.requests == []
+
+
+@pytest.mark.parametrize("opt_in", [{}, {"INCLUDE_SOURCES": "linkedin"}])
+def test_proxy_sentinel_routes_default_on_linkedin_to_treg(treg_transport, opt_in):
+    from lib import proxy
+
+    fake = treg_transport(_fixture("linkedin_search_figma.json"))
+    config = dict(_TREG_ACCEPTED, SCRAPECREATORS_API_KEY=proxy.SENTINEL, **opt_in)
+    with mock.patch("lib.linkedin.search_linkedin", return_value={"posts": []}) as sc_search, \
+            mock.patch("lib.linkedin.enrich_articles", return_value=[]):
+        _retrieve_linkedin(config)
+    if opt_in:
+        # Opted in: the hosted ScrapeCreators lane serves, as before.
+        assert sc_search.call_count == 1
+        assert fake.requests == []
+    else:
+        # On only through the treg disclosure: treg serves, not the proxy.
+        assert sc_search.call_count == 0
+        assert [r["url"] for r in fake.requests] == ["https://treg.to/call/treg.linkedin.search.posts"]
+
+
+def test_run_picks_the_linkedin_backend_with_its_search_list():
+    from lib import linkedin, proxy
+
+    config = dict(_TREG_ACCEPTED, SCRAPECREATORS_API_KEY=proxy.SENTINEL)
+    assert linkedin.search_backend(config) == linkedin.TREG
+    assert linkedin.search_backend(config, ["linkedin"]) == linkedin.SCRAPECREATORS
+    assert linkedin.search_backend(dict(config, TREG_DISCLOSURE="declined")) == linkedin.SCRAPECREATORS
+    picked = dict(config)
+    assert linkedin.run_search_backend(picked, ["reddit", "linkedin"]) == linkedin.SCRAPECREATORS
+    # A stream copy keeps the run's choice.
+    assert linkedin.run_search_backend(dict(picked)) == linkedin.SCRAPECREATORS
+
+
+def test_treg_402_leaves_an_out_of_balance_marker_until_a_call_succeeds(treg_transport):
+    from lib import treg
+
+    treg_transport(_http_402())
+    _retrieve_linkedin(dict(_TREG_ACCEPTED))
+    assert treg.out_of_balance()
+
+    treg_transport(_fixture("linkedin_search_figma.json"))
+    _retrieve_linkedin(dict(_TREG_ACCEPTED))
+    assert treg.out_of_balance() is None
+
+
+def test_doctor_reports_accepted_treg_linkedin_ready_by_default():
+    from lib import doctor
+
+    record = doctor._linkedin_record(dict(_TREG_ACCEPTED))
+    assert record["status"] == "ok"
+    assert record["active_backend"] == "treg"
+    assert "disclosure accepted" in record["note"]
+    both = doctor._linkedin_record(dict(_TREG_ACCEPTED, SCRAPECREATORS_API_KEY="dummy-sc-key"))
+    assert both["status"] == "ok"
+    assert both["active_backend"] == "scrapecreators"
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -40,9 +40,10 @@ past one that ended within the last 24 months, or when the Deepline lookup
 found it from the email itself. A rejected candidate leaves nothing behind.
 All paths share the two profile reads a run allows.
 
-Every treg read needs consent: LinkedIn opted in, or for the user's own
-``--linkedin`` URL only, the URL itself; and ``EXCLUDE_SOURCES`` not listing
-linkedin.
+Every treg read needs consent: LinkedIn opted in, the treg disclosure
+accepted, or for the user's own ``--linkedin`` URL only, the URL itself.
+``EXCLUDE_SOURCES`` listing linkedin stops every LinkedIn read on every
+backend (treg, Deepline, ScrapeCreators).
 
 Every outcome lands on the ``PersonContext``: ``linkedin_status``,
 ``identity_status`` and ``identity_reason``, ``match_basis`` in plain words,
@@ -103,6 +104,11 @@ def linkedin_opted_in(config: dict, requested_sources: Iterable[str] | None = No
     return "linkedin" in include or "linkedin" in set(requested_sources or ())
 
 
+def linkedin_excluded(config: dict) -> bool:
+    """True when EXCLUDE_SOURCES lists linkedin: no person read on any backend."""
+    return "linkedin" in env.exclude_sources(config)
+
+
 def scrapecreators_allowed(
     ctx: PersonContext, config: dict, requested_sources: Iterable[str] | None = None,
 ) -> bool:
@@ -111,7 +117,7 @@ def scrapecreators_allowed(
     LinkedIn in EXCLUDE_SOURCES wins, even over a supplied URL."""
     if deepline.is_available(config) or not str(config.get("SCRAPECREATORS_API_KEY") or "").strip():
         return False
-    if "linkedin" in env.exclude_sources(config):
+    if linkedin_excluded(config):
         return False
     return bool(ctx.linkedin_url) or linkedin_opted_in(config, requested_sources)
 
@@ -124,13 +130,16 @@ def treg_allowed(
     supplied: bool | None = None,
 ) -> bool:
     """Whether a treg person read may run: a treg key, LinkedIn not in
-    EXCLUDE_SOURCES, and LinkedIn opted in or a supplied URL.
+    EXCLUDE_SOURCES, and LinkedIn opted in, a supplied URL, or the treg
+    disclosure accepted (which is the consent for treg person reads).
 
     ``supplied`` defaults to whether the context holds a URL, which before
     any lookup can only be the one the user passed.
     """
-    if not treg.is_available(config) or "linkedin" in env.exclude_sources(config):
+    if not treg.is_available(config) or linkedin_excluded(config):
         return False
+    if treg.is_accepted(config):
+        return True
     has_url = bool(ctx.linkedin_url) if supplied is None else supplied
     return has_url or linkedin_opted_in(config, requested_sources)
 
@@ -965,19 +974,19 @@ def resolve_linkedin(
     Deepline lookup or two treg searches, and two profile reads shared by
     every path). Deepline keeps an anchored lookup when both keys are set;
     the host-found URL and name-only lookups use treg only, under the
-    LinkedIn opt-in. ``today`` is the run date that past positions are
-    measured from. Never raises for a provider failure: it becomes the
-    "failed" status.
+    LinkedIn opt-in or the accepted treg disclosure. With linkedin in
+    EXCLUDE_SOURCES nothing is called on any backend. ``today`` is the run
+    date that past positions are measured from. Never raises for a provider
+    failure: it becomes the "failed" status.
     """
     anchor_supplied_url(ctx)
+    if linkedin_excluded(config):
+        ctx.set_linkedin_status(person.LINKEDIN_EXCLUDED)
+        _log(f"LinkedIn: {ctx.linkedin_status}")
+        return ctx
     try:
         if ctx.linkedin_url:
-            # LinkedIn in EXCLUDE_SOURCES wins even over a supplied URL, as in
-            # treg_allowed: the URL stays an anchor but is never read.
-            client = (
-                None if "linkedin" in env.exclude_sources(config)
-                else deepline.from_config(config, run_id)
-            )
+            client = deepline.from_config(config, run_id)
             treg_client = treg.shared(config) if treg_allowed(ctx, config, requested_sources) else None
             _read_supplied(ctx, config, client, deadline_monotonic, requested_sources, treg_client)
         else:
@@ -1017,7 +1026,7 @@ def _resolve_discovered(ctx, config, deadline, run_id, requested_sources, today)
     elif not anchored and (ctx.person_flagged or ctx.linkedin_candidate_url):
         if discovered is not None:
             _treg_name_only(ctx, discovered, deadline)
-        elif client is not None and "linkedin" not in env.exclude_sources(config):
+        elif client is not None:
             ctx.set_linkedin_status(person.LINKEDIN_NO_KEY)
             ctx.set_identity(person.IDENTITY_UNCERTAIN, DEEPLINE_NAME_ONLY_REASON)
         else:
@@ -1136,6 +1145,8 @@ def should_search_handles(ctx: PersonContext, config: dict) -> bool:
         ctx.identity_trusted
         and len(ctx.full_name.split()) >= 2
         and treg.is_available(config)
+        # Paid treg search: the same consent as a treg person read.
+        and (treg.is_accepted(config) or linkedin_opted_in(config))
     )
 
 

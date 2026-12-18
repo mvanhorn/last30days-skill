@@ -38,8 +38,10 @@ LINKEDIN_NO_KEY = "no key"
 LINKEDIN_FAILED = "failed"
 LINKEDIN_NOT_FOUND = "profile not found"
 LINKEDIN_REJECTED = "match rejected"
+LINKEDIN_EXCLUDED = "excluded"
 LINKEDIN_STATUSES = (
     LINKEDIN_CHECKED, LINKEDIN_NO_KEY, LINKEDIN_FAILED, LINKEDIN_NOT_FOUND, LINKEDIN_REJECTED,
+    LINKEDIN_EXCLUDED,
 )
 
 # How sure the run is that the resolved profile is this person.

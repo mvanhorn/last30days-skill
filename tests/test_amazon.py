@@ -1039,7 +1039,7 @@ from lib import brightdata, treg  # noqa: E402
 
 TREG_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "treg"
 TREG_TODAY = datetime(2026, 12, 9, tzinfo=timezone.utc)
-TREG_CONFIG = {"TREG_API_KEY": "treg-test-token"}
+TREG_CONFIG = {"TREG_API_KEY": "treg-test-token", "TREG_DISCLOSURE": "accepted"}
 
 
 def _treg_fixture(name):
@@ -1142,6 +1142,15 @@ class TestTregBackendChoice:
         assert amazon.backend(uk) is None
         assert "amazon.com storefront only" in amazon.treg_unavailable_reason(uk)
         assert amazon.backend(_treg_config(LAST30DAYS_AMAZON_DOMAIN="https://amazon.com/")) == amazon.TREG
+
+    @pytest.mark.parametrize("extra,expected", [
+        ({"TREG_DISCLOSURE": "declined"}, None),
+        ({"TREG_DISCLOSURE": ""}, None),
+        ({"TREG_DISCLOSURE": "declined", "INCLUDE_SOURCES": "amazon"}, "treg"),
+    ])
+    def test_treg_needs_the_disclosure_or_include_sources(self, monkeypatch, extra, expected):
+        monkeypatch.setattr(brightdata, "is_available", lambda config=None: False)
+        assert amazon.backend({"TREG_API_KEY": "treg-test-token", **extra}) == expected
 
     def test_run_backend_is_picked_once(self, monkeypatch):
         monkeypatch.setattr(brightdata, "is_available", lambda config=None: False)

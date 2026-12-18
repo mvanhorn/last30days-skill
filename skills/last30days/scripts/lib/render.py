@@ -2831,6 +2831,7 @@ _PERSON_BIO_FENCE = re.compile(r"^\s*<untrusted_content>\s*|\s*</untrusted_conte
 _LINKEDIN_STATUS_LINES = {
     person.LINKEDIN_CHECKED: "LinkedIn: checked",
     person.LINKEDIN_NO_KEY: "LinkedIn: not checked (no key)",
+    person.LINKEDIN_EXCLUDED: "LinkedIn: not checked (excluded)",
 }
 
 

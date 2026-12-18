@@ -1267,3 +1267,12 @@ def test_setup_pass_and_env_loader_preserve_exact_prefix_and_isolate_profiles(mo
     with mock.patch("shutil.which", return_value=str(pass_bin)):
         assert env._load_pass(["OPENAI_API_KEY"], "work-") == {}
         assert env._load_pass(["OPENAI_API_KEY"], "work-/") == {"OPENAI_API_KEY": "sk-profile-b"}
+
+
+def test_treg_disclosure_answer_is_not_a_secret_store_credential():
+    """TREG_DISCLOSURE is a plain answer, written only by `setup --treg-disclosure`:
+    it is not a Keychain/pass credential, so `--store-key` cannot write it and the
+    keychain helper never stores it."""
+    assert "TREG_DISCLOSURE" not in env.KEYCHAIN_KEYS
+    assert "TREG_DISCLOSURE" not in SETUP_KEYCHAIN_SH.read_text(encoding="utf-8")
+    assert "TREG_API_KEY" in env.KEYCHAIN_KEYS

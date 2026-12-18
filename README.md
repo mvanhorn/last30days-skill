@@ -22,7 +22,7 @@ English | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](READM
 
 **The #1 agentic social search engine — scored by upvotes, likes, views, and real money, not editors.**
 
-This README tracks the current v4 pipeline. The runtime skill spec lives in [skills/last30days/SKILL.md](skills/last30days/SKILL.md), which is the source of truth for the latest command and setup behavior.
+This README tracks the current v5 pipeline. The runtime skill spec lives in [skills/last30days/SKILL.md](skills/last30days/SKILL.md), which is the source of truth for the latest command and setup behavior.
 
 **Claude Code (recommended — auto-updates via marketplace):**
 ```
@@ -80,7 +80,7 @@ If you're meeting with a CEO, have you read all their tweets and YouTube transcr
 | **arXiv** | The papers behind the hype. New research in the window, free, no API key. Auto-enabled when `arxiv-pp-cli` is on PATH (first-run setup installs it). |
 | **Techmeme** | The tech-news editorial layer, date-windowed to your 30 days. Free, no API key. Auto-enabled when `techmeme-pp-cli` is on PATH (first-run setup installs it). |
 | **Yahoo Finance** | The market's read on a company. The share-price move over your 30 days, next to the S&P 500 for US listings. Free, no API key. Shows when your topic is a listed company or the person who leads one and `yahoo-finance-pp-cli` is on PATH (first-run setup installs it). |
-| **LinkedIn** | The professional signal. Posts and articles, with articles weighted as high signal. |
+| **LinkedIn** | The professional signal. Posts and articles, with articles weighted as high signal. On by default with a treg key. |
 | **Meta Ads** | What a brand is paying to say. Live Meta ad creatives launched this month, with copy, promo codes, and spoken transcripts. |
 | **StockTwits** | Trader sentiment. Auto-activates when your topic is a ticker or crypto. |
 | **Threads** | The post-Twitter text layer. Conversations from creators and brands. |
@@ -94,7 +94,7 @@ If you're meeting with a CEO, have you read all their tweets and YouTube transcr
 | **Truth Social** | Posts searched with `TRUTHSOCIAL_TOKEN`; available when authenticated. |
 | **Telegram** | Public posts from named channels. Opt-in; requires `SCRAPECREATORS_API_KEY` and a channel list. No keyword discovery. |
 | **Trustpilot** | Company TrustScore, review count, and an AI summary of customer feedback. Opt-in; requires `trustpilot-pp-cli` on PATH and a usable session. |
-| **Amazon** | Product ratings, prices, and customer reviews. Opt-in; requires an authenticated `brightdata` CLI and uses your Bright Data credits. |
+| **Amazon** | Product ratings, prices, and customer reviews. With a treg key, amazon.com runs for product and shopping questions; other storefronts need an authenticated `brightdata` CLI and use your Bright Data credits. |
 | **DripStack** | Financial newsletters and analyst writeups through a public, keyless API. Opt in with `--search dripstack` or `INCLUDE_SOURCES=dripstack`. |
 | **Jobs / careers pages** | What a company is hiring for, read from its own careers page (Workday, Apple, Amazon, Google, Microsoft, Netflix, Oracle, and more). A company run reads it automatically, and roles that hint at something unannounced become Jobs Page Secret Signals. Also selected with `--hiring-signals`, `--search jobs`, or the research plan. |
 | **Patents** | A company's new US patent filings, as evidence of what it is building before it ships. Free, no API key. Shows when your topic is a company. A filing becomes a Patent Secret Signal only when it is out of character for the company or describes something it has not shipped or announced. |
@@ -126,6 +126,15 @@ The synthesis ranks by what real people actually engaged with. Social relevancy,
 **To learn something fast.** `/last30days Nano Banana Pro prompting` - JSON-structured prompts are replacing tag soup. @pictsbyai's nested format prevents "concept bleeding." Edit-first workflow beats regeneration. Then it writes you a production prompt using exactly what the community said works.
 
 ## What's new
+
+v5 is built for two jobs: checking a product before you buy it, and looking up a person and their company before a meeting. The new evidence is Amazon reviews and LinkedIn, read through treg:
+
+- Before you buy: ask about a product and the report adds Amazon (amazon.com) ratings, prices, and written reviews to what Reddit, YouTube, and TikTok say.
+- Before a meeting: a person run (`--employer`, `--linkedin`, or `--email`) reads their LinkedIn profile, role history, and recent posts, next to what their company is doing.
+- One sign-in: first-run setup offers `treg login --github --source last30days` (a GitHub sign-in) right after the ScrapeCreators step. With that key, LinkedIn is on by default, and Amazon runs only for product and shopping questions.
+- Cost: calls are billed to your treg team balance. At catalog prices, approximately $0.001-0.004 per LinkedIn people lookup, $0.002-0.004 per LinkedIn post search, $0.0135 per Amazon product search, and $0.00015 per review pull. $10 covers about 2,500 people lookups, or 650-700 default Amazon lookups (one search plus three review pulls).
+- Already have a treg key: your first v5 run asks once. The answer is saved as `TREG_DISCLOSURE` (`accepted` or `declined`) in `~/.config/last30days/.env`; edit that line to change it. Declining keeps v4 behavior.
+- Before you upgrade: `EXCLUDE_SOURCES=linkedin` now stops every LinkedIn person read, including Deepline lookups.
 
 v4 reads what a company is doing before it announces it, and makes every report easier to quote:
 
@@ -293,6 +302,7 @@ These platforms don't have relationships with each other. X doesn't know what Re
 | YouTube | `brew install yt-dlp` | Free |
 | Bluesky | App password from bsky.app | Free |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + YouTube comments | ScrapeCreators key | 10,000 free calls, then PAYG |
+| LinkedIn (posts and people) + Amazon reviews (amazon.com) | A treg key: first-run setup offers `treg login --github --source last30days` | Billed per call to your treg team balance: about $0.001-0.004 per LinkedIn lookup or search, $0.0135 per Amazon search, $0.00015 per review pull |
 | TikTok (and Instagram, best effort) without a key | `yt-dlp`, used when no ScrapeCreators key is set; fewer results, no comments | Free |
 | Xiaohongshu (RED) | Run a logged-in x-mcp browser plugin or `xiaohongshu-mcp` service and opt in with `--search xhs` per run or `INCLUDE_SOURCES=xiaohongshu` in `.env`; last30days auto-probes `http://localhost:18060` then `http://host.docker.internal:18060`, or use `XIAOHONGSHU_API_BASE` for a custom URL | No last30days API key; depends on your local browser-session service |
 | DripStack (premium financial newsletters) | Opt-in: `--search dripstack` per run, or `INCLUDE_SOURCES=dripstack` in `.env` | No key; free public search API |
@@ -376,6 +386,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) to open a PR, [CONTRIBUTORS.md](CONTRIBUT
 ## Data handling
 
 By default the skill runs entirely on your machine — no data leaves except to the search APIs you call (Reddit, ScrapeCreators, etc.).
+
+**treg.** With a treg key, treg (`treg.to`) receives your search queries and, on person runs, person names, employers, and LinkedIn handles. Calls are billed to your treg team balance. `TREG_DISCLOSURE=declined` in `~/.config/last30days/.env` keeps LinkedIn and Amazon opt-in only, and `EXCLUDE_SOURCES=linkedin,amazon` turns both off.
 
 **Reranking.** In the default `auto` mode, the engine uses available credentials to select a reasoning provider. This includes keys inherited from your shell (`OPENAI_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`, `GOOGLE_API_KEY`, `GEMINI_API_KEY`, or `GOOGLE_GENAI_API_KEY`), including keys you set for another tool. If a provider is selected, the engine sends your research topic and shortlisted snippets to it for relevance scoring. When no reasoning provider is available, scoring stays local. See [reasoning provider priority](CONFIGURATION.md#reasoning-provider-priority) for the selection order and how to keep reranking local.
 
