@@ -167,16 +167,56 @@ def _names_match(company: str, employer: str) -> bool:
     return bool(re.search(rf"(?<!\w){re.escape(short)}(?!\w)", long))
 
 
-def _domain_label(domain: str | None) -> str:
-    """A domain's registered name, letters and digits only: ``t-mobile.com``
-    -> ``tmobile``, ``foo.co.uk`` -> ``foo``. Profiles name the company, not
-    its website, so an email-only run compares this label with company names."""
+def _registered_name(domain: str | None) -> str:
+    """A domain's registered name as written: ``t-mobile.com`` -> ``t-mobile``,
+    ``foo.co.uk`` -> ``foo``."""
     labels = [part for part in str(domain or "").strip().lower().split(".") if part]
     if len(labels) < 2:
         return ""
-    name = labels[-3] if labels[-2] in {"co", "com"} and len(labels[-1]) == 2 and len(labels) >= 3 else labels[-2]
-    label = re.sub(r"[^a-z0-9]", "", name)
+    return labels[-3] if labels[-2] in {"co", "com"} and len(labels[-1]) == 2 and len(labels) >= 3 else labels[-2]
+
+
+def _domain_label(domain: str | None) -> str:
+    """A domain's registered name, letters and digits only: ``t-mobile.com``
+    -> ``tmobile``. Profiles name the company, not its website, so an
+    email-only run compares this label with company names."""
+    label = re.sub(r"[^a-z0-9]", "", _registered_name(domain))
     return label if len(label) >= 2 else ""
+
+
+# Words a company or its domain adds around the name: "Absolute Software" at
+# absolute.com, "Blackletter" at blackletterfirm.com.
+_COMPANY_FILLER = frozenset({
+    "software", "technologies", "technology", "tech", "systems", "solutions",
+    "labs", "group", "media", "global", "inc", "hq", "app", "firm", "law",
+    "us", "usa", "io", "ai", "digital", "networks", "online", "team",
+})
+
+
+def _company_is_domain(company: str, domain: str | None) -> bool:
+    """True when a company name and a domain's registered name are the same
+    once spaces go, or differ only by a filler word on either side."""
+    label = _domain_label(domain)
+    words = company_names.name_key(company).split()
+    if not label or not words:
+        return False
+    if "".join(words) == label:
+        return True
+    if words[-1] in _COMPANY_FILLER and len(words) > 1 and "".join(words[:-1]) == label:
+        return True
+    compact = "".join(words)
+    return any(label == compact + filler for filler in _COMPANY_FILLER) and len(compact) >= 4
+
+
+def _search_company(ctx: PersonContext) -> str:
+    """The company words for treg's people-search filter: the employer name,
+    else the registered name of the employer or work email domain."""
+    if (ctx.employer_name or "").strip():
+        return ctx.employer_name.strip()
+    for domain in (ctx.employer_domain, ctx.email_domain):
+        if _domain_label(domain):
+            return _registered_name(domain)
+    return ""
 
 
 def _names_domain(text: str, domain: str | None) -> bool:
@@ -204,7 +244,7 @@ def _role_match(role: dict, ctx: PersonContext) -> str:
             return domain
     if not ctx.employer_name:
         for domain in (ctx.employer_domain, ctx.email_domain):
-            if domain and _domain_label(domain) == "".join(company_names.name_key(company).split()):
+            if domain and _company_is_domain(company, domain):
                 return domain
     return ""
 
@@ -830,8 +870,9 @@ def _treg_look_up(
 
     # The two profile reads are shared with the Exa and host-found
     # candidates; a row past the cap is never read, and is no failure.
-    if _profile_reads_left(client) > 0 and ctx.employer_name:
-        search.read_rows(search.search(company=ctx.employer_name.strip()))
+    company = _search_company(ctx)
+    if _profile_reads_left(client) > 0 and company:
+        search.read_rows(search.search(company=company))
     # After a timeout the deadline is spent; a second search would only
     # time out too and hold up the other person lanes.
     if not search.passes and not search.timed_out and _profile_reads_left(client) > 0:

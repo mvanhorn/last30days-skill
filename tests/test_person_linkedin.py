@@ -575,8 +575,9 @@ class TestTreg:
         )
         ctx = _ctx(email="dana@northwind.example")
         _resolve(ctx, TREG_OPTED_IN)
-        [search] = http_fake.to(TREG_LOOKUP)
-        assert search["json"] == {"first_name": "Dana", "last_name": "Okafor"}
+        # The work email's registered name filters the first search.
+        search = http_fake.to(TREG_LOOKUP)[0]
+        assert search["json"] == {"first_name": "Dana", "last_name": "Okafor", "company": "northwind"}
         assert http_fake.treg_profile_reads == ["dana-okafor-chef", "northwind-dana"]
         assert ctx.linkedin_status == "match rejected"
         assert ctx.profile == {}
@@ -720,7 +721,7 @@ class TestTreg:
         )
         ctx = _ctx(email="dana@northwind.example")
         _resolve(ctx, TREG_OPTED_IN)
-        assert len(http_fake.to(TREG_LOOKUP)) == 1
+        assert http_fake.to(TREG_LOOKUP)[0]["json"]["company"] == "northwind"
         assert http_fake.treg_profile_reads == ["dana-okafor-nwf"]
         sent = repr(http_fake.treg_calls)
         assert "dana@" not in sent and "@northwind" not in sent
@@ -1214,6 +1215,11 @@ class TestEmailDomainMatchesCompanyName:
         assert person_linkedin._names_run_employer("Partner at True Ventures", ctx)
         assert not person_linkedin._names_run_employer("Partner at True North Capital", ctx)
 
+    def test_search_company_falls_back_to_the_email_domain_name(self):
+        assert person_linkedin._search_company(_ctx(email="dana@t-mobile.example")) == "t-mobile"
+        assert person_linkedin._search_company(_ctx(employer=EMPLOYER)) == "Northwind Freight"
+        assert person_linkedin._search_company(_ctx(email="dana@gmail.com")) == ""
+
     def test_email_only_lookup_confirms_a_profile_at_the_email_company(self, fake):
         http_fake = fake(
             treg_people=[_person_row(TREG_URL, "VP Operations", "Northwind")],
@@ -1225,3 +1231,12 @@ class TestEmailDomainMatchesCompanyName:
         assert ctx.linkedin_status == "checked"
         assert ctx.identity_status == "confirmed"
         assert ctx.linkedin_url == TREG_URL
+
+
+def test_a_company_and_its_domain_may_differ_by_one_filler_word():
+    assert person_linkedin._company_is_domain("Absolute Software", "absolute.example")
+    assert person_linkedin._company_is_domain("Blackletter", "blackletterfirm.example")
+    assert person_linkedin._company_is_domain("T-Mobile", "t-mobile.example")
+    assert not person_linkedin._company_is_domain("Northwinds Gallery", "northwind.example")
+    assert not person_linkedin._company_is_domain("Absolute Kitchens", "absolute.example")
+    assert not person_linkedin._company_is_domain("GV", "gvlaw.example")
