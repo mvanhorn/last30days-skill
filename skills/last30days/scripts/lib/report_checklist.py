@@ -249,7 +249,8 @@ def _person_lines(rendered: str) -> list[str]:
         if _PERSON_PAST_ROLE.search(block):
             opening += (
                 " The identity basis is a past role: say which past role and dates confirmed "
-                "the identity."
+                "the identity. That company is their former employer: label its news as "
+                "their former company's, and never call its products theirs."
             )
     elif hedged:
         opening = (

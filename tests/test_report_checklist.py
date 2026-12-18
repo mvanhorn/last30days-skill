@@ -53,6 +53,8 @@ def test_matched_past_role_is_named_only_when_the_basis_names_one():
     assert "past role" not in _person_checklist()
     past = _bullet(_person_checklist(match_basis=[PAST_ROLE_BASIS]), "past role")
     assert "which past role and dates confirmed the identity" in past
+    assert "label its news as their former company's" in past
+    assert "never call its products theirs" in past
 
 
 def test_quiet_is_allowed_once_when_posts_were_read_and_nothing_first_party_is_in_the_window():
@@ -175,3 +177,13 @@ def test_an_anchored_run_whose_only_facts_are_background_pages_uses_them():
     assert "never present a page's role as a confirmed current role" in opening
     assert "has no profile facts" not in opening
     assert _bullet(block, "real date")
+
+
+def test_ongoing_history_role_is_never_called_a_former_employer():
+    ongoing = (
+        "profile current employer matches Northwind Freight "
+        "(Director of Operations at Northwind Freight, 2021-03 to Present)"
+    )
+    block = _person_checklist(match_basis=[ongoing])
+    assert "former company" not in block
+    assert "past role" not in block

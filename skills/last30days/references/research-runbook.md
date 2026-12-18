@@ -196,17 +196,17 @@ Resolve every applicable flag before running the engine. Use the pre-engine isol
 | `--web-backend parallel-mcp` | Explicit user request only | Use only when the user asks to use Parallel Search MCP. This opts the run into sending its search objective and queries to `https://search.parallel.ai/mcp`; never select it automatically. Anonymous use sends no authorization header; an existing `PARALLEL_API_KEY` is sent as Bearer auth. |
 | `--auto-resolve` | Fallback | WebSearch is available but Step 0.55 could not resolve everything cleanly — use as belt-and-suspenders |
 
-**Checkpoint before running the engine:** your Bash command must include every flag from the checklist that applies to this topic. For a person who ships code (the Peter Steinberger class), that is MINIMUM `--x-handle` AND `--github-user` AND `--subreddits`, and typically `--x-related` too. A command with only `--x-handle` on a person topic is a pre-flight skip and a Step 0.5 regression.
+**Checkpoint before running the engine:** your Bash command must include every flag from the checklist that applies to this topic. For a person who ships code (Peter Steinberger), that is MINIMUM `--x-handle` AND `--github-user` AND `--subreddits`, usually `--x-related` too. Only `--x-handle` on a person topic is a Step 0.5 regression.
 
-**Working person:** pass `--employer` (current or most recent), `--linkedin` and `--email` only as the user gave them, never asked for. Name alone: pass `--person`; say an employer would sharpen it. A LinkedIn URL you find by search goes in `--linkedin-candidate`. Never import handles or employers from a hedged or uncertain profile. Background keeps a page only when the full name and a verified anchor share a passage.
+**Working person:** pass `--employer` (current, full name), `--linkedin`, `--email` only as the user gave them, never asked for. Name alone: `--person`; say an employer would sharpen it. A searched LinkedIn URL goes in `--linkedin-candidate`. Never import handles or employers from a hedged or uncertain profile. A former employer goes in the plan: full-name anchor (`Weber Grills`, not `Weber`), a `former_company` subquery, labeled former; no Amazon for its products. Background keeps a page only when the full name and a verified anchor share a passage.
 
 ---
 
 ### Section A: Resolve X Handles (only when X is active and the topic could have X accounts)
 
-If `ACTIVE_SOURCES_LIST` contains `x` and TOPIC looks like it could have its own X/Twitter account - **people, creators, brands, products, tools, companies, communities** (e.g., "Dor Brothers", "Jason Calacanis", "Nano Banana Pro", "Seedance", "Midjourney"), do WebSearches to find handles in three categories. If X is not active, skip this section without prompting or trying to unlock it.
+If `ACTIVE_SOURCES_LIST` contains `x` and TOPIC looks like it could have its own X/Twitter account - **people, creators, brands, products, tools, companies, communities** (e.g., "Dor Brothers", "Seedance"), do WebSearches to find handles in three categories. If X is not active, skip this section without prompting.
 
-**Restrict X searches with the tool's domain filter, not `site:x.com` (often ignored).** Use the domain parameter (Claude Code WebSearch: `allowed_domains: ["x.com", "twitter.com"]`); without one, keep only x.com / twitter.com result URLs. No x.com URLs back means the search failed: rephrase and retry.
+**Restrict X searches with the tool's domain filter, not `site:x.com` (often ignored).** Use the domain parameter (Claude Code WebSearch: `allowed_domains: ["x.com", "twitter.com"]`); without one, keep only x.com / twitter.com URLs. No x.com URLs means the search failed: rephrase and retry.
 
 **The engine checks this step:** a hosted run whose plan searches `x` for an entity-shaped topic exits 2 without `--x-handle` or `--no-x-handle="{reason}"`. Use the latter only after both lookups below come up empty.
 
