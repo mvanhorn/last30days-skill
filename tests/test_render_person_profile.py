@@ -647,9 +647,10 @@ def test_hedged_identity_names_the_companies_a_checked_profile_did_not_match():
     ]
 
 
-def test_hedged_identity_with_unchecked_companies_says_nothing_was_checked():
+def test_hedged_identity_with_uncompared_companies_says_they_were_not_checked():
     block = _block(render.render_compact(_report(_hedged_profile(
         host_company_names=["Bear Down Brands"], host_company_unmatched=False,
     ))))
     (line,) = _lines(block, "- Identity")
-    assert "no employer or company was given to check the profile against" in line
+    assert "it was not checked against Bear Down Brands." in line
+    assert "no employer or company was given" not in line
