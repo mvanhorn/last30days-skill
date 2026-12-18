@@ -629,6 +629,19 @@ def test_free_route_is_called_free_first_with_the_same_headers(transport, free_r
     assert fake.requests[0]["headers"]["x-treg-route-max-cost"] == "0.02"
 
 
+def test_a_free_answer_keeps_the_out_of_balance_marker(transport, free_routes, monkeypatch, tmp_path):
+    monkeypatch.setattr(treg.env, "CONFIG_DIR", tmp_path)
+    treg._record_balance(True)
+    transport(REVIEWS, {"output": {"products": []}})
+    client = _client()
+
+    assert client.amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())["status"] == "ok"
+    assert treg.out_of_balance() is not None
+
+    assert client.amazon_search("standing desk", deadline_monotonic=_deadline())["status"] == "ok"
+    assert treg.out_of_balance() is None
+
+
 def test_amazon_search_is_never_called_free(transport, free_routes):
     fake = transport({"output": {"products": []}})
     _client().amazon_search("standing desk", deadline_monotonic=_deadline())

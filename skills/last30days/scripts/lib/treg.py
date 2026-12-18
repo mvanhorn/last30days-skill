@@ -444,6 +444,7 @@ class TregClient:
         url = f"{API_BASE}/{endpoint}"
 
         outcome: Optional[Dict[str, Any]] = None
+        paid = False
         if self._free_open(endpoint):
             outcome = self._call_free(endpoint, body, request_headers, deadline_monotonic, sensitive)
         if outcome is None and self.stopped:
@@ -451,10 +452,13 @@ class TregClient:
         if outcome is None and not _time_for_attempt(deadline_monotonic):
             outcome = _result(TIMEOUT, detail="no time left to pay after the free call")
         if outcome is None:
+            paid = True
             outcome = self._call_paid(url, body, request_headers, deadline_monotonic, sensitive)
         if outcome["status"] != OK:
             return self._finish(endpoint, outcome, started)
-        self._balance_ok()
+        if paid:
+            # Only a paid answer says the balance is fine; a free one does not.
+            self._balance_ok()
 
         response = outcome["data"]
         charged = None
