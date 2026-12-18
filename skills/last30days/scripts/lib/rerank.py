@@ -1312,17 +1312,36 @@ def _is_person_anchored(candidate: schema.Candidate) -> bool:
     return bool((candidate.metadata or {}).get(PERSON_ANCHORED_KEY))
 
 
+def _authored_body(item: schema.SourceItem) -> str:
+    """The item's body without the text normalizers append from other people:
+    video transcripts, spoken captions and top comments. A passing mention
+    there ("I'm Jesse Weber") is not the item naming the anchor."""
+    body = item.body or ""
+    metadata = item.metadata or {}
+    appended: list[str] = []
+    transcript = metadata.get("transcript_snippet")
+    if isinstance(transcript, str):
+        appended.append(transcript)
+    if metadata.get("spoken_caption") and item.snippet:
+        appended.append(item.snippet)
+    for comment in metadata.get("top_comments") or []:
+        if isinstance(comment, str):
+            appended.append(comment)
+        elif isinstance(comment, dict):
+            for key in ("excerpt", "text"):
+                value = comment.get(key)
+                if isinstance(value, str):
+                    appended.append(value.strip())
+    for text in sorted((t for t in appended if t), key=len, reverse=True):
+        body = body.replace(text, " ")
+    return body
+
+
 def _anchor_in_own_text(candidate: schema.Candidate, anchors: list[str]) -> bool:
     """True when an anchor appears in the candidate's or an item's title or body."""
     parts = [candidate.title or ""]
     for item in candidate.source_items:
-        body = item.body or ""
-        # Video bodies append the transcript; strip it so a passing mention
-        # by a speaker does not count as the item naming the anchor.
-        transcript = (item.metadata or {}).get("transcript_snippet")
-        if isinstance(transcript, str) and transcript:
-            body = body.replace(transcript, "")
-        parts.extend([item.title or "", body])
+        parts.extend([item.title or "", _authored_body(item)])
     text = " ".join(re.findall(r"\w+", " ".join(parts).casefold()))
     for anchor in anchors:
         phrase = " ".join(re.findall(r"\w+", str(anchor or "").casefold()))

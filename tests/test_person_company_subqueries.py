@@ -29,10 +29,17 @@ def test_company_subquery_searches_its_own_text():
 
 
 def test_subquery_naming_the_person_keeps_the_topic():
-    for text in ("Heston Liebowitz Weber", "Liebowitz interview", "heston liebowitz"):
+    for text in ("Heston Liebowitz Weber", "Liebowitz, Heston interview", "heston liebowitz"):
         sq = _sq("primary", text)
         assert pipeline._subquery_stream_topic(
             "Heston Liebowitz", sq, _plan(sq), PERSON) == "Heston Liebowitz"
+
+
+def test_company_sharing_the_surname_searches_its_own_text():
+    sq = _sq("product", "Dyson vacuum review")
+    dyson = SimpleNamespace(full_name="James Dyson")
+    assert pipeline._subquery_stream_topic(
+        "James Dyson", sq, _plan(sq), dyson) == "Dyson vacuum review"
 
 
 def test_non_person_runs_are_unchanged():
@@ -51,7 +58,7 @@ def test_falls_back_to_topic_name_without_a_person_context():
     sq = _sq("company", "Weber grills company news")
     assert pipeline._subquery_stream_topic(
         "Heston Liebowitz", sq, _plan(sq), None) == "Weber grills company news"
-    sq = _sq("primary", "Liebowitz keynote")
+    sq = _sq("primary", "Heston Liebowitz keynote")
     assert pipeline._subquery_stream_topic(
         "Heston Liebowitz", sq, _plan(sq), None) == "Heston Liebowitz"
 
@@ -165,3 +172,36 @@ def test_anchor_only_in_video_transcript_earns_no_exemption():
     )
     assert "entity-miss" in (ranked[0].explanation or "")
     assert not rerank._is_person_anchored(ranked[0])
+
+
+def _anchored(item):
+    from lib import rerank
+
+    candidate = schema.Candidate(
+        "c3", item.item_id, item.source, item.title, item.url, item.snippet, ["primary"],
+        {f"primary:{item.source}": 1}, 0.4, 80, 0.6, 0.0, 0.0, source_items=[item],
+    )
+    return rerank._anchor_in_own_text(candidate, ["Weber", "weber.com"])
+
+
+def test_anchor_only_in_a_reddit_comment_does_not_count():
+    comment = "I'd go with a Weber kettle instead"
+    item = schema.SourceItem(
+        item_id="r2", source="reddit", title="First smoker advice?",
+        body="First smoker advice?\nWhat should I buy?\n" + comment,
+        url="https://www.reddit.com/r/smoking/comments/x/", snippet=comment,
+        metadata={"top_comments": [{"excerpt": comment, "score": 3}]},
+    )
+    assert not _anchored(item)
+    item.body = "First smoker advice?\nThinking about a Weber kettle.\n" + comment
+    assert _anchored(item)
+
+
+def test_anchor_only_in_a_spoken_caption_does_not_count():
+    caption = "shout out to my buddy weber for the help"
+    item = schema.SourceItem(
+        item_id="t1", source="tiktok", title="Brisket day",
+        body="Brisket day\n" + caption, url="https://www.tiktok.com/@x/video/1",
+        snippet=caption, metadata={"spoken_caption": True},
+    )
+    assert not _anchored(item)

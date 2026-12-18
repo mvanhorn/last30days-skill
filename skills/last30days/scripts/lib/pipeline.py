@@ -2935,9 +2935,10 @@ def _subquery_stream_topic(
     if not name_tokens:
         return topic
     query_tokens = set(re.findall(r"\w+", query.casefold()))
-    # The surname is the part a person subquery always carries ("Heston
-    # Liebowitz Weber", "Liebowitz interview"); a company query does not.
-    if name_tokens[-1] in query_tokens:
+    # A person subquery names the whole person ("Heston Liebowitz Weber").
+    # The surname alone is not enough: a company can share it ("Dyson
+    # vacuum review" on a James Dyson run).
+    if all(token in query_tokens for token in name_tokens):
         return topic
     return query
 
