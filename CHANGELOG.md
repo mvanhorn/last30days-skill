@@ -9,6 +9,13 @@ This project uses [towncrier](https://towncrier.readthedocs.io/). Upcoming notes
 
 <!-- towncrier release notes start -->
 
+## [5.0.1] - 2026-12-18
+
+### Fixed
+
+- Person runs no longer report "LinkedIn post read failed on an unexpected response" when treg finds no posts for a profile; that is now a finished read with zero posts, and posts already held from the profile read are kept. A LinkedIn profile the host found by search is confirmed when its current operating role is at a `--company` name, and a name-only match now reads "not verified, matched on name only" and says what it was not checked against, instead of "likely match".
+
+
 ## [5.0.0] - 2026-12-18
 
 ### Security
