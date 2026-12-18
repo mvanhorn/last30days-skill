@@ -1079,12 +1079,13 @@ def _title_names(title: str, handle: str) -> Iterable[str]:
     drop = {handle.lower(), "x", "github", "twitter"}
     for part in [title, *_TITLE_PARTS_RE.split(title)]:
         words = part.split()
-        while words and words[-1].lower().lstrip("@") in drop:
-            words = words[:-1]
-        while words and words[0].lower().lstrip("@") in drop and len(words) > 2:
-            words = words[1:]
         if words:
             yield " ".join(words)
+        # Drop one handle or site word at either end, never into the name.
+        if len(words) > 2 and words[-1].lower().lstrip("@") in drop:
+            yield " ".join(words[:-1])
+        if len(words) > 2 and words[0].lower().lstrip("@") in drop:
+            yield " ".join(words[1:])
 
 
 def matching_handles(slot: str, full_name: str, rows: Iterable[dict]) -> list[str]:

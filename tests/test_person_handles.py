@@ -62,6 +62,11 @@ def test_a_first_name_equal_to_the_handle_is_kept():
     assert person_handles.matching_handles("github", NAME, rows) == ["dana"]
 
 
+def test_a_last_name_equal_to_the_handle_is_kept():
+    rows = [_row("https://github.com/okafor", "Dana Okafor okafor")]
+    assert person_handles.matching_handles("github", NAME, rows) == ["okafor"]
+
+
 def test_one_match_per_slot_is_used():
     client = _FakeClient({
         f"{NAME} site:x.com": [_row("https://x.com/danaokafor", "Dana Okafor (@danaokafor) / X")],
