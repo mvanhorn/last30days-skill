@@ -1088,6 +1088,29 @@ def _title_names(title: str, handle: str) -> Iterable[str]:
             yield " ".join(words[1:])
 
 
+def _name_words(name: str) -> list[str]:
+    """A display name's words, normalized as _name_parts reads them, without
+    bracketed or comma-separated parts and trailing credentials or suffixes."""
+    text = unicodedata.normalize("NFKD", str(name or ""))
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    head = _BRACKETED_RE.sub(" ", text).split(",")[0]
+    tokens = _NON_NAME_RE.sub(" ", _APOSTROPHE_RE.sub("", head.lower())).split()
+    while tokens and (tokens[-1] in _GENERATIONAL or tokens[-1] in _CREDENTIALS):
+        tokens.pop()
+    return tokens
+
+
+def _words_within(candidate: str, full_name: str) -> bool:
+    """True when every word of ``candidate`` is a word of ``full_name``, or a
+    one-letter initial of one. A dropped middle name passes; an added one fails."""
+    known = set(_name_words(full_name))
+    initials = {word[0] for word in known}
+    return all(
+        word in known or (len(word) == 1 and word in initials)
+        for word in _name_words(candidate)
+    )
+
+
 def matching_handles(slot: str, full_name: str, rows: Iterable[dict]) -> list[str]:
     """Distinct profile handles whose result title names ``full_name``."""
     found: list[str] = []
@@ -1098,11 +1121,10 @@ def matching_handles(slot: str, full_name: str, rows: Iterable[dict]) -> list[st
         if not handle or handle.lower() in {h.lower() for h in found}:
             continue
         title = str(row.get("title") or "")
-        # Exactly the searched name's words: name_matches alone would take an
+        # No word the searched name lacks: name_matches alone would take an
         # extra word (another surname, the handle) for a middle name.
-        size = len(full_name.split())
         if any(
-            len(name.split()) == size and name_matches(full_name, name)
+            _words_within(name, full_name) and name_matches(full_name, name)
             for name in _title_names(title, handle)
         ):
             found.append(handle)

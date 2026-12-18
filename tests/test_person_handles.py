@@ -76,6 +76,15 @@ def test_an_extra_word_in_the_title_is_not_a_middle_name():
     assert person_handles.matching_handles("x", NAME, rows[1:]) == []
 
 
+def test_a_middle_name_or_credential_the_title_omits_still_matches():
+    rows = [_row("https://github.com/dokafor", "Dana Okafor dokafor")]
+    assert person_handles.matching_handles("github", "Dana Marie Okafor", rows) == ["dokafor"]
+    assert person_handles.matching_handles("github", "Dana Okafor, PhD", rows) == ["dokafor"]
+    initial = [_row("https://x.com/dokafor", "Dana M. Okafor (@dokafor) / X")]
+    assert person_handles.matching_handles("x", "Dana Marie Okafor", initial) == ["dokafor"]
+    assert person_handles.matching_handles("x", NAME, initial) == []
+
+
 def test_one_match_per_slot_is_used():
     client = _FakeClient({
         f"{NAME} site:x.com": [_row("https://x.com/danaokafor", "Dana Okafor (@danaokafor) / X")],
