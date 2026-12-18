@@ -402,6 +402,10 @@ class TestNoDeeplineKey:
         assert "*****" not in repr(ctx.to_dict())
         assert "Northwind Freight" not in ctx.anchors
         assert ctx.profile["websites"] == ["https://danaokafor.example"]
+        assert ctx.profile["links"] == [{"url": "https://danaokafor.example", "provenance": "personal"}]
+        assert ctx.profile["about"] == "Freight operations."
+        assert ctx.profile["education"] == []
+        assert ctx.profile["location"] == "Columbus"
         assert ctx.profile["posts"][0]["url"] == "https://www.linkedin.com/posts/dana-okafor_activity-1"
         assert ctx.profile["posts"][0]["date"] == "2026-11-02"
 
@@ -436,10 +440,40 @@ class TestTreg:
         assert [r["company"] for r in ctx.profile["history"]] == [
             "Northwind Freight", "Contoso Logistics", "Fabrikam Kitchens",
         ]
-        assert ctx.profile["location"] == "Columbus, Ohio, United States"
+        assert ctx.profile["location"] == "Columbus"
         assert "Northwind Freight" in ctx.anchors
         assert "LinkedIn URL supplied by user" in ctx.match_basis
         assert ctx.linkedin_mismatch == ""
+
+    def test_read_profile_is_stored_sanitized_and_serialized_without_the_email(self, fake):
+        fake(treg_profiles={"dana-okafor-nwf": _treg_profile()})
+        ctx = _ctx(employer=EMPLOYER, linkedin=TREG_URL, email="dana.okafor@personal.example")
+        _resolve(ctx, TREG_KEY)
+
+        data = ctx.to_dict()
+        profile = data["profile"]
+        assert profile["about"] == (
+            "Running freight operations that keep perishables moving. "
+            "I write about cold-chain resilience."
+        )
+        assert profile["location"] == "Columbus"
+        assert profile["education"] == [
+            {"school": "Ohio State University", "degree": "MBA", "field": "Supply Chain Management",
+             "start_year": 2016, "end_year": 2018},
+            {"school": "Wright State University", "degree": "BS", "field": "Industrial Engineering",
+             "start_year": 2010, "end_year": 2014},
+        ]
+        director = profile["history"][1]
+        assert director["description"] == "Ran dispatch for 140 drivers across three states."
+        assert director["location"] == "Dayton"
+        assert director["duration"] == "5 yrs 2 mos"
+        assert director["start_date"] == "Jan 2019"
+        assert director["end_date"] == "Feb 2024"
+        assert profile["links"] == [{"url": "https://danaokafor.example", "provenance": "personal"}]
+        serialized = json.dumps(data)
+        assert "dana.okafor@personal.example" not in serialized
+        assert "555-01" not in serialized
+        assert "Married" not in serialized
 
     def test_supplied_url_treg_failure_reports_failed_without_raising(self, fake):
         http_fake = fake(fail=[TREG])

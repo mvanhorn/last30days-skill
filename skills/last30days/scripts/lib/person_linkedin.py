@@ -39,7 +39,7 @@ from typing import Iterable
 from urllib.parse import urlsplit
 
 from . import company_names, deepline, env, grounding, linkedin, log, treg
-from . import person
+from . import person, person_privacy
 from .person import PersonContext, normalize_linkedin_url
 
 # Exa people results read for candidates.
@@ -238,14 +238,31 @@ def _verify(profile: dict, ctx: PersonContext) -> str:
 # -- context writes ------------------------------------------------------------
 
 
+def _stored_role(role: dict) -> dict:
+    """A role with its free text sanitized and its location narrowed."""
+    stored = dict(role)
+    stored["description"] = person_privacy.sanitize_text(role.get("description"))
+    stored["location"] = person_privacy.city_or_metro(role.get("location")) or None
+    return stored
+
+
 def _store_profile(ctx: PersonContext, profile: dict, source: str) -> None:
+    """Keep the profile's named fields. Free text is sanitized and the location
+    narrowed to a city or metro before anything lands on the context."""
+    websites = list(profile.get("websites") or [])
+    links = profile.get("links")
+    if not isinstance(links, list):
+        links = [{"url": url, "provenance": deepline.LINK_PERSONAL} for url in websites]
     ctx.profile = {
         "source": source,
         "headline": profile.get("headline") or "",
-        "location": profile.get("location") or "",
-        "current_roles": list(profile.get("current_roles") or []),
-        "history": list(profile.get("history") or []),
-        "websites": list(profile.get("websites") or []),
+        "about": person_privacy.sanitize_text(profile.get("about")),
+        "location": person_privacy.city_or_metro(profile.get("city") or profile.get("location")),
+        "current_roles": [_stored_role(role) for role in profile.get("current_roles") or []],
+        "history": [_stored_role(role) for role in profile.get("history") or []],
+        "education": [dict(row) for row in profile.get("education") or []],
+        "websites": websites,
+        "links": [dict(link) for link in links if isinstance(link, dict)],
     }
     if profile.get("posts"):
         ctx.profile["posts"] = list(profile["posts"])
