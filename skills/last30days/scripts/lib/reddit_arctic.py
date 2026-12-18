@@ -595,16 +595,23 @@ def fetch_listings(
     # window into ~7-day chunks (API caps 100 rows/request, newest-first, so
     # one request only covers the last day of a month window), and keep the
     # highest-scored n per subreddit (sort has no top lane — only asc/desc).
+    from datetime import timedelta as _timedelta
     start = _parse_iso_date(from_date)
     parsed_to = _parse_iso_date(to_date)
     clean_from = start.isoformat() if start else None
-    clean_to = parsed_to.isoformat() if parsed_to else None
-    window = bool(clean_from or clean_to)
+    # to_date is inclusive, but arctic-shift's `before` is an exclusive
+    # midnight bound, so ask for the day after it (date.max has no day after).
+    before = (
+        parsed_to + _timedelta(days=1)
+        if parsed_to is not None and parsed_to < date.max else None
+    )
+    clean_to = before.isoformat() if before else None
+    window = bool(start or parsed_to)
     slices: Optional[List[tuple]] = None
     if window:
-        from datetime import timedelta as _timedelta
-        end = parsed_to if parsed_to is not None else date.today()
-        win_start = start if start is not None else end - _timedelta(days=30)
+        last_day = parsed_to if parsed_to is not None else date.today()
+        win_start = start if start is not None else last_day - _timedelta(days=30)
+        end = before or last_day
         if win_start < end:
             span = (end - win_start).days
             n_slices = min(4, max(1, span // 7))
@@ -612,8 +619,13 @@ def fetch_listings(
             slices = []
             cursor = win_start
             while cursor < end:
-                slices.append((cursor, min(cursor + _timedelta(days=step), end)))
-                cursor += _timedelta(days=step)
+                # Near date.max the next step can overflow; clamp it to end.
+                if (end - cursor).days <= step:
+                    nxt = end
+                else:
+                    nxt = cursor + _timedelta(days=step)
+                slices.append((cursor, nxt))
+                cursor = nxt
     req_limit = 100 if window else n
     posts_by_sub: Dict[str, List[Dict[str, Any]]] = {}
     for raw_sub in subreddits:

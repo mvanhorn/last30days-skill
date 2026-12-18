@@ -28,6 +28,7 @@ from unittest import mock
 import pytest
 
 from lib import grok_x, health, http, pipeline, schema, x_api, x_judge, xai_x, xquik, xurl_x
+from tests.test_pr18_x_backends_security_concurrency import _xai_wrap
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 BIRD_UTILS_TEST = REPO_ROOT / "tests" / "test_bird_search_utils.test.mjs"
@@ -56,17 +57,6 @@ def _grok_block(
         f"reposts: 48\nreplies: 95\nquotes: 20\n"
         f"text: {text}\n"
     )
-
-
-def _xai_wrap(items: list[dict]) -> dict:
-    return {
-        "output": [
-            {
-                "type": "message",
-                "content": [{"type": "output_text", "text": json.dumps({"items": items})}],
-            }
-        ]
-    }
 
 
 def _make_source_item(source: str, item_id: str, url: str, author: str | None = None, body: str = ""):

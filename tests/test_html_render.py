@@ -263,6 +263,31 @@ class HtmlRenderBehaviorTests(unittest.TestCase):
         for tag in ("<a ", "<em>", "<table", "<script>"):
             self.assertNotIn(tag, rendered)
 
+    def test_reopened_ordered_lists_keep_numbering(self):
+        for separator in ("\n\n", "\n   - detail\n"):
+            with self.subTest(separator=separator):
+                md = separator.join(("1. First", "2. Second", "3. Third"))
+                rendered = html_render._markdown_to_html(md)
+                self.assertIn("<ol>\n<li>First</li>", rendered)
+                self.assertIn('<ol start="2">\n<li>Second</li>', rendered)
+                self.assertIn('<ol start="3">\n<li>Third</li>', rendered)
+
+    def test_escaped_ordered_marker_keeps_numbering(self):
+        rendered = html_render._markdown_to_html("1\\. First\n\n2\\. Second")
+        self.assertIn('<ol start="2">\n<li>Second</li>', rendered)
+
+    def test_ordered_list_start_normalization_and_length_limit(self):
+        for digits, tag in (
+            ("0", '<ol start="0">'),
+            ("٠٠٧", '<ol start="7">'),
+            ("9" * 9, '<ol start="999999999">'),
+            ("9" * 10, "<ol>"),
+            ("9" * 5000, "<ol>"),
+        ):
+            with self.subTest(length=len(digits)):
+                rendered = html_render._markdown_to_html(f"{digits}. item")
+                self.assertEqual(rendered, f"{tag}\n<li>item</li>\n</ol>")
+
     def test_list_free_markers_inside_code_are_left_alone(self):
         rendered = html_render._markdown_to_html("```\n• keep\n1\\. keep\n```")
         self.assertIn("• keep", rendered)

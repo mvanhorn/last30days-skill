@@ -67,8 +67,22 @@ def _discover_source_files(source: str, home: Path) -> list[Path]:
         root = home / ".gemini" / "tmp"
         return sorted(root.rglob("session-*.json")) if root.is_dir() else []
     if source == "cursor":
-        root = home / ".cursor" / "transcripts"
-        return sorted(root.rglob("*.jsonl")) if root.is_dir() else []
+        # Cursor writes ~/.cursor/projects/<project>/agent-transcripts/<id>/<id>.jsonl.
+        # ~/.cursor/transcripts is kept as a legacy location.
+        projects = home / ".cursor" / "projects"
+        found = (
+            sorted(
+                path
+                for path in projects.glob("*/agent-transcripts/*/*.jsonl")
+                if path.stem == path.parent.name
+            )
+            if projects.is_dir()
+            else []
+        )
+        legacy = home / ".cursor" / "transcripts"
+        if legacy.is_dir():
+            found.extend(sorted(legacy.rglob("*.jsonl")))
+        return found
     raise ValueError(f"unknown harvest source: {source}")
 
 
@@ -156,7 +170,12 @@ def _iter_assistant_texts(source: str, path: Path) -> Iterator[tuple[str, date |
                 content = record.get("content")
                 text = content if isinstance(content, str) else ""
             elif record.get("role") in {"assistant", "model"}:
-                text = _flatten_content(record.get("content") or record.get("text"))
+                content = record.get("content") or record.get("text")
+                msg = record.get("message")
+                if source == "cursor" and content is None and isinstance(msg, dict):
+                    # Cursor agent transcripts nest the parts under message.content.
+                    content = msg.get("content")
+                text = _flatten_content(content)
 
             if text:
                 yield text, fallback

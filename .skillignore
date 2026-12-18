@@ -42,7 +42,7 @@ hooks/
 mcp/
 changelog.d/
 gemini-extension.json
-greptile.json
+.greptile/
 pyproject.toml
 uv.lock
 
