@@ -419,6 +419,26 @@ class TestEnrichArticles(unittest.TestCase):
             arts = enrich_articles(self._person_items(), "Matt Van Horn", token="fake")
             self.assertEqual([], arts)
 
+    def test_pinned_person_profile_is_read_instead_of_a_matching_author(self):
+        # A person run already pinned the subject's profile: a same-name post
+        # author elsewhere must never be re-resolved as the subject.
+        pinned = "https://www.linkedin.com/in/matt-pinned"
+        with mock.patch(
+            "lib.linkedin.http.request", return_value={"name": "Matt Van Horn", "articles": []}
+        ) as mock_request:
+            enrich_articles(
+                self._person_items(), "Matt Van Horn", token="fake", person_url=pinned,
+            )
+            self.assertEqual(pinned, mock_request.call_args.kwargs["params"]["url"])
+
+    def test_unconfirmed_person_run_reads_no_author_profile(self):
+        with mock.patch("lib.linkedin.http.request") as mock_request:
+            arts = enrich_articles(
+                self._person_items(), "Matt Van Horn", token="fake", person_url="",
+            )
+            self.assertEqual([], arts)
+            mock_request.assert_not_called()
+
     def test_no_author_url_no_call(self):
         items = [{"author": "Matt Van Horn", "author_url": ""}]
         with mock.patch("lib.linkedin.http.request") as mock_request:
@@ -817,3 +837,44 @@ def test_oversized_narrow_page_leaves_room_for_covering_bucket():
         "last-month", "last-year",
     ]
     assert result["posts"] == [*recent[:5], older]
+
+
+def test_treg_pinned_person_profile_is_read_not_the_matching_author(treg_transport):
+    config = dict(_TREG_CONFIG)
+    fake = treg_transport(_fixture("linkedin_search_person.json"), _PERSON_POSTS)
+
+    result = _linkedin.search_linkedin_treg("Noor Castellanos", _FROM, _TO, config)
+    items = _linkedin.parse_linkedin_response(result, from_date=_FROM, to_date=_TO)
+    _linkedin.enrich_author_posts_treg(
+        items, "Noor Castellanos", config, _FROM, _TO,
+        person_url="https://www.linkedin.com/in/noor-pinned",
+    )
+
+    posts_calls = [r for r in fake.requests if r["url"].endswith("/treg.linkedin.user.posts")]
+    assert [call["body"] for call in posts_calls] == [{"linkedin_handle": "noor-pinned"}]
+
+
+def test_treg_unconfirmed_person_run_reads_no_author_posts(treg_transport):
+    config = dict(_TREG_CONFIG)
+    fake = treg_transport(_fixture("linkedin_search_person.json"), _PERSON_POSTS)
+
+    result = _linkedin.search_linkedin_treg("Noor Castellanos", _FROM, _TO, config)
+    items = _linkedin.parse_linkedin_response(result, from_date=_FROM, to_date=_TO)
+    extra = _linkedin.enrich_author_posts_treg(items, "Noor Castellanos", config, _FROM, _TO, person_url="")
+
+    assert extra == []
+    assert len(fake.requests) == 1
+
+
+def test_pinned_person_profile_follows_the_person_run_identity():
+    from lib import person as _person
+    from lib import pipeline as _pipeline
+
+    assert _pipeline._pinned_person_profile({}) is None
+    ctx = _person.PersonContext(full_name="Noor Castellanos")
+    assert _pipeline._pinned_person_profile({"_person": ctx}) == ""
+    ctx.linkedin_url = "https://www.linkedin.com/in/noor-pinned"
+    ctx.set_identity(_person.IDENTITY_HEDGED)
+    assert _pipeline._pinned_person_profile({"_person": ctx}) == ""
+    ctx.set_identity(_person.IDENTITY_CONFIRMED)
+    assert _pipeline._pinned_person_profile({"_person": ctx}) == "https://www.linkedin.com/in/noor-pinned"

@@ -6847,6 +6847,17 @@ def _reddit_timeout_artifact() -> dict[str, Any]:
     )
 
 
+def _pinned_person_profile(config: dict[str, Any] | None) -> str | None:
+    """The LinkedIn profile a person run confirmed, "" for a person run
+    without one, or None when this is not a person run."""
+    person_ctx = (config or {}).get("_person")
+    if person_ctx is None:
+        return None
+    if person_ctx.identity_status == person.IDENTITY_CONFIRMED:
+        return person_ctx.linkedin_url or ""
+    return ""
+
+
 def _result_outcome_artifact(source: str, result: Any) -> dict[str, Any]:
     """Convert a legacy ``{"error": ...}`` source result into typed status."""
     if not isinstance(result, dict) or not result.get("error"):
@@ -9634,7 +9645,7 @@ def _retrieve_stream_impl(
             )
             items += linkedin.enrich_author_posts_treg(
                 items, raw_topic or topic, config, from_date=from_date, to_date=to_date,
-                deadline_monotonic=li_deadline,
+                deadline_monotonic=li_deadline, person_url=_pinned_person_profile(config),
             )
             return items, _result_outcome_artifact(source, result)
         result = linkedin.search_linkedin(
@@ -9650,7 +9661,8 @@ def _retrieve_stream_impl(
         # Articles never appear in post search — surface them (high signal)
         # via a bounded profile-enrichment lane on person topics.
         items += linkedin.enrich_articles(
-            items, raw_topic or topic, token, from_date=from_date, to_date=to_date
+            items, raw_topic or topic, token, from_date=from_date, to_date=to_date,
+            person_url=_pinned_person_profile(config),
         )
         return items, _result_outcome_artifact(source, result)
     if source == "hackernews":
