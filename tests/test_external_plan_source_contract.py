@@ -493,18 +493,18 @@ def test_accepted_treg_excluded_lanes_are_never_fetched():
     assert not {"amazon", "linkedin"} & fetched
 
 
-def test_runbook_never_sends_amazon_on_a_person_topic():
+def test_runbook_sends_amazon_on_a_person_topic_only_for_an_employer_product():
     from tests.skill_contract import reference_text
 
     runbook = reference_text("research-runbook")
     step = runbook[runbook.index("### Step 0.5e"):runbook.index("### Step 0.5f")]
-    assert "person topic: never `--search amazon`" in step
     skip = step[step.index("**Skip this step if:**"):]
-    assert "the topic is a person" in skip.split("\n", 1)[0]
-    # No example maps a person to their company's product.
-    assert "June Oven" not in runbook
+    assert "the topic is a person without a consumer-products `--employer`" in skip.split("\n", 1)[0]
+    # The person's name is never the keyword; only the employer's product line.
+    assert "never their name" in step
+    assert '| "Dana Okafor" (no employer, or a non-consumer company) | No |' in step
     flag_row = next(line for line in runbook.splitlines() if line.startswith("| `--amazon-query="))
-    assert "Never for a person topic" in flag_row
+    assert "only with `--employer` for a consumer-products company" in flag_row
     # The host relies on --diagnose, never on reading .env for the disclosure.
     availability = step[step.index("**Availability first.**"):].split("\n", 1)[0]
     assert "amazon_backend" in availability and ".env" not in availability
