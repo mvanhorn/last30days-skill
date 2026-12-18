@@ -133,6 +133,15 @@ def transport(monkeypatch):
     return install
 
 
+def _refusal(code: int, error: str, retry_after: int | None = None) -> urllib.error.HTTPError:
+    """treg refusing a free call: ``X-Treg-Error-Code`` and maybe ``Retry-After``."""
+    headers = {"X-Treg-Error-Code": error}
+    if retry_after is not None:
+        headers["Retry-After"] = str(retry_after)
+    body = json.dumps({"detail": {"error": error, "message": "fixture"}})
+    return urllib.error.HTTPError("https://treg.to", code, "fixture", hdrs=headers, fp=io.BytesIO(body.encode()))
+
+
 def _client(caps=None) -> treg.TregClient:
     return treg.TregClient("treg-test-token", caps)
 
@@ -580,3 +589,174 @@ def test_env_file_key_is_seen_by_run_and_doctor():
     assert config["TREG_API_KEY"] == "treg-from-dotenv"
     assert treg.is_available(config) is True
     assert "TREG_API_KEY" in doctor.KEY_PRESENCE_VARS
+
+
+# -- free calls -----------------------------------------------------------------
+
+REVIEWS = {"output": {"reviews": [{"title": "Sturdy"}]}}
+POSTS_SEARCH = {"output": {"posts": []}}
+FREE = treg.FREE_SUFFIX
+
+
+@pytest.fixture
+def free_routes(monkeypatch):
+    """Open the free routes that conftest closes; record waits instead of sleeping."""
+    monkeypatch.setattr(
+        treg, "FREE_ROUTES",
+        frozenset({treg.AMAZON_REVIEWS, treg.LINKEDIN_SEARCH, treg.POSTS, treg.PROFILE, treg.LOOKUP}),
+    )
+    waits: list[float] = []
+    monkeypatch.setattr(treg.time, "sleep", waits.append)
+    return waits
+
+
+def _urls(fake) -> list[str]:
+    return [r["url"].rsplit("/", 1)[1] for r in fake.requests]
+
+
+def _reviews_then_search(client) -> dict:
+    first = client.amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())
+    client.linkedin_search("Figma", "last-month", deadline_monotonic=_deadline())
+    return first
+
+
+def test_free_route_is_called_free_first_with_the_same_headers(transport, free_routes):
+    fake = transport(REVIEWS)
+    result = _client().amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())
+
+    assert result["status"] == "ok"
+    assert _urls(fake) == [treg.AMAZON_REVIEWS + FREE]
+    assert fake.requests[0]["headers"]["x-treg-route-max-cost"] == "0.02"
+
+
+def test_amazon_search_is_never_called_free(transport, free_routes):
+    fake = transport({"output": {"products": []}})
+    _client().amazon_search("standing desk", deadline_monotonic=_deadline())
+    assert _urls(fake) == [treg.AMAZON_SEARCH]
+
+
+@pytest.mark.parametrize(
+    ("code", "error", "retry_after", "free_again"),
+    [
+        (400, "sponsored_not_offered", None, False),
+        (403, "sponsored_refused", None, False),
+        (503, "sponsored_unavailable", 5, True),
+        (429, "sponsored_refused", None, True),
+    ],
+)
+def test_a_refused_free_call_is_paid_now(transport, free_routes, code, error, retry_after, free_again):
+    fake = transport(_refusal(code, error, retry_after), REVIEWS, POSTS_SEARCH)
+    client = _client()
+
+    assert _reviews_then_search(client)["status"] == "ok"
+    search = treg.LINKEDIN_SEARCH + FREE if free_again else treg.LINKEDIN_SEARCH
+    assert _urls(fake) == [treg.AMAZON_REVIEWS + FREE, treg.AMAZON_REVIEWS, search]
+    assert treg.free_notice({"_treg_client": client}) is None
+
+
+def test_used_up_route_is_paid_for_the_rest_of_the_run_and_the_report_says_so(transport, free_routes):
+    fake = transport(_refusal(429, "sponsored_refused", retry_after=36000), REVIEWS, REVIEWS, POSTS_SEARCH)
+    client = _client()
+
+    client.amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())
+    _reviews_then_search(client)
+
+    assert free_routes == []
+    assert _urls(fake) == [
+        treg.AMAZON_REVIEWS + FREE, treg.AMAZON_REVIEWS, treg.AMAZON_REVIEWS, treg.LINKEDIN_SEARCH + FREE,
+    ]
+    assert treg.free_notice({"_treg_client": client}) == treg.FREE_USED_UP_NOTICE
+
+
+@pytest.mark.parametrize(
+    ("steps", "deadline", "waits", "urls"),
+    [
+        # A short Retry-After: wait, then free again.
+        (["busy", REVIEWS], 60, [5.0], [FREE, FREE]),
+        # Refused twice: pay.
+        (["busy", "busy", REVIEWS], 60, [5.0], [FREE, FREE, ""]),
+        # No time to wait: pay.
+        (["busy", REVIEWS], 8, [], [FREE, ""]),
+    ],
+)
+def test_a_short_retry_after_waits_for_one_more_free_try(transport, free_routes, steps, deadline, waits, urls):
+    busy = lambda: _refusal(429, "sponsored_refused", retry_after=5)  # noqa: E731 - one fresh error per step
+    fake = transport(*[busy() if step == "busy" else step for step in steps])
+    client = _client()
+
+    assert client.amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline(deadline))["status"] == "ok"
+    assert free_routes == waits
+    assert _urls(fake) == [treg.AMAZON_REVIEWS + suffix for suffix in urls]
+    assert treg.free_notice({"_treg_client": client}) is None
+
+
+@pytest.mark.parametrize(
+    ("first", "status", "urls"),
+    [
+        (_refusal(504, "sponsored_timeout", retry_after=5), "timeout", [FREE]),
+        (_http_error(502), "ok", [FREE, FREE]),
+    ],
+    ids=["free-timeout-not-paid", "5xx-retried-free"],
+)
+def test_other_free_failures_end_as_a_paid_call_would(transport, free_routes, first, status, urls):
+    fake = transport(first, REVIEWS)
+    result = _client().amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())
+
+    assert result["status"] == status
+    assert _urls(fake) == [treg.AMAZON_REVIEWS + suffix for suffix in urls]
+
+
+def test_no_paid_call_without_time_left_after_the_free_one(transport, free_routes, monkeypatch):
+    fake = transport(_refusal(503, "sponsored_unavailable", retry_after=5), REVIEWS)
+    client = _client()
+    deadline = _deadline(6)
+    real_attempt = client._attempt
+
+    def slow_attempt(*args, **kwargs):
+        outcome = real_attempt(*args, **kwargs)
+        monkeypatch.setattr(treg.time, "monotonic", lambda: deadline - 1)
+        return outcome
+
+    client._attempt = slow_attempt
+    result = client.amazon_reviews("B0F5HSNDXF", deadline_monotonic=deadline)
+
+    assert result["status"] == "timeout"
+    assert _urls(fake) == [treg.AMAZON_REVIEWS + FREE]
+
+
+@pytest.mark.parametrize(("code", "retry_after"), [(403, None), (429, 36000)])
+def test_a_refused_free_call_is_not_recorded_as_a_source_failure(transport, free_routes, code, retry_after):
+    transport(_refusal(code, "sponsored_refused", retry_after), REVIEWS)
+    with http.capture_failures() as failures:
+        result = _client().amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())
+
+    assert result["status"] == "ok"
+    assert failures == []
+
+
+def test_no_paid_call_once_another_call_stopped_the_run(transport, free_routes):
+    fake = transport(_refusal(503, "sponsored_unavailable", retry_after=5), REVIEWS)
+    client = _client()
+    real_attempt = client._attempt
+
+    def attempt_then_stop(*args, **kwargs):
+        outcome = real_attempt(*args, **kwargs)
+        client.stopped = treg.OUT_OF_CREDITS
+        return outcome
+
+    client._attempt = attempt_then_stop
+    result = client.amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())
+
+    assert result["status"] == treg.OUT_OF_CREDITS
+    assert _urls(fake) == [treg.AMAZON_REVIEWS + FREE]
+
+
+def test_no_free_retry_once_another_call_stopped_the_run_during_the_wait(transport, free_routes, monkeypatch):
+    fake = transport(_refusal(429, "sponsored_refused", retry_after=5), REVIEWS)
+    client = _client()
+    monkeypatch.setattr(treg.time, "sleep", lambda _s: setattr(client, "stopped", treg.OUT_OF_CREDITS))
+
+    result = client.amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())
+
+    assert result["status"] == treg.OUT_OF_CREDITS
+    assert _urls(fake) == [treg.AMAZON_REVIEWS + FREE]
