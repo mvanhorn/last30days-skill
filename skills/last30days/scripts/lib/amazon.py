@@ -43,7 +43,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 from urllib.parse import unquote, urlparse
 
-from . import brightdata, log, treg
+from . import brightdata, env, log, treg
 from .relevance import token_overlap_relevance
 
 
@@ -135,14 +135,30 @@ def treg_supports_domain(domain: str) -> bool:
     return host.removeprefix("www.") == TREG_HOST
 
 
+def treg_capable(config: Optional[Dict[str, Any]]) -> bool:
+    """A treg key and the amazon.com storefront (consent not checked)."""
+    cfg = config or {}
+    return treg.is_available(cfg) and treg_supports_domain(configured_domain(cfg))
+
+
+def treg_consented(config: Optional[Dict[str, Any]]) -> bool:
+    """The user agreed to Amazon on treg: disclosure accepted, or amazon in
+    INCLUDE_SOURCES (the v4.10.0 durable opt-in)."""
+    cfg = config or {}
+    return treg.is_accepted(cfg) or "amazon" in env.include_sources(cfg)
+
+
 def backend(config: Optional[Dict[str, Any]]) -> Optional[str]:
     """Which backend would serve Amazon: "brightdata", "treg", or None.
 
-    Network-free, so diagnose and doctor can call it. Opt-in is not checked
-    here; the source gate adds that.
+    Network-free, so diagnose and doctor can call it. treg serves only with
+    consent to spend its balance on Amazon: the treg disclosure accepted, or
+    amazon in INCLUDE_SOURCES. Otherwise ``--diagnose`` reports no treg
+    backend, so the host never asks for a paid Amazon run on it. The per-run
+    request (--search amazon) is still checked by the source gate.
     """
     cfg = config or {}
-    if treg.is_available(cfg) and treg_supports_domain(configured_domain(cfg)):
+    if treg_capable(cfg) and treg_consented(cfg):
         return TREG
     if brightdata.is_available(cfg):
         return BRIGHTDATA

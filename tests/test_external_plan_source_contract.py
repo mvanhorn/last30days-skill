@@ -491,3 +491,20 @@ def test_accepted_treg_excluded_lanes_are_never_fetched():
         requested_sources=["reddit", "amazon", "linkedin"], config=config,
     )
     assert not {"amazon", "linkedin"} & fetched
+
+
+def test_runbook_never_sends_amazon_on_a_person_topic():
+    from tests.skill_contract import reference_text
+
+    runbook = reference_text("research-runbook")
+    step = runbook[runbook.index("### Step 0.5e"):runbook.index("### Step 0.5f")]
+    assert "person topic: never `--search amazon`" in step
+    skip = step[step.index("**Skip this step if:**"):]
+    assert "the topic is a person" in skip.split("\n", 1)[0]
+    # No example maps a person to their company's product.
+    assert "June Oven" not in runbook
+    flag_row = next(line for line in runbook.splitlines() if line.startswith("| `--amazon-query="))
+    assert "Never for a person topic" in flag_row
+    # The host relies on --diagnose, never on reading .env for the disclosure.
+    availability = step[step.index("**Availability first.**"):].split("\n", 1)[0]
+    assert "amazon_backend" in availability and ".env" not in availability

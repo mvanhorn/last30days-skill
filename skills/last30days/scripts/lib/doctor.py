@@ -64,6 +64,7 @@ from . import (
     env,
     health,
     http,
+    linkedin,
     prescriptions,
     private_files,
     proxy,
@@ -1070,13 +1071,25 @@ def _amazon_on_treg(config) -> bool:
         return False
 
 
+def _amazon_on_bright_data(config) -> bool:
+    try:
+        return amazon.backend(config) == amazon.BRIGHTDATA
+    except Exception:
+        return False
+
+
 def _cli_not_needed(source: str, config) -> bool:
     """A CLI dependency a source does not use with its active backend.
 
     Amazon on treg needs no brightdata binary, so its missing CLI is neither
     a required-CLI record nor a probe that would read the source as broken.
+    That holds too while treg waits only on consent.
     """
-    return source == "amazon" and _amazon_on_treg(config)
+    if source != "amazon":
+        return False
+    if _amazon_on_treg(config):
+        return True
+    return amazon.treg_capable(config) and not _amazon_on_bright_data(config)
 
 
 def _treg_gate_reason(config) -> str:
@@ -1121,6 +1134,19 @@ def _amazon_record(config):
     TREG_API_KEY serves the amazon.com storefront. Report those states
     separately so doctor and the pipeline agree.
     """
+    if amazon.treg_capable(config) and not amazon.treg_consented(config) and not _amazon_on_bright_data(config):
+        # A treg key alone is no consent to spend it on Amazon: --diagnose
+        # reports no amazon_backend until the disclosure is accepted.
+        return _record(
+            status="opt-in",
+            fix=f"`{prescriptions.TREG_ACCEPT_CLI}` (or add amazon to INCLUDE_SOURCES)",
+            note=_with_treg_reason(
+                "treg key set; Amazon on treg runs only with the treg disclosure "
+                "accepted or INCLUDE_SOURCES=amazon", config,
+            ),
+            detail="treg would serve Amazon (amazon.com); the brightdata CLI is not needed",
+            requires="TREG_API_KEY (amazon.com storefront) + TREG_DISCLOSURE=accepted or INCLUDE_SOURCES=amazon",
+        )
     if _amazon_on_treg(config):
         requires = "TREG_API_KEY (amazon.com storefront) + INCLUDE_SOURCES=amazon"
         detail = "treg serves Amazon (TREG_API_KEY set); the brightdata CLI is not needed"
@@ -1133,19 +1159,14 @@ def _amazon_record(config):
                     "topics only, never for person or unrelated topics"
                 ),
             ))
-        if "amazon" in env.include_sources(config):
-            return _treg_out_of_balance(_record(
-                status=health.OK, active_backend=amazon.TREG, detail=detail, requires=requires,
-            ))
-        return _record(
-            status="opt-in",
-            active_backend=amazon.TREG,
-            fix="add amazon to INCLUDE_SOURCES (or request it via --search amazon)",
-            note=_with_treg_reason("treg key set; opt-in, never auto-activates", config),
-            detail=detail,
-            requires=requires,
-        )
+        # Not accepted, so amazon is in INCLUDE_SOURCES (amazon.backend
+        # serves treg only with one of the two).
+        return _treg_out_of_balance(_record(
+            status=health.OK, active_backend=amazon.TREG, detail=detail, requires=requires,
+        ))
     record = _amazon_brightdata_record(config)
+    if amazon.treg_capable(config) and not amazon.treg_consented(config):
+        record["note"] = _with_treg_reason(record.get("note") or "", config).lstrip("; ")
     reason = amazon.treg_unavailable_reason(config)
     if reason:
         record["note"] = f"{record['note']}; {reason}" if record.get("note") else reason
@@ -1291,16 +1312,20 @@ def _meta_ads_record(config):
 def _linkedin_record(config):
     requires = "SCRAPECREATORS_API_KEY + INCLUDE_SOURCES=linkedin"
     if treg.is_accepted(config):
-        # An accepted treg disclosure makes LinkedIn default-on; a
-        # ScrapeCreators key, when set, still serves the topic search.
-        if config.get("SCRAPECREATORS_API_KEY"):
+        # An accepted treg disclosure makes LinkedIn default-on. A personal
+        # ScrapeCreators key still serves the topic search; the hosted proxy
+        # does not (the same choice the run makes).
+        if linkedin.search_backend(config) == linkedin.SCRAPECREATORS:
             return _record(
-                status=health.OK, active_backend="scrapecreators",
+                status=health.OK, active_backend=linkedin.SCRAPECREATORS,
                 requires="SCRAPECREATORS_API_KEY or TREG_API_KEY + TREG_DISCLOSURE=accepted",
-                note="will use: ScrapeCreators (runs by default: treg disclosure accepted)",
+                note=(
+                    "will use: ScrapeCreators (runs by default: treg disclosure accepted; "
+                    "LinkedIn search uses ScrapeCreators when you have that key)"
+                ),
             )
         return _treg_out_of_balance(_record(
-            status=health.OK, active_backend=amazon.TREG,
+            status=health.OK, active_backend=linkedin.TREG,
             requires="TREG_API_KEY + TREG_DISCLOSURE=accepted",
             note="will use: treg (runs by default: treg disclosure accepted)",
         ))
@@ -2549,6 +2574,9 @@ _FINGERPRINT_PIN_VARS = (
     # The Reddit session's consent and browser change the session row.
     env.REDDIT_CONSENT_VAR,
     env.REDDIT_FROM_BROWSER_VAR,
+    # The treg disclosure answer turns LinkedIn, Amazon and the person lane
+    # on or off.
+    treg.DISCLOSURE_VAR,
 )
 
 # Top-level report keys the renderers read unguarded; a cached report
@@ -2640,6 +2668,8 @@ def _config_fingerprint(config: Dict[str, Any]) -> str:
         "from_browser": str(config.get("FROM_BROWSER") or ""),
         "agentcookie": str(config.get("AGENTCOOKIE") or env.read_secret_env("AGENTCOOKIE") or ""),
         "x_api_opt_in": env.x_api_opt_in(),
+        # The treg out-of-balance marker: a 402 writes it, recovery removes it.
+        "treg_balance": treg.balance_marker_state(),
     }
     canonical = json.dumps(signals, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

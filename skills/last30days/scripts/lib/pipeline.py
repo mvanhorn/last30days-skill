@@ -3591,6 +3591,10 @@ def run(
         # stream, so retrieval, thin retry and finalize agree and a treg run
         # shares one capped client.
         amazon.run_backend(config)
+    if "linkedin" in available:
+        # Same for LinkedIn: whether a proxied ScrapeCreators key or treg
+        # serves depends on the run's --search list, known only here.
+        linkedin.run_search_backend(config, requested_sources)
     if not jobs_past_window and "jobs" in available and any(
         "jobs" in subquery.sources for subquery in plan.subqueries
     ):
@@ -9598,8 +9602,9 @@ def _retrieve_stream_impl(
             )
     if source == "linkedin":
         token = config.get("SCRAPECREATORS_API_KEY", "")
-        if not token and treg.is_available(config):
-            # No ScrapeCreators key: the same search and author enrichment on treg.
+        if linkedin.run_search_backend(config) == linkedin.TREG:
+            # No personal ScrapeCreators key (or only the proxy, with LinkedIn
+            # on through the treg disclosure): search and enrich on treg.
             li_deadline = time.monotonic() + linkedin.SEARCH_BUDGET_SECONDS
             research_deadline = config.get("_research_deadline")
             if isinstance(research_deadline, (int, float)):

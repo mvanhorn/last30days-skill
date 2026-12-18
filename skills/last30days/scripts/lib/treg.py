@@ -163,6 +163,15 @@ def out_of_balance() -> Optional[str]:
     return str(payload.get("at") or "") or None
 
 
+def balance_marker_state() -> str:
+    """The marker's presence and mtime ("" when absent), for cache keys."""
+    path = _balance_path()
+    try:
+        return f"{path.stat().st_mtime_ns}" if path is not None and path.exists() else ""
+    except OSError:
+        return ""
+
+
 def _record_balance(out: bool) -> None:
     """Persist (or clear) the out-of-balance marker doctor reads. Never raises."""
     path = _balance_path()

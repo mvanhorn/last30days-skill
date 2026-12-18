@@ -2309,9 +2309,30 @@ class AmazonOnTreg(unittest.TestCase):
         self.assertNotEqual(doctor.AUDIT_NOT_WORKING, record["audit_state"])
 
     def test_not_opted_in_is_opt_in_on_treg(self):
+        # A bare key is no consent: no backend, as --diagnose reports.
         record = self._build(dict(self.TREG))["sources"]["amazon"]
         self.assertEqual("opt-in", record["status"])
-        self.assertEqual("treg", record["active_backend"])
+        self.assertIsNone(record["active_backend"])
+        self.assertIn("not yet answered", record["note"])
+        self.assertNotIn("cli", record)
+
+    def test_amazon_record_matches_the_diagnose_backend(self):
+        from lib import pipeline
+
+        cases = (
+            ({"TREG_DISCLOSURE": "accepted"}, "ok", "treg"),
+            ({"TREG_DISCLOSURE": "declined"}, "opt-in", None),
+            ({}, "opt-in", None),
+            ({"INCLUDE_SOURCES": "amazon"}, "ok", "treg"),
+        )
+        for extra, status, backend in cases:
+            config = {**self.TREG, **extra}
+            record = self._build(config)["sources"]["amazon"]
+            with mock.patch("lib.brightdata.is_installed", return_value=False):
+                diag = pipeline.diagnose(dict(config), None, safe=True)
+            self.assertEqual(status, record["status"], extra)
+            self.assertEqual(backend, record["active_backend"], extra)
+            self.assertEqual(backend, diag["amazon_backend"], extra)
 
     def test_other_marketplace_says_why_treg_cannot_serve(self):
         record = self._build({
@@ -2433,6 +2454,54 @@ class TregDisclosure(unittest.TestCase):
         self.assertEqual("unconfigured", sources["linkedin"]["status"])
         self.assertEqual("unconfigured", sources["deepline"]["status"])
         self.assertNotIn("treg disclosure", sources["linkedin"]["note"])
+
+
+class TregCacheFingerprint(unittest.TestCase):
+    """`doctor --cached` must see a disclosure answer, a 402 and recovery."""
+
+    KEY = {"TREG_API_KEY": "dummy-treg-secret-000"}
+
+    def test_disclosure_answer_changes_the_fingerprint(self):
+        prints = {
+            doctor._config_fingerprint({**self.KEY, **extra})
+            for extra in ({}, {"TREG_DISCLOSURE": "accepted"}, {"TREG_DISCLOSURE": "declined"})
+        }
+        self.assertEqual(3, len(prints))
+
+    def test_balance_marker_changes_the_fingerprint(self):
+        from lib import treg
+
+        config = {**self.KEY, "TREG_DISCLOSURE": "accepted"}
+        before = doctor._config_fingerprint(config)
+        treg._record_balance(True)
+        out_of_balance = doctor._config_fingerprint(config)
+        self.assertNotEqual(before, out_of_balance)
+        treg._record_balance(False)
+        self.assertEqual(before, doctor._config_fingerprint(config))
+
+
+class TregLinkedinBackend(unittest.TestCase):
+    """Doctor and the run pick the same LinkedIn search backend."""
+
+    def test_proxy_sentinel_yields_to_accepted_treg(self):
+        from lib import linkedin, proxy
+
+        config = {
+            "TREG_API_KEY": "dummy-treg-secret-000", "TREG_DISCLOSURE": "accepted",
+            "SCRAPECREATORS_API_KEY": proxy.SENTINEL,
+        }
+        record = doctor._linkedin_record(dict(config))
+        self.assertEqual("treg", record["active_backend"])
+        self.assertEqual(linkedin.search_backend(dict(config)), record["active_backend"])
+
+    def test_personal_scrapecreators_key_keeps_priority(self):
+        config = {
+            "TREG_API_KEY": "dummy-treg-secret-000", "TREG_DISCLOSURE": "accepted",
+            "SCRAPECREATORS_API_KEY": "dummy-sc-key",
+        }
+        record = doctor._linkedin_record(config)
+        self.assertEqual("scrapecreators", record["active_backend"])
+        self.assertIn("LinkedIn search uses ScrapeCreators when you have that key", record["note"])
 
 
 if __name__ == "__main__":

@@ -3651,6 +3651,27 @@ def _split_treg_disclosure(extra_argv: list[str]) -> tuple[bool, str, list[str]]
     return _split_value_flag(TREG_DISCLOSURE_FLAG, extra_argv)
 
 
+def _is_flag(token: str, flag: str) -> bool:
+    return token == flag or token.startswith(flag + "=")
+
+
+def _treg_disclosure_conflict(extra_argv: list[str]) -> str:
+    """Why ``setup --treg-disclosure`` cannot run with these tokens, or "".
+
+    It records one answer and does nothing else, so it must not be repeated
+    or combined with another setup operation (a hook install, a GitHub
+    sign-in, a key store, a Reddit session choice).
+    """
+    if sum(_is_flag(token, TREG_DISCLOSURE_FLAG) for token in extra_argv) > 1:
+        return f"{TREG_DISCLOSURE_FLAG} given more than once"
+    _, _, remaining = _split_treg_disclosure(extra_argv)
+    for token in remaining:
+        for flag in SETUP_PASSTHROUGH_FLAGS:
+            if _is_flag(token, flag):
+                return f"{flag} also given"
+    return ""
+
+
 def _split_setup_value_flags(extra_argv: list[str]) -> tuple[bool, list[str]]:
     """Whether a value-carrying write flag (``--store-key`` or
     ``--treg-disclosure``) is present, and the tokens left after both."""
@@ -4988,6 +5009,13 @@ def _main(
         if store_key_present:
             return _run_store_key(store_key_name)
         if disclosure_present:
+            conflict = _treg_disclosure_conflict(extra_argv)
+            if conflict:
+                sys.stderr.write(
+                    f"[last30days] setup {TREG_DISCLOSURE_FLAG} must be the only setup "
+                    f"operation ({conflict}); nothing was written.\n"
+                )
+                return 2
             return _run_treg_disclosure(disclosure_answer)
         install_target, uninstall_target, _ = _split_hook_flags(extra_argv)
         if install_target is not None or uninstall_target is not None:

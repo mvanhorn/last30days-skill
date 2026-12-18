@@ -292,3 +292,41 @@ def test_treg_disclosure_is_a_declared_non_auto_setup_flag():
     assert "--treg-disclosure" in cli.SETUP_PASSTHROUGH_FLAGS
     assert cli._setup_is_non_auto(argv)
     assert cli._setup_skips_secret_stores(argv + ["--openclaw"])
+
+
+@pytest.mark.parametrize("extra", [
+    ["--no-reddit-session"],
+    ["--reddit-session"],
+    ["--install-hooks"],
+    ["--install-hooks", "claude-code"],
+    ["--uninstall-hooks"],
+    ["--github"],
+    ["--github-start"],
+    ["--github-poll"],
+    ["--device-auth"],
+    ["--allow-browser-cookies"],
+    ["--openclaw"],
+    ["--treg-disclosure", "declined"],
+    ["--treg-disclosure=accepted"],
+])
+def test_treg_disclosure_must_be_the_only_setup_operation(tmp_path, extra):
+    env_path = tmp_path / ".env"
+    for argv in (
+        ["setup", "--treg-disclosure", "accepted", *extra],
+        ["setup", *extra, "--treg-disclosure", "accepted"],
+    ):
+        rc, out, err = _run(argv, "", env_path)
+        assert rc == 2, argv
+        assert out == ""
+        assert "only setup operation" in err
+    assert not env_path.exists()
+
+
+def test_treg_disclosure_with_store_key_exits_2_and_writes_nothing(tmp_path):
+    env_path = tmp_path / ".env"
+    rc, out, _ = _run(
+        ["setup", "--treg-disclosure", "accepted", "--store-key", "TREG_API_KEY"], DUMMY_TREG, env_path,
+    )
+    assert rc == 2
+    assert DUMMY_TREG not in out
+    assert not env_path.exists()

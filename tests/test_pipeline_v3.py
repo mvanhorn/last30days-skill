@@ -2725,7 +2725,9 @@ class TestAmazonSourceGating:
 class TestAmazonOnTreg:
     """Without Bright Data, TREG_API_KEY runs the amazon source on amazon.com."""
 
-    TREG = {"TREG_API_KEY": "treg-test-token"}
+    # An accepted disclosure: a bare treg key no longer serves Amazon.
+    TREG = {"TREG_API_KEY": "treg-test-token", "TREG_DISCLOSURE": "accepted"}
+    KEY_ONLY = {"TREG_API_KEY": "treg-test-token"}
 
     @pytest.fixture
     def treg_http(self, monkeypatch):
@@ -2798,9 +2800,35 @@ class TestAmazonOnTreg:
 
     def test_treg_only_with_opt_in_is_available(self):
         with patch.object(pipeline.brightdata, "is_available", return_value=False):
-            assert "amazon" in pipeline.available_sources(dict(self.TREG), ["amazon"])
-            durable = {**self.TREG, "INCLUDE_SOURCES": "amazon"}
+            durable = {**self.KEY_ONLY, "INCLUDE_SOURCES": "amazon"}
             assert "amazon" in pipeline.available_sources(durable, None)
+            assert "amazon" in pipeline.available_sources(dict(durable), ["amazon"])
+
+    @pytest.mark.parametrize("extra,backend", [
+        ({"TREG_DISCLOSURE": "accepted"}, "treg"),
+        ({"TREG_DISCLOSURE": "declined"}, None),
+        ({}, None),
+        ({"INCLUDE_SOURCES": "amazon"}, "treg"),
+        ({"TREG_DISCLOSURE": "declined", "INCLUDE_SOURCES": "amazon"}, "treg"),
+    ])
+    def test_treg_amazon_backend_needs_consent(self, extra, backend):
+        # A treg key alone is no consent: --diagnose reports no backend, so
+        # the host never asks for a paid Amazon run, and --search amazon
+        # cannot reach treg either.
+        config = {**self.KEY_ONLY, **extra}
+        with patch.object(pipeline.brightdata, "is_available", return_value=False):
+            diag = pipeline.diagnose(dict(config), None, safe=True)
+            available = pipeline.available_sources(dict(config), ["reddit", "amazon"])
+        assert diag["amazon_backend"] == backend
+        assert ("amazon" in available) == (backend is not None)
+
+    def test_unconsented_treg_key_leaves_bright_data_unchanged(self):
+        with patch.object(pipeline.brightdata, "is_available", return_value=True):
+            for extra in ({}, {"TREG_DISCLOSURE": "declined"}):
+                diag = pipeline.diagnose({**self.KEY_ONLY, **extra}, None, safe=True)
+                assert diag["amazon_backend"] == "brightdata"
+            diag = pipeline.diagnose(dict(self.TREG), None, safe=True)
+            assert diag["amazon_backend"] == "treg"
 
     def test_accepted_treg_key_still_needs_a_per_run_amazon_request(self):
         accepted = {**self.TREG, "TREG_DISCLOSURE": "accepted"}
