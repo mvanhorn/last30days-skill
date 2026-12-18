@@ -423,7 +423,7 @@ def apply_derived_handles(
 def apply_searched_handles(
     ctx: PersonContext, found: dict, *, x_handle: str | None, github_user: str | None,
 ) -> tuple[str | None, str | None]:
-    """Fill slots still empty from a name search (person_handles).
+    """Fill slots still empty from a name search (person_linkedin.search_handles).
 
     Each filled slot is recorded in ``derived_handles`` and listed in
     ``searched_handles`` so the report labels it a likely match.

@@ -1,10 +1,10 @@
-"""Name-search handle discovery for person runs (lib/person_handles)."""
+"""Name-search handle discovery for person runs (lib/person_linkedin.search_handles)."""
 
 from __future__ import annotations
 
 from unittest import mock
 
-from lib import person, person_handles, treg
+from lib import person, person_linkedin as person_handles, treg
 
 NAME = "Dana Okafor"
 CONFIG = {"TREG_API_KEY": "treg-test-token"}

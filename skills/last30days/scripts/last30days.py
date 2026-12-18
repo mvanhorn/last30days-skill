@@ -4090,9 +4090,9 @@ def _person_resolve_step(
             ) if not value
         ]
         if empty:
-            from lib import person_handles
+            from lib import person_linkedin
 
-            found = person_handles.search_handles(ctx, config, empty)
+            found = person_linkedin.search_handles(ctx, config, empty)
             args.x_handle, args.github_user = person.apply_searched_handles(
                 ctx, found, x_handle=args.x_handle, github_user=args.github_user,
             )
