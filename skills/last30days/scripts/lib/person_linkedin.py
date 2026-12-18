@@ -53,10 +53,11 @@ Every outcome lands on the ``PersonContext``: ``linkedin_status``,
 from __future__ import annotations
 
 import re
+import threading
 import time
 import unicodedata
 from datetime import date
-from typing import Iterable
+from typing import Any, Iterable
 from urllib.parse import urlsplit
 
 from . import company_names, deepline, env, grounding, linkedin, log, treg
@@ -1034,3 +1035,156 @@ def _resolve_discovered(ctx, config, deadline, run_id, requested_sources, today)
         _treg_look_up(ctx, config, discovered, deadline, today)
     else:
         ctx.set_linkedin_status(person.LINKEDIN_NO_KEY)
+
+# -- X and GitHub handles by name search --------------------------------------
+# A person run whose host passed no --x-handle or --github-user, and whose own
+# links named none, searches Google through treg for "<name> site:x.com" and
+# "<name> github". A result counts only when its URL is a profile root
+# (x.com/<handle>, github.com/<user>) and its title carries the person's exact
+# first and last name. One distinct handle is used and labeled a likely match;
+# none or several (namesakes) leave the slot empty. Never runs for an
+# uncertain identity, a one-word name, or without a treg key. Queries carry
+# only the name.
+
+
+def _resolve():
+    from . import resolve
+
+    return resolve
+
+
+# Seconds the two searches may take together; they run in parallel.
+HANDLE_SEARCH_SECONDS = 20.0
+
+_HANDLE_QUERIES = {
+    "x": "{name} site:x.com",
+    "github": "{name} github",
+}
+
+# Title pieces: "Name (@handle) / X", "handle (Name) · GitHub", "Name - Title".
+_TITLE_PARTS_RE = re.compile(r"\s+[-|/·–—]\s+|[()]")
+
+
+def _profile_handle(slot: str, url: str) -> str:
+    """The handle when ``url`` is a profile root on the slot's site, else ""."""
+    url = str(url or "").strip()
+    if slot == "x":
+        match = _resolve()._X_PROFILE_LINK.match(url)
+        if not match or match.group(1).lower() in _resolve()._X_NON_ACCOUNTS:
+            return ""
+        return match.group(1)
+    match = _resolve()._GITHUB_OWNER_LINK.match(url)
+    if not match:
+        return ""
+    segments = [part for part in urlsplit(url).path.split("/") if part]
+    if len(segments) != 1 or match.group(1).lower() in _resolve()._GITHUB_NON_OWNERS:
+        return ""
+    return match.group(1).lower()
+
+
+def _title_names(title: str, handle: str) -> Iterable[str]:
+    """Name candidates in a result title: each piece as written, and with a
+    leading or trailing handle or site word dropped ("Name handle")."""
+    drop = {handle.lower(), "x", "github", "twitter"}
+    for part in [title, *_TITLE_PARTS_RE.split(title)]:
+        words = part.split()
+        if words:
+            yield " ".join(words)
+        # Drop one handle or site word at either end, never into the name.
+        if len(words) > 2 and words[-1].lower().lstrip("@") in drop:
+            yield " ".join(words[:-1])
+        if len(words) > 2 and words[0].lower().lstrip("@") in drop:
+            yield " ".join(words[1:])
+
+
+def _name_words(name: str) -> list[str]:
+    """A display name's words, normalized as _name_parts reads them, without
+    bracketed or comma-separated parts and trailing credentials or suffixes."""
+    text = unicodedata.normalize("NFKD", str(name or ""))
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    head = _BRACKETED_RE.sub(" ", text).split(",")[0]
+    tokens = _NON_NAME_RE.sub(" ", _APOSTROPHE_RE.sub("", head.lower())).split()
+    while tokens and (tokens[-1] in _GENERATIONAL or tokens[-1] in _CREDENTIALS):
+        tokens.pop()
+    return tokens
+
+
+def _words_within(candidate: str, full_name: str) -> bool:
+    """True when every word of ``candidate`` is a word of ``full_name``, or a
+    one-letter initial of one. A dropped middle name passes; an added one fails."""
+    known = set(_name_words(full_name))
+    initials = {word[0] for word in known}
+    return all(
+        word in known or (len(word) == 1 and word in initials)
+        for word in _name_words(candidate)
+    )
+
+
+def matching_handles(slot: str, full_name: str, rows: Iterable[dict]) -> list[str]:
+    """Distinct profile handles whose result title names ``full_name``."""
+    found: list[str] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        handle = _profile_handle(slot, row.get("url") or row.get("link") or "")
+        if not handle or handle.lower() in {h.lower() for h in found}:
+            continue
+        title = str(row.get("title") or "")
+        # No word the searched name lacks: name_matches alone would take an
+        # extra word (another surname, the handle) for a middle name.
+        if any(
+            _words_within(name, full_name) and name_matches(full_name, name)
+            for name in _title_names(title, handle)
+        ):
+            found.append(handle)
+    return found
+
+
+def should_search_handles(ctx: PersonContext, config: dict) -> bool:
+    return (
+        ctx.identity_trusted
+        and len(ctx.full_name.split()) >= 2
+        and treg.is_available(config)
+        # Paid treg search: the same consent as a treg person read.
+        and (treg.is_accepted(config) or linkedin_opted_in(config))
+    )
+
+
+def search_handles(
+    ctx: PersonContext,
+    config: dict,
+    slots: Iterable[str],
+    *,
+    deadline_monotonic: float | None = None,
+) -> dict[str, str]:
+    """Search each empty slot by name; return ``{slot: handle}`` for unique matches."""
+    slots = [slot for slot in slots if slot in _HANDLE_QUERIES]
+    if not slots or not should_search_handles(ctx, config):
+        return {}
+    client = treg.shared(config)
+    if client is None:
+        return {}
+    deadline = time.monotonic() + HANDLE_SEARCH_SECONDS
+    if deadline_monotonic is not None:
+        deadline = min(deadline, deadline_monotonic)
+    results: dict[str, str] = {}
+    lock = threading.Lock()
+
+    def _one(slot: str) -> None:
+        query = _HANDLE_QUERIES[slot].format(name=ctx.full_name)
+        outcome = client.google_search(query, deadline_monotonic=deadline)
+        if outcome.get("status") != treg.OK:
+            return
+        handles = matching_handles(slot, ctx.full_name, outcome.get("data") or [])
+        handles = [h for h in handles if not person._is_company(h, ctx)]
+        if len(handles) == 1:
+            with lock:
+                results[slot] = handles[0]
+
+    threads = [threading.Thread(target=_one, args=(slot,), daemon=True) for slot in slots]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(max(0.0, deadline - time.monotonic()))
+    with lock:
+        return dict(results)

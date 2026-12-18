@@ -56,6 +56,7 @@ LINKEDIN_SEARCH = "treg.linkedin.search.posts"
 PROFILE = "treg.linkedin.user.profile"
 POSTS = "treg.linkedin.user.posts"
 LOOKUP = "treg.linkedin.search.people"
+GOOGLE_SEARCH = "treg.google.serp.organic"
 
 # The provider whose payload the person-read parsers understand. treg's
 # Route-Prefer header is a preference, not a pin, so answers from any other
@@ -76,6 +77,7 @@ DEFAULT_CAPS: Dict[str, int] = {
     POSTS: 2,
     PROFILE: 2,
     LOOKUP: 2,
+    GOOGLE_SEARCH: 2,
 }
 _PER_ENTITY = frozenset({AMAZON_SEARCH, AMAZON_REVIEWS, LINKEDIN_SEARCH, POSTS})
 
@@ -358,6 +360,17 @@ class TregClient:
         return self.call(
             LOOKUP, body, deadline_monotonic=deadline_monotonic,
             headers=_ROUTE_HEADERS, sensitive=True, extract=_people,
+        )
+
+    # -- Google ---------------------------------------------------------
+
+    def google_search(self, query: str, *, deadline_monotonic: Optional[float]) -> Dict[str, Any]:
+        """Google organic results. ``data`` is the routed row list
+        (``url``, ``title``, ``snippet``). The query may hold a person's name,
+        so the call is marked sensitive."""
+        return self.call(
+            GOOGLE_SEARCH, {"q": query}, deadline_monotonic=deadline_monotonic,
+            headers=_ROUTE_HEADERS, sensitive=True, extract=_output_rows("results"),
         )
 
     # -- transport ------------------------------------------------------

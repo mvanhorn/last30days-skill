@@ -112,6 +112,9 @@ class FakeNet:
         if endpoint == "treg.linkedin.search.people":
             rows = treg.get("people_company") if "company" in body else treg.get("people_name")
             return {"output": {"people": list(rows or [])}, "raw": {}, "_treg": meta}
+        if endpoint == "treg.google.serp.organic":
+            rows = (treg.get("google") or {}).get(body.get("q") or "") or []
+            return {"output": {"results": list(rows), "count": len(rows)}, "raw": {}, "_treg": meta}
         handle = body.get("linkedin_handle")
         if endpoint == "treg.linkedin.user.profile" and handle in (treg.get("profiles") or {}):
             return {"raw": {"element": _answer(treg["profiles"][handle])}, "_treg": meta}
