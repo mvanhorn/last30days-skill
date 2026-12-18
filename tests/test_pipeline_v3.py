@@ -2754,11 +2754,11 @@ class TestAmazonOnTreg:
         ]}
 
     def _review_rows(self):
-        return {"rows": [
+        return {"output": {"reviews": [
             {"asin": "B0TREGAF00", "rating": 5.0, "title": "Crisp", "text": "Crisps well.",
              "date": "2026-12-04", "verified": True, "vine": None, "helpful_votes": None,
              "author": "Fictional Buyer"},
-        ]}
+        ]}}
 
     def test_treg_only_without_opt_in_is_unavailable(self):
         with patch.object(pipeline.brightdata, "is_available", return_value=False):

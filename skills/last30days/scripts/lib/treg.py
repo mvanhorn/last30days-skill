@@ -7,10 +7,10 @@ treg (https://treg.to) is an API gateway. Every call is
     {json body}
 
 Routed ``treg.*`` endpoints pick the provider, answer ``{output, raw, _treg}``
-and accept ``X-Treg-Route-*`` headers. The two LinkedIn searches answer the
-same row keys whichever provider served them. The direct ``crawl4ai.*``
-endpoints answer the provider's own payload at the top level, at a fixed
-price, and take no route headers.
+and accept ``X-Treg-Route-*`` headers. The LinkedIn searches and the Amazon
+reviews answer the same row keys whichever provider served them. The direct
+``crawl4ai.*`` endpoint answers the provider's own payload at the top level,
+at a fixed price, and takes no route headers.
 
 Every call is paid, so one ``TregClient`` is shared by the whole run (see
 ``shared``): its per-endpoint caps, call counts and stop flag sit behind a
@@ -41,10 +41,10 @@ from . import auth_safety, deepline, health, http, log
 API_BASE = "https://treg.to/call"
 KEY_VAR = "TREG_API_KEY"
 
-# Endpoints. Amazon stays on the crawl4ai provider directly: the routed search
-# answers each provider's own row shape, and reviews have no routed id.
+# Endpoints. Amazon search stays on the crawl4ai provider directly: the routed
+# search answers each provider's own row shape.
 AMAZON_SEARCH = "crawl4ai.amazon.search.products"
-AMAZON_REVIEWS = "crawl4ai.amazon.product.reviews"
+AMAZON_REVIEWS = "treg.amazon.product.reviews"
 LINKEDIN_SEARCH = "treg.linkedin.search.posts"
 PROFILE = "treg.linkedin.user.profile"
 POSTS = "treg.linkedin.user.posts"
@@ -211,10 +211,10 @@ class TregClient:
         self, asin: str, *, limit: int = MAX_REVIEW_LIMIT, deadline_monotonic: Optional[float],
     ) -> Dict[str, Any]:
         """Recent reviews of one amazon.com product. ``data`` is the row list."""
-        body = {"product": asin, "limit": max(1, min(int(limit), MAX_REVIEW_LIMIT))}
+        body = {"asin": asin, "limit": max(1, min(int(limit), MAX_REVIEW_LIMIT))}
         return self.call(
             AMAZON_REVIEWS, body, deadline_monotonic=deadline_monotonic,
-            extract=_rows,
+            headers=_ROUTE_HEADERS, extract=_output_rows("reviews"),
         )
 
     # -- LinkedIn -------------------------------------------------------

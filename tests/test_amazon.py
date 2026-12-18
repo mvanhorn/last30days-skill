@@ -1223,7 +1223,7 @@ class TestTregReviews:
         http_fake = treg_http({treg.AMAZON_REVIEWS: _treg_fixture("amazon_reviews.json")})
         response = amazon.fetch_reviews_treg(self.URL, config=_treg_config())
         assert http_fake.requests == [
-            {"endpoint": treg.AMAZON_REVIEWS, "body": {"product": "B0F5HSNDXF", "limit": 50}}
+            {"endpoint": treg.AMAZON_REVIEWS, "body": {"asin": "B0F5HSNDXF", "limit": 50}}
         ]
         comments, stats = amazon.parse_reviews(response)
         assert stats == {"product_rating": None, "product_rating_count": 0, "star_distribution": {}}
@@ -1344,7 +1344,7 @@ class TestTregEnrichment:
             [item], depth="default", config=_treg_config(), backend=amazon.TREG,
         )
         assert http_fake.endpoints() == [treg.AMAZON_REVIEWS]
-        assert http_fake.requests[0]["body"]["product"] == "B0F5HSNDXF"
+        assert http_fake.requests[0]["body"]["asin"] == "B0F5HSNDXF"
         assert len(item.metadata["top_comments"]) == 10
         assert item.metadata["stats"]["recent_n"] == 5
         assert item.metadata["stats"]["all_time"] == 4.4

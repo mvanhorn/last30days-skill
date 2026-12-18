@@ -184,12 +184,12 @@ def test_person_read_served_by_another_provider_is_an_error(transport):
 
 
 def test_amazon_reviews_send_asin_and_cap_the_limit(transport):
-    fake = transport({"rows": [{"asin": "B0F5HSNDXF", "rating": 5.0, "date": "2026-12-04"}]})
+    fake = transport(_routed({}, "crawl4ai", {"reviews": [{"rating": 5.0, "date": "2026-12-04"}]}))
 
     result = _client().amazon_reviews("B0F5HSNDXF", limit=50, deadline_monotonic=_deadline())
 
-    assert fake.requests[0]["url"] == "https://treg.to/call/crawl4ai.amazon.product.reviews"
-    assert fake.requests[0]["body"] == {"product": "B0F5HSNDXF", "limit": treg.MAX_REVIEW_LIMIT}
+    assert fake.requests[0]["url"] == "https://treg.to/call/treg.amazon.product.reviews"
+    assert fake.requests[0]["body"] == {"asin": "B0F5HSNDXF", "limit": treg.MAX_REVIEW_LIMIT}
     assert "x-treg-route-prefer" not in fake.requests[0]["headers"]
     assert result["status"] == "ok"
     assert result["data"][0]["rating"] == 5.0
@@ -359,7 +359,7 @@ def test_unexpected_response_shape_is_an_error_not_an_exception(transport):
 
 
 def test_5xx_is_retried_once_then_succeeds(transport):
-    fake = transport(_http_error(502), {"rows": []})
+    fake = transport(_http_error(502), {"output": {"reviews": []}})
     result = _client().amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())
     assert len(fake.requests) == 2
     assert result["status"] == "ok"
@@ -442,7 +442,7 @@ def test_cap_refuses_a_call_without_a_request(transport):
 
 
 def test_concurrent_calls_cannot_exceed_a_cap(transport):
-    fake = transport(*[{"rows": []} for _ in range(10)])
+    fake = transport(*[{"output": {"reviews": []}} for _ in range(10)])
     client = _client({treg.AMAZON_REVIEWS: 3})
     results = []
 
