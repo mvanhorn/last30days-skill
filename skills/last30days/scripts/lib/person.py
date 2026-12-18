@@ -337,8 +337,11 @@ def discover_handles(ctx: PersonContext) -> dict:
     """X handle, GitHub user and personal site from the person's own links.
 
     Links from the person's block on the employer's bio page come before the
-    profile's listed websites, which count only for a confirmed identity. A
-    hedged or uncertain identity yields nothing. A link whose handle or host names the employer
+    profile's listed websites, which count only for a confirmed identity. An
+    unchecked identity uses bio links only when the bio sits on a site the
+    user named (the --employer or work-email domain): a page found by a
+    company-name lookup may describe a namesake. A hedged or uncertain
+    identity yields nothing. A link whose handle or host names the employer
     (its name key or its domain) is the company's account and is skipped.
     Returns only what was found, e.g. ``{"x": ..., "github": ..., "site": ...}``.
     """
@@ -346,8 +349,12 @@ def discover_handles(ctx: PersonContext) -> dict:
 
     if not ctx.identity_trusted:
         return {}
-    links = list((ctx.bio or {}).get("links") or [])
-    if ctx.identity_status == IDENTITY_CONFIRMED:
+    confirmed = ctx.identity_status == IDENTITY_CONFIRMED
+    bio = ctx.bio or {}
+    bio_domain = str(bio.get("domain") or "")
+    user_named = any(same_or_subdomain(bio_domain, d) for d in (ctx.employer_domain, ctx.email_domain))
+    links = list(bio.get("links") or []) if confirmed or user_named else []
+    if confirmed:
         links += list((ctx.profile or {}).get("websites") or [])
     found: dict = {}
     for raw in links:
