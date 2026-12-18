@@ -1332,8 +1332,18 @@ def _authored_body(item: schema.SourceItem) -> str:
                 value = comment.get(key)
                 if isinstance(value, str):
                     appended.append(value.strip())
-    for text in sorted((t for t in appended if t), key=len, reverse=True):
-        body = body.replace(text, " ")
+    # Normalizers append these after the written text, so peel them off the
+    # end only; the same words inside the written text stay.
+    pieces = sorted({t for t in appended if t}, key=len, reverse=True)
+    body = body.rstrip()
+    trimmed = True
+    while trimmed:
+        trimmed = False
+        for text in pieces:
+            if body.endswith(text):
+                body = body[: -len(text)].rstrip()
+                trimmed = True
+                break
     return body
 
 

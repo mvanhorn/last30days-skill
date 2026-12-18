@@ -205,3 +205,25 @@ def test_anchor_only_in_a_spoken_caption_does_not_count():
         snippet=caption, metadata={"spoken_caption": True},
     )
     assert not _anchored(item)
+
+
+def test_comment_matching_written_text_keeps_the_written_mention():
+    comment = "Weber"
+    item = schema.SourceItem(
+        item_id="r3", source="reddit", title="First smoker advice?",
+        body="First smoker advice?\nConsidering a Weber kettle\n" + comment,
+        url="https://www.reddit.com/r/smoking/comments/y/", snippet=comment,
+        metadata={"top_comments": [{"excerpt": comment, "score": 2}]},
+    )
+    assert _anchored(item)
+
+
+def test_several_appended_comments_are_all_stripped():
+    first, second = "Love my Weber", "Mine too"
+    item = schema.SourceItem(
+        item_id="r4", source="reddit", title="Which pellet grill?",
+        body="Which pellet grill?\nNeed advice\n" + first + " " + second,
+        url="https://www.reddit.com/r/pelletgrills/comments/z/", snippet=first,
+        metadata={"top_comments": [{"excerpt": first}, {"excerpt": second}]},
+    )
+    assert not _anchored(item)
