@@ -94,11 +94,32 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
             handle = ""
             display_name = ""
 
-        # Engagement metrics
-        likes = raw.get("like_count") or raw.get("likes") or 0
-        replies = raw.get("reply_count") or raw.get("replies") or 0
-        reposts = raw.get("repost_count") or raw.get("reposts") or 0
-        quotes = raw.get("quote_count") or raw.get("quotes") or 0
+        # Engagement metrics: ScrapeCreators nests the reply/repost/quote
+        # counters in text_post_app_info; only like_count stays at the top
+        # level, so top-level-only reads zero every metric except likes.
+        info = raw.get("text_post_app_info")
+        if not isinstance(info, dict):
+            info = {}
+        likes = raw.get("like_count") or raw.get("likes") or info.get("like_count") or 0
+        replies = (
+            raw.get("reply_count")
+            or raw.get("replies")
+            or info.get("direct_reply_count")
+            or info.get("reply_count")
+            or 0
+        )
+        reposts = (
+            raw.get("repost_count")
+            or raw.get("reposts")
+            or info.get("repost_count")
+            or 0
+        )
+        quotes = (
+            raw.get("quote_count")
+            or raw.get("quotes")
+            or info.get("quote_count")
+            or 0
+        )
 
         date_str = _parse_date(raw)
 
