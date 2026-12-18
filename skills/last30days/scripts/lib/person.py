@@ -16,6 +16,8 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import unquote, urlsplit
 
+from . import person_career
+
 # Personal-mail providers: an address here says nothing about an employer.
 FREEMAIL_DOMAINS = frozenset({
     "gmail.com", "googlemail.com",
@@ -234,6 +236,7 @@ class PersonContext:
             "match_basis": list(self.match_basis),
             "linkedin_mismatch": self.linkedin_mismatch,
             "profile": dict(self.profile),
+            "career": person_career.career_roles(self.profile),
             "bio": dict(self.bio),
             "personal_site": dict(self.personal_site),
             "feed_posts": [dict(post) for post in self.feed_posts],

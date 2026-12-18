@@ -363,6 +363,30 @@ class TestSuppliedUrl:
         assert "Contoso Logistics" in ctx.linkedin_mismatch
         assert "Northwind Freight" in ctx.linkedin_mismatch
 
+    def test_a_board_seat_listed_first_is_not_the_employer(self, fake):
+        profile = _profile(GIVEN_URL, "Northwind Freight", title="CEO")
+        element = profile["result"]["data"]["element"]
+        board = {
+            "position": "Board Member", "companyName": "Contoso Logistics",
+            "startDate": {"text": "2022"}, "endDate": {"text": "Present"},
+        }
+        element["currentPosition"].insert(0, board)
+        fake(profiles={GIVEN_URL: profile})
+        ctx = _ctx(employer=EMPLOYER, linkedin=GIVEN_URL)
+        _resolve(ctx, DEEPLINE_KEY)
+        assert ctx.linkedin_status == "checked"
+        assert ctx.linkedin_mismatch == ""
+        assert "Northwind Freight" in ctx.anchors
+        assert "Contoso Logistics" not in ctx.anchors
+
+    def test_a_board_seat_alone_neither_anchors_nor_counts_as_a_mismatch(self, fake):
+        profile = _profile(GIVEN_URL, "Contoso Logistics", title="Board Member")
+        fake(profiles={GIVEN_URL: profile})
+        ctx = _ctx(employer=EMPLOYER, linkedin=GIVEN_URL)
+        _resolve(ctx, DEEPLINE_KEY)
+        assert ctx.linkedin_mismatch == ""
+        assert "Contoso Logistics" not in ctx.anchors
+
     def test_supplied_url_read_failure_keeps_the_anchor(self, fake):
         fake(fail=[f"{DEEPLINE}/harvestapi"])
         ctx = _ctx(linkedin=GIVEN_URL)
