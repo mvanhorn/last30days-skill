@@ -21,6 +21,7 @@ import itertools
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -2337,6 +2338,28 @@ class AmazonOnTreg(unittest.TestCase):
         self.assertEqual("ok", record["status"])
         self.assertNotEqual("treg", record["active_backend"])
         self.assertEqual("brightdata", record["cli"]["name"])
+
+    def test_without_a_key_the_fixes_show_how_to_get_and_store_one(self):
+        sources = self._build({})["sources"]
+        for name in ("amazon", "linkedin", "deepline"):
+            with self.subTest(source=name):
+                self.assertIn("treg login --github --source last30days", sources[name]["fix"])
+                self.assertIn("setup --store-key TREG_API_KEY", sources[name]["fix"])
+        other = self._build({"LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.co.uk"})
+        self.assertNotIn("treg", other["sources"]["amazon"]["fix"])
+
+    def test_the_documented_store_command_saves_the_key_treg_login_wrote(self):
+        root = Path(__file__).resolve().parents[1]
+        self.assertIn(prescriptions.TREG_STORE_KEY_CLI, (root / "CONFIGURATION.md").read_text(encoding="utf-8"))
+        reader = re.match(r'python3 -c "(.*)" \| ', prescriptions.TREG_STORE_KEY_CLI).group(1)
+        with tempfile.TemporaryDirectory() as home:
+            (Path(home) / ".treg").mkdir()
+            (Path(home) / ".treg" / "config.json").write_text('{"token": "dummy-treg-000"}', encoding="utf-8")
+            out = subprocess.run(
+                [sys.executable, "-c", reader], capture_output=True, text=True, check=True,
+                env={**os.environ, "HOME": home, "USERPROFILE": home},
+            ).stdout
+        self.assertEqual("dummy-treg-000", out.strip())
 
     def test_live_probe_skips_the_amazon_cli_on_treg(self):
         probed = []
