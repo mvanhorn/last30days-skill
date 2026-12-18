@@ -1,0 +1,57 @@
+{
+  "name": "timed-out-second-posts-page",
+  "description": "The user gave his LinkedIn URL. The first page of posts arrives with two posts in the window and a next-page token; the second page times out, so the window count is a floor. Everything here is hand-written and fictional.",
+  "topic": "Hollis Varga",
+  "as_of_date": "2026-07-10",
+  "lookback_days": 30,
+  "depth": "quick",
+  "fixture_sources": [
+    "grounding",
+    "linkedin_profile"
+  ],
+  "web_backend": "brave",
+  "config": {
+    "BRAVE_API_KEY": "fixture-key",
+    "DEEPLINE_API_KEY": "fixture-key"
+  },
+  "person": {
+    "employer": "Pinecrest Mutual:pinecrest.example",
+    "linkedin": "https://www.linkedin.com/in/hollis-varga-pm"
+  },
+  "public_hosts": [],
+  "plan": {
+    "intent": "general",
+    "freshness_mode": "balanced_recent",
+    "cluster_mode": "none",
+    "raw_topic": "Hollis Varga",
+    "subqueries": [
+      {
+        "label": "primary",
+        "search_query": "Hollis Varga",
+        "ranking_query": "What has Hollis Varga done lately?",
+        "sources": [
+          "grounding"
+        ],
+        "weight": 1
+      }
+    ],
+    "source_weights": {
+      "grounding": 1
+    },
+    "notes": [
+      "person-fixture-plan"
+    ]
+  },
+  "expect": {
+    "identity_status": "confirmed",
+    "linkedin_status": "checked",
+    "profile_contains": [
+      "- LinkedIn posts in the window: at least 2, the posts read did not finish."
+    ],
+    "profile_excludes": [
+      "posts read.",
+      "LinkedIn posts in the window: 2."
+    ],
+    "forbidden": []
+  }
+}
