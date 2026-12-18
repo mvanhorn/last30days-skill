@@ -607,9 +607,7 @@ def infer_brand(products: Sequence[Dict[str, Any]], keyword: str) -> str:
         if matched:
             # First spelling wins, so the result is deterministic across runs.
             candidates.setdefault(brand.lower(), brand)
-    if candidates:
-        return next(iter(candidates.values())) if len(candidates) == 1 else ""
-    return _name_led_brand(products, keyword_tokens)
+    return next(iter(candidates.values())) if len(candidates) == 1 else ""
 
 
 def _name_led_brand(products: Sequence[Dict[str, Any]], keyword_tokens: set) -> str:
@@ -621,6 +619,10 @@ def _name_led_brand(products: Sequence[Dict[str, Any]], keyword_tokens: set) -> 
     nowhere else, while a category word ("kids" in "Bentgo Kids Lunch Box")
     turns up mid-title too, so only a keyword word that starts some brandless
     title and sits in no title's middle counts. Exactly one may qualify.
+
+    The result is weaker evidence than a record's own brand field ("Kids
+    Lunch Box" leads its title too), so callers use it to order review
+    targets, never to filter them.
     """
     found: Dict[str, str] = {}
     blocked: set = set()
@@ -687,6 +689,14 @@ def select_enrichment_targets(
                 and wanted not in str(p.get("name") or "").lower()
             ]
             pool = _rank_by_model_tokens(matched, keyword, wanted, others)
+    else:
+        keyword_tokens = set(re.findall(r"[a-z0-9]+", (keyword or "").lower()))
+        lead = _name_led_brand(pool, keyword_tokens).lower()
+        if lead:
+            # Full-title rows with no brand field ("Ninja Crispi Glass Air
+            # Fryer"): order by the model, keep every listing eligible.
+            others = [p for p in pool if lead not in str(p.get("name") or "").lower()]
+            pool = _rank_by_model_tokens(pool, keyword, lead, others)
 
     deduped: List[Dict[str, Any]] = []
     seen_names: set[str] = set()

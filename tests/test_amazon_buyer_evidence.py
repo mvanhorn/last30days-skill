@@ -277,25 +277,35 @@ def _treg_fixture_pool(keyword):
 
 
 def test_full_title_treg_rows_still_rank_the_named_model():
-    """Full-title treg rows carry no brand; the title's lead word stands in."""
+    """Full-title treg rows carry no brand; the title's lead word orders the pool."""
     pool = _treg_fixture_pool("Ninja Crispi")
     assert not any(p.get("brand") for p in pool if p["name"].startswith("Ninja"))
-    assert amazon.infer_brand(pool, "Ninja Crispi") == "Ninja"
+    # Title evidence never becomes a brand filter.
+    assert amazon.infer_brand(pool, "Ninja Crispi") == ""
     targets = amazon.select_enrichment_targets(pool, limit=3, keyword="Ninja Crispi")
     assert "Crispi" in targets[0]["name"]
-    assert all(t["name"].startswith("Ninja") for t in targets)
 
 
 def test_full_title_category_query_keeps_rating_order():
     pool = _treg_fixture_pool("air fryer")
-    assert amazon.infer_brand(pool, "air fryer") == ""
     targets = amazon.select_enrichment_targets(pool, limit=3, keyword="air fryer")
     assert [t["asin"] for t in targets] == [p["asin"] for p in pool[:3]]
 
 
-def test_a_mid_title_word_is_not_a_brand():
+def test_a_leading_category_word_never_filters_the_pool():
+    """A brandless "Kids Lunch Box" title must not turn "kids" into a brand filter."""
+    pool = [
+        _product("C1", "Acme Lunch Box Classic", brand="", ratings=900),
+        _product("C2", "Kids Lunch Box", brand="", ratings=100),
+    ]
+    assert amazon.infer_brand(pool, "kids lunch box") == ""
+    targets = amazon.select_enrichment_targets(pool, limit=2, keyword="kids lunch box")
+    assert [t["asin"] for t in targets] == ["C1", "C2"]
+
+
+def test_a_mid_title_word_is_not_a_lead_brand():
     pool = [
         _product("K1", "Kids Lunch Box Leakproof", brand="", ratings=500),
         _product("K2", "Bentgo Kids Lunch Box", brand="", ratings=900),
     ]
-    assert amazon.infer_brand(pool, "kids lunch box") == ""
+    assert amazon._name_led_brand(pool, {"kids", "lunch", "box"}) == ""
