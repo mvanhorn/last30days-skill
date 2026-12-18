@@ -6391,6 +6391,16 @@ def _paid_lanes_asked_for(
     ]
 
 
+def _linkedin_on_only_by_treg(
+    config: dict[str, Any], requested_sources: list[str] | None,
+) -> bool:
+    """LinkedIn is available only because of an accepted treg disclosure:
+    neither INCLUDE_SOURCES nor --search asked for it."""
+    if "linkedin" in env.include_sources(config) or "linkedin" in (requested_sources or ()):
+        return False
+    return treg.is_accepted(config)
+
+
 def _backfill_lane_can_run(
     source: str,
     config: dict[str, Any] | None,
@@ -6429,6 +6439,12 @@ def _ensure_unplanned_lanes_in_host_plan(
     missing = []
     for source in candidates:
         if source not in available or source in planned or source in missing:
+            continue
+        if source == "linkedin" and source not in asked and _linkedin_on_only_by_treg(
+            config or {}, requested_sources,
+        ):
+            # The host judges LinkedIn's relevance; an accepted treg key
+            # alone never backfills it into a plan that left it out.
             continue
         if source in asked or _backfill_lane_can_run(
             source, config, requested_sources, trustpilot_domain,

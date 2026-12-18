@@ -216,6 +216,26 @@ def test_host_plan_backfill_only_adds_available_lanes():
     assert plan.subqueries[0].sources == ["reddit"]
 
 
+@pytest.mark.parametrize("config, requested, backfilled", [
+    ({"TREG_API_KEY": "k", "TREG_DISCLOSURE": "accepted"}, None, False),
+    ({"TREG_API_KEY": "k", "TREG_DISCLOSURE": "accepted", "INCLUDE_SOURCES": "linkedin"}, None, True),
+    ({"TREG_API_KEY": "k", "TREG_DISCLOSURE": "accepted"}, ["reddit", "linkedin"], True),
+    ({"SCRAPECREATORS_API_KEY": "k", "INCLUDE_SOURCES": "linkedin"}, None, True),
+])
+def test_host_plan_backfills_linkedin_only_when_asked_for(config, requested, backfilled):
+    # An accepted treg key alone makes LinkedIn available, but the host decides
+    # when it is relevant: leaving it out of the plan keeps it off.
+    available = ["reddit", "linkedin"]
+    plan = planner._sanitize_plan(
+        plan_with(["reddit"]), "best bluetooth speaker", available, None, "default",
+        honor_plan_sources=True,
+    )
+    pipeline._ensure_unplanned_lanes_in_host_plan(
+        plan, available, config=config, requested_sources=requested,
+    )
+    assert ("linkedin" in plan.subqueries[0].sources) is backfilled
+
+
 def test_host_plan_backfill_skips_paid_decision_lanes():
     plan = planner._sanitize_plan(
         plan_with(["reddit"]), "test topic", ["reddit", "amazon", "meta_ads"], None, "default",
