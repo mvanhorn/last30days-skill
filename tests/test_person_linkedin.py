@@ -735,12 +735,12 @@ class TestTreg:
         assert ctx.linkedin_status == "checked"
         assert ctx.profile["source"] == "deepline"
 
-    def test_not_opted_in_and_no_url_makes_no_treg_request(self, fake):
-        http_fake = fake()
+    def test_a_treg_key_alone_looks_the_person_up(self, fake):
+        http_fake = fake(treg_people=[])
         ctx = _ctx(employer=EMPLOYER)
         _resolve(ctx, TREG_KEY)
-        assert http_fake.calls == []
-        assert ctx.linkedin_status == "no key"
+        assert len(http_fake.to(TREG_LOOKUP)) == 2
+        assert ctx.linkedin_status == "profile not found"
 
     def test_search_opt_in_counts_as_consent(self, fake):
         http_fake = fake(treg_people=[])
@@ -1055,13 +1055,19 @@ class TestHostFoundCandidate:
         assert ctx.identity_status == "hedged"
         assert ctx.linkedin_url == ""
 
-    def test_candidate_without_opt_in_reads_nothing(self, fake):
+    def test_candidate_with_linkedin_excluded_reads_nothing(self, fake):
         http_fake = fake(treg_profiles={_handle(CANDIDATE_URL): _past_at_northwind("Mar 2026")})
         ctx = _ctx(employer=EMPLOYER, linkedin_candidate=CANDIDATE_URL)
-        _found(ctx, TREG_KEY)
+        _found(ctx, {**TREG_KEY, "EXCLUDE_SOURCES": "linkedin"})
         assert http_fake.calls == []
         assert ctx.identity_status == "not checked"
         assert ctx.linkedin_url == ""
+
+    def test_candidate_is_read_with_a_treg_key_alone(self, fake):
+        http_fake = fake(treg_profiles={_handle(CANDIDATE_URL): _past_at_northwind("Mar 2026")})
+        ctx = _ctx(employer=EMPLOYER, linkedin_candidate=CANDIDATE_URL)
+        _found(ctx, TREG_KEY)
+        assert http_fake.treg_profile_reads == [_handle(CANDIDATE_URL)]
 
 
 class TestNameOnlyPerson:
@@ -1108,9 +1114,9 @@ class TestNameOnlyPerson:
         assert ctx.identity_status == "uncertain"
         assert "treg" in ctx.identity_reason
 
-    def test_without_opt_in_or_key_identity_is_not_checked(self, fake):
+    def test_without_a_key_or_with_linkedin_excluded_identity_is_not_checked(self, fake):
         http_fake = fake()
-        for config in (TREG_KEY, {}, {**TREG_OPTED_IN, "EXCLUDE_SOURCES": "linkedin"}):
+        for config in ({}, {**TREG_OPTED_IN, "EXCLUDE_SOURCES": "linkedin"}):
             ctx = person.build_person_context(NAME, person=True)
             _found(ctx, config)
             assert ctx.identity_status == "not checked"

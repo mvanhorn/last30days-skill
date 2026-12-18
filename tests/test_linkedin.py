@@ -798,8 +798,14 @@ def test_available_sources_gate_accepts_treg_key():
     from lib import pipeline
 
     assert "linkedin" in pipeline.available_sources(dict(_TREG_CONFIG))
-    assert "linkedin" not in pipeline.available_sources({"TREG_API_KEY": "treg-test-token"})
+    # A treg key turns LinkedIn on by default.
+    assert "linkedin" in pipeline.available_sources({"TREG_API_KEY": "treg-test-token"})
+    assert "linkedin" not in pipeline.available_sources(
+        {"TREG_API_KEY": "treg-test-token", "EXCLUDE_SOURCES": "linkedin"}
+    )
     assert "linkedin" not in pipeline.available_sources({"INCLUDE_SOURCES": "linkedin"})
+    # A ScrapeCreators key alone still needs the opt-in.
+    assert "linkedin" not in pipeline.available_sources({"SCRAPECREATORS_API_KEY": "dummy-sc-key"})
 
 
 def test_doctor_reports_treg_backend_ready():
@@ -808,7 +814,8 @@ def test_doctor_reports_treg_backend_ready():
     record = doctor._linkedin_record(dict(_TREG_CONFIG))
     assert record["status"] == "ok"
     assert record["active_backend"] == "treg"
-    assert doctor._linkedin_record({"TREG_API_KEY": "treg-test-token"})["status"] == "opt-in"
+    assert doctor._linkedin_record({"TREG_API_KEY": "treg-test-token"})["status"] == "ok"
+    assert doctor._linkedin_record({"SCRAPECREATORS_API_KEY": "dummy-sc-key"})["status"] == "opt-in"
     both = doctor._linkedin_record(
         {"SCRAPECREATORS_API_KEY": "dummy-sc-key", "TREG_API_KEY": "treg-test-token",
          "INCLUDE_SOURCES": "linkedin"}

@@ -398,14 +398,14 @@ def test_deepline_keeps_the_posts_lane_without_a_treg_key():
     assert pipeline._person_posts_mode({"DEEPLINE_API_KEY": "dl-key", "_person": _treg_context()}) == "deepline"
 
 
-@pytest.mark.parametrize("config", [
-    # A looked-up profile, LinkedIn not opted in.
-    {**TREG_KEY, "DEEPLINE_API_KEY": "dl-key", "_person": _context()},
-    # A supplied URL, but linkedin is excluded.
-    {**TREG_KEY, "DEEPLINE_API_KEY": "dl-key", "EXCLUDE_SOURCES": "linkedin", "_person": _treg_context()},
-])
-def test_treg_posts_need_consent(config):
+def test_excluded_linkedin_keeps_treg_from_reading_posts():
+    config = {**TREG_KEY, "DEEPLINE_API_KEY": "dl-key", "EXCLUDE_SOURCES": "linkedin", "_person": _treg_context()}
     assert pipeline._person_posts_mode(config) == "deepline"
+
+
+def test_a_treg_key_reads_a_looked_up_profiles_posts_without_an_opt_in():
+    config = {**TREG_KEY, "DEEPLINE_API_KEY": "dl-key", "_person": _context()}
+    assert pipeline._person_posts_mode(config) == "treg"
 
 
 def test_opted_in_looked_up_profile_reads_posts_through_treg():

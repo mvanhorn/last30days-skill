@@ -2309,9 +2309,9 @@ class AmazonOnTreg(unittest.TestCase):
         self.assertNotIn("cli", record)
         self.assertNotEqual(doctor.AUDIT_NOT_WORKING, record["audit_state"])
 
-    def test_not_opted_in_is_opt_in_on_treg(self):
+    def test_a_treg_key_alone_turns_amazon_on(self):
         record = self._build(dict(self.TREG))["sources"]["amazon"]
-        self.assertEqual("opt-in", record["status"])
+        self.assertEqual("ok", record["status"])
         self.assertEqual("treg", record["active_backend"])
 
     def test_other_marketplace_says_why_treg_cannot_serve(self):

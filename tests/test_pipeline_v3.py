@@ -2760,9 +2760,11 @@ class TestAmazonOnTreg:
              "author": "Fictional Buyer"},
         ]}}
 
-    def test_treg_only_without_opt_in_is_unavailable(self):
+    def test_treg_only_without_opt_in_is_available_by_default(self):
         with patch.object(pipeline.brightdata, "is_available", return_value=False):
-            assert "amazon" not in pipeline.available_sources(dict(self.TREG), None)
+            assert "amazon" in pipeline.available_sources(dict(self.TREG), None)
+            excluded = {**self.TREG, "EXCLUDE_SOURCES": "amazon"}
+            assert "amazon" not in pipeline.available_sources(excluded, None)
 
     def test_treg_only_with_opt_in_is_available(self):
         with patch.object(pipeline.brightdata, "is_available", return_value=False):

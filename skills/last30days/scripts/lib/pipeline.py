@@ -812,6 +812,49 @@ def _excluded_sources(config: dict[str, Any]) -> set[str]:
     return env.exclude_sources(config)
 
 
+# Lanes a treg key turns on without INCLUDE_SOURCES or --search.
+TREG_DEFAULT_SOURCES = ("linkedin", "amazon")
+
+
+def treg_default_sources(
+    config: dict[str, Any], requested_sources: list[str] | None = None,
+) -> set[str]:
+    """The lanes on only because a treg key is set: neither INCLUDE_SOURCES
+    nor --search asked for them.
+
+    They run only when relevant to the topic: LinkedIn when a host plan
+    names it, Amazon when the run sets --amazon-query. They are never
+    backfilled into a host plan or kept in an engine-built plan otherwise.
+    """
+    if not treg.is_available(config):
+        return set()
+    asked = set(env.include_sources(config)) | set(requested_sources or ())
+    return {source for source in TREG_DEFAULT_SOURCES if source not in asked}
+
+
+def _drop_unasked_treg_defaults(
+    plan: schema.QueryPlan, default_on: set[str], config: dict[str, Any],
+) -> None:
+    """Keep a treg default lane in an engine-built plan only when this run
+    asked for it: Amazon with --amazon-query. Engine plans route by topic
+    shape, which cannot tell when LinkedIn or Amazon is relevant."""
+    asked = {"amazon"} if str(config.get("_amazon_query") or "").strip() else set()
+    dropped = default_on - asked
+    if not dropped:
+        return
+    kept = []
+    for subquery in plan.subqueries:
+        subquery.sources[:] = [source for source in subquery.sources if source not in dropped]
+        if subquery.sources:
+            kept.append(subquery)
+    if kept:
+        plan.subqueries = kept
+    for source in dropped:
+        plan.source_weights.pop(source, None)
+    if plan.source_weights:
+        plan.source_weights = planner._normalize_weights(plan.source_weights)
+
+
 def with_plan_source_omissions(
     config: dict[str, Any], plan: dict | None,
 ) -> dict[str, Any]:
@@ -1000,13 +1043,14 @@ def available_sources(
         "perplexity" in include_sources or (requested_sources and "perplexity" in requested_sources)
     ):
         available.append("perplexity")
-    # LinkedIn: opt-in additive source via INCLUDE_SOURCES=linkedin (same
-    # consent pattern as Perplexity). Unlike tiktok/instagram, which are
-    # offered during SKILL.md Step 0 onboarding, LinkedIn is power-user-only
-    # and must not silently activate for existing SCRAPECREATORS_API_KEY
-    # holders. TREG_API_KEY runs it when no ScrapeCreators key is set.
+    # LinkedIn: on by default with a treg key, otherwise opt-in via
+    # INCLUDE_SOURCES=linkedin or --search linkedin, so a ScrapeCreators key
+    # alone never turns it on. On only because of treg, it runs when the
+    # host plan names it (see treg_default_sources).
     if (config.get("SCRAPECREATORS_API_KEY") or treg.is_available(config)) and (
-        "linkedin" in include_sources or (requested_sources and "linkedin" in requested_sources)
+        "linkedin" in include_sources
+        or (requested_sources and "linkedin" in requested_sources)
+        or treg.is_available(config)
     ):
         available.append("linkedin")
     # The person's own LinkedIn posts: a person run only, with a profile read
@@ -1026,15 +1070,18 @@ def available_sources(
         )
     ):
         available.append("trustpilot")
-    # Amazon: opt-in additive source, dual-gated. A backend must be ready (the
-    # Bright Data CLI on the agent subprocess PATH with a credential signal,
-    # or else TREG_API_KEY on the amazon.com storefront), AND the run must ask
-    # for it: the model per-run via --search, or the user durably via
-    # INCLUDE_SOURCES=amazon. Never inferred from topic shape: the engine
-    # misroutes most shopping phrasings, and auto-firing would spend a key
-    # owner's credits on runs that have nothing to do with products.
-    if amazon.backend(config) is not None and (
-        "amazon" in include_sources or (requested_sources and "amazon" in requested_sources)
+    # Amazon: a backend must be ready (the Bright Data CLI on the agent
+    # subprocess PATH with a credential signal, or else TREG_API_KEY on the
+    # amazon.com storefront). With treg it is on by default; with Bright Data
+    # the run must ask for it (--search amazon or INCLUDE_SOURCES=amazon).
+    # Either way it searches only when the run is about a product: the host
+    # sets --amazon-query (see treg_default_sources). Never inferred from
+    # topic shape: the engine misroutes most shopping phrasings.
+    _amazon_backend = amazon.backend(config)
+    if _amazon_backend is not None and (
+        "amazon" in include_sources
+        or (requested_sources and "amazon" in requested_sources)
+        or _amazon_backend == amazon.TREG
     ):
         available.append("amazon")
     # Meta Ads: opt-in additive source on the Amazon precedent. The
@@ -3250,6 +3297,11 @@ def run(
         )
         # Source labelling: the fallback path annotates notes with "fallback-plan"
         # or "deterministic-comparison-plan"; anything else came from the LLM.
+        _drop_unasked_treg_defaults(
+            plan, treg_default_sources(config, planner_requested_sources), config,
+        )
+        if str(config.get("_amazon_query") or "").strip():
+            _ensure_opt_in_source_in_plan(plan, available, "amazon")
         if any("fallback" in note or "deterministic" in note for note in (plan.notes or [])):
             plan_source = "deterministic"
         elif not mock and reasoning_provider and runtime.planner_model:
@@ -5923,8 +5975,8 @@ def _person_posts_mode(
     """How this run reads the person's posts: "treg", "stored", "deepline", or None.
 
     Only a person run whose LinkedIn profile was read from an anchored URL
-    qualifies. treg goes first when its key is set and the treg consent rule
-    holds (LinkedIn opted in or the URL supplied, and linkedin not excluded).
+    qualifies. treg goes first when its key is set and linkedin is not
+    excluded.
     Otherwise a ScrapeCreators profile read already returned the posts
     ("stored"), or a Deepline key reads them ("deepline").
     """
@@ -6394,9 +6446,14 @@ def _ensure_unplanned_lanes_in_host_plan(
         return
     planned = {source for subquery in plan.subqueries for source in subquery.sources}
     candidates = (*(planner.HOST_PLAN_BACKFILL_SOURCES if installed else ()), *asked)
+    # A lane on only because of a treg key joins a host plan only when the
+    # host names it or the run asks for it: the host judges its relevance.
+    treg_defaults = treg_default_sources(config or {}, requested_sources)
     missing = []
     for source in candidates:
         if source not in available or source in planned or source in missing:
+            continue
+        if source in treg_defaults and source not in asked:
             continue
         if source in asked or _backfill_lane_can_run(
             source, config, requested_sources, trustpilot_domain,

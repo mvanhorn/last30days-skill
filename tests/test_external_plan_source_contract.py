@@ -267,6 +267,81 @@ def test_host_plan_gains_a_paid_lane_whose_targeting_flag_is_set(lane, flag):
     assert plan.subqueries[0].sources == ["reddit", lane]
 
 
+TREG = {"TREG_API_KEY": "treg-test-token"}
+
+
+def test_treg_default_lanes_are_the_ones_nobody_asked_for():
+    assert pipeline.treg_default_sources({}) == set()
+    assert pipeline.treg_default_sources(dict(TREG)) == {"linkedin", "amazon"}
+    assert pipeline.treg_default_sources({**TREG, "INCLUDE_SOURCES": "linkedin"}) == {"amazon"}
+    assert pipeline.treg_default_sources(dict(TREG), ["reddit", "amazon"]) == {"linkedin"}
+
+
+def test_host_plan_never_backfills_a_treg_default_linkedin():
+    available = ["reddit", "linkedin", "amazon"]
+    plan = planner._sanitize_plan(
+        plan_with(["reddit"]), "test topic", available, None, "default",
+        honor_plan_sources=True,
+    )
+    pipeline._ensure_unplanned_lanes_in_host_plan(plan, available, config=dict(TREG))
+    assert plan.subqueries[0].sources == ["reddit"]
+
+
+def test_host_plan_naming_a_treg_default_linkedin_keeps_it():
+    available = ["reddit", "linkedin"]
+    plan = planner._sanitize_plan(
+        plan_with(["reddit", "linkedin"]), "test topic", available, None, "default",
+        honor_plan_sources=True,
+    )
+    pipeline._ensure_unplanned_lanes_in_host_plan(plan, available, config=dict(TREG))
+    assert plan.subqueries[0].sources == ["reddit", "linkedin"]
+
+
+def test_opted_in_linkedin_is_still_backfilled_with_a_treg_key():
+    available = ["reddit", "linkedin"]
+    plan = planner._sanitize_plan(
+        plan_with(["reddit"]), "test topic", available, None, "default",
+        honor_plan_sources=True,
+    )
+    pipeline._ensure_unplanned_lanes_in_host_plan(
+        plan, available, config={**TREG, "INCLUDE_SOURCES": "linkedin"},
+    )
+    assert plan.subqueries[0].sources == ["reddit", "linkedin"]
+
+
+def test_host_plan_gains_treg_default_amazon_from_the_keyword_alone():
+    available = ["reddit", "amazon"]
+    plan = planner._sanitize_plan(
+        plan_with(["reddit"]), "test topic", available, None, "default",
+        honor_plan_sources=True,
+    )
+    config = {**TREG, "_amazon_query": "Weber grill"}
+    asked = pipeline._paid_lanes_asked_for(None, config)
+    pipeline._ensure_unplanned_lanes_in_host_plan(plan, available, asked=asked, config=config)
+    assert plan.subqueries[0].sources == ["reddit", "amazon"]
+
+
+def test_engine_plan_drops_treg_defaults_unless_the_run_asked():
+    def engine_plan():
+        return planner._sanitize_plan(
+            plan_with(["reddit", "linkedin", "amazon"], ["linkedin"]), "test topic",
+            ["reddit", "linkedin", "amazon"], None, "default", honor_plan_sources=True,
+        )
+
+    plan = engine_plan()
+    pipeline._drop_unasked_treg_defaults(plan, {"linkedin", "amazon"}, {})
+    assert [sq.sources for sq in plan.subqueries] == [["reddit"]]
+    assert set(plan.source_weights) <= {"reddit"}
+
+    plan = engine_plan()
+    pipeline._drop_unasked_treg_defaults(plan, {"linkedin", "amazon"}, {"_amazon_query": "Weber grill"})
+    assert [sq.sources for sq in plan.subqueries] == [["reddit", "amazon"]]
+
+    plan = engine_plan()
+    pipeline._drop_unasked_treg_defaults(plan, set(), {})
+    assert [sq.sources for sq in plan.subqueries] == [["reddit", "linkedin", "amazon"], ["linkedin"]]
+
+
 def test_paid_lane_only_in_include_sources_is_not_asked_for():
     assert pipeline._paid_lanes_asked_for(
         ["reddit"], {"INCLUDE_SOURCES": "amazon,meta_ads"},

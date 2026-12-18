@@ -38,9 +38,8 @@ past one that ended within the last 24 months, or when the Deepline lookup
 found it from the email itself. A rejected candidate leaves nothing behind.
 All paths share the two profile reads a run allows.
 
-Every treg read needs consent: LinkedIn opted in, or for the user's own
-``--linkedin`` URL only, the URL itself; and ``EXCLUDE_SOURCES`` not listing
-linkedin.
+A treg key turns LinkedIn on for person runs: every treg read runs unless
+``EXCLUDE_SOURCES`` lists linkedin.
 
 Every outcome lands on the ``PersonContext``: ``linkedin_status``,
 ``identity_status`` and ``identity_reason``, ``match_basis`` in plain words,
@@ -119,16 +118,12 @@ def treg_allowed(
     *,
     supplied: bool | None = None,
 ) -> bool:
-    """Whether a treg person read may run: a treg key, LinkedIn not in
-    EXCLUDE_SOURCES, and LinkedIn opted in or a supplied URL.
-
-    ``supplied`` defaults to whether the context holds a URL, which before
-    any lookup can only be the one the user passed.
+    """Whether a treg person read may run: a treg key and LinkedIn not in
+    EXCLUDE_SOURCES. A treg key turns LinkedIn on by default, so no opt-in
+    or supplied URL is needed. ``requested_sources`` and ``supplied`` are
+    kept for callers that pass them.
     """
-    if not treg.is_available(config) or "linkedin" in env.exclude_sources(config):
-        return False
-    has_url = bool(ctx.linkedin_url) if supplied is None else supplied
-    return has_url or linkedin_opted_in(config, requested_sources)
+    return treg.is_available(config) and "linkedin" not in env.exclude_sources(config)
 
 
 def anchor_supplied_url(ctx: PersonContext) -> None:

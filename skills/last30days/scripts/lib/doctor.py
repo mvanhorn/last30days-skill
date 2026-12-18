@@ -1080,28 +1080,22 @@ def _cli_not_needed(source: str, config) -> bool:
 
 
 def _amazon_record(config):
-    """Amazon buyer signals: backend-gated AND opt-in-gated.
+    """Amazon buyer signals.
 
-    Unlike the other CLI-gated sources, a present binary is not enough --
-    the Bright Data CLI owns its own login, AND pipeline.available_sources()
-    requires INCLUDE_SOURCES=amazon (or --search amazon). Without the CLI,
-    TREG_API_KEY serves the amazon.com storefront. Report those states
-    separately so doctor and the pipeline agree.
+    TREG_API_KEY serves the amazon.com storefront and turns the source on by
+    default; it searches when a run is about a product (--amazon-query).
+    Without treg, the Bright Data CLI owns its own login, AND
+    pipeline.available_sources() requires INCLUDE_SOURCES=amazon (or
+    --search amazon). Report those states separately so doctor and the
+    pipeline agree.
     """
     if _amazon_on_treg(config):
-        requires = "TREG_API_KEY (amazon.com storefront) + INCLUDE_SOURCES=amazon"
-        detail = "treg serves Amazon (TREG_API_KEY set); the brightdata CLI is not needed"
-        if "amazon" in env.include_sources(config):
-            return _record(
-                status=health.OK, active_backend=amazon.TREG, detail=detail, requires=requires,
-            )
         return _record(
-            status="opt-in",
+            status=health.OK,
             active_backend=amazon.TREG,
-            fix="add amazon to INCLUDE_SOURCES (or request it via --search amazon)",
-            note="treg key set; opt-in, never auto-activates",
-            detail=detail,
-            requires=requires,
+            detail="treg serves Amazon (TREG_API_KEY set); the brightdata CLI is not needed",
+            note="on by default with treg; searches when the run is about a product",
+            requires="TREG_API_KEY (amazon.com storefront)",
         )
     record = _amazon_brightdata_record(config)
     reason = amazon.treg_unavailable_reason(config)
@@ -1253,19 +1247,14 @@ def _linkedin_record(config):
             return _record(
                 status="unconfigured", requires=requires, fix=f"{_sc_fix()}; or {_treg_fix()}",
             )
-        # The pipeline runs LinkedIn on treg when only TREG_API_KEY is set.
-        requires = "TREG_API_KEY + INCLUDE_SOURCES=linkedin"
-        if "linkedin" in env.include_sources(config):
-            return _record(
-                status=health.OK, requires=requires, active_backend=amazon.TREG,
-                note="will use: treg (no ScrapeCreators key set)",
-            )
+        # The pipeline runs LinkedIn on treg when only TREG_API_KEY is set,
+        # on by default.
         return _record(
-            status="opt-in", requires=requires, active_backend=amazon.TREG,
-            fix="add linkedin to INCLUDE_SOURCES (or request it via --search linkedin)",
-            note="treg key present; power-user opt-in, never auto-activates",
+            status=health.OK, requires="TREG_API_KEY", active_backend=amazon.TREG,
+            note="will use: treg (no ScrapeCreators key set); on by default with treg, "
+            "searched when the topic is professional",
         )
-    if "linkedin" in env.include_sources(config):
+    if "linkedin" in env.include_sources(config) or treg.is_available(config):
         return _record(status=health.OK, requires=requires)
     return _record(
         status="opt-in", requires=requires,
@@ -1298,9 +1287,9 @@ def _deepline_record(config):
         )
     elif has_treg:
         note = (
-            "treg key present; reads profiles and posts when LinkedIn is opted in "
-            "or a URL is supplied, and looks a profile up only with an employer "
-            "or work email; paid calls run only for a person run"
+            "treg key present; reads profiles and posts unless linkedin is excluded, "
+            "and looks a profile up by employer, work email or name; paid calls run "
+            "only for a person run"
         )
     else:
         note = "deepline key present; paid calls run only for a person run"

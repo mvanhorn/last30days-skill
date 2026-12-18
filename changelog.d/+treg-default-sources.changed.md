@@ -1,0 +1,1 @@
+A `TREG_API_KEY` now turns on LinkedIn and Amazon by default, with no `INCLUDE_SOURCES` entry. They run only when relevant: LinkedIn when the host plan names it for a professional topic, Amazon when the run sets `--amazon-query` for a product. Person runs read LinkedIn through treg without an opt-in. `EXCLUDE_SOURCES` still turns either off.

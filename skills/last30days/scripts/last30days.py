@@ -1153,7 +1153,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="URL",
         help=(
             "Person run: a LinkedIn profile URL you found by search, not one the user gave. "
-            "Read only when LinkedIn is opted in, and confirmed only when its name matches "
+            "Read when a treg key is set, and confirmed only when its name matches "
             "the topic and a role matches --employer or the work email. Cannot be combined "
             "with --linkedin."
         ),
@@ -1163,7 +1163,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Person run: the topic is a person's name. With no other person flag, the "
-            "engine looks the name up on LinkedIn when LinkedIn is opted in; a single "
+            "engine looks the name up on LinkedIn when a treg key is set; a single "
             "exact-name match is reported as a likely match, not confirmed."
         ),
     )
@@ -6318,9 +6318,13 @@ def _main(
             # wrong failure mode -- a model that resolves the keyword and
             # forgets the --search token would otherwise get no signal at
             # all that the flag did nothing.
+            from lib import amazon as amazon_lib
+
+            # A treg key turns Amazon on by default, so the keyword alone runs it.
             _amazon_requested = (
                 (requested_sources and "amazon" in requested_sources)
                 or "amazon" in str(config.get("INCLUDE_SOURCES") or "").lower()
+                or amazon_lib.backend(config) == amazon_lib.TREG
             )
             if not _amazon_requested:
                 sys.stderr.write(
