@@ -24,7 +24,6 @@ from . import (
     meta_ads,
     patent_digest,
     person,
-    person_career,
     person_privacy,
     polymarket,
     proxy,
@@ -2892,7 +2891,7 @@ def _person_career_lines(profile: dict) -> list[str]:
     """Current roles, dated prior roles, side roles, education, about and
     location, each capped and inert."""
     out: list[str] = []
-    career = person_career.career_roles(profile)
+    career = person.career_roles(profile)
     for role in career["current"][:_PERSON_ROLES_SHOWN]:
         text = _person_role_text(role)
         if not text:
@@ -2990,6 +2989,53 @@ def _person_feed_line(post: dict, with_feed: bool) -> str:
     link = _markdown_url_link(str(post.get("url") or ""))
     parts.extend(part for part in (title, link) if part)
     return "  - " + " | ".join(parts)
+
+
+_PERSON_BACKGROUND_STATUS_LINES = {
+    "not checked": "- Older background: not checked, the web search was unavailable.",
+    "skipped, no time left": "- Older background: not checked, no time was left.",
+    "partly checked": "- Older background: partly checked, some web searches were unavailable.",
+}
+
+
+def _person_background_lines(background: object) -> list[str]:
+    """Open-web pages about the person, listed by the date their own
+    metadata gives, or as undated. Background, never this window's news."""
+    if not isinstance(background, dict):
+        return []
+    out: list[str] = []
+    status_line = _PERSON_BACKGROUND_STATUS_LINES.get(str(background.get("status") or ""))
+    if status_line:
+        out.append(status_line)
+    dated: list[tuple[str, str]] = []
+    undated: list[str] = []
+    for page in background.get("pages") or []:
+        if not isinstance(page, dict):
+            continue
+        parts = [
+            text for text in (
+                _person_text(page.get("title"), _PERSON_SHORT_CHARS),
+                _person_quote(page.get("snippet"), _PERSON_POST_CHARS),
+                _markdown_url_link(str(page.get("url") or "")),
+            ) if text
+        ]
+        if not parts:
+            continue
+        day = _person_date(page.get("date"))
+        if day:
+            dated.append((day, "  - " + " | ".join([day, *parts])))
+        else:
+            undated.append("  - " + " | ".join(parts))
+    if dated:
+        out.append(
+            "- Older background, dated (open web, dated by each page's own metadata; "
+            "background, not this window's news):"
+        )
+        out.extend(line for _day, line in sorted(dated, key=lambda pair: pair[0], reverse=True))
+    if undated:
+        out.append("- Older background, undated (open web, date unknown; background, not news):")
+        out.extend(undated)
+    return out
 
 
 def _person_profile_block(report: schema.Report) -> list[str]:
@@ -3171,6 +3217,9 @@ def _person_profile_block(report: schema.Report) -> list[str]:
             link = _markdown_url_link(str(post.get("url") or ""))
             parts.extend(part for part in (text, link) if part)
             out.append("  - " + " | ".join(parts))
+
+    if trusted:
+        out.extend(_person_background_lines(profile_artifact.get("background")))
 
     counts = profile_artifact.get("dropped_counts")
     dropped = {

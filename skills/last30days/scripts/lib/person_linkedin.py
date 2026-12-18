@@ -57,7 +57,7 @@ from typing import Iterable
 from urllib.parse import urlsplit
 
 from . import company_names, deepline, env, grounding, linkedin, log, treg
-from . import person, person_career, person_privacy
+from . import person, person_privacy
 from .person import PersonContext, normalize_linkedin_url
 
 # Exa people results read for candidates.
@@ -422,7 +422,7 @@ def _anchor_profile(ctx: PersonContext, url: str, profile: dict | None, source: 
         company = str(role.get("company") or "").strip()
         if (
             company and company not in employers
-            and person_career.classify_role_kind(role.get("title")) not in person_career.SIDE_KINDS
+            and person.classify_role_kind(role.get("title")) not in person.SIDE_KINDS
         ):
             employers.append(company)
     for company in employers[:MAX_EMPLOYER_ANCHORS]:

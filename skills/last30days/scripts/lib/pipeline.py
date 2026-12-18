@@ -64,6 +64,7 @@ from . import (
     permission_preflight,
     perplexity,
     person,
+    person_background,
     person_linkedin,
     pinterest,
     planner,
@@ -4239,7 +4240,6 @@ def run(
             person_ctx, items_by_source.get(PERSON_POSTS_SOURCE, []),
             from_date=from_date, to_date=to_date,
         )
-        bundle.artifacts["person_profile"] = person_ctx.to_dict()
     retained_poly = items_by_source.get("polymarket", [])
     poly_eids = fusion.polymarket_event_ids_by_url(
         (
@@ -4394,6 +4394,17 @@ def run(
     clusters = diversify_clusters(
         cluster_candidates(ranked_candidates, plan), ranked_candidates, plan,
     )
+    if person_ctx is not None:
+        # Background runs after ranking, so a page it keeps is never ranked,
+        # and the person artifact is written only once it has finished.
+        if not mock and person_background.should_run(
+            person_ctx, person_background.window_items(ranked_candidates),
+        ):
+            person_ctx.background = person_background.read_background(
+                person_ctx, config=config, to_date=to_date,
+                deadline=person_background.allowance_deadline(config, finalization_deadline),
+            )
+        bundle.artifacts["person_profile"] = person_ctx.to_dict()
     warnings = _warnings(items_by_source, ranked_candidates, bundle.errors_by_source, degraded_by_source)
     # One-sided entity coverage is a reporting warning, not a source failure:
     # marking the source PARTIAL would trip LAST30DAYS_STRICT_EXIT on runs that

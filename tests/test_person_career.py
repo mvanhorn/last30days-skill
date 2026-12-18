@@ -3,7 +3,7 @@ current roles with history."""
 
 import pytest
 
-from lib import person, person_career
+from lib import person
 
 
 @pytest.mark.parametrize(("title", "kind"), [
@@ -27,7 +27,7 @@ from lib import person, person_career
     ("", "operating"),
 ])
 def test_classify_role_kind(title, kind):
-    assert person_career.classify_role_kind(title) == kind
+    assert person.classify_role_kind(title) == kind
 
 
 @pytest.mark.parametrize(("raw", "shown"), [
@@ -42,7 +42,7 @@ def test_classify_role_kind(title, kind):
     ("sometime last spring", ""),
 ])
 def test_display_date_keeps_source_precision(raw, shown):
-    assert person_career.display_date(raw) == shown
+    assert person.display_date(raw) == shown
 
 
 def _role(title, company, start, end=None, **extra):
@@ -51,7 +51,7 @@ def _role(title, company, start, end=None, **extra):
 
 def test_a_current_role_repeated_in_history_collapses_to_one():
     current = _role("VP Operations", "Northwind Freight", "Mar 2024")
-    career = person_career.career_roles({
+    career = person.career_roles({
         "current_roles": [current],
         "history": [
             _role("VP Operations", "Northwind Freight", "Mar 2024", "Present"),
@@ -66,7 +66,7 @@ def test_a_current_role_repeated_in_history_collapses_to_one():
 
 
 def test_separate_tenures_at_one_employer_both_stay():
-    career = person_career.career_roles({
+    career = person.career_roles({
         "current_roles": [],
         "history": [
             _role("Planner", "Contoso Logistics", "2021", "2023"),
@@ -77,7 +77,7 @@ def test_separate_tenures_at_one_employer_both_stay():
 
 
 def test_prior_roles_sort_newest_first_and_undated_last():
-    career = person_career.career_roles({"history": [
+    career = person.career_roles({"history": [
         _role("Dispatcher", "Fabrikam Kitchens", "Jun 2014", "Dec 2018"),
         _role("Intern", "Somewhere", None, None),
         _role("Director of Dispatch", "Contoso Logistics", "Jan 2019", "Feb 2024"),
@@ -89,7 +89,7 @@ def test_prior_roles_sort_newest_first_and_undated_last():
 
 
 def test_board_advisor_and_investor_roles_are_kept_apart_from_the_job():
-    career = person_career.career_roles({
+    career = person.career_roles({
         "current_roles": [
             _role("Board Member", "Tailspin Toys", "2022"),
             _role("CEO", "Northwind Freight", "Mar 2024"),
@@ -107,7 +107,7 @@ def test_board_advisor_and_investor_roles_are_kept_apart_from_the_job():
 
 
 def test_an_ongoing_history_role_counts_as_current_but_an_undated_one_does_not():
-    career = person_career.career_roles({"current_roles": [], "history": [
+    career = person.career_roles({"current_roles": [], "history": [
         _role("Head of Planning", "Northwind Freight", "2025", "Present"),
         _role("Dispatcher", "Contoso Logistics", None, None),
     ]})
@@ -116,13 +116,13 @@ def test_an_ongoing_history_role_counts_as_current_but_an_undated_one_does_not()
 
 
 def test_no_roles_supplied_gives_no_roles():
-    career = person_career.career_roles({"headline": "VP Operations at Northwind Freight"})
+    career = person.career_roles({"headline": "VP Operations at Northwind Freight"})
     assert career == {"current": [], "prior": [], "side": []}
-    assert person_career.career_roles(None) == {"current": [], "prior": [], "side": []}
+    assert person.career_roles(None) == {"current": [], "prior": [], "side": []}
 
 
 def test_roles_carry_description_location_and_duration():
-    career = person_career.career_roles({"current_roles": [_role(
+    career = person.career_roles({"current_roles": [_role(
         "VP Operations", "Northwind Freight", "Mar 2024",
         description="Cold-chain lanes.", location="Columbus", duration="2 yrs 9 mos",
     )]})
