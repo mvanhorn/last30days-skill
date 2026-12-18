@@ -65,3 +65,58 @@ def test_person_run_report_caps_amazon_clusters():
 
 def test_non_person_run_keeps_every_amazon_cluster():
     assert _run(person_run=False) == ["a0", "a1", "a2", "a3", "y1"]
+
+
+def _person_report():
+    import dataclasses
+
+    from tests.test_render_person_profile import _profile, _report
+
+    report = _report(_profile())
+    report.query_plan = dataclasses.replace(report.query_plan, person_run=True)
+    news, listing = report.ranked_candidates[0], report.ranked_candidates[1]
+    for candidate, source in ((news, "youtube"), (listing, "amazon")):
+        candidate.source = source
+        candidate.sources = [source]
+        for item in candidate.source_items:
+            item.source = source
+    report.clusters = [
+        schema.Cluster("cl-news", "Northwind Freight layoffs", [news.candidate_id],
+                       [news.candidate_id], ["youtube"], 40.0),
+        schema.Cluster("cl-amz", "Northwind cargo strap listing", [listing.candidate_id],
+                       [listing.candidate_id], ["amazon"], 64.0),
+    ]
+    return report
+
+
+def test_register_resort_keeps_amazon_last_in_a_person_report():
+    from lib import render
+
+    for register in ("exec", "dev", "creator"):
+        rendered = render.render_compact(_person_report(), register=register)
+        news = rendered.find("Northwind Freight layoffs")
+        listing = rendered.find("Northwind cargo strap listing")
+        assert -1 < news < listing, register
+
+
+def _verify(end_date):
+    from lib import person, person_linkedin
+
+    ctx = person.build_person_context("Dana Okafor", employer="Northwind Freight:northwind.example")
+    profile = {"current_roles": [], "history": [{
+        "title": "Director of Operations", "company": "Northwind Freight",
+        "start_date": "2021-03", "end_date": end_date,
+    }]}
+    return person_linkedin._verify(profile, ctx)
+
+
+def test_ongoing_history_role_is_the_current_employer_not_a_past_one():
+    assert _verify("Present").startswith("profile current employer matches Northwind Freight")
+
+
+def test_role_that_ended_recently_is_a_recent_position():
+    from datetime import date
+
+    recent = date.today().replace(day=1)
+    end = f"{recent.year}-{recent.month:02d}"
+    assert _verify(end).startswith("profile recent position matches Northwind Freight")

@@ -6133,10 +6133,10 @@ def _cap_person_amazon_clusters(clusters: list[schema.Cluster]) -> list[schema.C
     PERSON_AMAZON_CLUSTER_CAP Amazon-only clusters. Amazon items bypass the
     relevance check, so uncapped they outscore the person's own posts and
     their company's news. Non-person runs keep the full Amazon lane."""
-    amazon = [c for c in clusters if c.sources and set(c.sources) == {"amazon"}]
+    amazon = [c for c in clusters if schema.is_amazon_only_cluster(c)]
     if not amazon:
         return clusters
-    others = [c for c in clusters if not (c.sources and set(c.sources) == {"amazon"})]
+    others = [c for c in clusters if not schema.is_amazon_only_cluster(c)]
     return others + amazon[:PERSON_AMAZON_CLUSTER_CAP]
 
 

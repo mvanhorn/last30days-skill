@@ -428,7 +428,11 @@ def _verify(profile: dict, ctx: PersonContext, today: date | None = None) -> str
             continue
         matched = _role_match(role, ctx)
         if matched:
-            return f"profile recent position matches {matched} ({_role_label(role)})"
+            # A history entry with no end ("Present") is a current job, not a
+            # past one: the report must not call that employer former.
+            ongoing = str(role.get("end_date") or "").strip().lower() in ("present", "current", "now")
+            kind = "current employer" if ongoing else "recent position"
+            return f"profile {kind} matches {matched} ({_role_label(role)})"
     if not (profile.get("current_roles") or profile.get("history")):
         headline = str(profile.get("headline") or "").strip()
         if headline and _headline_shows_current_employer(headline, ctx):

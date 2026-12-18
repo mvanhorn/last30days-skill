@@ -843,6 +843,13 @@ def _clusters_for_register(
                 )
             )
         )
+        if getattr(report.query_plan, "person_run", False):
+            # Keep the pipeline's person-run order: Amazon product clusters
+            # rank after the person's own posts and company news.
+            clusters = (
+                [c for c in clusters if not schema.is_amazon_only_cluster(c)]
+                + [c for c in clusters if schema.is_amazon_only_cluster(c)]
+            )
     return clusters[: audience.budget_for("clusters", fallback_limit)]
 
 
