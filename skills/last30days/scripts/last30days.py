@@ -15,7 +15,9 @@ import os
 import re
 import signal
 import sqlite3
+import stat
 import sys
+import tempfile
 import time
 import uuid
 from collections.abc import Callable, Iterator
@@ -59,7 +61,7 @@ SCRIPT_DIR = Path(__file__).parent.resolve()
 sys.path.insert(0, str(SCRIPT_DIR))
 
 from lib import company_resolve, competitors as competitors_mod, corpus, dates, discovery_handoff, env, fetch_memo, freshness, health, html_render, http, patents, permission_preflight, person, pipeline, proxy, reddit, reddit_arctic, reddit_discover, reddit_envelope, reddit_health, reddit_search, reddit_session, registers, render, report_checklist, schema, shortform_envelope, subproc, treg, ui, web_search_keyless, x_envelope, yahoo_finance
-from lib.private_files import replace_private_text
+from lib.private_files import preserve_report_access, replace_private_text, replace_staged_file
 
 atexit.register(subproc.cleanup_children)
 
@@ -453,17 +455,32 @@ def save_rendered_output(
 ) -> Path:
     out_path = Path(output_file).expanduser().resolve()
     _ensure_output_directory(out_path.parent, private=private)
-    if private and out_path.exists():
-        out_path.chmod(0o600)
-    fd = os.open(
-        out_path,
-        os.O_CREAT | os.O_TRUNC | os.O_WRONLY,
-        0o600 if private else 0o644,
-    )
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(rendered_content)
-    if private:
-        out_path.chmod(0o600)
+    try:
+        original = out_path.stat()
+    except FileNotFoundError:
+        original = None
+    if original is not None:
+        if not stat.S_ISREG(original.st_mode):
+            with os.fdopen(os.open(out_path, os.O_WRONLY), "w", encoding="utf-8") as handle:
+                handle.write(rendered_content)
+            return out_path
+        # Rename checks directory permissions, so check write access without truncating.
+        os.close(os.open(out_path, os.O_WRONLY | getattr(os, "O_NONBLOCK", 0)))
+
+    with tempfile.TemporaryDirectory(dir=out_path.parent, prefix=".report-") as staging_dir:
+        target = Path(staging_dir) / "output"
+        fd = os.open(
+            target,
+            os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+            0o600 if private else 0o644,
+        )
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            if private:
+                target.chmod(0o600)
+            handle.write(rendered_content)
+        if original is not None and not private:
+            preserve_report_access(out_path, target, original)
+        replace_staged_file(target, out_path)
     return out_path
 
 

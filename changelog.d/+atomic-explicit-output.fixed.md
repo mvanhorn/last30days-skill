@@ -1,0 +1,1 @@
+If writing a new report with `--output` fails, the previous report stays intact. Thanks to [@rudycelekli](https://github.com/rudycelekli) for [#1708](https://github.com/mvanhorn/last30days-skill/pull/1708).
