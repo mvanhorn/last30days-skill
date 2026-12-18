@@ -6104,10 +6104,11 @@ def _fetch_person_posts(
             posts, failure = list(stored_posts), None
         else:
             posts, failure = _read_person_posts(profile_url, config, from_date, mode)
-            if mode == "treg" and failure is not None and stored_posts:
+            if mode == "treg" and stored_posts and (failure is not None or not posts):
                 # The ScrapeCreators profile read already holds posts: use
-                # them, and say the treg read failed.
-                fallback_note = f"{failure['detail']}; used the posts from the profile read"
+                # them when treg failed or found none, and say which.
+                reason = failure["detail"] if failure is not None else "treg found no posts"
+                fallback_note = f"{reason}; used the posts from the profile read"
                 posts, failure = list(stored_posts), None
         in_window, older = _split_person_posts(
             posts, author=author, from_date=from_date, to_date=to_date,

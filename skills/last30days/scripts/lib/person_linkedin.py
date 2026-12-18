@@ -28,7 +28,7 @@ Order of trust:
    profile name matches; otherwise it searches treg by name alone. One
    exact-name row is read. Either way the profile is used like a confirmed
    one (posts, employers as anchors, links) and labeled a likely match
-   ("likely match, not confirmed"). None or several exact-name rows leave
+   ("not verified, matched on name only"). None or several exact-name rows leave
    the identity uncertain. With only a Deepline key the lookup is skipped,
    because Deepline cannot search a bare name.
 
@@ -79,9 +79,13 @@ SUPPLIED_BASIS = "LinkedIn URL supplied by user"
 SELF_REPORTED_BASIS = "profile employer is self-reported"
 EMAIL_LOOKUP_BASIS = "LinkedIn profile found by email lookup"
 CANDIDATE_BASIS = "LinkedIn URL found by search, verified"
-HEDGED_BASIS = "only LinkedIn profile with this exact name; nothing to check it against"
-HEDGED_REASON = "likely match, not confirmed"
-CANDIDATE_NAME_BASIS = "LinkedIn profile found by web search for this name; nothing to check it against"
+HEDGED_BASIS = "only LinkedIn profile with this exact name"
+HEDGED_REASON = "not verified, matched on name only"
+CANDIDATE_NAME_BASIS = "LinkedIn profile found by web search for this name"
+HOST_COMPANY_BASIS = (
+    "LinkedIn profile found by web search; its current role at {company} "
+    "matches the company from host research"
+)
 DEEPLINE_NAME_ONLY_REASON = (
     "a name-only LinkedIn lookup needs a treg key; Deepline cannot search a bare name"
 )
@@ -509,16 +513,10 @@ def _anchor_profile(ctx: PersonContext, url: str, profile: dict | None, source: 
     if profile is None:
         return
     _store_profile(ctx, profile, source)
-    # Every current position counts, except a board, advisor or investor
-    # seat: that is not the operating employer, so it neither anchors nor
-    # contradicts the run's employer.
     employers: list[str] = []
-    for role in profile.get("current_roles") or []:
+    for role in _operating_roles(profile):
         company = str(role.get("company") or "").strip()
-        if (
-            company and company not in employers
-            and person.classify_role_kind(role.get("title")) not in person.SIDE_KINDS
-        ):
+        if company and company not in employers:
             employers.append(company)
     for company in employers[:MAX_EMPLOYER_ANCHORS]:
         ctx.add_anchor(company)
@@ -905,6 +903,37 @@ def _use_likely_match(ctx: PersonContext, url: str, profile: dict, basis: str) -
     ctx.set_identity(person.IDENTITY_HEDGED, HEDGED_REASON)
 
 
+def _operating_roles(profile: dict) -> list[dict]:
+    """Current positions, less any board, advisor or investor seat: such a seat
+    is not the operating employer, so it neither anchors nor contradicts one."""
+    return [
+        role for role in profile.get("current_roles") or []
+        if person.classify_role_kind(role.get("title")) not in person.SIDE_KINDS
+    ]
+
+
+def _host_company_role(profile: dict, host_companies: list[str]) -> str:
+    """The host company the profile names as a current operating employer, else "".
+
+    Exact name keys only: a company whose name merely contains the host's
+    ("Big Apple Dental" for "Apple") is someone else's employer. A board,
+    advisor or investor seat is not employment, and a past role proves
+    nothing about who the person is today.
+    """
+    wanted = {company_names.name_key(name): name for name in host_companies}
+    wanted.pop("", None)
+    if not wanted:
+        return ""
+    for role in _operating_roles(profile):
+        if person.names_side_seat(role.get("title")):
+            continue
+        company = str(role.get("company") or "")
+        key = company_names.name_key(company)
+        if key in wanted:
+            return company.strip() or wanted[key]
+    return ""
+
+
 def _treg_name_only(ctx: PersonContext, client, deadline) -> None:
     """A bare-name lookup. The host's searched URL is read first when its name
     matches; otherwise one exact-name search row is read. Either is used as a
@@ -916,6 +945,13 @@ def _treg_name_only(ctx: PersonContext, client, deadline) -> None:
         candidate = _TregSearch(ctx, client, deadline, None)
         profile = candidate.read(ctx.linkedin_candidate_url, verify=False)
         if profile is not None:
+            company = _host_company_role(profile, ctx.host_company_names)
+            if company:
+                _anchor_profile(ctx, ctx.linkedin_candidate_url, profile, TREG_SOURCE)
+                ctx.match_basis.append(HOST_COMPANY_BASIS.format(company=company))
+                ctx.set_linkedin_status(person.LINKEDIN_CHECKED)
+                return
+            ctx.host_company_unmatched = bool(ctx.host_company_names)
             _use_likely_match(ctx, ctx.linkedin_candidate_url, profile, CANDIDATE_NAME_BASIS)
             return
         # A candidate that loaded under another name is someone else; one that

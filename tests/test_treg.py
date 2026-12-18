@@ -852,3 +852,49 @@ def test_pending_notice_names_no_free_access():
     lowered = treg.DISCLOSURE_PENDING_NOTICE.lower()
     for word in ("free", "grant", "bonus", "credit"):
         assert word not in lowered
+
+
+_POSTS_MISS = {
+    "output": {"posts": [], "next_cursor": None, "has_more": None},
+    "raw": None,
+    "_treg": {"served_by": None, "outcome": "miss", "charged_micro": 1000},
+}
+
+
+def test_posts_read_reads_a_provider_miss_as_zero_posts(transport):
+    transport(_POSTS_MISS)
+
+    result = _client().get_posts(HANDLE, deadline_monotonic=_deadline())
+
+    assert result["status"] == "ok"
+    assert result["data"] == {"posts": [], "next_token": None}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"output": {"posts": [{"text": "hi"}], "next_cursor": None, "has_more": None}},
+        {"output": {"posts": [], "next_cursor": "abc", "has_more": None}},
+        {"output": {"posts": [], "next_cursor": None, "has_more": True}},
+        {"output": {"next_cursor": None}},
+        {"raw": {"elements": []}},
+        {"_treg": {"provider": "crawl4ai", "served_by": None, "outcome": "miss"}},
+        {"_treg": {"served_by": None, "outcome": "hit"}},
+    ],
+)
+def test_posts_read_rejects_a_miss_that_contradicts_itself(transport, change):
+    transport({**_POSTS_MISS, **change})
+
+    result = _client().get_posts(HANDLE, deadline_monotonic=_deadline())
+
+    assert result["status"] == treg.ERROR
+    assert result["data"] is None
+
+
+def test_posts_read_served_by_another_provider_is_an_error(transport):
+    transport(_routed({"elements": []}, provider="crawl4ai"))
+
+    result = _client().get_posts(HANDLE, deadline_monotonic=_deadline())
+
+    assert result["status"] == treg.ERROR
+    assert "crawl4ai" in result["detail"]

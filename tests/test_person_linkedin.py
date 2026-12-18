@@ -1116,7 +1116,7 @@ class TestHostFoundCandidate:
         assert http_fake.treg_profile_reads == [_handle(CANDIDATE_URL)]
         assert http_fake.to(TREG_LOOKUP) == []
         assert ctx.identity_status == "hedged"
-        assert ctx.identity_reason == "likely match, not confirmed"
+        assert ctx.identity_reason == person_linkedin.HEDGED_REASON
         assert ctx.linkedin_url == CANDIDATE_URL
         assert "Studio Nine" in ctx.anchors
         assert person_linkedin.CANDIDATE_NAME_BASIS in ctx.match_basis
@@ -1189,7 +1189,7 @@ class TestNameOnlyPerson:
         assert search["json"] == {"first_name": "Dana", "last_name": "Okafor"}
         assert http_fake.treg_profile_reads == [_handle(ROW_A)]
         assert ctx.identity_status == "hedged"
-        assert ctx.identity_reason == "likely match, not confirmed"
+        assert ctx.identity_reason == person_linkedin.HEDGED_REASON
         assert ctx.linkedin_url == ROW_A
         assert ctx.profile["current_roles"][0]["company"] == "Studio Nine"
         assert "Studio Nine" in ctx.anchors
@@ -1349,3 +1349,92 @@ def test_a_company_and_its_domain_may_differ_by_one_filler_word():
     assert not person_linkedin._company_is_domain("Northwinds Gallery", "northwind.example")
     assert not person_linkedin._company_is_domain("Absolute Kitchens", "absolute.example")
     assert not person_linkedin._company_is_domain("GV", "gvlaw.example")
+
+
+class TestHostCompanyCandidate:
+    """A host-found profile on a name-only run, checked against ``--company``."""
+
+    def _ctx(self, companies, **kwargs):
+        return person.build_person_context(
+            NAME, linkedin_candidate=CANDIDATE_URL, person=True, host_companies=companies, **kwargs,
+        )
+
+    def test_current_role_at_a_host_company_confirms_the_candidate(self, fake):
+        fake(treg_profiles={_handle(CANDIDATE_URL): _routed()})
+        ctx = self._ctx(["Bentgo", "Studio Nine"])
+        _found(ctx, TREG_OPTED_IN)
+        assert ctx.identity_status == "confirmed"
+        assert ctx.linkedin_url == CANDIDATE_URL
+        assert any("Studio Nine" in b and "host research" in b for b in ctx.match_basis)
+        assert person_linkedin.CANDIDATE_NAME_BASIS not in ctx.match_basis
+        assert "Bentgo" not in ctx.anchors
+        assert ctx.host_company_unmatched is False
+
+    @pytest.mark.parametrize("profile", [
+        _routed(current=[_role("Big Apple Dental", "Hygienist", "Apr 2026", "Present")]),
+        _routed(current=[_role("Apple", "Advisor", "Apr 2026", "Present")]),
+        _routed(current=[_role("Apple", "Limited Partner", "Apr 2026", "Present")]),
+        _routed(current=[_role("Apple", "Advisor to the CEO", "Apr 2026", "Present")]),
+        _routed(current=[_role("Apple", "Board Member and Investment Partner", "Apr 2026", "Present")]),
+        _routed(current=[], past=[_role("Apple", "Designer", "Jan 2024", "Mar 2026")]),
+    ], ids=[
+        "word-inside-another-name", "advisor-seat", "limited-partner", "advisor-to-ceo",
+        "board-and-partner", "past-role-only",
+    ])
+    def test_anything_short_of_a_current_operating_role_at_the_company_stays_hedged(self, fake, profile):
+        fake(treg_profiles={_handle(CANDIDATE_URL): profile})
+        ctx = self._ctx(["Apple"])
+        _found(ctx, TREG_OPTED_IN)
+        assert ctx.identity_status == "hedged"
+        assert ctx.host_company_unmatched is True
+        assert "Apple" not in ctx.anchors or any(
+            r.get("company") == "Apple" for r in ctx.profile.get("current_roles") or []
+        )
+
+    def test_a_founder_title_at_the_company_confirms_the_candidate(self, fake):
+        fake(treg_profiles={_handle(CANDIDATE_URL): _routed(
+            current=[_role("Bear Down Brands", "Co-Founder and CEO", "Jul 2012", "Present")],
+        )})
+        ctx = self._ctx(["Bentgo", "Bear Down Brands"])
+        _found(ctx, TREG_OPTED_IN)
+        assert ctx.identity_status == "confirmed"
+        assert any("Bear Down Brands" in b for b in ctx.match_basis)
+
+    def test_a_candidate_under_another_name_is_never_confirmed_by_the_company(self, fake):
+        fake(
+            treg_people=[_row(ROW_A, "Design Lead at Studio Nine")],
+            treg_profiles={
+                _handle(CANDIDATE_URL): _routed(first="Lee", last="Park"),
+                _handle(ROW_A): _routed(),
+            },
+        )
+        ctx = self._ctx(["Studio Nine"])
+        _found(ctx, TREG_OPTED_IN)
+        assert ctx.linkedin_url == ROW_A
+        assert ctx.identity_status == "hedged"
+        assert ctx.host_company_unmatched is False
+
+    def test_the_exact_name_search_row_is_not_checked_against_the_company(self, fake):
+        fake(
+            treg_people=[_row(ROW_A, "Design Lead at Studio Nine")],
+            treg_profiles={_handle(ROW_A): _routed()},
+        )
+        ctx = person.build_person_context(NAME, person=True, host_companies=["Studio Nine"])
+        _found(ctx, TREG_OPTED_IN)
+        assert ctx.identity_status == "hedged"
+        assert ctx.host_company_unmatched is False
+
+    def test_an_employer_run_resolves_the_same_with_or_without_host_companies(self, fake):
+        profile = _routed(current=[_role("Northwind Freight", "VP", "2024", "Present")])
+        results = []
+        for companies in (None, ["Studio Nine", "Northwind Freight"]):
+            http_fake = fake(treg_profiles={_handle(CANDIDATE_URL): profile})
+            ctx = person.build_person_context(
+                NAME, employer=EMPLOYER, linkedin_candidate=CANDIDATE_URL, host_companies=companies,
+            )
+            _found(ctx, TREG_OPTED_IN)
+            results.append((
+                ctx.identity_status, ctx.linkedin_url, list(ctx.anchors), list(ctx.match_basis),
+                ctx.linkedin_mismatch, list(http_fake.treg_profile_reads),
+            ))
+        assert results[0] == results[1]

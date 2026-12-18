@@ -178,7 +178,7 @@ Resolve every applicable flag before running the engine. Use the pre-engine isol
 | `--no-x-handle="{reason}"` | Section A | X is active, the topic is entity-shaped, and no first-party X account was found |
 | `--x-related={h1,h2,...}` | Section A | X is in `ACTIVE_SOURCES_LIST` and the topic has associated entities (founders, commentators, spouse, collaborators, media handles) |
 | `--ticker="{SYMBOL}:{Company}"` | Section B | Topic is a listed company, a person who leads one, or a product or subsidiary of one |
-| `--company="{Name}:{site}"` | Section B | A person's company or a product's maker, listed or not |
+| `--company="{Name}:{site}"` | Section B | A person's company or a product's maker, listed or not. |
 | `--jobs-board={URL}` | Section B | A search showed its job board |
 | `--employer="{Name}[:{domain}]"` | User's words | The user named a working person's employer, current or recent. Never for a famous figure. Starts a person run: drops name-only evidence; reads the employer bio and LinkedIn. For a company the person leads, use `--company` |
 | `--linkedin={URL}` | User's words | The user supplied the person's LinkedIn URL; trusted as their identity |
@@ -256,7 +256,7 @@ Store: `RESOLVED_HANDLE = {handle or empty}`, `RESOLVED_RELATED = {comma-separat
 
 When the topic is a company, a person who leads one, or a product or subsidiary of a listed company, find the company's ticker in the pre-engine isolated web search dispatch and pass `--ticker="SYMBOL:Company"` (Waymo: `--ticker="GOOGL:Alphabet"`), folding the question into a planned search. Pass it only when sources agree the company is listed and trading: not a filed-but-unlisted ticker or one unconfirmed site. A person leading two gets both (`--ticker="TSLA:Tesla,SPCX:SpaceX"`). When unsure or not listed, pass nothing.
 
-For a person who leads or founded a company, or a product of one, listed or not, pass `--company="Name:site"`, the site being the company's own homepage from the same search (Palmer Luckey: `--company="Anduril:anduril.com"`). When a planned search shows the company's job-board URL on Greenhouse, Ashby, Lever, Workable, SmartRecruiters or Workday, pass `--jobs-board={URL}`; when unsure, pass nothing.
+For a person who leads or founded a company, or a product of one, pass `--company="Name:site"`, the site being its homepage (Palmer Luckey: `--company="Anduril:anduril.com"`). It can confirm a `--linkedin-candidate`, so never take it from that profile. When a search shows its job-board URL on Greenhouse, Ashby, Lever, Workable, SmartRecruiters or Workday, pass `--jobs-board={URL}`; when unsure, pass nothing.
 
 ### Step 0.5b: Resolve GitHub Username (if topic is a person) — MANDATORY FOR PERSON TOPICS
 

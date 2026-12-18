@@ -160,6 +160,13 @@ class PersonContext:
     # user-supplied, never consent to a paid read, and trusted only after
     # its name and an anchor match.
     linkedin_candidate_url: str = ""
+    # Companies the host resolved for the topic by its own search (--company).
+    # Checked only against a host-found profile on a name-only run; never an
+    # anchor, so they widen nothing else.
+    host_company_names: list[str] = field(default_factory=list)
+    # True when a host-found profile was checked against those companies and
+    # none matched a current operating role.
+    host_company_unmatched: bool = False
     # The host marked the topic as a person (--person).
     person_flagged: bool = False
     identity_status: str = IDENTITY_NOT_CHECKED
@@ -244,6 +251,8 @@ class PersonContext:
             "person_flagged": self.person_flagged,
             "identity_status": self.identity_status,
             "identity_reason": self.identity_reason,
+            "host_company_names": list(self.host_company_names),
+            "host_company_unmatched": self.host_company_unmatched,
             "anchors": list(self.anchors),
             "identity_weak": self.identity_weak,
             "linkedin_status": self.linkedin_status,
@@ -276,6 +285,7 @@ def build_person_context(
     email: str | None = None,
     linkedin_candidate: str | None = None,
     person: bool = False,
+    host_companies: list[str] | None = None,
 ) -> PersonContext | None:
     """The person context for these flags, or None when none was passed.
 
@@ -294,6 +304,7 @@ def build_person_context(
         )
     ctx = PersonContext(full_name=" ".join((topic or "").split()))
     ctx.person_flagged = person is True
+    ctx.host_company_names = [name.strip() for name in host_companies or [] if name and name.strip()]
     if linkedin_candidate is not None:
         ctx.linkedin_candidate_url = normalize_linkedin_url(linkedin_candidate, "--linkedin-candidate")
     if employer is not None:
@@ -488,6 +499,16 @@ def classify_role_kind(title: Any) -> str:
     if _OPERATING_RE.search(_BOARD_RE.sub(" ", text)):
         return OPERATING
     return side[0]
+
+
+def names_side_seat(title: Any) -> bool:
+    """True when a title carries any advisor, board or investor wording and is
+    not a founder title, even if an operating word ("CEO", "partner") also
+    appears: "Advisor to the CEO" and "Limited Partner" are side seats."""
+    text = str(title or "")
+    if _FOUNDING_RE.search(text):
+        return False
+    return any(pattern.search(text) for pattern in (_ADVISOR_RE, _BOARD_RE, _INVESTOR_RE))
 
 
 def display_date(value: Any) -> str:

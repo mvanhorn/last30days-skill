@@ -259,9 +259,13 @@ def _result(status: str, data: Any = None, detail: str = "") -> Dict[str, Any]:
     return {"status": status, "data": data, "detail": detail}
 
 
+def _treg_meta(response: Dict[str, Any]) -> Dict[str, Any]:
+    meta = response.get("_treg")
+    return meta if isinstance(meta, dict) else {}
+
+
 def _served_by(response: Dict[str, Any]) -> str:
-    meta = response.get("_treg") if isinstance(response.get("_treg"), dict) else {}
-    return str(meta.get("provider") or "")
+    return str(_treg_meta(response).get("provider") or "")
 
 
 def _wrap_raw(response: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -352,7 +356,7 @@ class TregClient:
         """Read a profile's recent posts. ``data`` is ``deepline.parse_posts`` output."""
         return self.call(
             POSTS, {"linkedin_handle": handle}, deadline_monotonic=deadline_monotonic,
-            headers=_PERSON_ROUTE_HEADERS, extract=_person(deepline.parse_posts, "elements", list),
+            headers=_PERSON_ROUTE_HEADERS, extract=_posts,
         )
 
     def search_people(
@@ -679,6 +683,35 @@ def _person(parse: Callable[[Dict[str, Any]], Dict[str, Any]], field: str, kind:
             return None
         return parse(wrapped)
     return extract
+
+
+_parse_harvestapi_posts = _person(deepline.parse_posts, "elements", list)
+
+
+def _posts_miss(response: Dict[str, Any]) -> bool:
+    """True for treg's plain "no posts" answer: every provider found nothing.
+
+    Only an answer that agrees with itself counts: an explicit miss, an empty
+    posts list, no provider or payload, and nothing more to page through. A
+    contradictory one stays an error, so a broken reply never reads as a
+    person who posts nothing.
+    """
+    meta = _treg_meta(response)
+    output = response.get("output") if isinstance(response.get("output"), dict) else {}
+    return (
+        meta.get("outcome") == "miss"
+        and not meta.get("provider")
+        and response.get("raw") is None
+        and output.get("posts") == []
+        and not output.get("next_cursor")
+        and not output.get("has_more")
+    )
+
+
+def _posts(response: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    if _posts_miss(response):
+        return {"posts": [], "next_token": None}
+    return _parse_harvestapi_posts(response)
 
 
 def _people(response: Dict[str, Any]) -> Optional[List[Dict[str, str]]]:

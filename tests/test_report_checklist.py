@@ -77,11 +77,11 @@ def test_quiet_is_ruled_out_when_any_condition_fails():
 
 def test_hedged_profile_gets_the_hedged_opening_and_no_confirmed_lead():
     block = _person_checklist(
-        identity_status="hedged", identity_reason="likely match, not confirmed",
-        match_basis=["only LinkedIn profile with this exact name; nothing to check it against"],
+        identity_status="hedged", identity_reason="not verified, matched on name only",
+        match_basis=["only LinkedIn profile with this exact name"],
         anchors=[], posts_read=False,
     )
-    opening = _bullet(block, "likely match, not confirmed")
+    opening = _bullet(block, "matched on name only and is not verified")
     assert "first sentence" in opening
     assert "posts, links and handles may be used, each carrying that hedge" in opening
     assert "no handle" not in opening
@@ -104,7 +104,7 @@ def test_no_person_profile_block_adds_no_person_bullets():
     block = _checklist(render.render_compact(_report()))
     assert "Person Profile" not in block
     for marker in ("Person bio", "bold lead", "past role", "real date", "quiet", "home address",
-                   "likely match", "could not be identified"):
+                   "matched on name only", "could not be identified"):
         assert marker not in block, marker
 
 

@@ -1164,7 +1164,8 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Person run: the topic is a person's name. With no other person flag, the "
             "engine looks the name up on LinkedIn when LinkedIn is opted in; a single "
-            "exact-name match is reported as a likely match, not confirmed."
+            "exact-name match is reported as not verified, matched on name only. A "
+            "profile found by search whose current role is at a --company name is confirmed."
         ),
     )
     parser.add_argument(
@@ -3823,6 +3824,7 @@ def _build_person_context(args: argparse.Namespace, topic: str) -> person.Person
         topic, employer=args.employer, linkedin=args.linkedin, email=args.email,
         linkedin_candidate=getattr(args, "linkedin_candidate", None),
         person=getattr(args, "person", False) is True,
+        host_companies=_host_company_names(getattr(args, "company", None)),
     )
 
 
