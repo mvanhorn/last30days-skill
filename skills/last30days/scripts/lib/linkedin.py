@@ -711,8 +711,8 @@ def enrich_articles(
 
 # --- treg backend ---------------------------------------------------------
 #
-# Without a ScrapeCreators key, TREG_API_KEY runs the keyword search on treg's
-# anyapi post search. Its rows are remapped into the shape
+# Without a ScrapeCreators key, TREG_API_KEY runs the keyword search on treg,
+# which picks the provider. Its rows are remapped into the shape
 # parse_linkedin_response already reads, so the parser, normalization and
 # relevance scoring downstream stay shared. One call per search: the endpoint
 # takes the same coarse date buckets, and the caller's exact window is still
@@ -743,15 +743,15 @@ def treg_date_posted(
 
 
 def _treg_row(row: Dict[str, Any]) -> Dict[str, Any]:
-    """An anyapi post row in the shape parse_linkedin_response reads."""
+    """A routed treg post row in the shape parse_linkedin_response reads."""
     return {
-        "id": row.get("id"),
+        "id": row.get("url"),
         "url": row.get("url"),
         "text": row.get("text"),
-        "author": {"name": row.get("authorName") or "", "url": row.get("authorUrl") or ""},
-        "datePublished": treg.iso_date_from_epoch(row.get("createdUtc")),
-        "likes": row.get("reactionCount"),
-        "comments": row.get("commentCount"),
+        "author": {"name": row.get("author_name") or "", "url": row.get("author_url") or ""},
+        "datePublished": row.get("posted_at"),
+        "likes": row.get("reactions"),
+        "comments": row.get("comments"),
     }
 
 
