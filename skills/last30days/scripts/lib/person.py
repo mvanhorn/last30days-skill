@@ -160,6 +160,13 @@ class PersonContext:
     # user-supplied, never consent to a paid read, and trusted only after
     # its name and an anchor match.
     linkedin_candidate_url: str = ""
+    # Companies the host resolved for the topic by its own search (--company).
+    # Checked only against a host-found profile on a name-only run; never an
+    # anchor, so they widen nothing else.
+    host_company_names: list[str] = field(default_factory=list)
+    # True when a host-found profile was checked against those companies and
+    # none matched a current operating role.
+    host_company_unmatched: bool = False
     # The host marked the topic as a person (--person).
     person_flagged: bool = False
     identity_status: str = IDENTITY_NOT_CHECKED
@@ -276,6 +283,7 @@ def build_person_context(
     email: str | None = None,
     linkedin_candidate: str | None = None,
     person: bool = False,
+    host_companies: list[str] | None = None,
 ) -> PersonContext | None:
     """The person context for these flags, or None when none was passed.
 
@@ -294,6 +302,7 @@ def build_person_context(
         )
     ctx = PersonContext(full_name=" ".join((topic or "").split()))
     ctx.person_flagged = person is True
+    ctx.host_company_names = [name.strip() for name in host_companies or [] if name and name.strip()]
     if linkedin_candidate is not None:
         ctx.linkedin_candidate_url = normalize_linkedin_url(linkedin_candidate, "--linkedin-candidate")
     if employer is not None:

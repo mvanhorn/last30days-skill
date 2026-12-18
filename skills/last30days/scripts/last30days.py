@@ -3823,6 +3823,7 @@ def _build_person_context(args: argparse.Namespace, topic: str) -> person.Person
         topic, employer=args.employer, linkedin=args.linkedin, email=args.email,
         linkedin_candidate=getattr(args, "linkedin_candidate", None),
         person=getattr(args, "person", False) is True,
+        host_companies=_host_company_names(getattr(args, "company", None)),
     )
 
 
