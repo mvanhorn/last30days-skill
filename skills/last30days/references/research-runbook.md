@@ -186,7 +186,7 @@ Resolve every applicable flag before running the engine. Use the pre-engine isol
 | `--github-user={user}` | Step 0.5b | Topic is a person who ships code (developer, engineer, CEO-who-codes, researcher) |
 | `--github-repo={owner/repo}` | Step 0.5c | Topic is a product / project / open-source tool |
 | `--trustpilot-domain={domain}` | Step 0.5d | Topic is a company / brand / service and `--diagnose` reports `trustpilot_can_run` (the flag also activates the opt-in Trustpilot source) |
-| `--amazon-query={keyword}` | Step 0.5e | Recent buyer sentiment would materially inform the report AND `--diagnose` reports a non-null `amazon_backend`. Keyword is brand-plus-category (`Weber grill`). On a person topic, only with `--employer` for a consumer-products company, keyed to its product line. Also add `amazon` to `--search` |
+| `--amazon-query={keyword}` | Step 0.5e | Recent buyer sentiment would materially inform the report AND `--diagnose` reports a non-null `amazon_backend`. Keyword is brand-plus-category (`Weber grill`). On a person topic, only for a product they make or sell (their company's line, own brand, or book), keyed to that product. Also add `amazon` to `--search` |
 | `--meta-ads-page={page_id}` | Step 0.5f | Name-based advertiser resolution picked the wrong company, or the brand advertises only under product-line page names. Accepts a numeric Ad Library page id or an Ad Library URL with `view_all_page_id`; a facebook.com vanity URL is not a page id. Also add `meta_ads` to `--search` |
 | `--subreddits={sub1,sub2,...}` | Step 0.55 | Always — almost every topic has active Reddit communities |
 | `--tiktok-hashtags={h1,h2,...}` | Step 0.55 | Always — inferred from topic |
@@ -330,13 +330,14 @@ Store: `RESOLVED_TRUSTPILOT_DOMAIN = {domain or empty}`
 | "best bluetooth speaker under $100" | Yes — buying question, the whole point | `bluetooth speaker` |
 | "Bentgo Box" | Yes — brand line | `Bentgo lunch box` |
 | "Dana Okafor" (`--employer "Okafor Kitchen"`) | Yes, for the meeting: her company's products | `Okafor Kitchen knives` |
-| "Dana Okafor" (no employer, or a non-consumer company) | No | — |
+| "Sam Ruiz" (creator with his own course book) | Yes: his product | `Sam Ruiz prompt engineering book` |
+| "Dana Okafor" (no product of her own or her company's on Amazon) | No | — |
 | "Kanye West" | No — person/culture topic, buyer reviews are noise | — |
 | "the 2026 election" | No — nothing to buy | — |
 
 **Two mechanics that matter:**
 
-1. **The keyword is yours to choose and is often not the topic.** Map a brand or buying question to its product line using what Step 0.55 surfaced. A person topic gets Amazon only for their `--employer`'s consumer products, never their name.
+1. **The keyword is yours to choose and is often not the topic.** Map a brand or buying question to its product line using what Step 0.55 surfaced. A person topic gets Amazon only for a product they make or sell (company line, own brand, book), never their bare name.
 2. **Phrase it as brand plus category, never bare brand.** A bare brand keyword lands on Amazon's ad-heavy page 1 and can miss the brand's own bestsellers — a live `Bentgo` search returned 57 competitor ads and missed the flagship, while `Bentgo lunch box` surfaced it. Say `Weber grill`, not `Weber`.
 
 **`--search` is replace-not-add.** Passing `--search` narrows the run to exactly the sources listed, so include the full intended set: `--search reddit,x,youtube,amazon` — never a bare `--search amazon`, which would silently drop every other source.
@@ -345,7 +346,7 @@ Store: `RESOLVED_TRUSTPILOT_DOMAIN = {domain or empty}`
 
 Store: `AMAZON_QUERY = {product keyword or empty}` — pass as `--amazon-query="{AMAZON_QUERY}"` and add `amazon` to `--search`.
 
-**Skip this step if:** no backend is available, the topic is a person without a consumer-products `--employer`, the topic has no consumer-product dimension, or the user set `EXCLUDE_SOURCES=amazon`.
+**Skip this step if:** no backend is available, the topic is a person with no product on Amazon, the topic has no consumer-product dimension, or the user set `EXCLUDE_SOURCES=amazon`.
 
 ---
 

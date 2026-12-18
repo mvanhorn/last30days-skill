@@ -2425,7 +2425,7 @@ class TregDisclosure(unittest.TestCase):
         for name in ("linkedin", "amazon", "deepline"):
             self.assertEqual("ok", sources[name]["status"], name)
             self.assertEqual("treg", sources[name]["active_backend"], name)
-        self.assertIn("on a person run only for a consumer-products employer", sources["amazon"]["note"])
+        self.assertIn("on a person run only for a product the person", sources["amazon"]["note"])
 
     def test_unanswered_and_declined_disclosure_name_the_reason(self):
         for answer, reason in ((None, "not yet answered"), ("declined", "declined")):

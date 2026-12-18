@@ -1156,8 +1156,8 @@ def _amazon_record(config):
                 requires="TREG_API_KEY (amazon.com storefront) + TREG_DISCLOSURE=accepted",
                 note=(
                     "will use: treg; the host passes --search amazon for product "
-                    "topics, and on a person run only for a consumer-products "
-                    "employer's product line"
+                    "topics, and on a person run only for a product the person "
+                    "makes or sells"
                 ),
             ))
         # Not accepted, so amazon is in INCLUDE_SOURCES (amazon.backend
