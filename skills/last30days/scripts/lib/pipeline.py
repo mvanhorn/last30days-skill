@@ -4472,6 +4472,10 @@ def run(
     for stream_artifact in bundle.artifacts.get("grounding", []):
         if isinstance(stream_artifact, dict):
             warnings.extend(stream_artifact.get("x_receipts", []))
+    # The free treg calls ran out mid-run: later ones were paid.
+    treg_notice = treg.free_notice(config)
+    if treg_notice:
+        warnings.append(treg_notice)
     _lift_stream_artifacts(bundle)
     library_context, library_warning = _load_library_context(
         topic=topic,
@@ -4874,6 +4878,8 @@ def merge_drill_report(
         merged.errors_by_source,
         degraded_by_source,
     )
+    if treg.FREE_USED_UP_NOTICE in drill_report.warnings:
+        merged.warnings.append(treg.FREE_USED_UP_NOTICE)
     merged.artifacts.update(copy.deepcopy(drill_report.artifacts))
     history = list(merged.artifacts.get("drill_history") or [])
     history.append({

@@ -1259,10 +1259,14 @@ class HTTPError(Exception):
         status_code: Optional[int] = None,
         body: Optional[str] = None,
         outcome_state: Optional[str] = None,
+        headers: Optional[Any] = None,
     ):
         super().__init__(message)
         self.status_code = status_code
         self.body = body
+        # The error response's headers (case-insensitive lookups), when a
+        # host answered: a caller reads its own refusal headers from them.
+        self.headers = headers
         # True when no host answered: the name did not resolve or the
         # connection was refused. See ``expected_no_host``.
         self.no_host = False
@@ -2108,7 +2112,9 @@ def request(
             if safe_body:
                 snippet = " ".join(safe_body.split())
                 log_request(f"Error body: {snippet[:200]}")
-            last_error = HTTPError(f"HTTP {e.code}: {safe_reason}", e.code, safe_body)
+            last_error = HTTPError(
+                f"HTTP {e.code}: {safe_reason}", e.code, safe_body, headers=getattr(e, "headers", None),
+            )
 
             # A proxy error that ends the lane (out of credits, spend ceiling,
             # provider off, duplicate call) is never retried. Pass the original

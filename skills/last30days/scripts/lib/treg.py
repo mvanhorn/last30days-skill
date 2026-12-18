@@ -11,12 +11,18 @@ and accept ``X-Treg-Route-*`` headers. The LinkedIn searches and the Amazon
 reviews answer the same row keys whichever provider served them; the
 Amazon search answers each provider's own (see ``_PRODUCT_FIELDS``).
 
-Every call is paid, so one ``TregClient`` is shared by the whole run (see
-``shared``): its per-endpoint caps, call counts and stop flag sit behind a
-lock, because Amazon review pulls run in a thread pool and comparison peers
-run in parallel. A 402 stops every later call in the run. Failures come back
-as named status strings (the same values ``deepline`` uses), never as
-exceptions.
+Calls are paid from the treg balance, so one ``TregClient`` is shared by the
+whole run (see ``shared``): its per-endpoint caps, call counts and stop flag
+sit behind a lock, because Amazon review pulls run in a thread pool and
+comparison peers run in parallel. A 402 stops every later call in the run.
+Failures come back as named status strings (the same values ``deepline``
+uses), never as exceptions.
+
+Free calls: teams created with ``treg login --github --source last30days``
+get 100 free calls a day on ``FREE_ROUTES``, at most 30 on any one. Those
+calls go to ``<route>:free`` first and are paid only when treg refuses the
+free call (see ``TregClient._call_free``). A team without free calls loses one round trip
+per run: the first refusal ends free calls for the run.
 
 Retries: only a 5xx is retried. A client-side timeout is not, because the
 provider may already have billed the call and treg documents no idempotency
@@ -62,6 +68,21 @@ GOOGLE_SEARCH = "treg.google.serp.organic"
 # Route-Prefer header is a preference, not a pin, so answers from any other
 # provider are refused rather than parsed into an empty profile.
 PERSON_PROVIDER = "harvestapi"
+
+# Routes treg serves free to teams that signed up from last30days: 100 calls a
+# day per team across them, at most 30 through any one. The Amazon search is
+# not among them.
+FREE_ROUTES = frozenset({AMAZON_REVIEWS, LINKEDIN_SEARCH, POSTS, PROFILE, LOOKUP})
+FREE_SUFFIX = ":free"
+# A free call refused with a Retry-After up to this long is worth one more
+# free try; a longer one means today's free calls are used up.
+FREE_RETRY_MAX_WAIT_SECONDS = 10.0
+# ``_attempt``'s status for treg refusing a free call; ``data`` says why.
+_FREE_REFUSED = "free refused"
+FREE_USED_UP_NOTICE = (
+    "Today's free treg calls for last30days are used up; later treg calls in this run use your "
+    "treg balance."
+)
 
 # Route headers: every routed call is capped; only the person reads need one
 # provider's payload.
@@ -279,6 +300,11 @@ class TregClient:
         self._lock = threading.Lock()
         self.stopped: Optional[str] = None
         self.events: List[Dict[str, Any]] = []
+        # Free calls: off for the run once treg says the team has none, and
+        # off per route once that route's are used up for today.
+        self._free = True
+        self._free_spent: set[str] = set()
+        self.free_used_up = False
         self._balance_checked = False
 
     def calls_made(self, endpoint: str) -> int:
@@ -417,18 +443,22 @@ class TregClient:
         request_headers.update(headers or {})
         url = f"{API_BASE}/{endpoint}"
 
-        outcome: Dict[str, Any] = _result(ERROR)
-        for attempt in range(2):
-            if attempt and (self.stopped or not _time_for_attempt(deadline_monotonic)):
-                break
-            outcome, retry = self._attempt(
-                url, body, request_headers, deadline_monotonic, sensitive,
-            )
-            if not retry:
-                break
+        outcome: Optional[Dict[str, Any]] = None
+        paid = False
+        if self._free_open(endpoint):
+            outcome = self._call_free(endpoint, body, request_headers, deadline_monotonic, sensitive)
+        if outcome is None and self.stopped:
+            outcome = _result(self.stopped, detail="treg stopped for this run")
+        if outcome is None and not _time_for_attempt(deadline_monotonic):
+            outcome = _result(TIMEOUT, detail="no time left to pay after the free call")
+        if outcome is None:
+            paid = True
+            outcome = self._call_paid(url, body, request_headers, deadline_monotonic, sensitive)
         if outcome["status"] != OK:
             return self._finish(endpoint, outcome, started)
-        self._balance_ok()
+        if paid:
+            # Only a paid answer says the balance is fine; a free one does not.
+            self._balance_ok()
 
         response = outcome["data"]
         charged = None
@@ -440,6 +470,65 @@ class TregClient:
             detail = f"unexpected response from {served}" if served else "unexpected response shape"
             return self._finish(endpoint, _result(ERROR, detail=detail), started, charged)
         return self._finish(endpoint, _result(OK, data), started, charged)
+
+    def _call_paid(self, url, body, headers, deadline_monotonic, sensitive) -> Dict[str, Any]:
+        outcome: Dict[str, Any] = _result(ERROR)
+        for attempt in range(2):
+            if attempt and (self.stopped or not _time_for_attempt(deadline_monotonic)):
+                break
+            outcome, retry = self._attempt(url, body, headers, deadline_monotonic, sensitive)
+            if not retry:
+                break
+        return outcome
+
+    def _free_open(self, endpoint: str) -> bool:
+        with self._lock:
+            return self._free and endpoint in FREE_ROUTES and endpoint not in self._free_spent
+
+    def _call_free(self, endpoint, body, headers, deadline_monotonic, sensitive) -> Optional[Dict[str, Any]]:
+        """The call made free, or None when it should be paid for instead.
+
+        On treg's refusal (``X-Treg-Error-Code: sponsored_*``): a 429 with a
+        short ``Retry-After`` waits and tries free once more; a longer one
+        (today's are used up) ends free calls on this route for the run; a
+        400 or 403 (none for this team or request) ends them for the run; a
+        504 is a timeout, not paid for again, as a paid timeout is not
+        retried. Any other failure is the call's own and ends as a paid one
+        would (a 5xx is retried once).
+        """
+        url = f"{API_BASE}/{endpoint}{FREE_SUFFIX}"
+        for attempt in range(2):
+            if attempt and self.stopped:
+                return _result(self.stopped, detail="treg stopped for this run")
+            # A refusal is expected, not a failure of the source: keep it out
+            # of the run's failure record.
+            with http.tee_failures() as failures:
+                outcome, retry = self._attempt(url, body, headers, deadline_monotonic, sensitive)
+                if outcome["status"] == _FREE_REFUSED:
+                    failures.clear()
+            if outcome["status"] != _FREE_REFUSED:
+                if retry and attempt == 0 and not self.stopped and _time_for_attempt(deadline_monotonic):
+                    continue
+                return outcome
+            status, code, wait = outcome["data"]
+            if code == "sponsored_timeout":
+                return _result(TIMEOUT, detail="free call timed out")
+            if status == 429 and wait is not None and wait <= FREE_RETRY_MAX_WAIT_SECONDS:
+                if attempt == 0 and not self.stopped and _time_for_attempt(
+                    None if deadline_monotonic is None else deadline_monotonic - wait
+                ):
+                    time.sleep(wait)
+                    continue
+                return None
+            with self._lock:
+                if status in (400, 403):
+                    self._free = False
+                elif status == 429 and wait is not None:
+                    self._free_spent.add(endpoint)
+                    self.free_used_up = True
+            _log(f"{endpoint}: free call refused ({status} {code}), paying for it")
+            return None
+        return None
 
     def _attempt(self, url, body, headers, deadline_monotonic, sensitive):
         attempt_deadline = time.monotonic() + ATTEMPT_TIMEOUT_SECONDS
@@ -458,6 +547,9 @@ class TregClient:
                 sensitive_url=sensitive,
             )
         except http.HTTPError as exc:
+            refusal = _free_refusal(exc)
+            if refusal is not None:
+                return _result(_FREE_REFUSED, refusal), False
             return self._failure(exc)
         except Exception as exc:  # noqa: BLE001 - a transport failure is a status, never a raise
             detail = auth_safety.scrub_secrets(f"{type(exc).__name__}: {exc}", [self.api_key])
@@ -496,6 +588,27 @@ class TregClient:
         if code is not None and 500 <= code < 600:
             return _result(ERROR, detail=detail), True
         return _result(ERROR, detail=detail), False
+
+
+def _free_refusal(exc: "http.HTTPError") -> Optional[tuple]:
+    """``(status, code, Retry-After seconds)`` when treg refused a free call, else None."""
+    headers = exc.headers
+    code = str(headers.get("X-Treg-Error-Code") or "") if headers is not None else ""
+    if not code.startswith("sponsored_"):
+        return None
+    try:
+        wait: Optional[float] = float(headers.get("Retry-After"))
+    except (TypeError, ValueError):
+        wait = None
+    return exc.status_code, code, wait
+
+
+def free_notice(config: Dict[str, Any]) -> Optional[str]:
+    """The report line for a run whose free treg calls ran out, else None."""
+    client = config.get(_CLIENT_KEY)
+    if isinstance(client, TregClient) and client.free_used_up:
+        return FREE_USED_UP_NOTICE
+    return None
 
 
 def _time_for_attempt(deadline_monotonic: Optional[float]) -> bool:
