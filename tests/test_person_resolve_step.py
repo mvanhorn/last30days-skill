@@ -58,8 +58,12 @@ class _RetrievalReached(Exception):
     pass
 
 
+NO_SITE = {"status": "not found", "url": "", "title": "", "bio": "", "links": [], "domain": "", "feeds": []}
+
+
 def _run_main(
     monkeypatch, argv, *, websites=(), bio=None, config=None, host_env=None, auto=None, socials=None, treg=None,
+    profile=None, site=None, feed=None, profile_delay=0.0,
 ):
     for name in ("LAST30DAYS_API_KEY", "LAST30DAYS_API_BASE", "LAST30DAYS_MEMORY_DIR"):
         monkeypatch.delenv(name, raising=False)
@@ -73,7 +77,11 @@ def _run_main(
     def fake_request(method, url, headers=None, json_data=None, **kwargs):
         requests.append(url)
         if url == f"{DEEPLINE}/harvestapi_get_profile/execute":
-            return _profile(list(websites))
+            if profile_delay:
+                time.sleep(profile_delay)
+            if callable(profile):
+                return profile()
+            return profile if profile is not None else _profile(list(websites))
         if url == f"{DEEPLINE}/limadata_find_person_profiles/execute":
             return {"status": "completed", "result": {"data": {"linkedin_url": PROFILE_URL}}}
         if treg and url in treg:
@@ -81,6 +89,10 @@ def _run_main(
         raise AssertionError(f"unexpected request to {url}")
 
     bio_lane = bio if callable(bio) else mock.Mock(return_value=dict(bio or NO_BIO))
+    site_lane = site if site is not None else mock.Mock(return_value=dict(NO_SITE))
+    feed_lane = feed if feed is not None else mock.Mock(
+        side_effect=lambda name, url, **kw: {"status": "not found", "url": url, "title": "", "posts": []},
+    )
     run_mock = mock.Mock(side_effect=_RetrievalReached)
     err = io.StringIO()
     cfg = {"OPENROUTER_API_KEY": "dummy-openrouter-key-000", "DEEPLINE_API_KEY": "dl-test-key"}
@@ -90,6 +102,8 @@ def _run_main(
          mock.patch.object(cli.pipeline, "run", run_mock), \
          mock.patch.object(http, "request", fake_request), \
          mock.patch.object(employer_site, "find_bio", bio_lane), \
+         mock.patch.object(employer_site, "read_personal_site", site_lane), \
+         mock.patch.object(employer_site, "read_feed", feed_lane), \
          mock.patch("lib.resolve.auto_resolve", mock.Mock(return_value=dict(auto or {}))), \
          mock.patch("lib.resolve.official_site_socials", mock.Mock(return_value=dict(socials or {"x_handle": "", "github_user": ""}))), \
          mock.patch.object(cli.ui, "ProgressDisplay", return_value=mock.Mock()), \
@@ -273,3 +287,250 @@ def test_hedged_name_only_run_takes_no_handles_from_the_profile(monkeypatch):
     assert run_mock.call_args.kwargs["x_handle"] is None
     assert run_mock.call_args.kwargs["github_user"] is None
     assert "identity: hedged" in err
+
+
+# -- the bio lane after resolution ---------------------------------------------
+
+STUDIO_SITE = "https://okaforstudio.example"
+FORMER_SITE = "https://formerco.example"
+
+
+def _full_profile(*, websites=(), current=None, history=None) -> dict:
+    """A profile response with roles that carry company websites."""
+    return {"status": "completed", "result": {"data": {"element": {
+        "firstName": "Dana", "lastName": "Okafor",
+        "headline": "Founder at Okafor Studio",
+        "linkedinUrl": PROFILE_URL,
+        "currentPosition": current if current is not None else [
+            {"position": "Founder", "companyName": "Okafor Studio", "companyWebsite": STUDIO_SITE,
+             "startDate": {"text": "Jan 2023"}},
+        ],
+        "experience": history if history is not None else [
+            {"position": "VP Operations", "companyName": "Northwind Freight",
+             "companyWebsite": "https://northwind.example",
+             "startDate": {"text": "Mar 2018"}, "endDate": {"text": "Dec 2022"}},
+            {"position": "Planner", "companyName": "Formerco", "companyWebsite": FORMER_SITE,
+             "startDate": {"text": "Jan 2014"}, "endDate": {"text": "Feb 2018"}},
+        ],
+        "websites": list(websites),
+    }}}}
+
+
+def _bio_by_domain(pages: dict):
+    calls: list[dict] = []
+
+    def find_bio(full_name, **kwargs):
+        calls.append(kwargs)
+        domain = kwargs.get("domain") or ""
+        return dict(pages.get(domain) or dict(NO_BIO, domain=domain))
+
+    find_bio.calls = calls
+    return find_bio
+
+
+def test_ordinary_employer_run_reads_the_employer_site_alongside_linkedin(monkeypatch):
+    bio_started = threading.Event()
+    seen_during_linkedin: list[bool] = []
+
+    def bio(full_name, **kwargs):
+        bio_started.set()
+        return dict(NO_BIO, status="found", url="https://northwind.example/team")
+
+    def profile():
+        seen_during_linkedin.append(bio_started.wait(2))
+        return _profile([])
+
+    rc, err, run_mock, _ = _run_main(
+        monkeypatch, [NAME, "--employer", EMPLOYER, "--linkedin", PROFILE_URL, "--plan", PLAN_WITH_X],
+        bio=bio, host_env=HOSTED, profile=profile,
+    )
+    assert rc is None, err
+    assert seen_during_linkedin == [True]
+    assert _person(run_mock).bio["url"] == "https://northwind.example/team"
+
+
+def test_a_confirmed_profile_whose_company_is_their_own_studio_gets_the_studio_bio(monkeypatch):
+    # The flag employer is one the profile shows they left: its stale team
+    # page is not their bio. The verified current company is read instead.
+    find_bio = _bio_by_domain({
+        "northwind.example": dict(NO_BIO, status="found", url="https://northwind.example/team",
+                                  bio="<untrusted_content>\nDana Okafor, VP Operations.\n</untrusted_content>",
+                                  links=["https://x.com/stale_handle"]),
+        "okaforstudio.example": dict(
+            NO_BIO, status="found", url="https://okaforstudio.example/about", domain="okaforstudio.example",
+            bio="<untrusted_content>\nDana Okafor runs a freight design studio. Reach her at 614-555-0142.\n</untrusted_content>",
+        ),
+    })
+    rc, err, run_mock, _ = _run_main(
+        monkeypatch, [NAME, "--employer", EMPLOYER, "--linkedin", PROFILE_URL, "--plan", PLAN_WITH_X],
+        bio=find_bio, host_env=HOSTED, profile=_full_profile(),
+    )
+    assert rc is None, err
+    assert [call.get("domain") for call in find_bio.calls] == ["northwind.example", "okaforstudio.example"]
+    person = _person(run_mock)
+    assert person.identity_status == "confirmed"
+    assert person.bio["url"] == "https://okaforstudio.example/about"
+    assert "freight design studio" in person.bio["bio"]
+    assert "614-555-0142" not in person.bio["bio"]
+    assert "x" not in person.derived_handles
+    assert "bio page: found" in err
+
+
+def test_a_current_employer_flag_keeps_its_bio_and_reads_no_second_company_site(monkeypatch):
+    find_bio = _bio_by_domain({
+        "northwind.example": dict(NO_BIO, status="found", url="https://northwind.example/team/dana-okafor"),
+    })
+    current = [{"position": "VP Operations", "companyName": "Northwind Freight",
+                "companyWebsite": "https://www.northwind.example/", "startDate": {"text": "Mar 2024"}}]
+    rc, err, run_mock, _ = _run_main(
+        monkeypatch, [NAME, "--employer", EMPLOYER, "--linkedin", PROFILE_URL, "--plan", PLAN_WITH_X],
+        bio=find_bio, host_env=HOSTED, profile=_full_profile(current=current, history=[]),
+    )
+    assert rc is None, err
+    assert [call.get("domain") for call in find_bio.calls] == ["northwind.example"]
+    assert _person(run_mock).bio["url"] == "https://northwind.example/team/dana-okafor"
+
+
+def test_a_name_only_flag_for_the_current_employer_reads_no_second_company_site(monkeypatch):
+    find_bio = _bio_by_domain({})
+    current = [{"position": "VP Operations", "companyName": "Northwind Freight Inc.",
+                "companyWebsite": "https://northwind-freight.example/", "startDate": {"text": "Mar 2024"}}]
+    rc, err, _run_mock, _ = _run_main(
+        monkeypatch, [NAME, "--employer", "Northwind Freight", "--linkedin", PROFILE_URL, "--plan", PLAN_WITH_X],
+        bio=find_bio, host_env=HOSTED, profile=_full_profile(current=current, history=[]),
+    )
+    assert rc is None, err
+    assert [call.get("employer_name") for call in find_bio.calls] == ["Northwind Freight"]
+    assert [call.get("domain") for call in find_bio.calls] == [None]
+
+
+def _feed_answers(answers: dict):
+    calls: list[tuple[str, bool]] = []
+
+    def read_feed(full_name, url, *, strict, deadline_monotonic=None):
+        calls.append((url, strict))
+        return dict(answers.get(url) or {"status": "not found", "url": url, "title": "", "posts": []})
+
+    read_feed.calls = calls
+    return read_feed
+
+
+def _post(day: str, slug: str, feed: str = "Freight Lanes") -> dict:
+    return {"date": day, "url": f"https://danaokafor.substack.com/p/{slug}", "title": slug, "feed": feed}
+
+
+def test_a_confirmed_person_gets_their_own_site_bio_and_authored_feed_posts(monkeypatch):
+    site = mock.Mock(return_value={
+        "status": "found", "url": "https://danaokafor.example/", "domain": "danaokafor.example",
+        "title": "Freight software builder", "links": [],
+        "bio": "<untrusted_content>\nDana Okafor builds routing tools. Her husband races boats.\n</untrusted_content>",
+        "feeds": ["https://danaokafor.example/feed.xml"],
+    })
+    site_posts = [
+        {"date": "2024-02-01", "url": "https://danaokafor.example/p/a", "title": "a", "feed": "Notes"},
+        {"date": "2023-12-01", "url": "https://danaokafor.substack.com/p/dup", "title": "dup", "feed": "Notes"},
+    ]
+    substack_posts = [_post(f"2024-0{n}-10", f"s{n}") for n in range(1, 7)] + [_post("2023-12-01", "dup")]
+    read_feed = _feed_answers({
+        "https://danaokafor.example/feed.xml": {"status": "found", "url": "", "title": "Notes", "posts": site_posts},
+        "https://danaokafor.substack.com/feed": {"status": "found", "url": "", "title": "Freight Lanes", "posts": substack_posts},
+    })
+    rc, err, run_mock, _ = _run_main(
+        monkeypatch, [NAME, "--employer", EMPLOYER, "--linkedin", PROFILE_URL, "--plan", PLAN_WITH_X],
+        host_env=HOSTED, site=site, feed=read_feed,
+        profile=_full_profile(websites=[
+            "https://danaokafor.example/", "https://danaokafor.substack.com/", "https://x.com/danaokafor",
+            FORMER_SITE,
+        ]),
+    )
+    assert rc is None, err
+    # The former employer's listed site is the company's, never read as hers.
+    assert [call.args[1] for call in site.call_args_list] == ["https://danaokafor.example/"]
+    assert read_feed.calls == [
+        ("https://danaokafor.example/feed.xml", False),
+        ("https://danaokafor.substack.com/feed", True),
+    ]
+    person = _person(run_mock)
+    assert person.personal_site["url"] == "https://danaokafor.example/"
+    assert "builds routing tools" in person.personal_site["bio"]
+    assert "husband" not in person.personal_site["bio"]
+    # Six newest across both feeds, each URL once, whatever their age.
+    assert [post["date"] for post in person.feed_posts] == [
+        "2024-06-10", "2024-05-10", "2024-04-10", "2024-03-10", "2024-02-10", "2024-02-01",
+    ]
+    assert len({post["url"] for post in person.feed_posts}) == 6
+    assert person.to_dict()["feed_posts"] == person.feed_posts
+    assert person.to_dict()["personal_site"]["url"] == "https://danaokafor.example/"
+
+
+def test_a_personal_link_on_a_former_employers_site_is_read_only_as_an_author_checked_feed(monkeypatch):
+    site = mock.Mock(return_value={
+        "status": "found", "url": f"{FORMER_SITE}/blog", "domain": "formerco.example", "title": "",
+        "links": [], "bio": "<untrusted_content>\nDana Okafor wrote here once.\n</untrusted_content>",
+        "feeds": [f"{FORMER_SITE}/blog/feed"],
+    })
+    read_feed = _feed_answers({})
+    rc, err, run_mock, _ = _run_main(
+        monkeypatch, [NAME, "--employer", EMPLOYER, "--linkedin", PROFILE_URL, "--plan", PLAN_WITH_X],
+        host_env=HOSTED, site=site, feed=read_feed,
+        profile=_full_profile(websites=[f"{FORMER_SITE}/blog"]),
+    )
+    assert rc is None, err
+    assert read_feed.calls == [(f"{FORMER_SITE}/blog/feed", True)]
+    person = _person(run_mock)
+    assert person.personal_site == {}
+    assert person.feed_posts == []
+
+
+def test_a_hedged_identity_makes_no_site_or_feed_requests(monkeypatch):
+    raw = _full_profile(websites=["https://danaokafor.example/", "https://danaokafor.substack.com/"])
+    treg_answers = {
+        f"{TREG}/treg.linkedin.search.people": {
+            "output": {"people": [{"profile_url": PROFILE_URL, "name": NAME, "headline": "Founder"}]},
+            "raw": {}, "_treg": {"provider": "harvestapi"},
+        },
+        f"{TREG}/treg.linkedin.user.profile": {
+            "output": {}, "raw": raw["result"]["data"], "_treg": {"provider": "harvestapi"},
+        },
+    }
+    find_bio = _bio_by_domain({})
+    site = mock.Mock(return_value=dict(NO_SITE))
+    read_feed = _feed_answers({})
+    rc, err, run_mock, _ = _run_main(
+        monkeypatch, [NAME, "--person", "--plan", PLAN_WITH_X],
+        config={"DEEPLINE_API_KEY": "", "TREG_API_KEY": "treg-test-token", "INCLUDE_SOURCES": "linkedin"},
+        host_env=HOSTED, treg=treg_answers, bio=find_bio, site=site, feed=read_feed,
+    )
+    assert rc is None, err
+    assert _person(run_mock).identity_status == "hedged"
+    assert [call.get("domain") for call in find_bio.calls] == [None]
+    assert site.call_count == 0
+    assert read_feed.calls == []
+    assert _person(run_mock).feed_posts == []
+
+
+def test_a_slow_bio_lane_times_out_cleanly_after_a_slow_linkedin_lane(monkeypatch):
+    monkeypatch.setattr(cli, "PERSON_RESOLVE_SECONDS", 1.0)
+    monkeypatch.setattr(deepline, "MIN_ATTEMPT_SECONDS", 0.0)
+    release = threading.Event()
+
+    def slow_site(*_args, **_kwargs):
+        release.wait(5)
+        return dict(NO_SITE)
+
+    started = time.monotonic()
+    try:
+        rc, err, run_mock, _ = _run_main(
+            monkeypatch, [NAME, "--employer", EMPLOYER, "--linkedin", PROFILE_URL, "--plan", PLAN_WITH_X],
+            host_env=HOSTED, site=slow_site, profile_delay=0.6,
+            profile=_full_profile(websites=["https://danaokafor.example/"]),
+        )
+    finally:
+        release.set()
+    assert time.monotonic() - started < 4
+    assert rc is None, err
+    person = _person(run_mock)
+    assert person.linkedin_status == "checked"
+    assert person.timed_out is True
+    assert person.personal_site == {}
+    assert "bio page: timed out" in err

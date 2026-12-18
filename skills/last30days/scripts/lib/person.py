@@ -171,13 +171,20 @@ class PersonContext:
     linkedin_mismatch: str = ""
     profile: dict = field(default_factory=dict)
     bio: dict = field(default_factory=dict)
+    # The person's own site (a personal-tagged profile link) read for a
+    # self-description, confirmed identities only.
+    personal_site: dict = field(default_factory=dict)
+    # Dated posts from feeds the person authored, newest first, kept apart
+    # from the LinkedIn posts so that lane's merge never overwrites them.
+    # The pipeline marks each with ``in_window`` once the window is known.
+    feed_posts: list[dict] = field(default_factory=list)
     derived_handles: dict = field(default_factory=dict)
     older_posts: list[dict] = field(default_factory=list)
     dropped_counts: dict = field(default_factory=dict)
     timed_out: bool = False
     # Posts from the person's own LinkedIn inside the window, and every
-    # first-party item (LinkedIn posts plus the resolved X and GitHub
-    # accounts) inside the window. Older activity shows only when the
+    # first-party item (LinkedIn posts, authored feed posts, and the resolved
+    # X and GitHub accounts) inside the window. Older activity shows only when the
     # second count is thin.
     in_window_posts: int = 0
     first_party_in_window: int = 0
@@ -228,6 +235,8 @@ class PersonContext:
             "linkedin_mismatch": self.linkedin_mismatch,
             "profile": dict(self.profile),
             "bio": dict(self.bio),
+            "personal_site": dict(self.personal_site),
+            "feed_posts": [dict(post) for post in self.feed_posts],
             "derived_handles": dict(self.derived_handles),
             "older_posts": list(self.older_posts),
             "dropped_counts": dict(self.dropped_counts),

@@ -4235,6 +4235,9 @@ def run(
         person_ctx.first_party_in_window = _first_party_in_window(
             items_by_source, x_handle=x_handle, github_person=_github_person_done,
             from_date=from_date, to_date=to_date,
+        ) + _settle_feed_posts(
+            person_ctx, items_by_source.get(PERSON_POSTS_SOURCE, []),
+            from_date=from_date, to_date=to_date,
         )
         bundle.artifacts["person_profile"] = person_ctx.to_dict()
     retained_poly = items_by_source.get("polymarket", [])
@@ -6102,6 +6105,33 @@ def _first_party_in_window(
     if github_person:
         count += sum(in_window(item) for item in items_by_source.get("github", []))
     return count
+
+
+def _settle_feed_posts(
+    person_ctx: person.PersonContext,
+    linkedin_items: list[schema.SourceItem],
+    *,
+    from_date: str,
+    to_date: str,
+) -> int:
+    """Settle the person's authored feed posts once both post lanes are done.
+
+    Each URL is kept once, and a feed post that is also one of the LinkedIn
+    posts (in the window or older) is dropped. Every kept post is marked
+    ``in_window`` against the requested window. Returns how many are in it.
+    """
+    taken = {item.url for item in linkedin_items if item.url}
+    taken |= {str(post.get("url") or "") for post in person_ctx.older_posts if post.get("url")}
+    settled: list[dict] = []
+    for post in person_ctx.feed_posts:
+        url = str(post.get("url") or "")
+        day = str(post.get("date") or "")[:10]
+        if not url or not day or url in taken:
+            continue
+        taken.add(url)
+        settled.append({**post, "in_window": from_date <= day <= to_date})
+    person_ctx.feed_posts = settled
+    return sum(post["in_window"] for post in settled)
 
 
 def _rejected_job_keys(

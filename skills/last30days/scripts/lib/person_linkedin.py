@@ -358,6 +358,21 @@ def _verify(profile: dict, ctx: PersonContext, today: date | None = None) -> str
     return ""
 
 
+def employer_shown_past(ctx: PersonContext) -> bool:
+    """True when the stored profile shows the run's employer only as a job
+    the person has left: a past role matches it and no current one does."""
+    if not (ctx.employer_name or ctx.employer_domain or ctx.email_domain):
+        return False
+    profile = ctx.profile or {}
+    current = list(profile.get("current_roles") or []) + [
+        role for role in profile.get("history") or []
+        if str(role.get("end_date") or "").strip().lower() in ("", "present", "current", "now")
+    ]
+    if any(_role_match(role, ctx) for role in current):
+        return False
+    return any(_role_match(role, ctx) for role in profile.get("history") or [])
+
+
 # -- context writes ------------------------------------------------------------
 
 
