@@ -190,6 +190,15 @@ def matches_person_identity(
     metadata = item.metadata or {}
     if metadata.get("identity_anchor") is True:
         return True
+    # Amazon listings found with a caller-supplied keyword are the subject's
+    # product evidence. Their text is buyer reviews, which never name the
+    # person and often not the parent company either (Ninja listings in a
+    # SharkNinja run), so an anchor match would drop every one of them. A
+    # keyword derived from the topic does not set the mark, and a person-name
+    # search keeps the gate closed.
+    if (item.source == "amazon" and metadata.get("grounding_exempt")
+            and metadata.get("amazon_keyword_explicit") is True):
+        return True
     if not anchors and not person_run:
         return True
     if (item.source == "x" and primary_handle and item.author

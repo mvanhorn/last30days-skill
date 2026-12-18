@@ -4909,6 +4909,14 @@ def _apply_reddit_stream_keepers(
             for item in sorted(items, key=_x_raw_engagement, reverse=True)
             if _x_post_qualifies(item, entity, floor)
         ][: max(1, limit // 2)]
+    elif source == "amazon":
+        # The review pull already chose (and paid for) these products, but
+        # local ranking can sort a reviewed listing below the cut, losing
+        # its buyer quotes. Hold their slots.
+        keepers = [
+            item for item in items
+            if (item.metadata or {}).get("top_comments")
+        ]
     else:
         return kept
     keeper_ids = {id(item) for item in keepers}
@@ -9761,10 +9769,8 @@ def _retrieve_stream_impl(
         # The search keyword is model-supplied and may differ from the topic
         # ("Matt Van Horn" searches "June Oven"), so it keys off the stable
         # research topic rather than the narrowed per-subquery search_query.
-        keyword = (
-            str((config or {}).get("_amazon_query") or "").strip()
-            or raw_topic or topic or subquery.search_query
-        )
+        explicit_keyword = str((config or {}).get("_amazon_query") or "").strip()
+        keyword = explicit_keyword or raw_topic or topic or subquery.search_query
         domain = amazon.configured_domain(config)
         amazon_backend = amazon.run_backend(config)
         if amazon_backend == amazon.TREG:
@@ -9775,6 +9781,14 @@ def _retrieve_stream_impl(
         else:
             result = amazon.search_products(keyword, domain=domain, config=config)
         products = amazon.parse_search_response(result, keyword, domain=domain)
+        if explicit_keyword:
+            # The caller named the product, so these listings are the
+            # subject's buyer evidence even though they never name a person
+            # or a parent company (Ninja listings under SharkNinja). The
+            # person-identity gate reads this mark; a keyword derived from
+            # the topic leaves it unset and the gate stays closed.
+            for product in products:
+                product["keyword_explicit"] = True
         artifact = _result_outcome_artifact(source, result)
 
         # Skip enrichment when called from thin retry (_retry_thin_sources) to

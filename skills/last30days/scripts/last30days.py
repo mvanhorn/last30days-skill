@@ -1227,7 +1227,7 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "JSON mapping of per-entity Step 0.55 targeting for competitor / vs-mode "
             "sub-runs. Schema: {entity_name: {x_handle?, x_related?, subreddits?, "
-            "github_user?, github_repos?, context?}}. Accepts inline JSON or a file "
+            "github_user?, github_repos?, context?, amazon_query?}}. Accepts inline JSON or a file "
             "path. Implies --competitors. Preferred over --competitors-list when the "
             "hosting model has already resolved per-entity handles and subs."
         ),
@@ -1267,7 +1267,7 @@ def parse_competitors_plan(raw: str | None) -> dict[str, dict]:
     known_fields = {
         "x_handle", "x_related", "subreddits",
         "github_user", "github_repos", "trustpilot_domain", "context",
-        "x_posts", "polymarket_hints",
+        "x_posts", "polymarket_hints", "amazon_query",
     }
     normalized: dict[str, dict] = {}
     for entity, entry in parsed.items():
@@ -1287,6 +1287,16 @@ def parse_competitors_plan(raw: str | None) -> dict[str, dict]:
             **{k: v for k, v in entry.items() if k in known_fields},
             "_name": entity.strip(),
         }
+        if "amazon_query" in entry:
+            query = entry["amazon_query"]
+            if isinstance(query, str) and query.strip():
+                normalized[entity.strip().lower()]["amazon_query"] = query.strip()
+            else:
+                sys.stderr.write(
+                    f"[CompetitorsPlan] Entry for {entity!r}: amazon_query must be "
+                    f"a non-empty string; ignoring.\n"
+                )
+                normalized[entity.strip().lower()].pop("amazon_query", None)
         if "polymarket_hints" in entry:
             from lib import planner as _plan_validator
             try:
@@ -6397,6 +6407,9 @@ def _main(
                 plan_entry = comp_plan.get(entity.strip().lower(), {})
                 if plan_entry.get("polymarket_hints"):
                     entity_config["_polymarket_hints"] = plan_entry["polymarket_hints"]
+                if plan_entry.get("amazon_query"):
+                    # The peer's own keyword, never the main topic's.
+                    entity_config["_amazon_query"] = plan_entry["amazon_query"]
                 resolved = {
                     "entity": entity,
                     "x_handle": "",
