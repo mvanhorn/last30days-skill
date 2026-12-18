@@ -58,6 +58,9 @@ jobs:
       - name: Check installed CLI discovery on Windows
         run: uv run pytest tests/test_health_probe_taxonomy.py tests/test_windows_printing_press_path.py
 
+      - name: Check report replacement and Windows access permissions
+        run: uv run pytest tests/test_atomic_rendered_output.py
+
   eval:
     runs-on: ubuntu-latest
     permissions:

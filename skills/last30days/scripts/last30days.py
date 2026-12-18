@@ -61,7 +61,7 @@ SCRIPT_DIR = Path(__file__).parent.resolve()
 sys.path.insert(0, str(SCRIPT_DIR))
 
 from lib import company_resolve, competitors as competitors_mod, corpus, dates, discovery_handoff, env, fetch_memo, freshness, health, html_render, http, patents, permission_preflight, person, pipeline, proxy, reddit, reddit_arctic, reddit_discover, reddit_envelope, reddit_health, reddit_search, reddit_session, registers, render, report_checklist, schema, shortform_envelope, subproc, treg, ui, web_search_keyless, x_envelope, yahoo_finance
-from lib.private_files import replace_private_text, replace_staged_file
+from lib.private_files import preserve_report_access, replace_private_text, replace_staged_file
 
 atexit.register(subproc.cleanup_children)
 
@@ -456,11 +456,11 @@ def save_rendered_output(
     out_path = Path(output_file).expanduser().resolve()
     _ensure_output_directory(out_path.parent, private=private)
     try:
-        old_mode = out_path.stat().st_mode
+        original = out_path.stat()
     except FileNotFoundError:
-        old_mode = None
-    if old_mode is not None:
-        if not stat.S_ISREG(old_mode):
+        original = None
+    if original is not None:
+        if not stat.S_ISREG(original.st_mode):
             with os.fdopen(os.open(out_path, os.O_WRONLY), "w", encoding="utf-8") as handle:
                 handle.write(rendered_content)
             return out_path
@@ -477,9 +477,9 @@ def save_rendered_output(
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             if private:
                 target.chmod(0o600)
-            elif old_mode is not None:
-                target.chmod(stat.S_IMODE(old_mode))
             handle.write(rendered_content)
+        if original is not None and not private:
+            preserve_report_access(out_path, target, original)
         replace_staged_file(target, out_path)
     return out_path
 
