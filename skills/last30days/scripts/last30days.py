@@ -3922,8 +3922,8 @@ def _resolve_person(
     The LinkedIn resolution and the run's employer-site read start together.
     Once LinkedIn confirms who the person is, the verified current company's
     site (when it is not the run's employer), the person's own site and their
-    authored feeds are read in the time left. A hedged or uncertain identity
-    reads none of them. The employer-site bio is dropped when the confirmed
+    authored feeds are read in the time left (a name-only likely match counts).
+    An uncertain identity reads none of them. The employer-site bio is dropped when the confirmed
     profile shows that employer only as a past job.
 
     Daemon threads, not an executor: a hung lane must not hold the process
@@ -4009,7 +4009,7 @@ def _resolve_person(
         values[name] = value
         if (
             name == "linkedin" and isinstance(value, person.PersonContext)
-            and value.identity_status == person.IDENTITY_CONFIRMED
+            and value.identity_usable
         ):
             confirmed = copy.deepcopy(value)
             for lane, target in (("company", _company), ("own", _own)):
@@ -4023,7 +4023,7 @@ def _resolve_person(
         ctx.set_linkedin_status(person.LINKEDIN_FAILED)
     bio = values.get("bio")
     if (
-        isinstance(bio, dict) and ctx.identity_status == person.IDENTITY_CONFIRMED
+        isinstance(bio, dict) and ctx.identity_usable
         and person_linkedin.employer_shown_past(ctx)
     ):
         # The confirmed profile says they left: that team page is stale.

@@ -136,8 +136,8 @@ def test_a_thin_window_triggers_the_lane_and_a_full_one_does_not():
     assert person_background.should_run(ctx, 7) is False
 
 
-def test_hedged_and_uncertain_identities_never_run_the_lane():
-    assert person_background.should_run(_context(identity_status=person.IDENTITY_HEDGED), 0) is False
+def test_uncertain_and_unchecked_identities_never_run_the_lane():
+    assert person_background.should_run(_context(identity_status=person.IDENTITY_HEDGED), 0) is True
     assert person_background.should_run(_context(identity_status=person.IDENTITY_UNCERTAIN), 0) is False
     assert person_background.should_run(_context(identity_status=person.IDENTITY_NOT_CHECKED), 0) is False
     assert person_background.should_run(None, 0) is False
@@ -392,8 +392,8 @@ def test_dated_and_undated_pages_render_under_their_own_headings():
     assert "https://books.example/c" in undated_line
 
 
-def test_background_never_renders_for_a_hedged_identity():
-    ctx = _context(identity_status=person.IDENTITY_HEDGED, background={"status": "checked", "pages": [
+def test_background_never_renders_for_an_uncertain_identity():
+    ctx = _context(identity_status=person.IDENTITY_UNCERTAIN, background={"status": "checked", "pages": [
         {"url": "https://talks.example/a", "domain": "talks.example", "title": "A keynote",
          "date": "2019-05-14", "snippet": "Dana Okafor of Northwind Freight spoke."},
     ]})

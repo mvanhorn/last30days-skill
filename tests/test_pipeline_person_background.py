@@ -126,10 +126,15 @@ def test_a_full_window_does_not_run_the_lane():
     assert "Older background" not in "\n".join(render._person_profile_block(report))
 
 
-def test_a_hedged_identity_with_an_empty_window_does_not_run_the_lane():
-    report, fake = _run(_context(identity_status=person.IDENTITY_HEDGED))
+def test_an_uncertain_identity_with_an_empty_window_does_not_run_the_lane():
+    report, fake = _run(_context(identity_status=person.IDENTITY_UNCERTAIN))
     assert fake.searches == [] and fake.reads == []
     assert report.artifacts["person_profile"]["background"] == {}
+
+
+def test_a_likely_match_with_an_empty_window_runs_the_lane():
+    _report, fake = _run(_context(identity_status=person.IDENTITY_HEDGED))
+    assert fake.searches
 
 
 def test_no_time_left_at_finalization_skips_the_lane(capsys):

@@ -1,6 +1,6 @@
 {
   "name": "hedged-with-links",
-  "description": "A hedged identity whose profile lists an X account, a GitHub account and a personal site. None of them is read or used, and no posts, sites or background are fetched. Everything here is hand-written and fictional.",
+  "description": "A name-only likely match whose profile lists an X account, a GitHub account and a personal site. The profile is used like a confirmed one: its posts are read, its links are shown and feed the X and GitHub lanes, and the report labels it a likely match. Everything here is hand-written and fictional.",
   "topic": "Anouk Verhaegen",
   "as_of_date": "2026-07-10",
   "lookback_days": 30,
@@ -47,23 +47,19 @@
   "expect": {
     "identity_status": "hedged",
     "linkedin_status": "checked",
-    "no_posts_read": true,
-    "no_page_reads": true,
-    "no_background": true,
-    "no_derived_handles": true,
+    "derived_handles": {
+      "x": "anouk_vh_fx",
+      "github": "anouk-vh-fixture",
+      "site": "https://anouk-verhaegen.example"
+    },
     "profile_contains": [
-      "- Identity: likely match, not confirmed."
+      "- Identity: likely match, not confirmed.",
+      "Links found on the profile",
+      "LinkedIn: checked, posts read."
     ],
     "profile_excludes": [
-      "Links found on the profile",
-      "Bio from the person's own site",
-      "Older background"
+      "profile only; its posts were not read"
     ],
-    "forbidden": [
-      "anouk_vh_fx",
-      "anouk-vh-fixture",
-      "anouk-verhaegen.example",
-      "Vellum onboarding flow"
-    ]
+    "forbidden": []
   }
 }

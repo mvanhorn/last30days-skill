@@ -874,7 +874,9 @@ def test_pinned_person_profile_follows_the_person_run_identity():
     ctx = _person.PersonContext(full_name="Noor Castellanos")
     assert _pipeline._pinned_person_profile({"_person": ctx}) == ""
     ctx.linkedin_url = "https://www.linkedin.com/in/noor-pinned"
-    ctx.set_identity(_person.IDENTITY_HEDGED)
+    ctx.set_identity(_person.IDENTITY_UNCERTAIN)
     assert _pipeline._pinned_person_profile({"_person": ctx}) == ""
+    ctx.set_identity(_person.IDENTITY_HEDGED)
+    assert _pipeline._pinned_person_profile({"_person": ctx}) == "https://www.linkedin.com/in/noor-pinned"
     ctx.set_identity(_person.IDENTITY_CONFIRMED)
     assert _pipeline._pinned_person_profile({"_person": ctx}) == "https://www.linkedin.com/in/noor-pinned"

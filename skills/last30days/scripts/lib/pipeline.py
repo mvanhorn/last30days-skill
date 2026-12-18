@@ -6924,7 +6924,7 @@ def _pinned_person_profile(config: dict[str, Any] | None) -> str | None:
     person_ctx = (config or {}).get("_person")
     if person_ctx is None:
         return None
-    if person_ctx.identity_status == person.IDENTITY_CONFIRMED:
+    if person_ctx.identity_usable:
         return person_ctx.linkedin_url or ""
     return ""
 

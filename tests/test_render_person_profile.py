@@ -458,13 +458,13 @@ def test_a_street_address_location_is_dropped_at_render():
     assert not _lines(_block(render.render_compact(_report(person_profile))), "- Location:")
 
 
-def test_hedged_identity_says_likely_match_with_its_basis_and_makes_no_posts_claim():
+def test_hedged_identity_says_likely_match_and_shows_what_was_read():
     person_profile = _career_profile()
     person_profile.update(
         identity_status="hedged", identity_reason="likely match, not confirmed",
         anchors=[], employer_name="", employer_domain="",
         match_basis=["only LinkedIn profile with this exact name; nothing to check it against"],
-        posts_read=False, bio={}, derived_handles={},
+        posts_read=True, bio={}, derived_handles={}, linkedin_status="checked",
         personal_site={"status": "found", "url": "https://danaokafor.example", "bio": "Dana writes."},
         feed_posts=[{"date": "2026-11-02", "url": "https://danaokafor.example/p/1",
                      "title": "Cross-dock notes", "feed": "Dana's Notes", "in_window": True}],
@@ -475,12 +475,7 @@ def test_hedged_identity_says_likely_match_with_its_basis_and_makes_no_posts_cla
         "- Identity: likely match, not confirmed. Basis: only LinkedIn profile with this exact "
         "name; nothing to check it against.",
     ]
-    assert "posts read" not in block
-    assert "posts in the window" not in block.lower()
-    assert "Older activity" not in block
-    assert "Cross-dock notes" not in block and "Dana writes." not in block
-    assert "Links found" not in block
-    # Its facts still show, as unconfirmed.
+    assert "posts read" in block
     assert _lines(block, "- Current role:")
 
 

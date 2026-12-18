@@ -198,7 +198,7 @@ Resolve every applicable flag before running the engine. Use the pre-engine isol
 
 **Checkpoint before running the engine:** your Bash command must include every flag from the checklist that applies to this topic. For a person who ships code (Peter Steinberger), that is MINIMUM `--x-handle` AND `--github-user` AND `--subreddits`, usually `--x-related` too. Only `--x-handle` on a person topic is a Step 0.5 regression.
 
-**Working person:** pass `--employer` (current, full name), `--linkedin`, `--email` only as the user gave them, never asked for. Name alone: `--person`; say an employer would sharpen it. A searched LinkedIn URL goes in `--linkedin-candidate`. Never import handles or employers from a hedged or uncertain profile. A former employer goes in the plan: full-name anchor (`Weber Grills`, not `Weber`), a `former_company` subquery, labeled former; no Amazon for its products. Background keeps a page only when the full name and a verified anchor share a passage.
+**Working person:** pass `--employer` (current, full name), `--linkedin`, `--email` only as the user gave them, never asked for. Name alone: `--person`; search `<name> linkedin`. A found profile URL goes in `--linkedin-candidate`. Never import handles or employers from an uncertain profile. A former employer goes in the plan: full-name anchor (`Weber Grills`, not `Weber`), a `former_company` subquery, labeled former; no Amazon for its products. Background keeps a page only when the full name and a verified anchor share a passage.
 
 ---
 
