@@ -313,7 +313,7 @@ def _treg_context(**overrides) -> person.PersonContext:
     return ctx
 
 
-def _treg_http(*, error: http.HTTPError | None = None):
+def _treg_http(*, error: http.HTTPError | None = None, body: dict | None = None):
     calls: list[dict] = []
 
     def request(method, url, **kwargs):
@@ -321,7 +321,7 @@ def _treg_http(*, error: http.HTTPError | None = None):
         assert url == TREG_POSTS, url
         if error is not None:
             raise error
-        return _treg_posts_body()
+        return body if body is not None else _treg_posts_body()
 
     return request, calls
 
@@ -525,3 +525,40 @@ def test_feed_posts_count_without_any_linkedin_read():
     profile = report.artifacts["person_profile"]
     assert profile["feed_posts"][0]["in_window"] is True
     assert profile["first_party_in_window"] == 1
+
+
+# treg's answer when every provider found no posts on the profile.
+TREG_POSTS_MISS = {
+    "output": {"posts": [], "next_cursor": None, "has_more": None},
+    "raw": None,
+    "_treg": {"served_by": None, "outcome": "miss", "charged_micro": 1000},
+}
+
+
+def test_treg_miss_is_a_finished_read_with_no_posts():
+    ctx = _treg_context()
+    request, calls = _treg_http(body=TREG_POSTS_MISS)
+    report = _run({**TREG_KEY, "_person": ctx}, request=request)
+
+    assert len(calls) == 1
+    status = report.source_status["linkedin_profile"]
+    assert status.state == "no-results"
+    assert "failed" not in (status.detail or "")
+    assert report.artifacts["person_profile"]["posts_read"] is True
+    assert report.items_by_source.get("linkedin_profile", []) == []
+
+
+@pytest.mark.parametrize("body", [
+    TREG_POSTS_MISS,
+    {"output": {}, "raw": {"elements": []}, "_treg": {"provider": "harvestapi", "charged_micro": 1000}},
+], ids=["miss", "empty-hit"])
+def test_treg_no_posts_falls_back_to_the_stored_posts(body):
+    ctx = _treg_context(profile={"source": "scrapecreators", "posts": list(STORED_POSTS)})
+    request, _ = _treg_http(body=body)
+    report = _run({**TREG_KEY, "SCRAPECREATORS_API_KEY": "sc-key", "_person": ctx}, request=request)
+
+    assert [i.url for i in report.items_by_source["linkedin_profile"]] == [STORED_POSTS[0]["url"]]
+    status = report.source_status["linkedin_profile"]
+    assert status.state == "ok"
+    assert "treg found no posts" in status.detail
+    assert report.artifacts["person_profile"]["posts_read"] is True
