@@ -446,6 +446,11 @@ def test_a_nickname_without_a_legal_designator_is_not_an_own_name(monkeypatch):
     assert "International Business Machines Corporation" in names
 
 
+def test_a_leading_the_is_not_a_legal_designator():
+    assert not company_resolve._carries_designator("The Trade Desk", "trade desk")
+    assert company_resolve._carries_designator("The Trade Desk, Inc.", "trade desk")
+
+
 def test_at_most_twelve_subsidiary_names_are_kept(monkeypatch):
     """With a label that passes in GV's place Alphabet has thirteen."""
     longer_label = {"Q2591662": {"id": "Q2591662", "labels": {"en": {"language": "en", "value": "Example Ventures"}}}}
@@ -888,6 +893,23 @@ def test_exa_official_site_accepts_anthropic_dot_com(monkeypatch):
         "company_source": "exa",
     }
     assert company_resolve._exa_site_matches_topic("Anthropic", "https://anthropic.com/")
+
+
+@pytest.mark.parametrize("label", ["thetradedesk", "tradedesk"])
+def test_exa_official_site_accepts_leading_the_domain_variants(label):
+    url = f"https://www.{label}.com/"
+
+    assert company_resolve._pick_exa_official_site(
+        "The Trade Desk", [{"url": url}],
+    ) == f"https://{label}.com/"
+    assert company_resolve._exa_site_matches_topic("The Trade Desk", url)
+
+
+def test_exa_leading_the_exact_label_beats_trimmed_generic():
+    assert company_resolve._pick_exa_official_site("The Acme Labs", [
+        {"url": "https://acme.com/"},
+        {"url": "https://theacmelabs.com/"},
+    ]) == "https://theacmelabs.com/"
 
 
 def test_exa_is_not_called_when_wikidata_already_named_the_company(monkeypatch):
