@@ -1187,3 +1187,41 @@ class TestReviewFixes:
         _found(ctx, TREG_OPTED_IN)
         assert searches == [{"first_name": "Dana", "last_name": "Okafor", "company": "Northwind Freight"}]
         assert ctx.linkedin_status == "failed"
+
+
+class TestEmailDomainMatchesCompanyName:
+    """Profiles name the company, not its website, so a work-email-only run
+    compares the domain's registered name with the company name."""
+
+    def test_domain_label_drops_the_suffix_and_punctuation(self):
+        assert person_linkedin._domain_label("t-mobile.com") == "tmobile"
+        assert person_linkedin._domain_label("mail.northwind.example") == "northwind"
+        assert person_linkedin._domain_label("foo.co.uk") == "foo"
+        assert person_linkedin._domain_label("") == ""
+
+    def test_a_current_role_at_the_email_company_confirms(self):
+        ctx = _ctx(email="dana@t-mobile.example")
+        profile = {"current_roles": [{"title": "Director", "company": "T-Mobile", "start_date": "2022-01"}]}
+        assert person_linkedin._verify(profile, ctx).startswith("profile current employer matches t-mobile.example")
+
+    def test_a_company_that_only_starts_with_the_label_does_not_confirm(self):
+        ctx = _ctx(email="dana@northwind.example")
+        profile = {"current_roles": [{"title": "Painter", "company": "Northwinds Gallery", "start_date": "2022-01"}]}
+        assert person_linkedin._verify(profile, ctx) == ""
+
+    def test_search_row_text_naming_the_email_company_counts_as_naming_the_employer(self):
+        ctx = _ctx(email="dana@true-ventures.example")
+        assert person_linkedin._names_run_employer("Partner at True Ventures", ctx)
+        assert not person_linkedin._names_run_employer("Partner at True North Capital", ctx)
+
+    def test_email_only_lookup_confirms_a_profile_at_the_email_company(self, fake):
+        http_fake = fake(
+            treg_people=[_person_row(TREG_URL, "VP Operations", "Northwind")],
+            treg_profiles={"dana-okafor-nwf": _treg_profile("Northwind")},
+        )
+        ctx = _ctx(email="dana@northwind.example")
+        _resolve(ctx, TREG_OPTED_IN)
+        assert http_fake.treg_profile_reads == ["dana-okafor-nwf"]
+        assert ctx.linkedin_status == "checked"
+        assert ctx.identity_status == "confirmed"
+        assert ctx.linkedin_url == TREG_URL

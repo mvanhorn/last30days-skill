@@ -167,6 +167,32 @@ def _names_match(company: str, employer: str) -> bool:
     return bool(re.search(rf"(?<!\w){re.escape(short)}(?!\w)", long))
 
 
+def _domain_label(domain: str | None) -> str:
+    """A domain's registered name, letters and digits only: ``t-mobile.com``
+    -> ``tmobile``, ``foo.co.uk`` -> ``foo``. Profiles name the company, not
+    its website, so an email-only run compares this label with company names."""
+    labels = [part for part in str(domain or "").strip().lower().split(".") if part]
+    if len(labels) < 2:
+        return ""
+    name = labels[-3] if labels[-2] in {"co", "com"} and len(labels[-1]) == 2 and len(labels) >= 3 else labels[-2]
+    label = re.sub(r"[^a-z0-9]", "", name)
+    return label if len(label) >= 2 else ""
+
+
+def _names_domain(text: str, domain: str | None) -> bool:
+    """True when a run of 1-3 whole words in ``text`` (as name keys), joined
+    without spaces, equals the domain's registered name."""
+    label = _domain_label(domain)
+    words = company_names.name_key(text).split()
+    if not label or not words:
+        return False
+    for start in range(len(words)):
+        for size in (1, 2, 3):
+            if "".join(words[start:start + size]) == label and start + size <= len(words):
+                return True
+    return False
+
+
 def _role_match(role: dict, ctx: PersonContext) -> str:
     """What about this role matches the person's anchors, or ""."""
     company = str(role.get("company") or "")
@@ -176,6 +202,10 @@ def _role_match(role: dict, ctx: PersonContext) -> str:
     for domain in (ctx.employer_domain, ctx.email_domain):
         if person.same_or_subdomain(website, domain):
             return domain
+    if not ctx.employer_name:
+        for domain in (ctx.employer_domain, ctx.email_domain):
+            if domain and _domain_label(domain) == "".join(company_names.name_key(company).split()):
+                return domain
     return ""
 
 
@@ -290,10 +320,15 @@ def _matches_exact_employer(text: str, ctx: PersonContext) -> bool:
     key = company_names.name_key(text)
     if not key:
         return False
-    return any(
+    if any(
         company_names.name_key(v) == key
         for v in (ctx.employer_name, ctx.employer_domain, ctx.email_domain)
         if v and company_names.name_key(v)
+    ):
+        return True
+    compact = "".join(key.split())
+    return any(
+        _domain_label(d) == compact for d in (ctx.employer_domain, ctx.email_domain) if d
     )
 
 
@@ -627,7 +662,7 @@ def _names_run_employer(text: str, ctx: PersonContext) -> bool:
         key = company_names.name_key(value)
         if key and re.search(rf"(?<!\w){re.escape(key)}(?!\w)", key_text):
             return True
-    return False
+    return any(_names_domain(text, d) for d in (ctx.employer_domain, ctx.email_domain) if d)
 
 
 def _split_first_last(full_name: str) -> tuple[str, str]:
