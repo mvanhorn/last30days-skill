@@ -649,3 +649,38 @@ def test_a_slow_own_site_lane_does_not_relabel_a_finished_bio_as_timed_out(monke
     person = _person(run_mock)
     assert person.timed_out is True, err
     assert person.bio["status"] == "not found"
+
+
+def test_a_name_search_fills_handle_slots_the_host_left_empty(monkeypatch):
+    raw = _profile([])
+    serp = {
+        "output": {"results": [
+            {"url": "https://x.com/danaokafor", "title": "Dana Okafor (@danaokafor) / X"},
+            {"url": "https://github.com/dokafor", "title": "Dana Okafor dokafor"},
+        ]},
+        "raw": {}, "_treg": {"provider": "crawl4ai"},
+    }
+    treg_answers = {
+        f"{TREG}/treg.linkedin.search.people": {
+            "output": {"people": [{"profile_url": PROFILE_URL, "name": NAME, "headline": "VP Operations"}]},
+            "raw": {}, "_treg": {"provider": "harvestapi"},
+        },
+        f"{TREG}/treg.linkedin.user.profile": {
+            "output": {}, "raw": raw["result"]["data"], "_treg": {"provider": "harvestapi"},
+        },
+        f"{TREG}/treg.google.serp.organic": serp,
+    }
+    rc, err, run_mock, requests = _run_main(
+        monkeypatch, [NAME, "--person", "--github-user", "given-user", "--plan", PLAN_WITH_X],
+        config={"DEEPLINE_API_KEY": "", "TREG_API_KEY": "treg-test-token", "INCLUDE_SOURCES": "linkedin"},
+        host_env=HOSTED, treg=treg_answers,
+    )
+    assert rc is None, err
+    # Only the empty X slot is searched; the host's GitHub user stands.
+    assert requests.count(f"{TREG}/treg.google.serp.organic") == 1
+    assert run_mock.call_args.kwargs["x_handle"] == "danaokafor"
+    assert run_mock.call_args.kwargs["github_user"] == "given-user"
+    person = _person(run_mock)
+    assert person.derived_handles == {"x": "danaokafor"}
+    assert person.searched_handles == ["x"]
+    assert "X handle from a name search (likely match): @danaokafor" in err

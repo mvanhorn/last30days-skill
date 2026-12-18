@@ -180,6 +180,9 @@ class PersonContext:
     # The pipeline marks each with ``in_window`` once the window is known.
     feed_posts: list[dict] = field(default_factory=list)
     derived_handles: dict = field(default_factory=dict)
+    # Slots in derived_handles found by a name search (likely matches),
+    # not read from the person's own links.
+    searched_handles: list[str] = field(default_factory=list)
     older_posts: list[dict] = field(default_factory=list)
     dropped_counts: dict = field(default_factory=dict)
     timed_out: bool = False
@@ -250,6 +253,7 @@ class PersonContext:
             "personal_site": dict(self.personal_site),
             "feed_posts": [dict(post) for post in self.feed_posts],
             "derived_handles": dict(self.derived_handles),
+            "searched_handles": list(self.searched_handles),
             "older_posts": list(self.older_posts),
             "dropped_counts": dict(self.dropped_counts),
             "timed_out": self.timed_out,
@@ -413,6 +417,23 @@ def apply_derived_handles(
     if found.get("site"):
         derived["site"] = found["site"]
     ctx.derived_handles = derived
+    return x_handle, github_user
+
+
+def apply_searched_handles(
+    ctx: PersonContext, found: dict, *, x_handle: str | None, github_user: str | None,
+) -> tuple[str | None, str | None]:
+    """Fill slots still empty from a name search (person_handles).
+
+    Each filled slot is recorded in ``derived_handles`` and listed in
+    ``searched_handles`` so the report labels it a likely match.
+    """
+    if not x_handle and found.get("x"):
+        x_handle = ctx.derived_handles["x"] = found["x"]
+        ctx.searched_handles.append("x")
+    if not github_user and found.get("github"):
+        github_user = ctx.derived_handles["github"] = found["github"]
+        ctx.searched_handles.append("github")
     return x_handle, github_user
 
 

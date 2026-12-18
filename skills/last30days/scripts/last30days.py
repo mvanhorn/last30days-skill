@@ -4083,9 +4083,23 @@ def _person_resolve_step(
     args.x_handle, args.github_user = person.apply_derived_handles(
         ctx, x_handle=args.x_handle, github_user=args.github_user,
     )
+    if not args.mock:
+        empty = [
+            slot for slot, value in (
+                ("x", args.x_handle or args.no_x_handle), ("github", args.github_user),
+            ) if not value
+        ]
+        if empty:
+            from lib import person_handles
+
+            found = person_handles.search_handles(ctx, config, empty)
+            args.x_handle, args.github_user = person.apply_searched_handles(
+                ctx, found, x_handle=args.x_handle, github_user=args.github_user,
+            )
     for slot, label in (("x", "X handle"), ("github", "GitHub user")):
         if slot in ctx.derived_handles:
-            sys.stderr.write(f"[Person] {label} from the person's own links: @{ctx.derived_handles[slot]}\n")
+            source = "a name search (likely match)" if slot in ctx.searched_handles else "the person's own links"
+            sys.stderr.write(f"[Person] {label} from {source}: @{ctx.derived_handles[slot]}\n")
     if not args.x_handle and not args.no_x_handle:
         args.no_x_handle = PERSON_NO_X_REASON
     sys.stderr.write(
