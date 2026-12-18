@@ -1007,7 +1007,7 @@ def _project_description(item: schema.SourceItem) -> str:
             continue
         if historical and not raw_line.startswith("  "):
             continue
-        if line.startswith(("README:", "Top feature request:", "Top complaint:")):
+        if line.startswith(("README:", "Open issue (", "Top feature request:", "Top complaint:")):
             break
         if line.startswith(("Latest release:", "Release:", "No verified release evidence through ")):
             if not historical:
