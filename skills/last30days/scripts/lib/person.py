@@ -1,7 +1,7 @@
 """Person run context: who the run is about and how to tell them apart.
 
-A person run starts when the host passes ``--employer``, ``--linkedin``, or
-``--email`` for a person topic. The context holds the identity anchors that
+A person run starts when the host passes ``--employer``, ``--linkedin``,
+``--linkedin-candidate``, ``--email`` or ``--person`` for a person topic. The context holds the identity anchors that
 later stages filter on (employer name, employer domain, and the email domain
 unless it is a personal-mail provider) plus status fields those stages fill
 in. With none of the flags there is no context and the run is unchanged.
@@ -39,6 +39,18 @@ LINKEDIN_NOT_FOUND = "profile not found"
 LINKEDIN_REJECTED = "match rejected"
 LINKEDIN_STATUSES = (
     LINKEDIN_CHECKED, LINKEDIN_NO_KEY, LINKEDIN_FAILED, LINKEDIN_NOT_FOUND, LINKEDIN_REJECTED,
+)
+
+# How sure the run is that the resolved profile is this person.
+IDENTITY_CONFIRMED = "confirmed"
+# One exact-name profile and nothing to check it against: "likely match, not
+# confirmed". Its facts may be shown; nothing from it is trusted.
+IDENTITY_HEDGED = "hedged"
+# Several candidates fit, none did, or the lookup could not run.
+IDENTITY_UNCERTAIN = "uncertain"
+IDENTITY_NOT_CHECKED = "not checked"
+IDENTITY_STATUSES = (
+    IDENTITY_CONFIRMED, IDENTITY_HEDGED, IDENTITY_UNCERTAIN, IDENTITY_NOT_CHECKED,
 )
 
 _DOMAIN = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+")
@@ -90,13 +102,13 @@ def parse_employer(raw: str) -> tuple[str, str]:
     return name, domain
 
 
-def normalize_linkedin_url(raw: str) -> str:
+def normalize_linkedin_url(raw: str, flag: str = "--linkedin") -> str:
     """An http(s) linkedin.com/in/<slug> URL -> https://www.linkedin.com/in/<slug>.
 
-    Raises ValueError for anything else.
+    Raises ValueError, naming ``flag``, for anything else.
     """
     error = ValueError(
-        "--linkedin must be a profile URL like https://www.linkedin.com/in/<name>"
+        f"{flag} must be a profile URL like https://www.linkedin.com/in/<name>"
     )
     text = (raw or "").strip()
     try:
@@ -139,7 +151,17 @@ class PersonContext:
     email_domain: str = ""
     # The full address, for a lookup only. Never logged or serialized.
     email: str = field(default="", repr=False)
+    # The user's own --linkedin URL, or a discovered profile once confirmed.
     linkedin_url: str = ""
+    # A profile URL the host found by search (--linkedin-candidate). Never
+    # user-supplied, never consent to a paid read, and trusted only after
+    # its name and an anchor match.
+    linkedin_candidate_url: str = ""
+    # The host marked the topic as a person (--person).
+    person_flagged: bool = False
+    identity_status: str = IDENTITY_NOT_CHECKED
+    # Why the identity is not confirmed, in plain words, or "".
+    identity_reason: str = ""
     # Text anchors an item must match to count as this person.
     anchors: list[str] = field(default_factory=list)
     # No anchor and no user-supplied profile: identity is uncertain.
@@ -174,6 +196,18 @@ class PersonContext:
             raise ValueError(f"unknown LinkedIn status {status!r}")
         self.linkedin_status = status
 
+    def set_identity(self, status: str, reason: str = "") -> None:
+        if status not in IDENTITY_STATUSES:
+            raise ValueError(f"unknown identity status {status!r}")
+        self.identity_status = status
+        self.identity_reason = reason
+
+    @property
+    def identity_trusted(self) -> bool:
+        """False for a hedged or uncertain identity: nothing from its profile
+        may become an anchor, a handle, or a source to read."""
+        return self.identity_status not in (IDENTITY_HEDGED, IDENTITY_UNCERTAIN)
+
     def to_dict(self) -> dict:
         """JSON-safe view for artifacts. Omits the email address."""
         return {
@@ -183,6 +217,10 @@ class PersonContext:
             "email_domain": self.email_domain,
             "email_given": bool(self.email),
             "linkedin_url": self.linkedin_url,
+            "linkedin_candidate_url": self.linkedin_candidate_url,
+            "person_flagged": self.person_flagged,
+            "identity_status": self.identity_status,
+            "identity_reason": self.identity_reason,
             "anchors": list(self.anchors),
             "identity_weak": self.identity_weak,
             "linkedin_status": self.linkedin_status,
@@ -205,14 +243,28 @@ def build_person_context(
     employer: str | None = None,
     linkedin: str | None = None,
     email: str | None = None,
+    linkedin_candidate: str | None = None,
+    person: bool = False,
 ) -> PersonContext | None:
     """The person context for these flags, or None when none was passed.
 
-    Raises ValueError, naming the flag, when a value is malformed.
+    Raises ValueError, naming the flag, when a value is malformed or when
+    both a supplied and a host-found LinkedIn URL are given.
     """
-    if employer is None and linkedin is None and email is None:
+    if (
+        employer is None and linkedin is None and email is None
+        and linkedin_candidate is None and person is not True
+    ):
         return None
+    if linkedin is not None and linkedin_candidate is not None:
+        raise ValueError(
+            "--linkedin and --linkedin-candidate cannot be combined: pass the URL the "
+            "user gave as --linkedin, or a URL found by search as --linkedin-candidate"
+        )
     ctx = PersonContext(full_name=" ".join((topic or "").split()))
+    ctx.person_flagged = person is True
+    if linkedin_candidate is not None:
+        ctx.linkedin_candidate_url = normalize_linkedin_url(linkedin_candidate, "--linkedin-candidate")
     if employer is not None:
         ctx.employer_name, ctx.employer_domain = parse_employer(employer)
         ctx.add_anchor(ctx.employer_name)
@@ -267,13 +319,18 @@ def discover_handles(ctx: PersonContext) -> dict:
     """X handle, GitHub user and personal site from the person's own links.
 
     Links from the person's block on the employer's bio page come before the
-    profile's listed websites. A link whose handle or host names the employer
+    profile's listed websites, which count only for a confirmed identity. A
+    hedged or uncertain identity yields nothing. A link whose handle or host names the employer
     (its name key or its domain) is the company's account and is skipped.
     Returns only what was found, e.g. ``{"x": ..., "github": ..., "site": ...}``.
     """
     from . import resolve
 
-    links = list((ctx.bio or {}).get("links") or []) + list((ctx.profile or {}).get("websites") or [])
+    if not ctx.identity_trusted:
+        return {}
+    links = list((ctx.bio or {}).get("links") or [])
+    if ctx.identity_status == IDENTITY_CONFIRMED:
+        links += list((ctx.profile or {}).get("websites") or [])
     found: dict = {}
     for raw in links:
         url = str(raw or "").strip()
@@ -309,7 +366,8 @@ def apply_derived_handles(
 ) -> tuple[str | None, str | None]:
     """Fill empty handle slots from the person's own links.
 
-    Host-passed handles always win. What fills a slot (and any personal site)
+    Host-passed handles always win. A hedged or uncertain identity derives
+    nothing. What fills a slot (and any personal site)
     is recorded in ``ctx.derived_handles``, which marks it as discovered by
     the engine rather than supplied. Returns the (x_handle, github_user) to use.
     """

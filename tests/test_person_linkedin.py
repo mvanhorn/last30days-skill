@@ -98,9 +98,14 @@ class FakeHTTP:
 
     def __init__(
         self, *, profiles=None, lookup=None, exa=None, sc_profile=None, fail=(),
-        treg_profiles=None, treg_people=None,
+        treg_profiles=None, treg_people=None, treg_company_people=None, fail_status=None,
     ):
         self.profiles = profiles or {}
+        # Rows for a search that sends a company filter; None means the same
+        # rows as every other search.
+        self.treg_company_people = treg_company_people
+        # URL prefix -> HTTP status raised for it.
+        self.fail_status = dict(fail_status or {})
         self.lookup = lookup
         self.exa = exa or []
         self.sc_profile = sc_profile
@@ -114,6 +119,9 @@ class FakeHTTP:
         for prefix in self.fail:
             if url.startswith(prefix):
                 raise http.HTTPError("HTTP 500", status_code=500)
+        for prefix, code in self.fail_status.items():
+            if url.startswith(prefix):
+                raise http.HTTPError(f"HTTP {code}", status_code=code)
         if url == f"{DEEPLINE}/harvestapi_get_profile/execute":
             target = json_data["payload"]["url"]
             if target not in self.profiles:
@@ -131,6 +139,8 @@ class FakeHTTP:
                 raise http.HTTPError("HTTP 404", status_code=404)
             return copy.deepcopy(self.treg_profiles[handle])
         if url == TREG_LOOKUP:
+            if self.treg_company_people is not None and "company" in (json_data or {}):
+                return _treg_people(self.treg_company_people)
             return _treg_people(self.treg_people)
         raise AssertionError(f"unexpected request to {url}")
 
@@ -525,16 +535,26 @@ class TestTreg:
         assert any("Northwind Freight" in basis for basis in ctx.match_basis)
         assert any("self-reported" in basis for basis in ctx.match_basis)
 
-    def test_lookup_without_a_candidate_naming_the_employer_reads_nothing(self, fake):
-        http_fake = fake(treg_people=[
-            _person_row(NAMESAKE_URL, "Head chef", "Fabrikam Kitchens"),
-            _person_row("https://www.linkedin.com/in/northwind-dana", "Painter", "Northwinds Gallery"),
-        ])
+    def test_email_domain_lookup_reads_exact_name_rows_and_rejects_other_employers(self, fake):
+        # A row whose headline omits the employer may still hold it as a past
+        # role, so exact-name rows are read within the cap and verified.
+        http_fake = fake(
+            treg_people=[
+                _person_row(NAMESAKE_URL, "Head chef", "Fabrikam Kitchens"),
+                _person_row("https://www.linkedin.com/in/northwind-dana", "Painter", "Northwinds Gallery"),
+                _person_row("https://www.linkedin.com/in/dana-okafor-3", "Teacher", "Lakeside School"),
+            ],
+            treg_profiles={
+                "dana-okafor-chef": _treg_profile("Fabrikam Kitchens"),
+                "northwind-dana": _treg_profile("Northwinds Gallery"),
+            },
+        )
         ctx = _ctx(email="dana@northwind.example")
         _resolve(ctx, TREG_OPTED_IN)
-        assert len(http_fake.to(TREG_LOOKUP)) == 1
-        assert http_fake.treg_profile_reads == []
-        assert ctx.linkedin_status == "profile not found"
+        [search] = http_fake.to(TREG_LOOKUP)
+        assert search["json"] == {"first_name": "Dana", "last_name": "Okafor"}
+        assert http_fake.treg_profile_reads == ["dana-okafor-chef", "northwind-dana"]
+        assert ctx.linkedin_status == "match rejected"
         assert ctx.profile == {}
 
     def test_company_filtered_search_reads_candidate_whose_headline_omits_employer(self, fake):
@@ -550,51 +570,35 @@ class TestTreg:
         assert ctx.linkedin_status == "checked"
         assert ctx.linkedin_url == TREG_URL
 
-    def test_empty_company_filtered_search_falls_back_to_name_plus_employer_search(self, fake):
+    def test_empty_company_filtered_search_falls_back_to_a_name_only_search(self, fake):
         masked_profile = {
             "output": {},
-            "raw": {
-                "element": {
-                    "firstName": "Dana",
-                    "lastName": "O.",
-                    "headline": "Northwind Freight",
-                    "linkedinUrl": TREG_URL,
-                    "currentPosition": [],
-                    "experience": [],
-                }
-            },
+            "raw": {"element": {
+                "firstName": "Dana",
+                "lastName": "O.",
+                "headline": "Northwind Freight",
+                "linkedinUrl": TREG_URL,
+                "currentPosition": [],
+                "experience": [],
+            }},
             "_treg": {"provider": "harvestapi", "charged_micro": 1000},
         }
         http_fake = fake(
-            treg_people=[],
+            treg_company_people=[],
+            treg_people=[_person_row(TREG_URL, "Northwind Freight", "")],
             treg_profiles={"dana-okafor-nwf": masked_profile},
         )
-        original_call = http_fake.__call__
-        calls_seen = 0
-
-        def two_step(method, url, **kwargs):
-            nonlocal calls_seen
-            if TREG_LOOKUP in url:
-                calls_seen += 1
-                http_fake.calls.append({"method": method, "url": url, "json": kwargs.get("json_data"), "params": kwargs.get("params")})
-                if calls_seen == 1:
-                    return _treg_people([])
-                return _treg_people([_person_row(TREG_URL, "Northwind Freight", "")])
-            return original_call(method, url, **kwargs)
-
-        http_fake_orig = person_linkedin.treg.http.request
-        person_linkedin.treg.http.request = two_step
-        try:
-            ctx = _ctx(employer=EMPLOYER)
-            _resolve(ctx, TREG_OPTED_IN)
-        finally:
-            person_linkedin.treg.http.request = http_fake_orig
+        ctx = _ctx(employer=EMPLOYER)
+        _resolve(ctx, TREG_OPTED_IN)
         lookups = http_fake.to(TREG_LOOKUP)
-        assert len(lookups) == 2
-        assert lookups[0]["json"]["company"] == "Northwind Freight"
-        assert lookups[1]["json"] == {"full_name": f"{NAME} Northwind Freight"}
-        assert ctx.linkedin_status == "checked"
-        assert ctx.linkedin_url == TREG_URL
+        assert [call["json"] for call in lookups] == [
+            {"first_name": "Dana", "last_name": "Okafor", "company": "Northwind Freight"},
+            {"first_name": "Dana", "last_name": "Okafor"},
+        ]
+        # The masked surname on the read profile fails the name gate.
+        assert http_fake.treg_profile_reads == ["dana-okafor-nwf"]
+        assert ctx.linkedin_status == "match rejected"
+        assert ctx.linkedin_url == ""
 
     def test_empty_experience_headline_rejects_former_employer_mentions(self):
         ctx = _ctx(employer=EMPLOYER)
@@ -745,3 +749,356 @@ class TestTreg:
         assert http_fake.to(TREG_PROFILE)
         assert ctx.linkedin_status == "failed"
         assert ctx.profile == {}
+
+
+# -- finding the right person: name gate, past employers, name-only runs --------
+
+RUN_DATE = date(2026, 12, 17)
+ROW_A = "https://www.linkedin.com/in/dana-okafor-a"
+ROW_B = "https://www.linkedin.com/in/dana-okafor-b"
+ROW_C = "https://www.linkedin.com/in/dana-okafor-c"
+ROW_D = "https://www.linkedin.com/in/dana-okafor-d"
+CANDIDATE_URL = "https://www.linkedin.com/in/dana-okafor-host"
+
+
+def _row(url: str, headline: str, name: str = NAME) -> dict:
+    return {"profile_url": url, "name": name, "headline": headline}
+
+
+def _role(company: str, title: str, start: str, end: str) -> dict:
+    return {"position": title, "companyName": company, "startDate": {"text": start}, "endDate": {"text": end}}
+
+
+def _routed(
+    *, first: str = "Dana", last: str = "Okafor", headline: str = "Design Lead at Studio Nine",
+    current: list[dict] | None = None, past: list[dict] | None = None, websites: list[str] | None = None,
+) -> dict:
+    """A routed treg profile read for a synthetic person."""
+    current = [_role("Studio Nine", "Design Lead", "Apr 2026", "Present")] if current is None else current
+    return {
+        "output": {},
+        "raw": {"element": {
+            "firstName": first,
+            "lastName": last,
+            "headline": headline,
+            "currentPosition": current,
+            "experience": [dict(role) for role in current] + list(past or []),
+            "websites": list(websites or []),
+        }},
+        "_treg": {"provider": "harvestapi", "charged_micro": 1000},
+    }
+
+
+def _past_at_northwind(end: str) -> dict:
+    """Current job elsewhere; the run's employer is the fourth history role."""
+    return _routed(past=[
+        _role("Contoso Logistics", "Planner", "Jan 2023", "Mar 2026"),
+        _role("Fabrikam Kitchens", "Buyer", "Jan 2022", "Dec 2022"),
+        _role("Northwind Freight", "Analyst", "Jan 2019", end),
+    ])
+
+
+def _found(ctx, config, **kwargs):
+    return person_linkedin.resolve_linkedin(
+        ctx, dict(config), deadline_monotonic=time.monotonic() + 60, run_id="run-1",
+        today=RUN_DATE, **kwargs,
+    )
+
+
+def _handle(url: str) -> str:
+    return url.rsplit("/", 1)[-1]
+
+
+def _posts_mode(ctx, config) -> str | None:
+    from lib import pipeline
+    return pipeline._person_posts_mode({**config, "_person": ctx}, None)
+
+
+class TestNameGate:
+    @pytest.mark.parametrize("profile_name", [
+        "Jane Doe", "Jane Doe, PhD", "Jane Doe, CPA, MBA", "Jane Doe (she/her)", "Jane (JD) Doe",
+        "jane doe", "Jane Q. Doe", "Jane Doe Jr.", "Jane Doe \U0001F680", "Jane Doe-",
+    ])
+    def test_variants_of_the_same_name_pass(self, profile_name):
+        assert person_linkedin.name_matches("Jane Doe", profile_name)
+
+    def test_middle_name_in_the_topic_passes(self):
+        assert person_linkedin.name_matches("Jane Marie Doe", "Jane Doe")
+
+    def test_accents_and_punctuation_are_ignored(self):
+        assert person_linkedin.name_matches("Jose Nunez", "José Núñez")
+        assert person_linkedin.name_matches("Liam O'Brien", "Liam OBrien")
+
+    @pytest.mark.parametrize("profile_name", ["Jane D.", "Jane D", "J. Doe", "Jane Smith", "Doe", ""])
+    def test_masked_or_different_names_fail(self, profile_name):
+        assert not person_linkedin.name_matches("Jane Doe", profile_name)
+
+    def test_different_generational_suffixes_fail(self):
+        assert not person_linkedin.name_matches("John Roe Jr.", "John Roe Sr.")
+        assert not person_linkedin.name_matches("John Roe II", "John Roe III")
+        assert person_linkedin.name_matches("John Roe Jr.", "John Roe")
+
+
+class TestPastEmployer:
+    def test_same_company_row_with_another_name_is_never_read(self, fake):
+        http_fake = fake(
+            treg_company_people=[_row(ROW_A, "VP Operations at Northwind Freight", name="Lee Park")],
+            treg_people=[],
+        )
+        ctx = _ctx(employer=EMPLOYER)
+        _found(ctx, TREG_OPTED_IN)
+        assert http_fake.treg_profile_reads == []
+        assert ctx.linkedin_url == ""
+        assert ctx.identity_status != "confirmed"
+
+    def test_name_only_fallback_confirms_a_role_that_ended_nine_months_ago(self, fake):
+        http_fake = fake(
+            treg_company_people=[],
+            treg_people=[_row(ROW_A, "Design Lead at Studio Nine")],
+            treg_profiles={_handle(ROW_A): _past_at_northwind("Mar 2026")},
+        )
+        ctx = _ctx(employer=EMPLOYER)
+        _found(ctx, TREG_OPTED_IN)
+        searches = [call["json"] for call in http_fake.to(TREG_LOOKUP)]
+        assert searches == [
+            {"first_name": "Dana", "last_name": "Okafor", "company": "Northwind Freight"},
+            {"first_name": "Dana", "last_name": "Okafor"},
+        ]
+        assert http_fake.treg_profile_reads == [_handle(ROW_A)]
+        assert ctx.linkedin_status == "checked"
+        assert ctx.identity_status == "confirmed"
+        assert ctx.linkedin_url == ROW_A
+        basis = " ".join(ctx.match_basis)
+        assert "Analyst" in basis and "Northwind Freight" in basis
+        assert "Jan 2019" in basis and "Mar 2026" in basis
+
+    @pytest.mark.parametrize(("end", "confirmed"), [
+        ("Jan 2025", True),    # 23 months before the run month
+        ("Dec 2024", True),    # exactly 24 months
+        ("Nov 2024", False),   # 25 months
+        ("2025", True),        # January 2025 is inside the cutoff
+        ("2024", False),       # January 2024 is outside it
+    ])
+    def test_rolling_24_month_cutoff(self, fake, end, confirmed):
+        fake(
+            treg_company_people=[],
+            treg_people=[_row(ROW_A, "Design Lead at Studio Nine")],
+            treg_profiles={_handle(ROW_A): _past_at_northwind(end)},
+        )
+        ctx = _ctx(employer=EMPLOYER)
+        _found(ctx, TREG_OPTED_IN)
+        assert (ctx.identity_status == "confirmed") is confirmed
+        assert (ctx.linkedin_url == ROW_A) is confirmed
+
+    def test_unverified_company_rows_still_leave_room_for_the_name_only_search(self, fake):
+        http_fake = fake(
+            treg_company_people=[_row(ROW_A, "Chef at Fabrikam Kitchens")],
+            treg_people=[_row(ROW_A, "Chef at Fabrikam Kitchens"), _row(ROW_B, "Design Lead at Studio Nine")],
+            treg_profiles={
+                _handle(ROW_A): _routed(current=[_role("Fabrikam Kitchens", "Chef", "2020", "Present")]),
+                _handle(ROW_B): _past_at_northwind("Mar 2026"),
+            },
+        )
+        ctx = _ctx(employer=EMPLOYER)
+        _found(ctx, TREG_OPTED_IN)
+        assert len(http_fake.to(TREG_LOOKUP)) == 2
+        assert http_fake.treg_profile_reads == [_handle(ROW_A), _handle(ROW_B)]
+        assert ctx.identity_status == "confirmed"
+        assert ctx.linkedin_url == ROW_B
+
+    def test_two_passing_profiles_make_identity_uncertain(self, fake):
+        both = _routed(current=[_role("Northwind Freight", "VP Operations", "2024", "Present")])
+        http_fake = fake(
+            treg_company_people=[_row(ROW_A, "VP at Northwind Freight"), _row(ROW_B, "Ops at Northwind Freight")],
+            treg_profiles={_handle(ROW_A): both, _handle(ROW_B): both},
+        )
+        ctx = _ctx(employer=EMPLOYER)
+        _found(ctx, TREG_OPTED_IN)
+        assert len(http_fake.treg_profile_reads) == 2
+        assert ctx.identity_status == "uncertain"
+        assert ctx.profile == {}
+        assert ctx.linkedin_url == ""
+        assert ctx.anchors == ["Northwind Freight", "northwind.example"]
+
+    def test_exa_and_company_rows_with_another_name_cost_no_reads(self, fake):
+        http_fake = fake(
+            exa=[{"url": EXA_URL, "title": "Lee Park - VP Operations - Northwind Freight"}],
+            treg_company_people=[_row(ROW_A, "VP at Northwind Freight", name="Lee Park")],
+            treg_people=[_row(ROW_B, "Design Lead at Studio Nine")],
+            treg_profiles={_handle(ROW_B): _past_at_northwind("Mar 2026")},
+        )
+        ctx = _ctx(employer=EMPLOYER)
+        _found(ctx, {**TREG_OPTED_IN, **EXA_KEY})
+        assert http_fake.treg_profile_reads == [_handle(ROW_B)]
+        assert ctx.identity_status == "confirmed"
+
+    def test_row_naming_the_employer_is_read_first(self, fake):
+        http_fake = fake(
+            treg_company_people=[
+                _row(ROW_A, "Chef"), _row(ROW_B, "Painter"), _row(ROW_C, "VP Operations at Northwind Freight"),
+            ],
+            treg_profiles={
+                _handle(ROW_A): _routed(current=[_role("Fabrikam Kitchens", "Chef", "2020", "Present")]),
+                _handle(ROW_C): _routed(current=[_role("Northwind Freight", "VP Operations", "2024", "Present")]),
+            },
+        )
+        ctx = _ctx(employer=EMPLOYER)
+        _found(ctx, TREG_OPTED_IN)
+        assert http_fake.treg_profile_reads == [_handle(ROW_C), _handle(ROW_A)]
+        assert ctx.identity_status == "confirmed"
+        assert ctx.linkedin_url == ROW_C
+        assert any("1 other exact-name profile" in basis for basis in ctx.match_basis)
+
+    def test_unread_row_naming_the_same_employer_makes_identity_uncertain(self, fake):
+        http_fake = fake(
+            treg_company_people=[
+                _row(ROW_A, "VP at Northwind Freight"), _row(ROW_B, "Driver at Northwind Freight"),
+                _row(ROW_C, "Analyst at Northwind Freight"), _row(ROW_D, "Painter"),
+            ],
+            treg_profiles={
+                _handle(ROW_A): _routed(current=[_role("Northwind Freight", "VP", "2024", "Present")]),
+                _handle(ROW_B): _routed(current=[_role("Fabrikam Kitchens", "Chef", "2020", "Present")]),
+            },
+        )
+        ctx = _ctx(employer=EMPLOYER)
+        _found(ctx, TREG_OPTED_IN)
+        assert http_fake.treg_profile_reads == [_handle(ROW_A), _handle(ROW_B)]
+        assert ctx.identity_status == "uncertain"
+        assert ctx.linkedin_url == ""
+        assert ctx.profile == {}
+
+    def test_read_profile_with_a_masked_surname_is_rejected(self, fake):
+        http_fake = fake(
+            treg_company_people=[_row(ROW_A, "VP at Northwind Freight")],
+            treg_profiles={_handle(ROW_A): _routed(
+                last="O.", current=[_role("Northwind Freight", "VP", "2024", "Present")],
+            )},
+        )
+        ctx = _ctx(employer=EMPLOYER)
+        _found(ctx, TREG_OPTED_IN)
+        assert http_fake.treg_profile_reads == [_handle(ROW_A)]
+        assert ctx.linkedin_status == "match rejected"
+        assert ctx.linkedin_url == ""
+
+    def test_out_of_credits_mid_lookup_fails_and_leaves_activity_unknown(self, fake):
+        http_fake = fake(
+            treg_company_people=[_row(ROW_A, "VP at Northwind Freight")],
+            fail_status={TREG_PROFILE: 402},
+        )
+        ctx = _ctx(employer=EMPLOYER)
+        _found(ctx, TREG_OPTED_IN)
+        assert len(http_fake.to(TREG_PROFILE)) == 1
+        assert len(http_fake.to(TREG_LOOKUP)) == 1
+        assert ctx.linkedin_status == "failed"
+        assert ctx.identity_status != "confirmed"
+        assert ctx.posts_read is False
+        assert _posts_mode(ctx, TREG_OPTED_IN) is None
+
+
+class TestHostFoundCandidate:
+    def test_candidate_with_matching_name_and_anchor_is_confirmed(self, fake):
+        http_fake = fake(treg_profiles={_handle(CANDIDATE_URL): _past_at_northwind("Mar 2026")})
+        ctx = _ctx(employer=EMPLOYER, linkedin_candidate=CANDIDATE_URL)
+        _found(ctx, TREG_OPTED_IN)
+        assert http_fake.treg_profile_reads == [_handle(CANDIDATE_URL)]
+        assert http_fake.to(TREG_LOOKUP) == []
+        assert ctx.identity_status == "confirmed"
+        assert ctx.linkedin_url == CANDIDATE_URL
+        assert ctx.linkedin_candidate_url == CANDIDATE_URL
+        assert "LinkedIn URL supplied by user" not in ctx.match_basis
+
+    def test_candidate_with_another_name_is_rejected_and_reads_no_posts(self, fake):
+        http_fake = fake(treg_profiles={_handle(CANDIDATE_URL): _routed(
+            first="Lee", last="Park", current=[_role("Northwind Freight", "VP", "2024", "Present")],
+        )})
+        ctx = _ctx(employer=EMPLOYER, linkedin_candidate=CANDIDATE_URL)
+        _found(ctx, TREG_OPTED_IN)
+        assert http_fake.treg_profile_reads[0] == _handle(CANDIDATE_URL)
+        assert ctx.linkedin_url == ""
+        assert CANDIDATE_URL not in ctx.anchors
+        assert ctx.identity_status != "confirmed"
+        assert _posts_mode(ctx, TREG_OPTED_IN) is None
+
+    def test_candidate_without_anchors_is_not_read_and_the_name_lookup_decides(self, fake):
+        http_fake = fake(
+            treg_people=[_row(ROW_A, "Design Lead at Studio Nine")],
+            treg_profiles={_handle(ROW_A): _routed()},
+        )
+        ctx = person.build_person_context(NAME, linkedin_candidate=CANDIDATE_URL)
+        _found(ctx, TREG_OPTED_IN)
+        assert http_fake.treg_profile_reads == [_handle(ROW_A)]
+        assert ctx.identity_status == "hedged"
+        assert ctx.linkedin_url == ""
+
+    def test_candidate_without_opt_in_reads_nothing(self, fake):
+        http_fake = fake(treg_profiles={_handle(CANDIDATE_URL): _past_at_northwind("Mar 2026")})
+        ctx = _ctx(employer=EMPLOYER, linkedin_candidate=CANDIDATE_URL)
+        _found(ctx, TREG_KEY)
+        assert http_fake.calls == []
+        assert ctx.identity_status == "not checked"
+        assert ctx.linkedin_url == ""
+
+
+class TestNameOnlyPerson:
+    def test_single_exact_name_match_is_hedged_and_trusts_nothing(self, fake):
+        http_fake = fake(
+            treg_people=[_row(ROW_A, "Design Lead at Studio Nine"), _row(ROW_B, "Chef", name="Dana Okafor-Reyes")],
+            treg_profiles={_handle(ROW_A): _routed(websites=[
+                "https://x.com/danaokafor", "https://github.com/dokafor", "https://danaokafor.example",
+            ])},
+        )
+        ctx = person.build_person_context(NAME, person=True)
+        _found(ctx, TREG_OPTED_IN)
+        [search] = http_fake.to(TREG_LOOKUP)
+        assert search["json"] == {"first_name": "Dana", "last_name": "Okafor"}
+        assert http_fake.treg_profile_reads == [_handle(ROW_A)]
+        assert ctx.identity_status == "hedged"
+        assert ctx.linkedin_url == ""
+        assert ctx.anchors == []
+        assert ctx.profile["current_roles"][0]["company"] == "Studio Nine"
+        assert ctx.profile["websites"] == [] and ctx.profile["links"] == []
+        assert "Studio Nine" not in ctx.anchors
+        x_handle, github_user = person.apply_derived_handles(ctx, x_handle=None, github_user=None)
+        assert (x_handle, github_user) == (None, None)
+        assert ctx.derived_handles == {}
+        assert _posts_mode(ctx, TREG_OPTED_IN) is None
+
+    @pytest.mark.parametrize("rows", [
+        [],
+        [_row(ROW_A, "Design Lead"), _row(ROW_B, "Chef")],
+    ])
+    def test_zero_or_several_exact_name_matches_are_uncertain(self, fake, rows):
+        http_fake = fake(treg_people=rows)
+        ctx = person.build_person_context(NAME, person=True)
+        _found(ctx, TREG_OPTED_IN)
+        assert http_fake.treg_profile_reads == []
+        assert ctx.identity_status == "uncertain"
+        assert ctx.profile == {}
+
+    def test_deepline_only_skips_the_lookup_and_says_why(self, fake):
+        http_fake = fake()
+        ctx = person.build_person_context(NAME, person=True)
+        _found(ctx, DEEPLINE_KEY)
+        assert http_fake.calls == []
+        assert ctx.identity_status == "uncertain"
+        assert "treg" in ctx.identity_reason
+
+    def test_without_opt_in_or_key_identity_is_not_checked(self, fake):
+        http_fake = fake()
+        for config in (TREG_KEY, {}, {**TREG_OPTED_IN, "EXCLUDE_SOURCES": "linkedin"}):
+            ctx = person.build_person_context(NAME, person=True)
+            _found(ctx, config)
+            assert ctx.identity_status == "not checked"
+        assert http_fake.calls == []
+
+
+class TestSuppliedName:
+    def test_supplied_url_with_another_name_stays_trusted_and_records_the_mismatch(self, fake):
+        fake(treg_profiles={"dana-okafor-nwf": _routed(
+            first="Lee", last="Park", current=[_role("Northwind Freight", "VP", "2024", "Present")],
+        )})
+        ctx = _ctx(linkedin=TREG_URL)
+        _found(ctx, TREG_KEY)
+        assert ctx.identity_status == "confirmed"
+        assert ctx.linkedin_url == TREG_URL
+        assert "Lee Park" in ctx.linkedin_mismatch

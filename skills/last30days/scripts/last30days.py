@@ -1132,17 +1132,39 @@ def build_parser() -> argparse.ArgumentParser:
         "--employer",
         metavar="NAME[:DOMAIN]",
         help=(
-            "Person run: the person's current employer, as \"Name\" or \"Name:domain\" "
-            "(e.g., \"Northwind Freight:northwind.example\"). Its name and domain become "
-            "identity anchors. Not --company, which researches a company the person leads."
+            "Person run: the person's current or most recent employer, as \"Name\" or "
+            "\"Name:domain\" (e.g., \"Northwind Freight:northwind.example\"). Its name and "
+            "domain become identity anchors; a past employer still finds the person when "
+            "that role ended within the last 24 months. Not --company, which researches a "
+            "company the person leads."
         ),
     )
     parser.add_argument(
         "--linkedin",
         metavar="URL",
         help=(
-            "Person run: the person's LinkedIn profile URL "
+            "Person run: the person's LinkedIn profile URL as the user gave it "
             "(https://www.linkedin.com/in/<name>), trusted as an identity anchor."
+        ),
+    )
+    parser.add_argument(
+        "--linkedin-candidate",
+        dest="linkedin_candidate",
+        metavar="URL",
+        help=(
+            "Person run: a LinkedIn profile URL you found by search, not one the user gave. "
+            "Read only when LinkedIn is opted in, and confirmed only when its name matches "
+            "the topic and a role matches --employer or the work email. Cannot be combined "
+            "with --linkedin."
+        ),
+    )
+    parser.add_argument(
+        "--person",
+        action="store_true",
+        help=(
+            "Person run: the topic is a person's name. With no other person flag, the "
+            "engine looks the name up on LinkedIn when LinkedIn is opted in; a single "
+            "exact-name match is reported as a likely match, not confirmed."
         ),
     )
     parser.add_argument(
@@ -2074,7 +2096,7 @@ def _cache_research_options(
         "company", "jobs_board",
         "trustpilot_domain", "amazon_query", "meta_ads_page", "telegram_sources",
         "competitors", "competitors_list", "polymarket_keywords", "corpus_all_time", "drill",
-        "employer", "linkedin",
+        "employer", "linkedin", "linkedin_candidate", "person",
     )
     options = {
         name: getattr(args, name, None) for name in names
@@ -3713,7 +3735,25 @@ def _comparison_requested(args: argparse.Namespace, topic: str) -> bool:
     ) or len(_planner._comparison_entities(topic, uncapped=True)) >= 2
 
 
-PERSON_FLAGS = (("--employer", "employer"), ("--linkedin", "linkedin"), ("--email", "email"))
+PERSON_FLAGS = (
+    ("--employer", "employer"), ("--linkedin", "linkedin"),
+    ("--linkedin-candidate", "linkedin_candidate"), ("--email", "email"),
+)
+
+
+def _person_flags_passed(args: argparse.Namespace) -> list[str]:
+    passed = [flag for flag, dest in PERSON_FLAGS if getattr(args, dest, None) is not None]
+    if getattr(args, "person", False) is True:
+        passed.append("--person")
+    return passed
+
+
+def _build_person_context(args: argparse.Namespace, topic: str) -> person.PersonContext | None:
+    return person.build_person_context(
+        topic, employer=args.employer, linkedin=args.linkedin, email=args.email,
+        linkedin_candidate=getattr(args, "linkedin_candidate", None),
+        person=getattr(args, "person", False) is True,
+    )
 
 
 def _person_inputs_gate(args: argparse.Namespace, topic: str) -> int | None:
@@ -3723,7 +3763,7 @@ def _person_inputs_gate(args: argparse.Namespace, topic: str) -> int | None:
     run's lookup caps across entities, so they take no person flags.
     Malformed values fail here, before any config probe or paid call.
     """
-    passed = [flag for flag, dest in PERSON_FLAGS if getattr(args, dest) is not None]
+    passed = _person_flags_passed(args)
     if not passed:
         return None
     if not topic:
@@ -3736,9 +3776,7 @@ def _person_inputs_gate(args: argparse.Namespace, topic: str) -> int | None:
         )
         return 2
     try:
-        person.build_person_context(
-            topic, employer=args.employer, linkedin=args.linkedin, email=args.email,
-        )
+        _build_person_context(args, topic)
     except ValueError as exc:
         sys.stderr.write(f"[last30days] {exc}\n")
         return 2
@@ -3839,9 +3877,7 @@ def _person_resolve_step(
     Returns None (and changes nothing) when no person flag was passed. Mock
     runs build the context but make no lookups.
     """
-    ctx = person.build_person_context(
-        topic, employer=args.employer, linkedin=args.linkedin, email=args.email,
-    )
+    ctx = _build_person_context(args, topic)
     if ctx is None:
         return None
     if not args.mock:
@@ -3856,6 +3892,7 @@ def _person_resolve_step(
         args.no_x_handle = PERSON_NO_X_REASON
     sys.stderr.write(
         f"[Person] LinkedIn: {ctx.linkedin_status or 'not checked'}; "
+        f"identity: {ctx.identity_status}; "
         f"anchors: {len(ctx.anchors)}; bio page: {(ctx.bio or {}).get('status') or 'not checked'}\n"
     )
     return ctx
@@ -4733,6 +4770,8 @@ def _unsupported_hosted_options(args: argparse.Namespace) -> list[str]:
         ("--github-repo", args.github_repo is not None),
         ("--employer", args.employer is not None),
         ("--linkedin", args.linkedin is not None),
+        ("--linkedin-candidate", args.linkedin_candidate is not None),
+        ("--person", args.person is True),
         ("--email", args.email is not None),
         ("--trustpilot-domain", args.trustpilot_domain is not None),
         ("--amazon-query", args.amazon_query is not None),

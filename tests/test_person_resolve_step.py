@@ -58,7 +58,9 @@ class _RetrievalReached(Exception):
     pass
 
 
-def _run_main(monkeypatch, argv, *, websites=(), bio=None, config=None, host_env=None, auto=None, socials=None):
+def _run_main(
+    monkeypatch, argv, *, websites=(), bio=None, config=None, host_env=None, auto=None, socials=None, treg=None,
+):
     for name in ("LAST30DAYS_API_KEY", "LAST30DAYS_API_BASE", "LAST30DAYS_MEMORY_DIR"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("LAST30DAYS_SKIP_PREFLIGHT", "1")
@@ -74,6 +76,8 @@ def _run_main(monkeypatch, argv, *, websites=(), bio=None, config=None, host_env
             return _profile(list(websites))
         if url == f"{DEEPLINE}/limadata_find_person_profiles/execute":
             return {"status": "completed", "result": {"data": {"linkedin_url": PROFILE_URL}}}
+        if treg and url in treg:
+            return treg[url]
         raise AssertionError(f"unexpected request to {url}")
 
     bio_lane = bio if callable(bio) else mock.Mock(return_value=dict(bio or NO_BIO))
@@ -237,3 +241,35 @@ def test_run_without_person_flags_has_no_resolve_step(monkeypatch):
     assert rc is None, err
     assert requests == []
     assert "_person" not in run_mock.call_args.kwargs["config"]
+
+
+TREG = "https://treg.to/call"
+
+
+def test_hedged_name_only_run_takes_no_handles_from_the_profile(monkeypatch):
+    raw = _profile(["https://x.com/danaokafor", "https://github.com/dokafor", "https://danaokafor.example"])
+    treg_answers = {
+        f"{TREG}/treg.linkedin.search.people": {
+            "output": {"people": [{"profile_url": PROFILE_URL, "name": NAME, "headline": "VP Operations"}]},
+            "raw": {}, "_treg": {"provider": "harvestapi"},
+        },
+        f"{TREG}/treg.linkedin.user.profile": {
+            "output": {}, "raw": raw["result"]["data"], "_treg": {"provider": "harvestapi"},
+        },
+    }
+    rc, err, run_mock, requests = _run_main(
+        monkeypatch, [NAME, "--person", "--plan", PLAN_WITH_X],
+        config={"DEEPLINE_API_KEY": "", "TREG_API_KEY": "treg-test-token", "INCLUDE_SOURCES": "linkedin"},
+        host_env=HOSTED, treg=treg_answers,
+    )
+    assert rc is None, err
+    assert requests == [f"{TREG}/treg.linkedin.search.people", f"{TREG}/treg.linkedin.user.profile"]
+    person = _person(run_mock)
+    assert person.identity_status == "hedged"
+    assert person.anchors == []
+    assert person.linkedin_url == ""
+    assert person.derived_handles == {}
+    assert person.profile["current_roles"][0]["company"] == "Northwind Freight"
+    assert run_mock.call_args.kwargs["x_handle"] is None
+    assert run_mock.call_args.kwargs["github_user"] is None
+    assert "identity: hedged" in err
