@@ -53,6 +53,8 @@ def test_matched_past_role_is_named_only_when_the_basis_names_one():
     assert "past role" not in _person_checklist()
     past = _bullet(_person_checklist(match_basis=[PAST_ROLE_BASIS]), "past role")
     assert "which past role and dates confirmed the identity" in past
+    assert "label its news as their former company's" in past
+    assert "never call its products theirs" in past
 
 
 def test_quiet_is_allowed_once_when_posts_were_read_and_nothing_first_party_is_in_the_window():

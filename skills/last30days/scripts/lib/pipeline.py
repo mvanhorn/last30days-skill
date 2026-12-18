@@ -4429,6 +4429,8 @@ def run(
     clusters = diversify_clusters(
         cluster_candidates(ranked_candidates, plan), ranked_candidates, plan,
     )
+    if getattr(plan, "person_run", False):
+        clusters = _cap_person_amazon_clusters(clusters)
     if person_ctx is not None:
         # Background runs after ranking, so a page it keeps is never ranked,
         # and the person artifact is written only once it has finished.
@@ -6119,6 +6121,23 @@ def _fetch_person_posts(
         tty_only=False,
     )
     return in_window, artifact
+
+
+#: Most Amazon product clusters a person run ranks. Products are context for a
+#: person brief, not the lead: the rest stay in the per-source evidence.
+PERSON_AMAZON_CLUSTER_CAP = 2
+
+
+def _cap_person_amazon_clusters(clusters: list[schema.Cluster]) -> list[schema.Cluster]:
+    """In a person run, rank every other cluster first, then at most
+    PERSON_AMAZON_CLUSTER_CAP Amazon-only clusters. Amazon items bypass the
+    relevance check, so uncapped they outscore the person's own posts and
+    their company's news. Non-person runs keep the full Amazon lane."""
+    amazon = [c for c in clusters if c.sources and set(c.sources) == {"amazon"}]
+    if not amazon:
+        return clusters
+    others = [c for c in clusters if not (c.sources and set(c.sources) == {"amazon"})]
+    return others + amazon[:PERSON_AMAZON_CLUSTER_CAP]
 
 
 def _merged_person_anchors(plan_anchors: list[str], person_anchors: list[str]) -> list[str]:

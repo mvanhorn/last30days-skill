@@ -52,6 +52,8 @@ def test_runbook_working_person_rule_names_the_person_flags_and_the_hedged_impor
     rule = reference_text("research-runbook").split("**Working person:**", 1)[1].split("\n", 1)[0]
     for flag in ("--person", "--linkedin-candidate", "--employer"):
         assert re.search(re.escape(flag) + r"(?![-\w])", rule), flag
-    assert "current or most recent" in rule
+    assert "`--employer` (current" in rule
+    assert "former employer goes in the plan" in rule
+    assert "no Amazon for its products" in rule
     assert "Never import handles or employers from a hedged or uncertain profile" in rule
     assert "full name and a verified anchor" in rule
