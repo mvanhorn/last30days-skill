@@ -122,6 +122,15 @@ class TestGrokBotProseFlow(unittest.TestCase):
     def test_flow_has_no_r4_vocabulary(self):
         self.assertEqual([], _forbidden_hits(self.flow))
 
+    def test_flow_runs_the_treg_offer_and_its_shared_text_keeps_the_vocabulary(self):
+        """Grok Bot reaches the treg offer through prose step 4c; the shared
+        offer text it then follows carries none of the R4 vocabulary."""
+        self.assertIn("4c", self.flow)
+        self.assertIn("treg offer", self.flow)
+        start = self.text.index("**treg offer (")
+        block = self.text[start:self.text.index("\n---", start)]
+        self.assertEqual([], _forbidden_hits(block))
+
     def test_flow_names_the_official_contract(self):
         for token in (
             "LAST30DAYS_HOST=grok-bot",

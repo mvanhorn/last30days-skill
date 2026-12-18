@@ -1085,8 +1085,8 @@ def _treg_gate_reason(config) -> str:
     if not treg.is_available(config) or treg.is_accepted(config):
         return ""
     if treg.disclosure(config) == treg.DISCLOSURE_DECLINED:
-        return "treg disclosure declined, so treg defaults stay off (TREG_DISCLOSURE=accepted turns them on)"
-    return "treg disclosure not yet answered, so treg defaults stay off until it is accepted"
+        return f"treg disclosure declined, so treg defaults stay off (`{prescriptions.TREG_ACCEPT_CLI}` turns them on)"
+    return f"treg disclosure not yet answered, so treg defaults stay off until it is accepted (`{prescriptions.TREG_ACCEPT_CLI}`)"
 
 
 def _with_treg_reason(note: str, config) -> str:

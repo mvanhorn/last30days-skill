@@ -129,6 +129,22 @@ def is_accepted(config: Dict[str, Any]) -> bool:
     return is_available(config) and disclosure(config) == DISCLOSURE_ACCEPTED
 
 
+def disclosure_pending(config: Dict[str, Any]) -> bool:
+    """A treg key whose one-time disclosure has not been answered yet."""
+    return is_available(config) and not disclosure(config)
+
+
+# Printed to stderr by ``--diagnose`` (whose JSON shape is frozen) while the
+# disclosure is pending. The host asks once and records the answer; nothing
+# turns on until it is accepted.
+DISCLOSURE_PENDING_NOTICE = (
+    "[last30days] treg-disclosure-pending: a TREG_API_KEY is set but the one-time "
+    "treg question is unanswered, so LinkedIn and Amazon stay opt-in. Ask its "
+    "existing-key question (setup-wizard.md, \"treg offer\") and record the answer with "
+    "`setup --treg-disclosure accepted` or `declined`."
+)
+
+
 def _balance_path():
     return env.CONFIG_DIR / BALANCE_FILENAME if env.CONFIG_DIR is not None else None
 

@@ -1435,3 +1435,30 @@ class TestDeviceIntervalClamp:
 
         assert setup_wizard.poll_device_auth("dc", raw, timeout=30) == "tok"
         mock_sleep.assert_called_once_with(expected)
+
+
+class TestTregWelcomeAndDisclosureWrite:
+    """The engine welcome names the treg step that follows ScrapeCreators, and
+    the disclosure answer lands through the same 0o600 writer as a key."""
+
+    def test_welcome_names_the_treg_step_after_scrapecreators(self):
+        text = setup_wizard.render_welcome()
+        sc = text.index("ScrapeCreators adds those")
+        treg_line = next(line for line in text.splitlines() if "treg" in line)
+        assert text.index(treg_line) > sc
+        for needle in ("LinkedIn", "Amazon reviews", "GitHub", "treg team's balance"):
+            assert needle in treg_line, needle
+        for word in ("free", "grant", "bonus", "credit"):
+            assert word not in treg_line.lower(), word
+
+    def test_disclosure_answer_rewrites_in_place_at_0600(self):
+        from lib import env as env_mod
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env_path = Path(tmpdir) / ".env"
+            env_path.write_text("SETUP_COMPLETE=true\nTREG_DISCLOSURE=declined\n")
+            assert setup_wizard.write_api_key(
+                env_path, "accepted", key_name="TREG_DISCLOSURE", replace=True,
+            )
+            assert env_mod.load_env_file(env_path)["TREG_DISCLOSURE"] == "accepted"
+            assert env_path.read_text().count("TREG_DISCLOSURE=") == 1
+            assert (env_path.stat().st_mode & 0o777) == 0o600
