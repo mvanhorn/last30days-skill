@@ -608,11 +608,11 @@ def test_treg_rows_become_items_with_author_url_date_and_engagement(treg_transpo
 
     result, items = _treg_items()
 
-    assert fake.requests[0]["url"] == "https://treg.to/call/anyapi.linkedin.search.posts"
-    assert fake.requests[0]["body"]["query"] == "Figma"
+    assert fake.requests[0]["url"] == "https://treg.to/call/treg.linkedin.search.posts"
+    assert fake.requests[0]["body"]["q"] == "Figma"
     assert "error" not in result
-    by_id = {item["id"]: item for item in items}
-    top = by_id["7600000000000000001"]
+    by_author = {item["author"]: item for item in items}
+    top = by_author["Priya Halvorsen"]
     assert top["author"] == "Priya Halvorsen"
     assert top["author_url"] == "https://www.linkedin.com/in/priya-halvorsen-example"
     assert top["url"].startswith("https://www.linkedin.com/posts/priya-halvorsen-example_")
@@ -620,7 +620,7 @@ def test_treg_rows_become_items_with_author_url_date_and_engagement(treg_transpo
     assert top["engagement"]["likes"] == 1667
     assert top["engagement"]["comments"] == 100
     assert top["is_article"] is False
-    article = by_id["7600000000000000002"]
+    article = by_author["Tomas Ekwueme"]
     assert article["is_article"] is True
     assert article["relevance"] > top["relevance"]
 
@@ -630,7 +630,7 @@ def test_treg_out_of_window_post_is_dropped_by_date_filter(treg_transport):
 
     result, _ = _treg_items()
     raw = _linkedin.parse_linkedin_response(result)  # no window: the parser keeps all
-    assert "7600000000000000004" in {item["id"] for item in raw}
+    assert "Rafael Osei" in {item["author"] for item in raw}
 
     normalized = _normalize.normalize_source_items("linkedin", raw, _FROM, _TO)
     kept = _normalize.filter_by_date_range(normalized, _FROM, _TO)
@@ -671,7 +671,7 @@ def test_treg_search_sends_the_window_bucket(treg_transport, monkeypatch):
 
     _treg_items()
 
-    assert fake.requests[0]["body"] == {"query": "Figma", "datePosted": "last-week"}
+    assert fake.requests[0]["body"] == {"q": "Figma", "date_posted": "last-week"}
 
 
 def test_treg_402_ends_lane_as_payment_required(treg_transport):
@@ -745,7 +745,7 @@ def test_pipeline_runs_linkedin_on_treg_without_scrapecreators(treg_transport):
 
     items, artifact = _retrieve_linkedin(dict(_TREG_CONFIG))
 
-    assert [r["url"] for r in fake.requests] == ["https://treg.to/call/anyapi.linkedin.search.posts"]
+    assert [r["url"] for r in fake.requests] == ["https://treg.to/call/treg.linkedin.search.posts"]
     assert {item["author"] for item in items} >= {"Priya Halvorsen", "Tomas Ekwueme"}
     assert artifact == {}
 

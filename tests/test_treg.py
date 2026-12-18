@@ -184,77 +184,129 @@ def test_person_read_served_by_another_provider_is_an_error(transport):
 
 
 def test_amazon_reviews_send_asin_and_cap_the_limit(transport):
-    fake = transport({"rows": [{"asin": "B0F5HSNDXF", "rating": 5.0, "date": "2026-12-04"}]})
+    fake = transport(_routed({}, "crawl4ai", {"reviews": [{"rating": 5.0, "date": "2026-12-04"}]}))
 
     result = _client().amazon_reviews("B0F5HSNDXF", limit=50, deadline_monotonic=_deadline())
 
-    assert fake.requests[0]["url"] == "https://treg.to/call/crawl4ai.amazon.product.reviews"
-    assert fake.requests[0]["body"] == {"product": "B0F5HSNDXF", "limit": treg.MAX_REVIEW_LIMIT}
+    assert fake.requests[0]["url"] == "https://treg.to/call/treg.amazon.product.reviews"
+    assert fake.requests[0]["body"] == {"asin": "B0F5HSNDXF", "limit": treg.MAX_REVIEW_LIMIT}
     assert "x-treg-route-prefer" not in fake.requests[0]["headers"]
     assert result["status"] == "ok"
     assert result["data"][0]["rating"] == 5.0
 
 
-def test_amazon_search_sends_keywords_for_the_us_store(transport):
-    fake = transport({"rows": [{"asin": "B0CNY1YVDD", "title": "Air Fryer"}]})
+AIR_FRYER = {
+    "asin": "B0CNY1YVDD", "title": "Compact Air Fryer", "price": "$59.99", "rating": 4.6, "reviews": 7800,
+    "url": "https://www.amazon.com/dp/B0CNY1YVDD", "sponsored": None,
+}
+
+
+@pytest.mark.parametrize(
+    ("provider", "row"),
+    [
+        ("crawl4ai", AIR_FRYER),
+        ("crawl4ai", {**AIR_FRYER, "url": ""}),  # live ad rows come without a link
+        ("justoneapi", {
+            "asin": "B0CNY1YVDD", "product_title": "Compact Air Fryer", "product_price": "$59.99",
+            "product_star_rating": 4.6, "product_num_ratings": 7800,
+            "product_url": "https://www.amazon.com/dp/B0CNY1YVDD",
+        }),
+        ("serpapi", {
+            "asin": "B0CNY1YVDD", "title": "Compact Air Fryer", "price": "$59.99", "rating": 4.6, "reviews": 7800,
+            "link": "https://www.amazon.com/sspa/click?spc=1", "link_clean": "https://www.amazon.com/dp/B0CNY1YVDD",
+        }),
+    ],
+)
+def test_amazon_search_reads_every_provider_the_same(transport, provider, row):
+    fake = transport(_routed({}, provider, {"products": [row]}))
 
     result = _client().amazon_search("air fryer", deadline_monotonic=_deadline())
 
-    assert fake.requests[0]["url"] == "https://treg.to/call/crawl4ai.amazon.search.products"
-    assert fake.requests[0]["body"] == {"keywords": "air fryer", "country": "us"}
-    assert result["data"][0]["asin"] == "B0CNY1YVDD"
+    assert fake.requests[0]["url"] == "https://treg.to/call/treg.amazon.search.products"
+    assert fake.requests[0]["body"] == {"q": "air fryer", "country": "us"}
+    assert fake.requests[0]["headers"]["x-treg-route-max-cost"] == "0.02"
+    assert result["data"] == [AIR_FRYER]
 
 
-def test_linkedin_search_reads_anyapi_posts(transport):
-    fake = transport({"output": {"data": {"posts": [{"id": "1", "text": "hello"}]}, "found": True}})
+def test_amazon_search_from_an_unknown_provider_is_an_error_and_a_miss_is_not(transport):
+    transport(
+        _routed({}, "newprovider", {"products": [{"asin": "B0CNY1YVDD", "itemName": "Compact Air Fryer"}]}),
+        {"output": {"products": []}, "raw": None, "_treg": {"outcome": "miss"}},
+    )
+    unknown = _client().amazon_search("air fryer", deadline_monotonic=_deadline())
+    miss = _client().amazon_search("air fryer", deadline_monotonic=_deadline())
+
+    assert unknown["status"] == "error"
+    assert "newprovider" in unknown["detail"]
+    assert (miss["status"], miss["data"]) == ("ok", [])
+
+
+@pytest.mark.parametrize("provider", ["anyapi", "harvestapi", "scrapecreators"])
+def test_linkedin_search_reads_routed_posts_from_any_provider(transport, provider):
+    post = {"url": "https://www.linkedin.com/posts/a", "text": "hello"}
+    fake = transport(_routed({}, provider, {"posts": [post]}))
 
     result = _client().linkedin_search("Figma", "last-month", deadline_monotonic=_deadline())
 
-    assert fake.requests[0]["body"] == {"query": "Figma", "datePosted": "last-month"}
-    assert result == {"status": "ok", "data": [{"id": "1", "text": "hello"}], "detail": ""}
+    assert fake.requests[0]["url"] == "https://treg.to/call/treg.linkedin.search.posts"
+    assert fake.requests[0]["body"] == {"q": "Figma", "date_posted": "last-month"}
+    assert fake.requests[0]["headers"]["x-treg-route-max-cost"] == "0.02"
+    assert "x-treg-route-prefer" not in fake.requests[0]["headers"]
+    assert result == {"status": "ok", "data": [post], "detail": ""}
 
 
-def test_people_search_sends_name_as_query_params_and_parses_candidates(transport):
+def test_routed_searches_read_a_miss_as_no_rows_and_a_missing_list_as_an_error(transport):
+    miss = {"raw": None, "_treg": {"served_by": None, "outcome": "miss", "charged_micro": 0}}
+    transport(
+        {"output": {"posts": [], "next_cursor": None}, **miss},
+        {"output": {"people": []}, **miss},
+        {"output": {}, **miss},
+    )
+    client = _client()
+
+    posts = client.linkedin_search("Figma", "last-month", deadline_monotonic=_deadline())
+    people = client.search_people("Dana Okafor", deadline_monotonic=_deadline())
+    broken = client.linkedin_search("Figma", "last-month", deadline_monotonic=_deadline())
+
+    assert (posts["status"], posts["data"]) == ("ok", [])
+    assert (people["status"], people["data"]) == ("ok", [])
+    assert broken["status"] == treg.ERROR
+
+
+def test_people_search_sends_the_name_and_parses_candidates(transport):
     fake = transport(
-        {
-            "elements": [
-                {
-                    "firstName": "Dana",
-                    "lastName": "Okafor",
-                    "headline": "VP Operations",
-                    "linkedinUrl": PROFILE_URL,
-                    "currentPosition": [{"companyName": "Northwind Freight"}],
-                },
-                {"firstName": "No", "lastName": "Url"},
+        _routed({}, output={
+            "people": [
+                {"name": "Dana Okafor", "headline": "VP Operations at Northwind Freight", "profile_url": PROFILE_URL},
+                {"name": "LinkedIn Member"},
             ]
-        }
+        })
     )
 
     result = _client().search_people("Dana Okafor", deadline_monotonic=_deadline())
 
-    assert "search=Dana+Okafor" in fake.requests[0]["url"]
-    # treg answers 400 to a POST or any body on this endpoint.
-    assert fake.requests[0]["method"] == "GET"
-    assert fake.requests[0]["body"] is None
-    assert "content-type" not in fake.requests[0]["headers"]
+    assert fake.requests[0]["url"] == "https://treg.to/call/treg.linkedin.search.people"
+    assert fake.requests[0]["method"] == "POST"
+    assert fake.requests[0]["body"] == {"full_name": "Dana Okafor"}
+    assert fake.requests[0]["headers"]["x-treg-route-max-cost"] == "0.02"
     assert result["status"] == "ok"
     assert result["data"] == [
-        {"url": PROFILE_URL, "name": "Dana Okafor", "text": "VP Operations Northwind Freight"}
+        {"url": PROFILE_URL, "name": "Dana Okafor", "text": "VP Operations at Northwind Freight"}
     ]
 
 
 def test_people_search_sends_structured_filters_and_parses_location(transport):
     fake = transport(
-        {
-            "elements": [
+        _routed({}, output={
+            "people": [
                 {
                     "name": "Dana Okafor",
-                    "position": "VP Operations",
-                    "location": {"linkedinText": "Columbus, Ohio"},
-                    "linkedinUrl": PROFILE_URL,
+                    "headline": "VP Operations",
+                    "location": "Columbus, Ohio",
+                    "profile_url": PROFILE_URL,
                 }
             ]
-        }
+        })
     )
 
     result = _client().search_people(
@@ -267,13 +319,13 @@ def test_people_search_sends_structured_filters_and_parses_location(transport):
         location="Ohio",
     )
 
-    url = fake.requests[0]["url"]
-    assert "firstName=Dana" in url
-    assert "lastName=Okafor" in url
-    assert "keywordsCompany=Northwind+Freight" in url
-    assert "title=VP" in url
-    assert "location=Ohio" in url
-    assert "search=" not in url
+    assert fake.requests[0]["body"] == {
+        "first_name": "Dana",
+        "last_name": "Okafor",
+        "company": "Northwind Freight",
+        "title": "VP",
+        "location": "Ohio",
+    }
     assert result["status"] == "ok"
     assert result["data"] == [
         {
@@ -343,7 +395,7 @@ def test_unexpected_response_shape_is_an_error_not_an_exception(transport):
 
 
 def test_5xx_is_retried_once_then_succeeds(transport):
-    fake = transport(_http_error(502), {"rows": []})
+    fake = transport(_http_error(502), {"output": {"reviews": []}})
     result = _client().amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())
     assert len(fake.requests) == 2
     assert result["status"] == "ok"
@@ -426,7 +478,7 @@ def test_cap_refuses_a_call_without_a_request(transport):
 
 
 def test_concurrent_calls_cannot_exceed_a_cap(transport):
-    fake = transport(*[{"rows": []} for _ in range(10)])
+    fake = transport(*[{"output": {"reviews": []}} for _ in range(10)])
     client = _client({treg.AMAZON_REVIEWS: 3})
     results = []
 
@@ -503,12 +555,6 @@ def test_handle_from_url(url, handle):
     assert treg.handle_from_url(url) == handle
 
 
-def test_iso_date_from_epoch_seconds_and_millis():
-    assert treg.iso_date_from_epoch(1796331870) == "2026-12-03"
-    assert treg.iso_date_from_epoch(1796331870000) == "2026-12-03"
-    assert treg.iso_date_from_epoch("x") == ""
-
-
 # -- safety plumbing ----------------------------------------------------------
 
 
@@ -534,22 +580,3 @@ def test_env_file_key_is_seen_by_run_and_doctor():
     assert config["TREG_API_KEY"] == "treg-from-dotenv"
     assert treg.is_available(config) is True
     assert "TREG_API_KEY" in doctor.KEY_PRESENCE_VARS
-
-
-def test_people_search_reads_the_live_position_string(transport):
-    transport(
-        {
-            "elements": [
-                {
-                    "name": "Dana Okafor",
-                    "position": "Principal Product Manager at Northwind Freight",
-                    "linkedinUrl": PROFILE_URL,
-                }
-            ]
-        }
-    )
-    result = _client().search_people("Dana Okafor", deadline_monotonic=_deadline())
-    assert result["data"] == [
-        {"url": PROFILE_URL, "name": "Dana Okafor",
-         "text": "Principal Product Manager at Northwind Freight"}
-    ]

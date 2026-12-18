@@ -6,10 +6,10 @@ treg (https://treg.to) is an API gateway. Every call is
     X-Treg-Token: <key>
     {json body}
 
-Routed ``treg.*`` endpoints answer ``{output, raw, _treg}`` and accept
-``X-Treg-Route-*`` headers. Direct provider endpoints (``crawl4ai.*``,
-``anyapi.*``, ``harvestapi.*``) answer the provider's own payload at the top
-level, at a fixed price, and take no route headers.
+Routed ``treg.*`` endpoints pick the provider, answer ``{output, raw, _treg}``
+and accept ``X-Treg-Route-*`` headers. The LinkedIn searches and the Amazon
+reviews answer the same row keys whichever provider served them; the
+Amazon search answers each provider's own (see ``_PRODUCT_FIELDS``).
 
 Every call is paid, so one ``TregClient`` is shared by the whole run (see
 ``shared``): its per-endpoint caps, call counts and stop flag sit behind a
@@ -29,7 +29,6 @@ diagnostics and fixture capture.
 
 from __future__ import annotations
 
-import datetime
 import re
 import threading
 import time
@@ -41,26 +40,23 @@ from . import auth_safety, deepline, health, http, log
 API_BASE = "https://treg.to/call"
 KEY_VAR = "TREG_API_KEY"
 
-# Endpoints. Amazon search calls the crawl4ai provider directly so one
-# provider shape needs one mapper; the routed id would waterfall to
-# providers with different row shapes.
-AMAZON_SEARCH = "crawl4ai.amazon.search.products"
-AMAZON_REVIEWS = "crawl4ai.amazon.product.reviews"
-LINKEDIN_SEARCH = "anyapi.linkedin.search.posts"
+# Endpoints, all routed: treg picks the provider.
+AMAZON_SEARCH = "treg.amazon.search.products"
+AMAZON_REVIEWS = "treg.amazon.product.reviews"
+LINKEDIN_SEARCH = "treg.linkedin.search.posts"
 PROFILE = "treg.linkedin.user.profile"
 POSTS = "treg.linkedin.user.posts"
-LOOKUP = "harvestapi.linkedin.profile.search"
+LOOKUP = "treg.linkedin.search.people"
 
 # The provider whose payload the person-read parsers understand. treg's
 # Route-Prefer header is a preference, not a pin, so answers from any other
 # provider are refused rather than parsed into an empty profile.
 PERSON_PROVIDER = "harvestapi"
 
-# Route headers for the routed person reads.
-_PERSON_ROUTE_HEADERS = {
-    "X-Treg-Route-Prefer": PERSON_PROVIDER,
-    "X-Treg-Route-Max-Cost": "0.02",
-}
+# Route headers: every routed call is capped; only the person reads need one
+# provider's payload.
+_ROUTE_HEADERS = {"X-Treg-Route-Max-Cost": "0.02"}
+_PERSON_ROUTE_HEADERS = {**_ROUTE_HEADERS, "X-Treg-Route-Prefer": PERSON_PROVIDER}
 
 # Per-run paid-call caps. The topic-search caps scale with the number of
 # comparison entities, because those sources run once per comparison peer.
@@ -203,20 +199,20 @@ class TregClient:
     # -- Amazon ---------------------------------------------------------
 
     def amazon_search(self, keyword: str, *, deadline_monotonic: Optional[float]) -> Dict[str, Any]:
-        """Search amazon.com products. ``data`` is the provider row list."""
+        """Search amazon.com products. ``data`` is the ``_products`` list."""
         return self.call(
-            AMAZON_SEARCH, {"keywords": keyword, "country": "us"}, deadline_monotonic=deadline_monotonic,
-            extract=_rows,
+            AMAZON_SEARCH, {"q": keyword, "country": "us"}, deadline_monotonic=deadline_monotonic,
+            headers=_ROUTE_HEADERS, extract=_products,
         )
 
     def amazon_reviews(
         self, asin: str, *, limit: int = MAX_REVIEW_LIMIT, deadline_monotonic: Optional[float],
     ) -> Dict[str, Any]:
         """Recent reviews of one amazon.com product. ``data`` is the row list."""
-        body = {"product": asin, "limit": max(1, min(int(limit), MAX_REVIEW_LIMIT))}
+        body = {"asin": asin, "limit": max(1, min(int(limit), MAX_REVIEW_LIMIT))}
         return self.call(
             AMAZON_REVIEWS, body, deadline_monotonic=deadline_monotonic,
-            extract=_rows,
+            headers=_ROUTE_HEADERS, extract=_output_rows("reviews"),
         )
 
     # -- LinkedIn -------------------------------------------------------
@@ -224,10 +220,10 @@ class TregClient:
     def linkedin_search(
         self, query: str, date_posted: str, *, deadline_monotonic: Optional[float],
     ) -> Dict[str, Any]:
-        """LinkedIn post search. ``data`` is the provider post list."""
+        """LinkedIn post search. ``data`` is the routed post list."""
         return self.call(
-            LINKEDIN_SEARCH, {"query": query, "datePosted": date_posted},
-            deadline_monotonic=deadline_monotonic, extract=_linkedin_posts,
+            LINKEDIN_SEARCH, {"q": query, "date_posted": date_posted},
+            deadline_monotonic=deadline_monotonic, headers=_ROUTE_HEADERS, extract=_output_rows("posts"),
         )
 
     def get_profile(self, handle: str, *, deadline_monotonic: Optional[float]) -> Dict[str, Any]:
@@ -252,40 +248,29 @@ class TregClient:
         first_name: Optional[str] = None,
         last_name: Optional[str] = None,
         company_keywords: Optional[str] = None,
-        current_company: Optional[str] = None,
         title: Optional[str] = None,
         location: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Profiles matching a name and optional HarvestAPI filters.
+        """Profiles matching a name and optional filters.
 
         ``data`` is a list of ``{"url", "name", "text"}`` candidates (with
-        optional ``"location"`` from ``location.linkedinText``). When
-        ``first_name`` and ``last_name`` are supplied they are sent as
-        ``firstName``/``lastName`` query params; otherwise ``search`` is sent.
-        ``company_keywords`` filters by keywords in company name
-        (``keywordsCompany``); ``current_company`` takes a LinkedIn company ID
-        or company URL (``currentCompany``).
+        optional ``"location"``). When ``first_name`` and ``last_name`` are
+        supplied they are sent instead of ``full_name``. ``company_keywords``
+        filters by words in a company's name; treg asks only providers that
+        apply the filters sent.
         """
-        # GET with query parameters only: treg rejects a POST, or any
-        # request body, on this endpoint with HTTP 400.
-        params: Dict[str, Any] = {"page": 1}
+        body: Dict[str, Any] = {}
         if first_name and first_name.strip() and last_name and last_name.strip():
-            params["firstName"] = first_name.strip()
-            params["lastName"] = last_name.strip()
+            body["first_name"] = first_name.strip()
+            body["last_name"] = last_name.strip()
         elif full_name and full_name.strip():
-            params["search"] = full_name.strip()
-        if company_keywords and company_keywords.strip():
-            params["keywordsCompany"] = company_keywords.strip()
-        if current_company and current_company.strip():
-            params["currentCompany"] = current_company.strip()
-        if title and title.strip():
-            params["title"] = title.strip()
-        if location and location.strip():
-            params["location"] = location.strip()
+            body["full_name"] = full_name.strip()
+        for key, value in (("company", company_keywords), ("title", title), ("location", location)):
+            if value and value.strip():
+                body[key] = value.strip()
         return self.call(
-            LOOKUP, None, params=params,
-            deadline_monotonic=deadline_monotonic, sensitive=True, extract=_people,
-            method="GET",
+            LOOKUP, body, deadline_monotonic=deadline_monotonic,
+            headers=_ROUTE_HEADERS, sensitive=True, extract=_people,
         )
 
     # -- transport ------------------------------------------------------
@@ -312,14 +297,12 @@ class TregClient:
     def call(
         self,
         endpoint: str,
-        body: Optional[Dict[str, Any]],
+        body: Dict[str, Any],
         *,
         deadline_monotonic: Optional[float],
         extract: Callable[[Dict[str, Any]], Any],
         headers: Optional[Dict[str, str]] = None,
-        params: Optional[Dict[str, Any]] = None,
         sensitive: bool = False,
-        method: str = "POST",
     ) -> Dict[str, Any]:
         started = time.monotonic()
         if self.key_error or not self.api_key:
@@ -330,9 +313,7 @@ class TregClient:
         if refused is not None:
             return self._finish(endpoint, refused, started)
 
-        request_headers = {"X-Treg-Token": self.api_key}
-        if method != "GET":
-            request_headers["Content-Type"] = "application/json"
+        request_headers = {"X-Treg-Token": self.api_key, "Content-Type": "application/json"}
         request_headers.update(headers or {})
         url = f"{API_BASE}/{endpoint}"
 
@@ -341,7 +322,7 @@ class TregClient:
             if attempt and (self.stopped or not _time_for_attempt(deadline_monotonic)):
                 break
             outcome, retry = self._attempt(
-                url, body, params, request_headers, deadline_monotonic, sensitive, method,
+                url, body, request_headers, deadline_monotonic, sensitive,
             )
             if not retry:
                 break
@@ -359,17 +340,16 @@ class TregClient:
             return self._finish(endpoint, _result(ERROR, detail=detail), started, charged)
         return self._finish(endpoint, _result(OK, data), started, charged)
 
-    def _attempt(self, url, body, params, headers, deadline_monotonic, sensitive, method="POST"):
+    def _attempt(self, url, body, headers, deadline_monotonic, sensitive):
         attempt_deadline = time.monotonic() + ATTEMPT_TIMEOUT_SECONDS
         if deadline_monotonic is not None:
             attempt_deadline = min(attempt_deadline, deadline_monotonic)
         try:
             response = http.request(
-                method,
+                "POST",
                 url,
                 headers=dict(headers),
-                json_data=None if method == "GET" else (body if body is not None else {}),
-                params=params,
+                json_data=body,
                 timeout=ATTEMPT_TIMEOUT_SECONDS,
                 retries=1,
                 max_429_retries=1,
@@ -415,26 +395,51 @@ def _time_for_attempt(deadline_monotonic: Optional[float]) -> bool:
 # -- response extraction ------------------------------------------------------
 
 
-def _rows(response: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
-    """Provider rows at top-level ``rows`` (crawl4ai) or ``data.rows``."""
-    rows = response.get("rows")
-    if rows is None and isinstance(response.get("data"), dict):
-        rows = response["data"].get("rows")
-    if not isinstance(rows, list):
-        return None
-    return [row for row in rows if isinstance(row, dict)]
+def _output_rows(field: str):
+    """Extract a routed search's rows at ``output.<field>``; no hit is ``[]``."""
+    def extract(response: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
+        output = response.get("output")
+        rows = output.get(field) if isinstance(output, dict) else None
+        if not isinstance(rows, list):
+            return None
+        return [row for row in rows if isinstance(row, dict)]
+    return extract
 
 
-def _linkedin_posts(response: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
-    """anyapi post rows at ``output.data.posts``."""
-    output = response.get("output")
-    data = output.get("data") if isinstance(output, dict) else None
-    posts = data.get("posts") if isinstance(data, dict) else None
-    if posts is None and isinstance(data, dict):
-        return []
-    if not isinstance(posts, list):
-        return None
-    return [post for post in posts if isinstance(post, dict)]
+# Each Amazon search provider names its fields its own way; the skill reads the
+# first name. JustOneAPI marks no ads, so its rows carry no sponsored flag.
+_PRODUCT_FIELDS = {
+    "asin": ("asin",),
+    "title": ("title", "product_title"),
+    "price": ("price", "product_price"),
+    "rating": ("rating", "product_star_rating"),
+    "reviews": ("reviews", "product_num_ratings"),
+    "url": ("url", "product_url", "link_clean"),
+    "sponsored": ("sponsored",),
+}
+
+
+def _products(response: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
+    """Routed Amazon search rows under one set of names.
+
+    None (an error, not an empty search) when no row has an ASIN and a title:
+    a provider whose field names are not listed here answered.
+    """
+    rows = _output_rows("products")(response)
+    if not rows:
+        return rows
+    products = []
+    for row in rows:
+        product = {
+            key: next((row[n] for n in names if row.get(n) not in (None, "")), None)
+            for key, names in _PRODUCT_FIELDS.items()
+        }
+        if not product["asin"] or not product["title"]:
+            continue
+        # Some rows, mostly ads, come without a link.
+        product["url"] = product["url"] or f"https://www.amazon.com/dp/{product['asin']}"
+        products.append(product)
+    return products or None
 
 
 def _person(parse: Callable[[Dict[str, Any]], Dict[str, Any]], field: str, kind: type):
@@ -452,46 +457,20 @@ def _person(parse: Callable[[Dict[str, Any]], Dict[str, Any]], field: str, kind:
 
 
 def _people(response: Dict[str, Any]) -> Optional[List[Dict[str, str]]]:
-    elements = response.get("elements")
-    if not isinstance(elements, list):
+    rows = _output_rows("people")(response)
+    if rows is None:
         return None
     people: List[Dict[str, str]] = []
-    for element in elements:
-        if not isinstance(element, dict):
+    for row in rows:
+        # LinkedIn hides some members from search: no URL, nothing to read.
+        if not row.get("profile_url"):
             continue
-        url = str(element.get("linkedinUrl") or "")
-        if not url:
-            continue
-        name = " ".join(
-            str(element.get(k) or "").strip() for k in ("firstName", "lastName")
-        ).strip() or str(element.get("name") or "")
-        position = element.get("currentPosition")
-        position_text = ""
-        if isinstance(position, list):
-            position_text = " ".join(
-                str(p.get("companyName") or "") for p in position if isinstance(p, dict)
-            )
-        # The live search row carries the title as one string instead
-        # ("Principal Product Manager at Wasabi").
-        if not position_text and isinstance(element.get("position"), str):
-            position_text = element["position"].strip()
-        text = " ".join(t for t in (str(element.get("headline") or ""), position_text) if t)
-        entry: Dict[str, str] = {"url": url, "name": name, "text": text}
-        loc = element.get("location")
-        if isinstance(loc, dict):
-            loc_text = str(loc.get("linkedinText") or "").strip()
-            if loc_text:
-                entry["location"] = loc_text
+        entry = {
+            "url": str(row["profile_url"]),
+            "name": str(row.get("name") or ""),
+            "text": str(row.get("headline") or ""),
+        }
+        if row.get("location"):
+            entry["location"] = str(row["location"])
         people.append(entry)
     return people
-
-
-def iso_date_from_epoch(value: Any) -> str:
-    """``YYYY-MM-DD`` (UTC) from epoch seconds or milliseconds, else ""."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return ""
-    seconds = float(value) / 1000.0 if value > 1e11 else float(value)
-    try:
-        return datetime.datetime.fromtimestamp(seconds, tz=datetime.timezone.utc).date().isoformat()
-    except (OverflowError, OSError, ValueError):
-        return ""

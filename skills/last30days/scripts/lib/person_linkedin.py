@@ -441,8 +441,8 @@ def _names_run_employer(text: str, ctx: PersonContext) -> bool:
 
 
 def _split_first_last(full_name: str) -> tuple[str, str]:
-    """Split a clean two-token name into (firstName, lastName) for HarvestAPI
-    structured people search; multi-token or initialed names stay on ``search``."""
+    """Split a clean two-token name into (first, last) for treg's people
+    search; multi-token or initialed names are sent whole."""
     parts = [p for p in str(full_name or "").strip().split() if p]
     if len(parts) == 2 and all(len(p.strip(".")) >= 2 for p in parts):
         return parts[0], parts[1]
@@ -455,8 +455,8 @@ def _profile_reads_left(client) -> int:
 
 def _treg_look_up(ctx: PersonContext, config: dict, client, deadline) -> None:
     """Find the profile with treg: the Exa candidate first, then a server-side
-    company-filtered name search (``firstName``/``lastName`` + ``keywordsCompany``)
-    when the employer name is known, falling back once to ``search`` if the
+    company-filtered name search (first and last name plus company)
+    when the employer name is known, falling back once to a name-plus-employer search if the
     filtered search returns zero rows. Every candidate is read and must pass
     ``_verify``. Runs only with an employer or a work email domain; a personal
     email alone gives nothing to verify against."""
@@ -525,7 +525,7 @@ def _treg_look_up(ctx: PersonContext, config: dict, client, deadline) -> None:
                     if url not in named_candidates:
                         named_candidates.append(url)
                 elif used_company_filter and url not in filtered_candidates:
-                    # HarvestAPI already matched keywordsCompany against the
+                    # treg asks only providers that match the company against the
                     # profile's experience server-side even when the 1-line
                     # headline omits the company; anchored() still verifies the
                     # full profile via _verify().

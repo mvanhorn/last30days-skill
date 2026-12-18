@@ -30,7 +30,7 @@ EXA_KEY = {"EXA_API_KEY": "exa-test-key"}
 SC_KEY = {"SCRAPECREATORS_API_KEY": "sc-test-key"}
 TREG = "https://treg.to/call"
 TREG_PROFILE = f"{TREG}/treg.linkedin.user.profile"
-TREG_LOOKUP = f"{TREG}/harvestapi.linkedin.profile.search"
+TREG_LOOKUP = f"{TREG}/treg.linkedin.search.people"
 TREG_KEY = {"TREG_API_KEY": "treg-test-token"}
 TREG_OPTED_IN = {**TREG_KEY, "INCLUDE_SOURCES": "linkedin"}
 TREG_URL = "https://www.linkedin.com/in/dana-okafor-nwf"
@@ -52,10 +52,8 @@ def _treg_profile(company: str | None = None) -> dict:
 
 
 def _person_row(url: str, headline: str, company: str) -> dict:
-    return {
-        "linkedinUrl": url, "firstName": "Dana", "lastName": "Okafor",
-        "headline": headline, "currentPosition": [{"companyName": company}],
-    }
+    """A routed search row: its headline is the one line LinkedIn shows."""
+    return {"profile_url": url, "name": "Dana Okafor", "headline": f"{headline} {company}".strip()}
 
 
 def _profile(url: str, company: str, *, website: str | None = None, title: str = "VP Operations") -> dict:
@@ -89,6 +87,10 @@ def _profile(url: str, company: str, *, website: str | None = None, title: str =
 
 def _lookup(url: str | None) -> dict:
     return {"status": "completed", "result": {"data": {"linkedin_url": url}}}
+
+
+def _treg_people(rows: list[dict]) -> dict:
+    return {"output": {"people": rows}, "raw": {}, "_treg": {"provider": "harvestapi", "charged_micro": 1000}}
 
 
 class FakeHTTP:
@@ -129,10 +131,7 @@ class FakeHTTP:
                 raise http.HTTPError("HTTP 404", status_code=404)
             return copy.deepcopy(self.treg_profiles[handle])
         if url == TREG_LOOKUP:
-            # Live treg answers 400 unless this is a bodiless GET.
-            if method != "GET" or json_data is not None:
-                raise http.HTTPError("HTTP 400", status_code=400)
-            return {"elements": self.treg_people, "status": 200}
+            return _treg_people(self.treg_people)
         raise AssertionError(f"unexpected request to {url}")
 
     def to(self, url: str) -> list[dict]:
@@ -482,12 +481,7 @@ class TestTreg:
         ctx = _ctx(employer=EMPLOYER)
         _resolve(ctx, TREG_OPTED_IN)
         [search] = http_fake.to(TREG_LOOKUP)
-        assert search["params"] == {
-            "page": 1,
-            "firstName": "Dana",
-            "lastName": "Okafor",
-            "keywordsCompany": "Northwind Freight",
-        }
+        assert search["json"] == {"first_name": "Dana", "last_name": "Okafor", "company": "Northwind Freight"}
         assert http_fake.treg_profile_reads == ["dana-okafor-chef", "dana-okafor-nwf"]
         assert ctx.linkedin_status == "checked"
         assert ctx.linkedin_url == TREG_URL
@@ -517,7 +511,7 @@ class TestTreg:
         ctx = _ctx(employer=EMPLOYER)
         _resolve(ctx, TREG_OPTED_IN)
         [search] = http_fake.to(TREG_LOOKUP)
-        assert search["params"]["keywordsCompany"] == "Northwind Freight"
+        assert search["json"]["company"] == "Northwind Freight"
         assert http_fake.treg_profile_reads == ["dana-okafor-nwf"]
         assert ctx.linkedin_status == "checked"
         assert ctx.linkedin_url == TREG_URL
@@ -550,8 +544,8 @@ class TestTreg:
                 calls_seen += 1
                 http_fake.calls.append({"method": method, "url": url, "json": kwargs.get("json_data"), "params": kwargs.get("params")})
                 if calls_seen == 1:
-                    return {"elements": []}
-                return {"elements": [_person_row(TREG_URL, "Northwind Freight", "")]}
+                    return _treg_people([])
+                return _treg_people([_person_row(TREG_URL, "Northwind Freight", "")])
             return original_call(method, url, **kwargs)
 
         http_fake_orig = person_linkedin.treg.http.request
@@ -563,8 +557,8 @@ class TestTreg:
             person_linkedin.treg.http.request = http_fake_orig
         lookups = http_fake.to(TREG_LOOKUP)
         assert len(lookups) == 2
-        assert lookups[0]["params"]["keywordsCompany"] == "Northwind Freight"
-        assert lookups[1]["params"] == {"page": 1, "search": f"{NAME} Northwind Freight"}
+        assert lookups[0]["json"]["company"] == "Northwind Freight"
+        assert lookups[1]["json"] == {"full_name": f"{NAME} Northwind Freight"}
         assert ctx.linkedin_status == "checked"
         assert ctx.linkedin_url == TREG_URL
 
