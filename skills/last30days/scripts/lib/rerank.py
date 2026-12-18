@@ -439,6 +439,11 @@ def _build_prompt(
             lines.append("  first_party: true (authored by the subject)")
         if _is_capability_result(candidate):
             lines.append("  capability_search: true")
+        if _is_grounding_exempt(candidate) and (
+            candidate.source == "amazon"
+            or any(item.source == "amazon" for item in candidate.source_items)
+        ):
+            lines.append("  keyword_matched_product: true")
         return lines
 
     candidate_block = "\n".join(
@@ -455,7 +460,10 @@ def _build_prompt(
             "about Claude's Managed Agents scored 51 with zero Hermes content. "
             "EXCEPTION: a candidate marked `first_party: true` is the subject's own post - "
             "it is first-class evidence about the subject and is EXEMPT from this cap. Score "
-            "it on its own merits (a person rarely names themselves in their own post).\n"
+            "it on its own merits (a person rarely names themselves in their own post). "
+            "A candidate marked `keyword_matched_product: true` was already matched to the "
+            "product keyword at retrieval and is also EXEMPT: its buyer reviews rarely "
+            "name the brand.\n"
         )
         if any(_is_capability_result(candidate) for candidate in candidates):
             grounding_hint += (

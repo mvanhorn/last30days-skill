@@ -1295,7 +1295,11 @@ def _normalize_amazon(
         title=title or f"Amazon product {index + 1}",
         body=body,
         url=str(item.get("url") or ""),
-        author=brand or None,
+        # No author: a listing is buyer reviews, not a post by the brand.
+        # Setting the brand here made a "Ninja" listing first-party evidence
+        # for a Ninja topic (rerank credit and floor, the fusion author cap,
+        # the prune exemption). The brand stays in the title and metadata.
+        author=None,
         container="Amazon",
         published_at=item.get("date"),
         date_confidence=_date_confidence(item, from_date, to_date, default="low"),
@@ -1327,6 +1331,10 @@ def _normalize_amazon(
             # against the model-supplied keyword, and review text rarely
             # names the product (KTD8).
             "grounding_exempt": True,
+            # Set only when the caller supplied the Amazon keyword; the
+            # person-identity gate trusts these listings (see
+            # entity_extract.matches_person_identity).
+            "amazon_keyword_explicit": bool(item.get("keyword_explicit")),
         },
     )
 
