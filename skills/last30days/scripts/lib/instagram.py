@@ -225,19 +225,14 @@ def _parse_date(item: Dict[str, Any]) -> Optional[str]:
     if not ts:
         return None
 
-    # Try ISO string first (ScrapeCreators reels/search returns this)
+    # Strings: let the shared parser handle ISO, date-only and numeric epochs.
+    # Anything it cannot parse stays undated rather than yielding a fake slice.
     if isinstance(ts, str):
-        try:
-            # Handle "2026-02-26T16:00:00.000Z" format
-            dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-            return dt.strftime("%Y-%m-%d")
-        except (ValueError, TypeError):
-            pass
-        # Try just the date portion (a numeric string is a unix timestamp)
-        if len(ts) >= 10 and not ts.strip().isdigit():
-            return ts[:10]
+        parsed = dates.parse_date(ts)
+        if parsed is not None:
+            return parsed.date().isoformat()
 
-    # Fall back to unix timestamp
+    # Numeric unix timestamp (int/float or numeric string)
     try:
         return dates.timestamp_to_date(int(ts))
     except (ValueError, TypeError):
