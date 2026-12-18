@@ -603,7 +603,8 @@ def _entry_date(node: ElementTree.Element) -> str:
             return parsedate_to_datetime(rfc).date().isoformat()
         except (TypeError, ValueError, IndexError):
             pass
-    iso = _child_text(node, "published", "updated", "date")
+    # The publication date wins over an edit date wherever each sits.
+    iso = _child_text(node, "published") or _child_text(node, "date") or _child_text(node, "updated")
     if iso:
         try:
             return datetime.fromisoformat(iso).date().isoformat()

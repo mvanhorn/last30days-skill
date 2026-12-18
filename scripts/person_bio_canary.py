@@ -230,11 +230,15 @@ def engine_checks(engine_text: str, label: dict[str, Any]) -> tuple[dict[str, bo
 
 
 def _quiet_supported(engine_text: str) -> bool:
+    """The report checklist's quiet test: posts read, both counts zero, no
+    timed-out lookups and no in-window feed posts listed."""
     block = plain(person_block(engine_text))
     return (
         "posts read" in block
         and "LinkedIn posts in the window: 0." in block
         and re.search(r"First-party items in the window \([^)]*\): 0\.", block) is not None
+        and "lookups timed out" not in block
+        and re.search(r"^- Posts from .* in this window:$", block, re.MULTILINE) is None
     )
 
 

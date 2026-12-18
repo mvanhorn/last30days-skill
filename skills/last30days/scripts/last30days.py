@@ -3858,8 +3858,12 @@ def _own_links(ctx: "person.PersonContext") -> tuple[list[tuple[str, bool]], lis
     return sites[:PERSON_OWN_SITES_MAX], feeds
 
 
-def _read_own_site_and_feeds(ctx: "person.PersonContext", deadline: float) -> tuple[dict, list[dict]]:
-    """The person's own site bio and their newest authored feed posts.
+def _read_own_site_and_feeds(
+    ctx: "person.PersonContext", deadline: float,
+) -> tuple[dict, list[dict], bool]:
+    """The person's own site bio, their newest authored feed posts, and
+    whether any site or feed read was cut short (timed out or skipped at the
+    deadline), so an empty feed is not taken for a quiet month.
 
     Sites come from personal-tagged profile links only; a link on an
     employer's site gives no bio and its feed is author-checked. Medium and
@@ -3870,10 +3874,14 @@ def _read_own_site_and_feeds(ctx: "person.PersonContext", deadline: float) -> tu
     sites, hosted_feeds = _own_links(ctx)
     personal_site: dict = {}
     site_feeds: list[tuple[str, bool]] = []
+    incomplete = False
     for url, company_blog in sites:
         if time.monotonic() >= deadline:
+            incomplete = True
             break
         found = employer_site.read_personal_site(ctx.full_name, url, deadline_monotonic=deadline)
+        if found.get("status") == employer_site.TIMEOUT:
+            incomplete = True
         if found.get("status") != employer_site.FOUND:
             continue
         if not company_blog and not personal_site:
@@ -3884,8 +3892,11 @@ def _read_own_site_and_feeds(ctx: "person.PersonContext", deadline: float) -> tu
     seen: set[str] = set()
     for feed_url, strict in feeds:
         if time.monotonic() >= deadline:
+            incomplete = True
             break
         result = employer_site.read_feed(ctx.full_name, feed_url, strict=strict, deadline_monotonic=deadline)
+        if result.get("status") == employer_site.TIMEOUT:
+            incomplete = True
         for post in result.get("posts") or []:
             url = str(post.get("url") or "")
             if url and url not in seen:
@@ -3899,7 +3910,7 @@ def _read_own_site_and_feeds(ctx: "person.PersonContext", deadline: float) -> tu
             f"own site: {personal_site.get('status') or 'not found'}; feed posts: {len(posts)}",
             tty_only=False,
         )
-    return personal_site, posts
+    return personal_site, posts, incomplete
 
 
 def _resolve_person(
@@ -4030,7 +4041,11 @@ def _resolve_person(
         ctx.bio = _stored_bio(bio)
     own = values.get("own")
     if isinstance(own, tuple):
-        ctx.personal_site, ctx.feed_posts = own
+        ctx.personal_site, ctx.feed_posts, own_incomplete = own
+        if own_incomplete:
+            # An unread feed supports no quiet claim; render prints the
+            # timed-out note the checklist reads.
+            ctx.timed_out = True
     if pending:
         ctx.timed_out = True
         if "linkedin" in pending and ctx.linkedin_status is None:

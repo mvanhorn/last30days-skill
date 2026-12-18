@@ -182,6 +182,21 @@ def test_prose_quiet_needs_engine_proof():
     assert checks["quiet_rule"] is True
 
 
+def test_prose_quiet_is_not_supported_after_a_timeout_or_with_feed_posts_in_the_window():
+    timed_out = CONFIRMED_ENGINE.replace(
+        "checked, posts read.",
+        "checked, posts read. The person lookups timed out before finishing, so some were not fully checked.",
+    )
+    assert timed_out != CONFIRMED_ENGINE
+    checks, _ = canary.prose_checks(CONFIRMED_REPORT, _label(), timed_out)
+    assert checks["quiet_rule"] is False
+    with_feed = CONFIRMED_ENGINE.replace(
+        "\n## Ranked evidence", "- Posts from Corvel Notes in this window:\n\n## Ranked evidence", 1,
+    )
+    checks, _ = canary.prose_checks(CONFIRMED_REPORT, _label(), with_feed)
+    assert checks["quiet_rule"] is False
+
+
 def test_prose_flags_missing_lead_hedge_and_unverified_role_claims():
     report = "# Ilse Tamberg\n\nIlse Tamberg's role could not be verified. She may work in forecasting.\n"
     checks, _problems = canary.prose_checks(report, _label(), CONFIRMED_ENGINE)

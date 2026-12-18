@@ -159,3 +159,19 @@ def test_quiet_is_ruled_out_when_the_person_lookups_timed_out():
     quiet = _bullet(_person_checklist(timed_out=True, posts_read=True), "quiet")
     assert "Do not call the person quiet" in quiet
     assert "say so once" not in quiet
+
+
+def test_an_anchored_run_whose_only_facts_are_background_pages_uses_them():
+    block = _person_checklist(
+        identity_status="not checked", linkedin_status="no key", match_basis=[],
+        profile={}, bio={}, posts_read=False,
+        background={"status": "checked", "pages": [{
+            "url": "https://conf.example.org/talk", "title": "A talk", "date": "2025-09-12",
+            "snippet": "Dana Okafor of Northwind Freight on port congestion.",
+        }]},
+    )
+    opening = _bullet(block, "Person bio:")
+    assert "older background pages are the bio" in opening
+    assert "never present a page's role as a confirmed current role" in opening
+    assert "has no profile facts" not in opening
+    assert _bullet(block, "real date")

@@ -467,6 +467,20 @@ def test_a_personal_site_feed_with_no_author_field_gives_dated_posts(monkeypatch
     assert result["posts"][0]["feed"] == "Dana's notes"
 
 
+def test_an_atom_entry_is_dated_by_publication_even_when_updated_comes_first(monkeypatch, _own_sites):
+    atom = (
+        '<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom">'
+        "<title>Dana's notes</title>"
+        '<entry><title>Old post, edited</title><link href="https://danaokafor.example/posts/old"/>'
+        "<updated>2026-12-10T08:00:00Z</updated><published>2021-05-02T08:00:00Z</published></entry>"
+        "</feed>"
+    )
+    _serve(monkeypatch, _Site(pages={"https://danaokafor.example/feed.xml": atom}))
+    result = employer_site.read_feed("Dana Okafor", "https://danaokafor.example/feed.xml", strict=False)
+
+    assert [post["date"] for post in result["posts"]] == ["2021-05-02"]
+
+
 def test_a_personal_site_feed_whose_author_is_someone_else_gives_no_posts(monkeypatch, _own_sites):
     items = [("Theirs", "https://danaokafor.example/p/1", "Mon, 04 Mar 2024 09:00:00 GMT", "")]
     _serve(monkeypatch, _Site(pages={"https://danaokafor.example/feed.xml": _rss(items, channel_author="Priya Raman")}))

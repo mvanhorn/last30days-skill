@@ -199,6 +199,8 @@ _PERSON_PROFILE_FACTS = re.compile(
     r"^- (?:(?:Current role|LinkedIn headline|Earlier roles)\b|Bio: |Bio from the person's own site\b)",
     re.MULTILINE,
 )
+# Open-web pages about the person, printed by render._person_background_lines.
+_PERSON_BACKGROUND = re.compile(r"^- Older background, (?:dated|undated) ", re.MULTILINE)
 _PERSON_HEDGED = re.compile(r"^- Identity: likely match, not confirmed\.", re.MULTILINE)
 # A basis naming a past role that ended recently (person_linkedin._verify).
 _PERSON_PAST_ROLE = re.compile(r"^- Identity basis: .*\brecent position matches\b", re.MULTILINE)
@@ -223,7 +225,15 @@ def _person_lines(rendered: str) -> list[str]:
     anchored = bool(_PERSON_CONFIRMED.search(block))
     confirmed = anchored and bool(_PERSON_PROFILE_FACTS.search(block))
     hedged = not anchored and bool(_PERSON_HEDGED.search(block))
-    if anchored and not confirmed:
+    background_only = anchored and not confirmed and bool(_PERSON_BACKGROUND.search(block))
+    if background_only:
+        opening = (
+            f"• Person bio: {heading} confirms the identity but has no career lines; its older "
+            "background pages are the bio. Describe only what those pages state, attributed to "
+            "each page with its date or `date unknown`; never present a page's role as a "
+            "confirmed current role, and give no start date or employer history beyond them."
+        )
+    elif anchored and not confirmed:
         opening = (
             f"• Person bio: {heading} has no profile facts: no career lines or bio were found for this "
             "person. Open with the person as the user named them and say their career could "
@@ -254,7 +264,7 @@ def _person_lines(rendered: str) -> list[str]:
         )
     opening += " Use no fact from an item that does not match the person's identity."
     lines = [opening]
-    if confirmed or hedged:
+    if confirmed or hedged or background_only:
         lines.append(
             "• Every fact from before the window carries its real date at the precision the "
             "source gives, or says the date is unknown; background is never this month's news."

@@ -19,15 +19,14 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 from collections.abc import Callable, Iterable
-from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import wait as futures_wait
 from datetime import date
 from typing import Any
 from urllib.parse import urlparse
 
-from . import employer_site, env, grounding, http, linkedin, log, person, public_host
+from . import employer_site, env, grounding, http, linkedin, log, person, person_privacy, public_host
 
 # The lane's own wall-time budget, clamped further by the run's deadlines.
 BACKGROUND_SECONDS = 15.0
@@ -333,7 +332,7 @@ def _read_page(
     return {
         "url": url,
         "domain": _host(url).removeprefix("www."),
-        "title": " ".join(str(title or "").split())[:200],
+        "title": person_privacy.sanitize_headline(" ".join(str(title or "").split()))[:200],
         "date": page_date(html, to_date=to_date),
         "snippet": employer_site._fence(found),
     }
@@ -367,17 +366,26 @@ def _candidates(results: list[list[dict]], full_name: str) -> list[tuple[str, st
 
 def _within(deadline: float, jobs: list[Callable[[], Any]], missing: Any) -> list[Any]:
     """Each job's result, or ``missing`` for one still running at the
-    deadline. A slow backend is left behind rather than waited on."""
-    pool = ThreadPoolExecutor(max_workers=max(1, len(jobs)))
-    try:
-        futures = [pool.submit(job) for job in jobs]
-        futures_wait(futures, timeout=max(0.0, deadline - time.monotonic()))
-        return [
-            future.result() if future.done() and future.exception() is None else missing
-            for future in futures
-        ]
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
+    deadline (or one that raised). Jobs run on daemon threads, so a slow
+    backend is left behind and never holds the command open at exit."""
+    results: list[Any] = [missing] * len(jobs)
+    finished = [threading.Event() for _ in jobs]
+
+    def run(index: int, job: Callable[[], Any]) -> None:
+        try:
+            results[index] = job()
+        except Exception:  # noqa: BLE001 - a failed job is a missing result
+            results[index] = missing
+        finally:
+            finished[index].set()
+
+    for index, job in enumerate(jobs):
+        threading.Thread(
+            target=run, args=(index, job), name="last30days-person-background", daemon=True,
+        ).start()
+    for event in finished:
+        event.wait(max(0.0, deadline - time.monotonic()))
+    return [results[index] if event.is_set() else missing for index, event in enumerate(finished)]
 
 
 def read_background(

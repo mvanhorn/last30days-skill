@@ -6,7 +6,10 @@ and page reads at the lane's ``fetch`` seam, so no test touches the network.
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import time
+from pathlib import Path
 
 import pytest
 from lib import grounding, http, person, person_background, render, schema
@@ -296,6 +299,30 @@ def test_snippets_are_sanitized_of_private_details(web):
     [page] = _read(_context(), FakeFetch({url: html}))["pages"]
     assert "614" not in page["snippet"] and "husband" not in page["snippet"]
     assert "Northwind Freight" in page["snippet"]
+
+
+def test_titles_are_sanitized_of_contact_details(web):
+    url = "https://talks.example/dana"
+    web(FakeWeb({"all": [_result(url, title="Dana Okafor \u2014 614-555-0142")]}))
+    [page] = _read(_context(), FakeFetch({url: _page(KEPT_BODY)}))["pages"]
+    assert "614" not in page["title"]
+
+
+def test_a_slow_search_never_holds_the_command_open_at_exit():
+    script = (
+        "import time\n"
+        "from lib import person_background\n"
+        "start = time.monotonic()\n"
+        "out = person_background._within(time.monotonic() + 0.2, [lambda: time.sleep(30)], 'missing')\n"
+        "assert out == ['missing'], out\n"
+    )
+    scripts_dir = Path(__file__).resolve().parents[1] / "skills" / "last30days" / "scripts"
+    started = time.monotonic()
+    done = subprocess.run(
+        [sys.executable, "-c", script], cwd=scripts_dir, capture_output=True, text=True, timeout=20,
+    )
+    assert done.returncode == 0, done.stderr
+    assert time.monotonic() - started < 10
 
 
 # -- an unavailable backend ----------------------------------------------------

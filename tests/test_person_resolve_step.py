@@ -463,6 +463,22 @@ def test_a_confirmed_person_gets_their_own_site_bio_and_authored_feed_posts(monk
     assert person.to_dict()["personal_site"]["url"] == "https://danaokafor.example/"
 
 
+def test_a_feed_that_times_out_marks_the_lookups_timed_out(monkeypatch):
+    read_feed = _feed_answers({
+        "https://danaokafor.substack.com/feed": {"status": "timeout", "url": "", "title": "", "posts": []},
+    })
+    rc, err, run_mock, _ = _run_main(
+        monkeypatch, [NAME, "--employer", EMPLOYER, "--linkedin", PROFILE_URL, "--plan", PLAN_WITH_X],
+        host_env=HOSTED, feed=read_feed,
+        profile=_full_profile(websites=["https://danaokafor.substack.com/"]),
+    )
+    assert rc is None, err
+    person = _person(run_mock)
+    assert person.feed_posts == []
+    # An unread feed is not a quiet month.
+    assert person.timed_out is True
+
+
 def test_a_personal_link_on_a_former_employers_site_is_read_only_as_an_author_checked_feed(monkeypatch):
     site = mock.Mock(return_value={
         "status": "found", "url": f"{FORMER_SITE}/blog", "domain": "formerco.example", "title": "",
