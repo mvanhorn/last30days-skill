@@ -1,0 +1,1 @@
+In a person run, the person's own LinkedIn posts no longer rank below their one-like X replies. Posts from the person's resolved accounts now count as first-party, so they are no longer demoted for not naming the person. A reply needs at least 10 likes to get the interaction floor; lower-engagement replies stay tagged as interactions but rank on their own score.
