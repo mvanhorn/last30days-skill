@@ -1373,8 +1373,14 @@ class TestHostCompanyCandidate:
     @pytest.mark.parametrize("profile", [
         _routed(current=[_role("Big Apple Dental", "Hygienist", "Apr 2026", "Present")]),
         _routed(current=[_role("Apple", "Advisor", "Apr 2026", "Present")]),
+        _routed(current=[_role("Apple", "Limited Partner", "Apr 2026", "Present")]),
+        _routed(current=[_role("Apple", "Advisor to the CEO", "Apr 2026", "Present")]),
+        _routed(current=[_role("Apple", "Board Member and Investment Partner", "Apr 2026", "Present")]),
         _routed(current=[], past=[_role("Apple", "Designer", "Jan 2024", "Mar 2026")]),
-    ], ids=["word-inside-another-name", "advisor-seat", "past-role-only"])
+    ], ids=[
+        "word-inside-another-name", "advisor-seat", "limited-partner", "advisor-to-ceo",
+        "board-and-partner", "past-role-only",
+    ])
     def test_anything_short_of_a_current_operating_role_at_the_company_stays_hedged(self, fake, profile):
         fake(treg_profiles={_handle(CANDIDATE_URL): profile})
         ctx = self._ctx(["Apple"])
@@ -1384,6 +1390,15 @@ class TestHostCompanyCandidate:
         assert "Apple" not in ctx.anchors or any(
             r.get("company") == "Apple" for r in ctx.profile.get("current_roles") or []
         )
+
+    def test_a_founder_title_at_the_company_confirms_the_candidate(self, fake):
+        fake(treg_profiles={_handle(CANDIDATE_URL): _routed(
+            current=[_role("Bear Down Brands", "Co-Founder and CEO", "Jul 2012", "Present")],
+        )})
+        ctx = self._ctx(["Bentgo", "Bear Down Brands"])
+        _found(ctx, TREG_OPTED_IN)
+        assert ctx.identity_status == "confirmed"
+        assert any("Bear Down Brands" in b for b in ctx.match_basis)
 
     def test_a_candidate_under_another_name_is_never_confirmed_by_the_company(self, fake):
         fake(

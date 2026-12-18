@@ -642,7 +642,7 @@ def test_hedged_identity_names_the_companies_a_checked_profile_did_not_match():
         host_company_names=["Bentgo", "Bear Down Brands"], host_company_unmatched=True,
     ))))
     assert _lines(block, "- Identity") == [
-        "- Identity: not verified, matched on name only; its current roles do not include "
+        "- Identity: not verified, matched on name only; no current operating role matched "
         "Bentgo, Bear Down Brands. Basis: LinkedIn profile found by web search for this name.",
     ]
 

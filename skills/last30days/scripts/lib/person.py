@@ -501,6 +501,16 @@ def classify_role_kind(title: Any) -> str:
     return side[0]
 
 
+def names_side_seat(title: Any) -> bool:
+    """True when a title carries any advisor, board or investor wording and is
+    not a founder title, even if an operating word ("CEO", "partner") also
+    appears: "Advisor to the CEO" and "Limited Partner" are side seats."""
+    text = str(title or "")
+    if _FOUNDING_RE.search(text):
+        return False
+    return any(pattern.search(text) for pattern in (_ADVISOR_RE, _BOARD_RE, _INVESTOR_RE))
+
+
 def display_date(value: Any) -> str:
     """"Mon YYYY" for a month date, "YYYY" for a year, "" for anything else."""
     text = " ".join(str(value or "").split())

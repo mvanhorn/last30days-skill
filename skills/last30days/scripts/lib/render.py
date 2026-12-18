@@ -3056,7 +3056,7 @@ def _hedge_detail(profile_artifact: dict) -> str:
     ]
     companies = [name for name in companies if name]
     if companies and profile_artifact.get("host_company_unmatched"):
-        return "its current roles do not include " + ", ".join(companies)
+        return "no current operating role matched " + ", ".join(companies)
     if companies:
         return "it was not checked against " + ", ".join(companies)
     return "no employer or company was given to check the profile against"

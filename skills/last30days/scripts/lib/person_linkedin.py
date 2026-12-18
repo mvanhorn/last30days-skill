@@ -925,6 +925,8 @@ def _host_company_role(profile: dict, host_companies: list[str]) -> str:
     if not wanted:
         return ""
     for role in _operating_roles(profile):
+        if person.names_side_seat(role.get("title")):
+            continue
         company = str(role.get("company") or "")
         key = company_names.name_key(company)
         if key in wanted:
