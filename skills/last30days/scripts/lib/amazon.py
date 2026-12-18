@@ -426,7 +426,7 @@ def _slug_name(url: Any) -> str:
 def treg_search_record(row: Dict[str, Any]) -> Dict[str, Any]:
     """One treg search row in the Bright Data search-record keys.
 
-    treg's ``reviews`` is the rating count. It has no brand, badge,
+    ``reviews`` is the rating count. ``treg._products`` passes no brand, badge,
     bought-past-month or rank field, so those stay absent.
     """
     price, currency = _treg_price(row.get("price"))

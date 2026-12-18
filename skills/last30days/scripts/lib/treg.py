@@ -8,9 +8,8 @@ treg (https://treg.to) is an API gateway. Every call is
 
 Routed ``treg.*`` endpoints pick the provider, answer ``{output, raw, _treg}``
 and accept ``X-Treg-Route-*`` headers. The LinkedIn searches and the Amazon
-reviews answer the same row keys whichever provider served them. The direct
-``crawl4ai.*`` endpoint answers the provider's own payload at the top level,
-at a fixed price, and takes no route headers.
+reviews answer the same row keys whichever provider served them; the
+Amazon search answers each provider's own (see ``_PRODUCT_FIELDS``).
 
 Every call is paid, so one ``TregClient`` is shared by the whole run (see
 ``shared``): its per-endpoint caps, call counts and stop flag sit behind a
@@ -41,9 +40,8 @@ from . import auth_safety, deepline, health, http, log
 API_BASE = "https://treg.to/call"
 KEY_VAR = "TREG_API_KEY"
 
-# Endpoints. Amazon search stays on the crawl4ai provider directly: the routed
-# search answers each provider's own row shape.
-AMAZON_SEARCH = "crawl4ai.amazon.search.products"
+# Endpoints, all routed: treg picks the provider.
+AMAZON_SEARCH = "treg.amazon.search.products"
 AMAZON_REVIEWS = "treg.amazon.product.reviews"
 LINKEDIN_SEARCH = "treg.linkedin.search.posts"
 PROFILE = "treg.linkedin.user.profile"
@@ -201,10 +199,10 @@ class TregClient:
     # -- Amazon ---------------------------------------------------------
 
     def amazon_search(self, keyword: str, *, deadline_monotonic: Optional[float]) -> Dict[str, Any]:
-        """Search amazon.com products. ``data`` is the provider row list."""
+        """Search amazon.com products. ``data`` is the ``_products`` list."""
         return self.call(
-            AMAZON_SEARCH, {"keywords": keyword, "country": "us"}, deadline_monotonic=deadline_monotonic,
-            extract=_rows,
+            AMAZON_SEARCH, {"q": keyword, "country": "us"}, deadline_monotonic=deadline_monotonic,
+            headers=_ROUTE_HEADERS, extract=_products,
         )
 
     def amazon_reviews(
@@ -397,16 +395,6 @@ def _time_for_attempt(deadline_monotonic: Optional[float]) -> bool:
 # -- response extraction ------------------------------------------------------
 
 
-def _rows(response: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
-    """Provider rows at top-level ``rows`` (crawl4ai) or ``data.rows``."""
-    rows = response.get("rows")
-    if rows is None and isinstance(response.get("data"), dict):
-        rows = response["data"].get("rows")
-    if not isinstance(rows, list):
-        return None
-    return [row for row in rows if isinstance(row, dict)]
-
-
 def _output_rows(field: str):
     """Extract a routed search's rows at ``output.<field>``; no hit is ``[]``."""
     def extract(response: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
@@ -416,6 +404,42 @@ def _output_rows(field: str):
             return None
         return [row for row in rows if isinstance(row, dict)]
     return extract
+
+
+# Each Amazon search provider names its fields its own way; the skill reads the
+# first name. JustOneAPI marks no ads, so its rows carry no sponsored flag.
+_PRODUCT_FIELDS = {
+    "asin": ("asin",),
+    "title": ("title", "product_title"),
+    "price": ("price", "product_price"),
+    "rating": ("rating", "product_star_rating"),
+    "reviews": ("reviews", "product_num_ratings"),
+    "url": ("url", "product_url", "link_clean"),
+    "sponsored": ("sponsored",),
+}
+
+
+def _products(response: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
+    """Routed Amazon search rows under one set of names.
+
+    None (an error, not an empty search) when no row has an ASIN and a title:
+    a provider whose field names are not listed here answered.
+    """
+    rows = _output_rows("products")(response)
+    if not rows:
+        return rows
+    products = []
+    for row in rows:
+        product = {
+            key: next((row[n] for n in names if row.get(n) not in (None, "")), None)
+            for key, names in _PRODUCT_FIELDS.items()
+        }
+        if not product["asin"] or not product["title"]:
+            continue
+        # Some rows, mostly ads, come without a link.
+        product["url"] = product["url"] or f"https://www.amazon.com/dp/{product['asin']}"
+        products.append(product)
+    return products or None
 
 
 def _person(parse: Callable[[Dict[str, Any]], Dict[str, Any]], field: str, kind: type):

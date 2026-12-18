@@ -195,14 +195,50 @@ def test_amazon_reviews_send_asin_and_cap_the_limit(transport):
     assert result["data"][0]["rating"] == 5.0
 
 
-def test_amazon_search_sends_keywords_for_the_us_store(transport):
-    fake = transport({"rows": [{"asin": "B0CNY1YVDD", "title": "Air Fryer"}]})
+AIR_FRYER = {
+    "asin": "B0CNY1YVDD", "title": "Compact Air Fryer", "price": "$59.99", "rating": 4.6, "reviews": 7800,
+    "url": "https://www.amazon.com/dp/B0CNY1YVDD", "sponsored": None,
+}
+
+
+@pytest.mark.parametrize(
+    ("provider", "row"),
+    [
+        ("crawl4ai", AIR_FRYER),
+        ("crawl4ai", {**AIR_FRYER, "url": ""}),  # live ad rows come without a link
+        ("justoneapi", {
+            "asin": "B0CNY1YVDD", "product_title": "Compact Air Fryer", "product_price": "$59.99",
+            "product_star_rating": 4.6, "product_num_ratings": 7800,
+            "product_url": "https://www.amazon.com/dp/B0CNY1YVDD",
+        }),
+        ("serpapi", {
+            "asin": "B0CNY1YVDD", "title": "Compact Air Fryer", "price": "$59.99", "rating": 4.6, "reviews": 7800,
+            "link": "https://www.amazon.com/sspa/click?spc=1", "link_clean": "https://www.amazon.com/dp/B0CNY1YVDD",
+        }),
+    ],
+)
+def test_amazon_search_reads_every_provider_the_same(transport, provider, row):
+    fake = transport(_routed({}, provider, {"products": [row]}))
 
     result = _client().amazon_search("air fryer", deadline_monotonic=_deadline())
 
-    assert fake.requests[0]["url"] == "https://treg.to/call/crawl4ai.amazon.search.products"
-    assert fake.requests[0]["body"] == {"keywords": "air fryer", "country": "us"}
-    assert result["data"][0]["asin"] == "B0CNY1YVDD"
+    assert fake.requests[0]["url"] == "https://treg.to/call/treg.amazon.search.products"
+    assert fake.requests[0]["body"] == {"q": "air fryer", "country": "us"}
+    assert fake.requests[0]["headers"]["x-treg-route-max-cost"] == "0.02"
+    assert result["data"] == [AIR_FRYER]
+
+
+def test_amazon_search_from_an_unknown_provider_is_an_error_and_a_miss_is_not(transport):
+    transport(
+        _routed({}, "newprovider", {"products": [{"asin": "B0CNY1YVDD", "itemName": "Compact Air Fryer"}]}),
+        {"output": {"products": []}, "raw": None, "_treg": {"outcome": "miss"}},
+    )
+    unknown = _client().amazon_search("air fryer", deadline_monotonic=_deadline())
+    miss = _client().amazon_search("air fryer", deadline_monotonic=_deadline())
+
+    assert unknown["status"] == "error"
+    assert "newprovider" in unknown["detail"]
+    assert (miss["status"], miss["data"]) == ("ok", [])
 
 
 @pytest.mark.parametrize("provider", ["anyapi", "harvestapi", "scrapecreators"])

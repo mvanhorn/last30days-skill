@@ -2746,12 +2746,12 @@ class TestAmazonOnTreg:
         )
 
     def _search_rows(self):
-        return {"rows": [
+        return {"output": {"products": [
             {"asin": f"B0TREGAF0{i}", "price": "$59.99", "rating": 4.6, "reviews": 7800 - i,
              "sponsored": False, "title": f"Brand{i} Air Fryer, {i} Qt",
              "url": f"https://www.amazon.com/Fryer/dp/B0TREGAF0{i}"}
             for i in range(4)
-        ]}
+        ]}}
 
     def _review_rows(self):
         return {"output": {"reviews": [
