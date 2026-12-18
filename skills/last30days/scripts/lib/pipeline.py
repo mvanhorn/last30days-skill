@@ -2915,6 +2915,40 @@ def _scoped_fetch_memo(fn: Callable[..., schema.Report]) -> Callable[..., schema
     return _wrapped
 
 
+def _subquery_stream_topic(
+    topic: str,
+    subquery: schema.SubQuery,
+    plan: schema.QueryPlan,
+    person_ctx: Any = None,
+) -> str:
+    """The topic a source searches for one subquery.
+
+    Most sources search the run topic, not the subquery's search text, so
+    their query expanders see the user's own words. In a person run that
+    topic is the person's name, which turned a planned company subquery
+    ("Weber grills company news") into one more search for the name, and a
+    pre-meeting brief came back with no company news at all. A person-run
+    subquery that does not name the person searches its own text instead;
+    the person-identity gate still decides what is kept.
+    """
+    if not getattr(plan, "person_run", False):
+        return topic
+    query = " ".join(str(subquery.search_query or "").split())
+    if not query:
+        return topic
+    name = str(getattr(person_ctx, "full_name", "") or topic)
+    name_tokens = re.findall(r"\w+", name.casefold())
+    if not name_tokens:
+        return topic
+    query_tokens = set(re.findall(r"\w+", query.casefold()))
+    # A person subquery names the whole person ("Heston Liebowitz Weber").
+    # The surname alone is not enough: a company can share it ("Dyson
+    # vacuum review" on a James Dyson run).
+    if all(token in query_tokens for token in name_tokens):
+        return topic
+    return query
+
+
 @_scoped_fetch_memo
 def run(
     *,
@@ -3652,6 +3686,7 @@ def run(
         stack.enter_context(podcasts.vtt_fast_fail_scope())
         executor = stack.enter_context(_abandoning_executor(max_workers=max_workers))
         for subquery in plan.subqueries:
+            stream_topic = _subquery_stream_topic(topic, subquery, plan, person_ctx)
             for source in subquery.sources:
                 if source not in available:
                     continue
@@ -3763,7 +3798,7 @@ def run(
                         rate_limited_sources=rate_limited_sources,
                         rate_limit_lock=rate_limit_lock,
                         web_backend=web_backend,
-                        raw_topic=topic,
+                        raw_topic=stream_topic,
                         subreddits=subreddits,
                         tiktok_hashtags=tiktok_hashtags,
                         tiktok_creators=tiktok_creators,
@@ -3855,7 +3890,7 @@ def run(
                         rate_limited_sources=rate_limited_sources,
                         rate_limit_lock=rate_limit_lock,
                         web_backend=web_backend,
-                        raw_topic=topic,
+                        raw_topic=_subquery_stream_topic(topic, subquery, plan, person_ctx),
                         subreddits=subreddits,
                         tiktok_hashtags=tiktok_hashtags,
                         tiktok_creators=tiktok_creators,
@@ -4404,6 +4439,8 @@ def run(
     clusters = diversify_clusters(
         cluster_candidates(ranked_candidates, plan), ranked_candidates, plan,
     )
+    if getattr(plan, "person_run", False):
+        clusters = _cap_person_amazon_clusters(clusters)
     if person_ctx is not None:
         # Background runs after ranking, so a page it keeps is never ranked,
         # and the person artifact is written only once it has finished.
@@ -6099,6 +6136,23 @@ def _fetch_person_posts(
     return in_window, artifact
 
 
+#: Most Amazon product clusters a person run ranks. Products are context for a
+#: person brief, not the lead: the rest stay in the per-source evidence.
+PERSON_AMAZON_CLUSTER_CAP = 2
+
+
+def _cap_person_amazon_clusters(clusters: list[schema.Cluster]) -> list[schema.Cluster]:
+    """In a person run, rank every other cluster first, then at most
+    PERSON_AMAZON_CLUSTER_CAP Amazon-only clusters. Amazon items bypass the
+    relevance check, so uncapped they outscore the person's own posts and
+    their company's news. Non-person runs keep the full Amazon lane."""
+    amazon = [c for c in clusters if schema.is_amazon_only_cluster(c)]
+    if not amazon:
+        return clusters
+    others = [c for c in clusters if not schema.is_amazon_only_cluster(c)]
+    return others + amazon[:PERSON_AMAZON_CLUSTER_CAP]
+
+
 def _merged_person_anchors(plan_anchors: list[str], person_anchors: list[str]) -> list[str]:
     """The plan's anchors followed by the person's, each once, ignoring case."""
     merged: list[str] = []
@@ -6883,7 +6937,7 @@ def _pinned_person_profile(config: dict[str, Any] | None) -> str | None:
     person_ctx = (config or {}).get("_person")
     if person_ctx is None:
         return None
-    if person_ctx.identity_status == person.IDENTITY_CONFIRMED:
+    if person_ctx.identity_usable:
         return person_ctx.linkedin_url or ""
     return ""
 

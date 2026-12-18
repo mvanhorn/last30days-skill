@@ -217,9 +217,16 @@ class PersonContext:
 
     @property
     def identity_trusted(self) -> bool:
-        """False for a hedged or uncertain identity: nothing from its profile
-        may become an anchor, a handle, or a source to read."""
-        return self.identity_status not in (IDENTITY_HEDGED, IDENTITY_UNCERTAIN)
+        """False for an uncertain identity: nothing from its profile may become
+        an anchor, a handle, or a source to read."""
+        return self.identity_status != IDENTITY_UNCERTAIN
+
+    @property
+    def identity_usable(self) -> bool:
+        """True when a LinkedIn profile was matched and is used: confirmed, or
+        the one exact-name match a name-only run found (hedged, which the
+        report labels a likely match)."""
+        return self.identity_status in (IDENTITY_CONFIRMED, IDENTITY_HEDGED)
 
     def to_dict(self) -> dict:
         """JSON-safe view for artifacts. Omits the email address."""
@@ -339,8 +346,12 @@ def discover_handles(ctx: PersonContext) -> dict:
     """X handle, GitHub user and personal site from the person's own links.
 
     Links from the person's block on the employer's bio page come before the
-    profile's listed websites, which count only for a confirmed identity. A
-    hedged or uncertain identity yields nothing. A link whose handle or host names the employer
+    profile's listed websites, which count only for a matched profile
+    (confirmed, or a name-only likely match). An
+    unchecked identity uses bio links only when the bio sits on a site the
+    user named (the --employer or work-email domain): a page found by a
+    company-name lookup may describe a namesake. An uncertain identity
+    yields nothing. A link whose handle or host names the employer
     (its name key or its domain) is the company's account and is skipped.
     Returns only what was found, e.g. ``{"x": ..., "github": ..., "site": ...}``.
     """
@@ -348,8 +359,12 @@ def discover_handles(ctx: PersonContext) -> dict:
 
     if not ctx.identity_trusted:
         return {}
-    links = list((ctx.bio or {}).get("links") or [])
-    if ctx.identity_status == IDENTITY_CONFIRMED:
+    confirmed = ctx.identity_usable
+    bio = ctx.bio or {}
+    bio_domain = str(bio.get("domain") or "")
+    user_named = any(same_or_subdomain(bio_domain, d) for d in (ctx.employer_domain, ctx.email_domain))
+    links = list(bio.get("links") or []) if confirmed or user_named else []
+    if confirmed:
         links += list((ctx.profile or {}).get("websites") or [])
     found: dict = {}
     for raw in links:

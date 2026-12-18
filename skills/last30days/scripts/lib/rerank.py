@@ -191,6 +191,12 @@ RESCUE_FLOOR_MAX = 40.0
 # with the engagement rescue without unbounded stacking.
 INTERACTION_FLOOR = 35.0
 
+# In a person run the person's own posts (LinkedIn, their videos) compete with
+# their X replies. A one-like "@friend thanks!" is relational colour, not the
+# lead: there the interaction floor needs at least this many likes, and a reply
+# below it keeps only the first-party floor (and its interaction tag).
+PERSON_REPLY_MIN_LIKES = 10
+
 # First-party survival floor. A post authored by a resolved handle must clear
 # the zero band regardless of which scoring path ran. The fallback path already
 # exempts it from the entity-miss penalty, but on the LLM rerank path the model
@@ -320,6 +326,15 @@ def rerank_candidates(
             )
             for item in candidate.source_items
         )]
+        # A company or product post whose own title or body names one of the
+        # person's anchors (their employer, its domain) is evidence about the
+        # person's context, so it is exempt from the entity-miss demotion that
+        # would otherwise hide it for not naming the person. A match only in a
+        # transcript or comment ("I'm Jesse Weber") earns no exemption.
+        if person_run:
+            for candidate in candidates:
+                if _anchor_in_own_text(candidate, plan.person_identity_anchors):
+                    candidate.metadata = {**(candidate.metadata or {}), PERSON_ANCHORED_KEY: True}
     handles = resolved_handles or set()
     shortlisted = candidates[:shortlist_size]
     primary_entity = _primary_entity(topic)
@@ -356,7 +371,7 @@ def rerank_candidates(
 
     _apply_first_party_floor(
         candidates, resolved_handles=handles, primary_entity=primary_entity, topic=topic,
-        primary_handle=primary_handle,
+        primary_handle=primary_handle, person_run=person_run,
     )
     _apply_engagement_rescue(
         candidates, primary_entity=primary_entity, resolved_handles=handles, topic=topic,
@@ -364,7 +379,7 @@ def rerank_candidates(
     )
     _apply_interaction_signal(
         candidates, resolved_handles=handles, primary_entity=primary_entity, topic=topic,
-        primary_handle=primary_handle,
+        primary_handle=primary_handle, person_run=person_run,
     )
 
     return sorted(candidates, key=candidate_sort_key)
@@ -437,6 +452,11 @@ def _build_prompt(
         # cap to the subject's own posts (which never name their own author).
         if author and author in handles:
             lines.append("  first_party: true (authored by the subject)")
+        elif _is_own_account_post(candidate):
+            if any((item.metadata or {}).get("is_reshare") for item in candidate.source_items):
+                lines.append("  first_party: true (shared by the subject; someone else wrote it)")
+            else:
+                lines.append("  first_party: true (authored by the subject)")
         if _is_capability_result(candidate):
             lines.append("  capability_search: true")
         if _is_grounding_exempt(candidate) and (
@@ -444,6 +464,8 @@ def _build_prompt(
             or any(item.source == "amazon" for item in candidate.source_items)
         ):
             lines.append("  keyword_matched_product: true")
+        if _is_person_anchored(candidate) and not (author and author in handles):
+            lines.append("  person_anchor: true (matches the person's employer or identity anchor)")
         return lines
 
     candidate_block = "\n".join(
@@ -465,6 +487,14 @@ def _build_prompt(
             "product keyword at retrieval and is also EXEMPT: its buyer reviews rarely "
             "name the brand.\n"
         )
+        if any(_is_person_anchored(candidate) for candidate in candidates):
+            grounding_hint += (
+                "EXCEPTION: this is research on a person. A candidate marked "
+                "`person_anchor: true` matched the person's employer or another identity anchor "
+                "and is EXEMPT from this cap: news and discussion about their company and its "
+                "products is part of the brief. Score it on how informative it is about the "
+                "person or their company.\n"
+            )
         if any(_is_capability_result(candidate) for candidate in candidates):
             grounding_hint += (
                 "EXCEPTION: the topic asks how to give the entity a capability. A candidate marked "
@@ -782,6 +812,7 @@ def _apply_interaction_signal(
     primary_entity: str = "",
     topic: str = "",
     primary_handle: str | None = None,
+    person_run: bool = False,
 ) -> None:
     """Float and tag first-party posts directed at another account. The relational
     tell (the subject personally engaging someone) is invisible to keyword and
@@ -802,8 +833,30 @@ def _apply_interaction_signal(
             c, resolved_handles=resolved_handles, primary_entity=primary_entity, subject_handles=subject
         ):
             continue
+        if person_run and _x_likes(c) < PERSON_REPLY_MIN_LIKES:
+            continue
         if c.final_score < INTERACTION_FLOOR:
             c.final_score = INTERACTION_FLOOR
+
+
+def _x_likes(candidate: schema.Candidate) -> int:
+    """The most likes on any of the candidate's X items (0 when unknown)."""
+    likes = 0
+    for item in candidate.source_items:
+        if item.source != "x":
+            continue
+        value = (item.engagement or {}).get("likes")
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            likes = max(likes, int(value))
+    return likes
+
+
+def _is_own_account_post(candidate: schema.Candidate) -> bool:
+    """True when every item came from the person's own resolved account
+    (their LinkedIn posts, GitHub activity), marked ``identity_anchor``."""
+    return bool(candidate.source_items) and all(
+        (item.metadata or {}).get("identity_anchor") is True for item in candidate.source_items
+    )
 
 
 def _apply_first_party_floor(
@@ -813,6 +866,7 @@ def _apply_first_party_floor(
     primary_entity: str = "",
     topic: str = "",
     primary_handle: str | None = None,
+    person_run: bool = False,
 ) -> None:
     """Floor on-topic first-party posts above the zero band, on any scoring path.
 
@@ -823,6 +877,18 @@ def _apply_first_party_floor(
     account always is); every first-party post still has its entity-miss
     marker cleared below, so none is pruned for omitting its author's name.
     """
+    if person_run:
+        # The person's own posts from accounts other than X earn the same
+        # floor as their X posts, so a reply cannot outrank them on the floor
+        # alone; ties then break on engagement.
+        for c in candidates:
+            if (
+                _is_own_account_post(c)
+                and not _is_repo_snapshot_candidate(c)
+                and not schema.candidate_out_of_window(c)
+                and c.final_score < FIRST_PARTY_FLOOR
+            ):
+                c.final_score = FIRST_PARTY_FLOOR
     if not resolved_handles:
         return
     subject = _subject_handles(primary_handle, topic)
@@ -1156,6 +1222,15 @@ def _fallback_tuple(
         if _is_repo_snapshot_candidate(candidate):
             return max(0.0, min(100.0, score)), "fallback-local-score (repo snapshot)"
         return max(0.0, min(100.0, score)), _FIRST_PARTY_FALLBACK_EXPLANATION
+    # The person's own posts from a resolved non-X account (their LinkedIn
+    # posts, GitHub activity) are first-party for the same reason: nobody
+    # names themselves in their own post.
+    if _is_own_account_post(candidate):
+        # A repo card keeps the exemption but is not a post, so no credit.
+        if _is_repo_snapshot_candidate(candidate):
+            return max(0.0, min(100.0, score)), "fallback-local-score (repo snapshot)"
+        score += FIRST_PARTY_AUTHOR_CREDIT
+        return max(0.0, min(100.0, score)), _FIRST_PARTY_FALLBACK_EXPLANATION
     # Grounding-exempt evidence (currently Amazon): the adapter gated these
     # against the model-supplied keyword before they existed, so the
     # entity-miss demotion below would punish them for a match they were
@@ -1167,6 +1242,10 @@ def _fallback_tuple(
     # docs/solutions/logic-errors/entity-grounding-full-phrase-false-demotion.md
     if _is_grounding_exempt(candidate):
         return max(0.0, min(100.0, score)), "fallback-local-score (grounding-exempt source)"
+    # A person-run candidate already passed the identity gate on the person's
+    # anchors (employer, domain, profile URL); see rerank_candidates.
+    if _is_person_anchored(candidate):
+        return max(0.0, min(100.0, score)), "fallback-local-score (person identity anchor)"
     # A capability-only search on an enablement plan finds the tools that give
     # the host the capability; they rarely name the host, and need not.
     if _is_capability_result(candidate):
@@ -1222,6 +1301,63 @@ def _is_grounding_exempt(candidate: schema.Candidate) -> bool:
         isinstance(item.metadata, dict) and item.metadata.get("grounding_exempt")
         for item in candidate.source_items
     )
+
+
+#: Candidate.metadata flag for a person-run candidate that passed the person
+#: identity gate, so it counts as grounded without naming the person.
+PERSON_ANCHORED_KEY = "person_identity_anchored"
+
+
+def _is_person_anchored(candidate: schema.Candidate) -> bool:
+    return bool((candidate.metadata or {}).get(PERSON_ANCHORED_KEY))
+
+
+def _authored_body(item: schema.SourceItem) -> str:
+    """The item's body without the text normalizers append from other people:
+    video transcripts, spoken captions and top comments. A passing mention
+    there ("I'm Jesse Weber") is not the item naming the anchor."""
+    body = item.body or ""
+    metadata = item.metadata or {}
+    appended: list[str] = []
+    transcript = metadata.get("transcript_snippet")
+    if isinstance(transcript, str):
+        appended.append(transcript)
+    if metadata.get("spoken_caption") and item.snippet:
+        appended.append(item.snippet)
+    for comment in metadata.get("top_comments") or []:
+        if isinstance(comment, str):
+            appended.append(comment)
+        elif isinstance(comment, dict):
+            for key in ("excerpt", "text"):
+                value = comment.get(key)
+                if isinstance(value, str):
+                    appended.append(value.strip())
+    # Normalizers append these after the written text, so peel them off the
+    # end only; the same words inside the written text stay.
+    pieces = sorted({t for t in appended if t}, key=len, reverse=True)
+    body = body.rstrip()
+    trimmed = True
+    while trimmed:
+        trimmed = False
+        for text in pieces:
+            if body.endswith(text):
+                body = body[: -len(text)].rstrip()
+                trimmed = True
+                break
+    return body
+
+
+def _anchor_in_own_text(candidate: schema.Candidate, anchors: list[str]) -> bool:
+    """True when an anchor appears in the candidate's or an item's title or body."""
+    parts = [candidate.title or ""]
+    for item in candidate.source_items:
+        parts.extend([item.title or "", _authored_body(item)])
+    text = " ".join(re.findall(r"\w+", " ".join(parts).casefold()))
+    for anchor in anchors:
+        phrase = " ".join(re.findall(r"\w+", str(anchor or "").casefold()))
+        if phrase and re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", text):
+            return True
+    return False
 
 
 #: Candidate.metadata flag for a result of a capability-only search on an

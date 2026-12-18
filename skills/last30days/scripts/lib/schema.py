@@ -182,6 +182,11 @@ class Cluster:
             raise ValueError("representative_ids must be a subset of candidate_ids")
 
 
+def is_amazon_only_cluster(cluster: Cluster) -> bool:
+    """True when every source behind the cluster is Amazon."""
+    return bool(cluster.sources) and set(cluster.sources) == {"amazon"}
+
+
 RunOutcomeState = Literal[
     "ok",
     "no-results",

@@ -16,6 +16,8 @@ import time
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
+import pytest
+
 import last30days as cli
 from lib import deepline, employer_site, http
 
@@ -164,6 +166,68 @@ def test_company_x_account_is_not_a_derived_handle(monkeypatch):
     assert _person(run_mock).derived_handles == {"site": "https://danaokafor.example"}
 
 
+NO_LINKEDIN = {"DEEPLINE_API_KEY": ""}
+BIO_LINKS = ["https://x.com/dana_bio", "https://github.com/dana-bio", "https://danabio.example"]
+
+
+def _unchecked_bio_run(monkeypatch, employer_args, bio_domain):
+    bio = dict(NO_BIO, status="found", url=f"https://{bio_domain}/team/dana-okafor" if bio_domain else "",
+               links=list(BIO_LINKS), domain=bio_domain)
+    rc, err, run_mock, _ = _run_main(
+        monkeypatch, [NAME, *employer_args, "--plan", PLAN_WITH_X],
+        bio=bio, config=NO_LINKEDIN, host_env=HOSTED,
+    )
+    assert rc is None, err
+    person = _person(run_mock)
+    assert person.identity_status == "not checked"
+    return run_mock, person
+
+
+def test_unchecked_identity_takes_handles_from_a_bio_on_the_named_employer_site(monkeypatch):
+    run_mock, person = _unchecked_bio_run(monkeypatch, ["--employer", EMPLOYER], "northwind.example")
+    assert run_mock.call_args.kwargs["x_handle"] == "dana_bio"
+    assert run_mock.call_args.kwargs["github_user"] == "dana-bio"
+    assert person.derived_handles["x"] == "dana_bio"
+
+
+def test_unchecked_identity_takes_handles_from_a_bio_under_the_work_email_domain(monkeypatch):
+    run_mock, _ = _unchecked_bio_run(
+        monkeypatch, ["--employer", "Northwind Freight", "--email", "dana@northwind.example"], "team.northwind.example",
+    )
+    assert run_mock.call_args.kwargs["x_handle"] == "dana_bio"
+
+
+@pytest.mark.parametrize("employer_args, bio_domain", [
+    (["--employer", "Northwind Freight"], "northwind-freight.example"),
+    (["--employer", EMPLOYER], "evilnorthwind.example"),
+    (["--employer", EMPLOYER], ""),
+])
+def test_unchecked_identity_takes_no_handles_from_a_bio_the_user_did_not_name(monkeypatch, employer_args, bio_domain):
+    run_mock, person = _unchecked_bio_run(monkeypatch, employer_args, bio_domain)
+    assert run_mock.call_args.kwargs["x_handle"] is None
+    assert run_mock.call_args.kwargs["github_user"] is None
+    assert person.derived_handles == {}
+    assert person.bio["links"] == BIO_LINKS
+
+
+def test_confirmed_identity_takes_handles_from_a_looked_up_company_bio(monkeypatch):
+    find_bio = _bio_by_domain({
+        "okaforstudio.example": dict(
+            NO_BIO, status="found", url="https://okaforstudio.example/about", domain="okaforstudio.example",
+            links=["https://x.com/dana_studio"],
+        ),
+    })
+    rc, err, run_mock, _ = _run_main(
+        monkeypatch, [NAME, "--employer", EMPLOYER, "--linkedin", PROFILE_URL, "--plan", PLAN_WITH_X],
+        bio=find_bio, host_env=HOSTED, profile=_full_profile(),
+    )
+    assert rc is None, err
+    person = _person(run_mock)
+    assert person.identity_status == "confirmed"
+    assert person.bio["domain"] == "okaforstudio.example"
+    assert run_mock.call_args.kwargs["x_handle"] == "dana_studio"
+
+
 def test_person_run_with_no_handles_passes_the_x_handle_gate(monkeypatch):
     rc, err, run_mock, _ = _run_main(
         monkeypatch, [NAME, "--employer", EMPLOYER, "--plan", PLAN_WITH_X], host_env=HOSTED,
@@ -260,7 +324,7 @@ def test_run_without_person_flags_has_no_resolve_step(monkeypatch):
 TREG = "https://treg.to/call"
 
 
-def test_hedged_name_only_run_takes_no_handles_from_the_profile(monkeypatch):
+def test_a_name_only_likely_match_feeds_its_handles_to_the_lanes(monkeypatch):
     raw = _profile(["https://x.com/danaokafor", "https://github.com/dokafor", "https://danaokafor.example"])
     treg_answers = {
         f"{TREG}/treg.linkedin.search.people": {
@@ -280,12 +344,11 @@ def test_hedged_name_only_run_takes_no_handles_from_the_profile(monkeypatch):
     assert requests == [f"{TREG}/treg.linkedin.search.people", f"{TREG}/treg.linkedin.user.profile"]
     person = _person(run_mock)
     assert person.identity_status == "hedged"
-    assert person.anchors == []
-    assert person.linkedin_url == ""
-    assert person.derived_handles == {}
+    assert person.linkedin_url == PROFILE_URL
+    assert "Northwind Freight" in person.anchors
     assert person.profile["current_roles"][0]["company"] == "Northwind Freight"
-    assert run_mock.call_args.kwargs["x_handle"] is None
-    assert run_mock.call_args.kwargs["github_user"] is None
+    assert run_mock.call_args.kwargs["x_handle"] == "danaokafor"
+    assert run_mock.call_args.kwargs["github_user"] == "dokafor"
     assert "identity: hedged" in err
 
 
@@ -498,7 +561,7 @@ def test_a_personal_link_on_a_former_employers_site_is_read_only_as_an_author_ch
     assert person.feed_posts == []
 
 
-def test_a_hedged_identity_makes_no_site_or_feed_requests(monkeypatch):
+def test_a_name_only_likely_match_reads_its_company_site_and_own_site(monkeypatch):
     raw = _full_profile(websites=["https://danaokafor.example/", "https://danaokafor.substack.com/"])
     treg_answers = {
         f"{TREG}/treg.linkedin.search.people": {
@@ -519,10 +582,9 @@ def test_a_hedged_identity_makes_no_site_or_feed_requests(monkeypatch):
     )
     assert rc is None, err
     assert _person(run_mock).identity_status == "hedged"
-    assert [call.get("domain") for call in find_bio.calls] == [None]
-    assert site.call_count == 0
-    assert read_feed.calls == []
-    assert _person(run_mock).feed_posts == []
+    assert [call.get("domain") for call in find_bio.calls][0] is None
+    assert len(find_bio.calls) == 2
+    assert site.call_count == 1
 
 
 def test_a_slow_bio_lane_times_out_cleanly_after_a_slow_linkedin_lane(monkeypatch):
