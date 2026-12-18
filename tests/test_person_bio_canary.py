@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import subprocess
+import sys
 from pathlib import Path
 from unittest import mock
 
@@ -13,6 +14,8 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "person_bio_canary.py"
 _spec = importlib.util.spec_from_file_location("person_bio_canary", SCRIPT)
 canary = importlib.util.module_from_spec(_spec)
+# dataclasses looks the module up in sys.modules while the class is built.
+sys.modules[_spec.name] = canary
 _spec.loader.exec_module(canary)
 
 CONFIRMED_ENGINE = """# last30days
