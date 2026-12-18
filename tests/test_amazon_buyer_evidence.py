@@ -262,3 +262,40 @@ def test_no_better_rated_match_keeps_the_brand_leader():
         product["short_name"] = product["name"]
     targets = amazon.select_enrichment_targets(pool, limit=3, keyword="Ninja Creami Deluxe")
     assert [t["asin"] for t in targets] == ["N1", "N2", "N3"]
+
+
+def _treg_fixture_pool(keyword):
+    import json
+    from pathlib import Path
+
+    payload = json.loads((Path(__file__).parent / "fixtures" / "treg" / "amazon_search.json")
+                         .read_text())
+    rows = payload["output"]
+    rows = rows if isinstance(rows, list) else rows.get("products") or rows.get("data")
+    records = {"records": [amazon.treg_search_record(row) for row in rows]}
+    return amazon.parse_search_response(records, keyword, domain="https://www.amazon.com")
+
+
+def test_full_title_treg_rows_still_rank_the_named_model():
+    """Full-title treg rows carry no brand; the title's lead word stands in."""
+    pool = _treg_fixture_pool("Ninja Crispi")
+    assert not any(p.get("brand") for p in pool if p["name"].startswith("Ninja"))
+    assert amazon.infer_brand(pool, "Ninja Crispi") == "Ninja"
+    targets = amazon.select_enrichment_targets(pool, limit=3, keyword="Ninja Crispi")
+    assert "Crispi" in targets[0]["name"]
+    assert all(t["name"].startswith("Ninja") for t in targets)
+
+
+def test_full_title_category_query_keeps_rating_order():
+    pool = _treg_fixture_pool("air fryer")
+    assert amazon.infer_brand(pool, "air fryer") == ""
+    targets = amazon.select_enrichment_targets(pool, limit=3, keyword="air fryer")
+    assert [t["asin"] for t in targets] == [p["asin"] for p in pool[:3]]
+
+
+def test_a_mid_title_word_is_not_a_brand():
+    pool = [
+        _product("K1", "Kids Lunch Box Leakproof", brand="", ratings=500),
+        _product("K2", "Bentgo Kids Lunch Box", brand="", ratings=900),
+    ]
+    assert amazon.infer_brand(pool, "kids lunch box") == ""

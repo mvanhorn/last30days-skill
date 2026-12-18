@@ -607,7 +607,35 @@ def infer_brand(products: Sequence[Dict[str, Any]], keyword: str) -> str:
         if matched:
             # First spelling wins, so the result is deterministic across runs.
             candidates.setdefault(brand.lower(), brand)
-    return next(iter(candidates.values())) if len(candidates) == 1 else ""
+    if candidates:
+        return next(iter(candidates.values())) if len(candidates) == 1 else ""
+    return _name_led_brand(products, keyword_tokens)
+
+
+def _name_led_brand(products: Sequence[Dict[str, Any]], keyword_tokens: set) -> str:
+    """Find the brand in full listing titles when no record carries one.
+
+    treg rows with a full title ("Ninja Crispi Glass Air Fryer, ...") have no
+    ``brand`` field, which would leave a brand topic unguarded and its review
+    pulls on the most-rated rivals. A brand leads its own titles and appears
+    nowhere else, while a category word ("kids" in "Bentgo Kids Lunch Box")
+    turns up mid-title too, so only a keyword word that starts some brandless
+    title and sits in no title's middle counts. Exactly one may qualify.
+    """
+    found: Dict[str, str] = {}
+    blocked: set = set()
+    for product in products:
+        name = str(product.get("name") or "").strip()
+        tokens = re.findall(r"[a-z0-9]+", name.lower())
+        if not tokens:
+            continue
+        blocked.update(tokens[1:])
+        lead = tokens[0]
+        if (not str(product.get("brand") or "").strip() and lead in keyword_tokens
+                and len(lead) > 2 and lead not in _MODEL_FILLER):
+            found.setdefault(lead, name.split()[0])
+    names = [word for lead, word in found.items() if lead not in blocked]
+    return names[0] if len(names) == 1 else ""
 
 
 def select_enrichment_targets(
