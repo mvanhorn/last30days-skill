@@ -508,3 +508,11 @@ def test_runbook_sends_amazon_on_a_person_topic_only_for_an_employer_product():
     # The host relies on --diagnose, never on reading .env for the disclosure.
     availability = step[step.index("**Availability first.**"):].split("\n", 1)[0]
     assert "amazon_backend" in availability and ".env" not in availability
+
+
+def test_runbook_names_linkedin_only_for_professional_topics():
+    from tests.skill_contract import reference_text
+
+    runbook = reference_text("research-runbook")
+    primary = next(line for line in runbook.splitlines() if line.startswith("- **Primary: include every"))
+    assert "Name `linkedin` only for professional topics" in primary
