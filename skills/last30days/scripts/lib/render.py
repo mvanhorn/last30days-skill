@@ -3105,7 +3105,9 @@ def _person_profile_block(report: schema.Report) -> list[str]:
     trusted = not (hedged or uncertain)
     if not uncertain:
         out.extend(_person_career_lines(profile))
-        headline = _person_text(profile.get("headline"), _PERSON_HEADLINE_CHARS)
+        headline = _person_text(
+            person_privacy.sanitize_headline(profile.get("headline")), _PERSON_HEADLINE_CHARS
+        )
         if headline:
             out.append(f"- LinkedIn headline: {headline}")
 
@@ -3213,7 +3215,7 @@ def _person_profile_block(report: schema.Report) -> list[str]:
                 (_person_date(post.get("date")) or "undated")
                 + (" (reshare)" if post.get("is_reshare") else "")
             ]
-            text = _person_text(post.get("text"), _PERSON_POST_CHARS)
+            text = _person_text(person_privacy.sanitize_text(post.get("text")), _PERSON_POST_CHARS)
             link = _markdown_url_link(str(post.get("url") or ""))
             parts.extend(part for part in (text, link) if part)
             out.append("  - " + " | ".join(parts))

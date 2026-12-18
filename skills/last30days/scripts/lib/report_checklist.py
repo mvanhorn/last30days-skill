@@ -192,13 +192,20 @@ def _person_profile_block(rendered: str) -> str:
 
 # The block's own lines, as render.py prints them.
 _PERSON_CONFIRMED = re.compile(r"^- Identity basis: ", re.MULTILINE)
-# A confirmed block carries profile facts; an employer-anchored run whose
-# LinkedIn read failed or was skipped has a basis line but none of these.
-_PERSON_PROFILE_FACTS = re.compile(r"^- (?:Current role|LinkedIn headline|Earlier roles)\b", re.MULTILINE)
+# A confirmed block carries profile facts: LinkedIn career lines or a bio
+# from the employer's or the person's own site. An employer-anchored run with
+# neither has a basis line but none of these.
+_PERSON_PROFILE_FACTS = re.compile(
+    r"^- (?:(?:Current role|LinkedIn headline|Earlier roles)\b|Bio: |Bio from the person's own site\b)",
+    re.MULTILINE,
+)
 _PERSON_HEDGED = re.compile(r"^- Identity: likely match, not confirmed\.", re.MULTILINE)
 # A basis naming a past role that ended recently (person_linkedin._verify).
 _PERSON_PAST_ROLE = re.compile(r"^- Identity basis: .*\brecent position matches\b", re.MULTILINE)
 _PERSON_POSTS_READ = re.compile(r"^- LinkedIn: checked, posts read\b", re.MULTILINE)
+# render.py appends this to the LinkedIn line when the person lookups ran out
+# of time; a posts read cut short supports no quiet claim.
+_PERSON_TIMED_OUT = re.compile(r"^- LinkedIn: .*\bThe person lookups timed out\b", re.MULTILINE)
 _PERSON_NONE_IN_WINDOW = re.compile(
     r"^- LinkedIn posts in the window: 0\. First-party items in the window \([^)]*\): 0\.$",
     re.MULTILINE,
@@ -218,8 +225,8 @@ def _person_lines(rendered: str) -> list[str]:
     hedged = not anchored and bool(_PERSON_HEDGED.search(block))
     if anchored and not confirmed:
         opening = (
-            f"• Person bio: {heading} has no profile facts (the LinkedIn read failed or was "
-            "skipped). Open with the person as the user named them and say their career could "
+            f"• Person bio: {heading} has no profile facts: no career lines or bio were found for this "
+            "person. Open with the person as the user named them and say their career could "
             "not be read; state no role, start date or employer history."
         )
     elif confirmed:
@@ -255,6 +262,7 @@ def _person_lines(rendered: str) -> list[str]:
     quiet = (
         confirmed
         and _PERSON_POSTS_READ.search(block)
+        and not _PERSON_TIMED_OUT.search(block)
         and _PERSON_NONE_IN_WINDOW.search(block)
         and not _PERSON_FEED_IN_WINDOW.search(block)
     )

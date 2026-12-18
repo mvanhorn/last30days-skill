@@ -7,6 +7,8 @@ details (an email address, a phone number, a street address or PO box),
 names a family relation, or states net worth or personal wealth. Whole
 sentences go, not just the matched words, so no "reach me at" stub is left.
 
+``sanitize_headline`` does the same for each clause of a headline.
+
 ``city_or_metro`` narrows a location to its first part, a city or metro
 ("Seattle, Washington" -> "Seattle"), and returns "" for anything that looks
 like a street address or is not recognizable as a place name.
@@ -108,6 +110,20 @@ def sanitize_text(text: Any) -> str:
         if kept:
             lines.append(" ".join(kept))
     return "\n".join(lines)
+
+
+# A LinkedIn headline is a run of clauses ("Founder at Acme | email | phone")
+# rather than sentences, so each clause is checked on its own.
+_HEADLINE_CLAUSE_RE = re.compile(r"\s*[|\u2022\u00b7;]\s*")
+
+
+def sanitize_headline(text: Any) -> str:
+    """``text`` split on headline separators (|, bullets, ;), each clause
+    sanitized, and the clauses left rejoined with " | "."""
+    if not isinstance(text, str):
+        return ""
+    kept = [sanitize_text(clause).strip() for clause in _HEADLINE_CLAUSE_RE.split(text)]
+    return " | ".join(clause for clause in kept if clause)
 
 
 _STREET_WORD_RE = re.compile(

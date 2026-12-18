@@ -533,4 +533,41 @@ def test_a_slow_bio_lane_times_out_cleanly_after_a_slow_linkedin_lane(monkeypatc
     assert person.linkedin_status == "checked"
     assert person.timed_out is True
     assert person.personal_site == {}
-    assert "bio page: timed out" in err
+    # Only the own-site lane was still running; the employer bio finished.
+    assert "bio page: not found" in err
+
+
+def test_a_linkedin_lookup_still_running_at_the_deadline_leaves_the_identity_uncertain(monkeypatch):
+    monkeypatch.setattr(cli, "PERSON_RESOLVE_SECONDS", 0.5)
+    monkeypatch.setattr(deepline, "MIN_ATTEMPT_SECONDS", 0.0)
+    rc, err, run_mock, _ = _run_main(
+        monkeypatch, [NAME, "--employer", EMPLOYER, "--plan", PLAN_WITH_X],
+        host_env=HOSTED, profile_delay=3.0,
+    )
+    assert rc is None, err
+    person = _person(run_mock)
+    assert person.timed_out is True
+    assert person.identity_status == "uncertain"
+    assert person.identity_reason == "the LinkedIn lookup timed out"
+
+
+def test_a_slow_own_site_lane_does_not_relabel_a_finished_bio_as_timed_out(monkeypatch):
+    monkeypatch.setattr(cli, "PERSON_RESOLVE_SECONDS", 1.0)
+    monkeypatch.setattr(deepline, "MIN_ATTEMPT_SECONDS", 0.0)
+    release = threading.Event()
+
+    def slow_site(*args, **kwargs):
+        release.wait(5)
+        return dict(NO_SITE)
+
+    try:
+        rc, err, run_mock, _ = _run_main(
+            monkeypatch, [NAME, "--employer", EMPLOYER, "--linkedin", PROFILE_URL, "--plan", PLAN_WITH_X],
+            websites=["https://danaokafor.example/"], host_env=HOSTED, site=slow_site,
+        )
+    finally:
+        release.set()
+    assert rc is None, err
+    person = _person(run_mock)
+    assert person.timed_out is True, err
+    assert person.bio["status"] == "not found"

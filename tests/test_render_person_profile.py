@@ -607,3 +607,25 @@ def test_the_dana_okafor_fixture_renders_the_full_profile_shape():
     ]
     for private in ("614-555-0142", "937-555-0110", "personal.example", "Married", "kids"):
         assert private not in block
+
+
+def test_a_headline_with_contact_details_keeps_only_its_work_clauses():
+    person_profile = _profile()
+    person_profile["profile"]["headline"] = (
+        "Founder at Acme | dana@gmail.com | +1 614 555 0142 \u2022 Freight nerd"
+    )
+    block = _plain(_block(render.render_compact(_report(person_profile))))
+    [headline] = _lines(block, "- LinkedIn headline:")
+    assert "Founder at Acme" in headline and "Freight nerd" in headline
+    assert "dana@gmail.com" not in block
+    assert "614 555 0142" not in block
+
+
+def test_an_older_linkedin_post_with_a_phone_number_drops_that_sentence():
+    person_profile = _profile()
+    person_profile["older_posts"][0]["text"] = (
+        "Our cold-chain lanes cut dwell time by a third. Call me at 614-555-0142."
+    )
+    block = _plain(_block(render.render_compact(_report(person_profile))))
+    assert "614-555-0142" not in block
+    assert "Our cold-chain lanes cut dwell time by a third." in block

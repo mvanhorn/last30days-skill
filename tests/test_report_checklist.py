@@ -115,10 +115,47 @@ def test_person_rules_leave_the_other_checklist_lines_unchanged():
 def test_anchored_run_without_a_profile_states_no_role():
     block = _person_checklist(
         identity_status="not checked", linkedin_status="failed", match_basis=[],
-        profile={}, posts_read=False,
+        profile={}, bio={}, posts_read=False,
     )
     opening = _bullet(block, "Person bio:")
     assert "has no profile facts" in opening
     assert "state no role" in opening
     assert "bold lead" not in block
     assert "real date" not in block
+
+
+def test_anchored_run_without_a_profile_does_not_blame_linkedin():
+    block = _person_checklist(
+        identity_status="not checked", linkedin_status="no key", match_basis=[],
+        profile={}, bio={}, posts_read=False,
+    )
+    opening = _bullet(block, "Person bio:")
+    assert "no career lines or bio were found for this person" in opening
+    assert "LinkedIn read failed" not in opening
+
+
+def test_a_trusted_bio_without_a_linkedin_profile_counts_as_profile_facts():
+    block = _person_checklist(
+        identity_status="not checked", linkedin_status="no key", match_basis=[],
+        profile={}, posts_read=False,
+    )
+    opening = _bullet(block, "Person bio:")
+    assert "state no role" not in opening
+    assert "bold lead" in opening
+    assert "start date only when the block gives one" in opening
+
+
+def test_a_bio_from_the_persons_own_site_counts_as_profile_facts():
+    rendered = render.render_compact(_report(_profile(
+        identity_status="not checked", linkedin_status="no key", match_basis=[],
+        profile={}, bio={}, posts_read=False,
+        personal_site={"url": "https://danaokafor.example/", "bio": "Dana Okafor builds routing tools."},
+    )))
+    assert "- Bio from the person's own site" in rendered
+    assert "state no role" not in _bullet(_checklist(rendered), "Person bio:")
+
+
+def test_quiet_is_ruled_out_when_the_person_lookups_timed_out():
+    quiet = _bullet(_person_checklist(timed_out=True, posts_read=True), "quiet")
+    assert "Do not call the person quiet" in quiet
+    assert "say so once" not in quiet

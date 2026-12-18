@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from lib import http, person, person_linkedin
+from lib import health, http, person, person_linkedin
 
 NAME = "Dana Okafor"
 EMPLOYER = "Northwind Freight:northwind.example"
@@ -1126,3 +1126,64 @@ class TestSuppliedName:
         assert ctx.identity_status == "confirmed"
         assert ctx.linkedin_url == TREG_URL
         assert "Lee Park" in ctx.linkedin_mismatch
+
+
+class TestReviewFixes:
+    def test_stored_headline_drops_its_contact_clauses(self, fake):
+        profile = _profile(GIVEN_URL, "Northwind Freight")
+        profile["result"]["data"]["element"]["headline"] = (
+            "Founder at Acme | dana@gmail.com | +1 614 555 0142"
+        )
+        fake(profiles={GIVEN_URL: profile})
+        ctx = _ctx(linkedin=GIVEN_URL)
+        _resolve(ctx, DEEPLINE_KEY)
+        assert ctx.profile["headline"] == "Founder at Acme"
+        serialized = json.dumps(ctx.to_dict())
+        assert "dana@gmail.com" not in serialized
+        assert "614 555 0142" not in serialized
+
+    def test_a_supplied_url_is_not_read_through_deepline_when_linkedin_is_excluded(self, fake):
+        http_fake = fake(profiles={GIVEN_URL: _profile(GIVEN_URL, "Northwind Freight")})
+        ctx = _ctx(linkedin=GIVEN_URL)
+        _resolve(ctx, {**DEEPLINE_KEY, "EXCLUDE_SOURCES": "linkedin"})
+        assert http_fake.calls == []
+        assert ctx.profile == {}
+        assert ctx.linkedin_status != "checked"
+
+    def test_a_supplied_url_is_not_read_through_scrapecreators_when_linkedin_is_excluded(self, fake):
+        http_fake = fake(sc_profile={"success": True, "name": "Dana Okafor", "recentPosts": []})
+        ctx = _ctx(linkedin=GIVEN_URL)
+        _resolve(ctx, {**SC_KEY, "EXCLUDE_SOURCES": "linkedin"})
+        assert http_fake.calls == []
+        assert ctx.profile == {}
+
+    def test_an_exact_name_row_naming_the_employer_that_fails_to_read_blocks_confirmation(self, fake):
+        http_fake = fake(
+            treg_company_people=[
+                _row(ROW_A, "VP at Northwind Freight"), _row(ROW_B, "Driver at Northwind Freight"),
+            ],
+            treg_profiles={
+                _handle(ROW_A): _routed(current=[_role("Northwind Freight", "VP", "2024", "Present")]),
+            },
+        )
+        ctx = _ctx(employer=EMPLOYER)
+        _found(ctx, TREG_OPTED_IN)
+        assert http_fake.treg_profile_reads == [_handle(ROW_A), _handle(ROW_B)]
+        assert ctx.identity_status == "uncertain"
+        assert ctx.linkedin_url == ""
+        assert ctx.profile == {}
+
+    def test_a_timed_out_company_search_skips_the_name_only_search(self, monkeypatch):
+        searches: list[dict] = []
+
+        def request(method, url, headers=None, json_data=None, **kwargs):
+            if url == TREG_LOOKUP:
+                searches.append(dict(json_data or {}))
+                raise http.HTTPError("timed out", outcome_state=health.TIMEOUT)
+            raise AssertionError(f"unexpected request to {url}")
+
+        monkeypatch.setattr(http, "request", request)
+        ctx = _ctx(employer=EMPLOYER)
+        _found(ctx, TREG_OPTED_IN)
+        assert searches == [{"first_name": "Dana", "last_name": "Okafor", "company": "Northwind Freight"}]
+        assert ctx.linkedin_status == "failed"

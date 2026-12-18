@@ -4022,7 +4022,9 @@ def _resolve_person(
         isinstance(bio, dict) and bio.get("status") == employer_site.FOUND
     ):
         bio = company
-    if not (isinstance(bio, dict) and bio.get("status") == employer_site.FOUND) and pending & {"bio", "company", "own"}:
+    # Only a bio lane still running can leave the bio unknown; a slow own-site
+    # lane never relabels a finished employer bio.
+    if not (isinstance(bio, dict) and bio.get("status") == employer_site.FOUND) and pending & {"bio", "company"}:
         bio = dict(bio if isinstance(bio, dict) else _NO_BIO, status=employer_site.TIMEOUT)
     if isinstance(bio, dict):
         ctx.bio = _stored_bio(bio)
@@ -4033,6 +4035,8 @@ def _resolve_person(
         ctx.timed_out = True
         if "linkedin" in pending and ctx.linkedin_status is None:
             ctx.set_linkedin_status(person.LINKEDIN_FAILED)
+        if "linkedin" in pending and ctx.identity_status == person.IDENTITY_NOT_CHECKED:
+            ctx.set_identity(person.IDENTITY_UNCERTAIN, "the LinkedIn lookup timed out")
         sys.stderr.write(
             f"[Person] Resolve step hit its {PERSON_RESOLVE_SECONDS:g}s deadline; "
             f"continuing without: {', '.join(sorted(pending))}\n"

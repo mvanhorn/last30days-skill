@@ -565,8 +565,17 @@ def _child_text(node: ElementTree.Element, *names: str) -> str:
 
 def _author(node: ElementTree.Element) -> str:
     """The author's name on an item or feed, or "". An RSS ``author`` is
-    often "address (Name)"; a bare address names no one."""
-    text = _child_text(node, "creator", "author", "managingeditor")
+    often "address (Name)"; a bare address names no one. An Atom ``author``
+    holds ``name``, ``uri`` and ``email`` children; only its ``name`` counts."""
+    text = ""
+    for child in node:
+        if _local(child.tag) in ("creator", "author", "managingeditor"):
+            if any(_local(part.tag) == "name" for part in child):
+                text = _child_text(child, "name")
+            else:
+                text = " ".join("".join(child.itertext()).split())
+            if text:
+                break
     match = _PARENTHESIZED_RE.search(text)
     if match:
         text = match.group(1).strip()

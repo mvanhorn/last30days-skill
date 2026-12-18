@@ -103,8 +103,11 @@ def scrapecreators_allowed(
     ctx: PersonContext, config: dict, requested_sources: Iterable[str] | None = None,
 ) -> bool:
     """The ScrapeCreators fallback: no Deepline key, a ScrapeCreators key, and
-    LinkedIn opted in or a URL supplied (which is consent to read that one)."""
+    LinkedIn opted in or a URL supplied (which is consent to read that one).
+    LinkedIn in EXCLUDE_SOURCES wins, even over a supplied URL."""
     if deepline.is_available(config) or not str(config.get("SCRAPECREATORS_API_KEY") or "").strip():
+        return False
+    if "linkedin" in env.exclude_sources(config):
         return False
     return bool(ctx.linkedin_url) or linkedin_opted_in(config, requested_sources)
 
@@ -393,7 +396,7 @@ def _store_profile(ctx: PersonContext, profile: dict, source: str) -> None:
         links = [{"url": url, "provenance": deepline.LINK_PERSONAL} for url in websites]
     ctx.profile = {
         "source": source,
-        "headline": profile.get("headline") or "",
+        "headline": person_privacy.sanitize_headline(profile.get("headline")),
         "about": person_privacy.sanitize_text(profile.get("about")),
         "location": person_privacy.city_or_metro(profile.get("city") or profile.get("location")),
         "current_roles": [_stored_role(role) for role in profile.get("current_roles") or []],
@@ -661,6 +664,10 @@ class _TregSearch:
         self.tried: set[str] = set(tried)
         self.rejected = False
         self.failed = False
+        # A treg call ran out of time: the run's deadline is spent.
+        self.timed_out = False
+        # Rows whose read failed: as unknown as rows never read.
+        self.failed_reads: set[str] = set()
         self.passes: list[tuple[str, dict, str]] = []
         # Exact-name rows seen, URL -> search text, in first-seen order.
         self.exact: dict[str, str] = {}
@@ -675,6 +682,8 @@ class _TregSearch:
         result = self.client.get_profile(handle, deadline_monotonic=self.deadline)
         if result["status"] != treg.OK:
             self.failed = True
+            self.timed_out = self.timed_out or result["status"] == treg.TIMEOUT
+            self.failed_reads.add(url)
             return None
         profile = result["data"] or {}
         if not _named(profile, self.ctx):
@@ -700,6 +709,7 @@ class _TregSearch:
         )
         if result["status"] != treg.OK:
             self.failed = True
+            self.timed_out = self.timed_out or result["status"] == treg.TIMEOUT
             return []
         named: list[str] = []
         others: list[str] = []
@@ -724,7 +734,7 @@ class _TregSearch:
 
     def conclude(self) -> None:
         ctx = self.ctx
-        unread = [url for url in self.exact if url not in self.tried]
+        unread = [url for url in self.exact if url not in self.tried or url in self.failed_reads]
         if len(self.passes) >= 2:
             ctx.set_identity(
                 person.IDENTITY_UNCERTAIN,
@@ -768,7 +778,7 @@ def _treg_look_up(
 ) -> None:
     """Find the profile with treg: the Exa candidate first, then a people
     search filtered by the employer name, then, while nothing has verified
-    and profile reads remain, a search by name alone (treg's company filter
+    and profile reads remain and no call timed out, a search by name alone (treg's company filter
     matches current positions only, so a past employer needs it). Runs only
     with an employer or a work email domain; a personal email alone gives
     nothing to verify against."""
@@ -787,7 +797,9 @@ def _treg_look_up(
     # candidates; a row past the cap is never read, and is no failure.
     if _profile_reads_left(client) > 0 and ctx.employer_name:
         search.read_rows(search.search(company=ctx.employer_name.strip()))
-    if not search.passes and _profile_reads_left(client) > 0:
+    # After a timeout the deadline is spent; a second search would only
+    # time out too and hold up the other person lanes.
+    if not search.passes and not search.timed_out and _profile_reads_left(client) > 0:
         search.read_rows(search.search())
     search.conclude()
 
@@ -863,7 +875,12 @@ def resolve_linkedin(
     anchor_supplied_url(ctx)
     try:
         if ctx.linkedin_url:
-            client = deepline.from_config(config, run_id)
+            # LinkedIn in EXCLUDE_SOURCES wins even over a supplied URL, as in
+            # treg_allowed: the URL stays an anchor but is never read.
+            client = (
+                None if "linkedin" in env.exclude_sources(config)
+                else deepline.from_config(config, run_id)
+            )
             treg_client = treg.shared(config) if treg_allowed(ctx, config, requested_sources) else None
             _read_supplied(ctx, config, client, deadline_monotonic, requested_sources, treg_client)
         else:

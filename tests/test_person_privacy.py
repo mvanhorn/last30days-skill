@@ -82,3 +82,16 @@ def test_non_text_sanitizes_to_empty():
 ])
 def test_city_or_metro(raw, expected):
     assert person_privacy.city_or_metro(raw) == expected
+
+
+def test_a_headline_keeps_its_clauses_that_carry_no_contact_details():
+    assert person_privacy.sanitize_headline(
+        "Founder at Acme | dana@gmail.com | +1 614 555 0142"
+    ) == "Founder at Acme"
+    assert person_privacy.sanitize_headline(
+        "VP Ops • Speaker · call 614-555-0142; Married to Sam"
+    ) == "VP Ops | Speaker"
+    assert person_privacy.sanitize_headline("Director of Operations at Northwind Freight") == (
+        "Director of Operations at Northwind Freight"
+    )
+    assert person_privacy.sanitize_headline(None) == ""

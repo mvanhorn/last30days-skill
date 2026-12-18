@@ -517,3 +517,23 @@ def test_an_employer_bio_drops_sentences_with_contact_details(monkeypatch):
 
     assert "routing software" in result["bio"]
     assert "614-555-0142" not in result["bio"]
+
+
+def test_an_atom_author_with_name_uri_and_email_matches_on_its_name(monkeypatch, _own_sites):
+    atom = (
+        '<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom">'
+        "<title>Freight Lanes</title>"
+        '<entry><title>Lane notes</title><link href="https://danaokafor.substack.com/p/lane-notes"/>'
+        "<author><name>Dana Okafor</name><uri>https://danaokafor.substack.com</uri>"
+        "<email>dana@okafor.example</email></author>"
+        "<published>2024-03-04T09:00:00Z</published></entry>"
+        '<entry><title>Guest post</title><link href="https://danaokafor.substack.com/p/guest"/>'
+        "<author><name>Priya Raman</name><uri>https://priya.example</uri></author>"
+        "<published>2024-03-05T09:00:00Z</published></entry>"
+        "</feed>"
+    )
+    _serve(monkeypatch, _Site(pages={"https://danaokafor.substack.com/feed": atom}))
+    result = employer_site.read_feed("Dana Okafor", "https://danaokafor.substack.com/feed", strict=True)
+
+    assert result["status"] == "found"
+    assert [post["title"] for post in result["posts"]] == ["Lane notes"]

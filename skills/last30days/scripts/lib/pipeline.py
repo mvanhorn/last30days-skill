@@ -4400,10 +4400,16 @@ def run(
         if not mock and person_background.should_run(
             person_ctx, person_background.window_items(ranked_candidates),
         ):
-            person_ctx.background = person_background.read_background(
-                person_ctx, config=config, to_date=to_date,
-                deadline=person_background.allowance_deadline(config, finalization_deadline),
-            )
+            try:
+                person_ctx.background = person_background.read_background(
+                    person_ctx, config=config, to_date=to_date,
+                    deadline=person_background.allowance_deadline(config, finalization_deadline),
+                )
+            except Exception as exc:  # noqa: BLE001 - the background lane never fails the run
+                log.source_log(
+                    "Person", f"background lane failed: {type(exc).__name__}", tty_only=False,
+                )
+                person_ctx.background = {"status": person_background.NOT_CHECKED, "pages": []}
         bundle.artifacts["person_profile"] = person_ctx.to_dict()
     warnings = _warnings(items_by_source, ranked_candidates, bundle.errors_by_source, degraded_by_source)
     # One-sided entity coverage is a reporting warning, not a source failure:

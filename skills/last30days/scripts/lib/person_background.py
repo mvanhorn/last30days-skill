@@ -194,7 +194,7 @@ def _host(url: str) -> str:
 
 
 def _on(host: str, domains: Iterable[str]) -> bool:
-    return any(host == domain or host.endswith("." + domain) for domain in domains)
+    return any(person.same_or_subdomain(host, domain) for domain in domains)
 
 
 def is_broker(url: str) -> bool:
@@ -413,7 +413,11 @@ def read_background(
     if to_read and deadline > time.monotonic():
         htmls = _within(deadline, [(lambda url=url: fetch(url, deadline)) for url, _title in to_read], None)
         for (url, title), html in zip(to_read, htmls):
-            page = _read_page(url, title, html, ctx, to_date)
+            try:
+                page = _read_page(url, title, html, ctx, to_date)
+            except Exception as exc:  # noqa: BLE001 - a page that breaks the reader is a page not kept
+                _log(f"background: a page could not be read ({type(exc).__name__})")
+                continue
             if page is not None:
                 pages.append(page)
     _log(

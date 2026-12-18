@@ -142,3 +142,10 @@ def test_no_time_left_at_finalization_skips_the_lane(capsys):
     assert "Older background: not checked, no time was left." in "\n".join(
         render._person_profile_block(report)
     )
+
+
+def test_a_background_lane_error_degrades_to_not_checked(capsys):
+    with patch.object(person_background, "read_background", side_effect=RecursionError("deep")):
+        report, _fake = _run(_context(), [_news(1), _news(2)])
+    assert report.artifacts["person_profile"]["background"] == {"status": "not checked", "pages": []}
+    assert "RecursionError" in capsys.readouterr().err

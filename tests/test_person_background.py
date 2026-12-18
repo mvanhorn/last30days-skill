@@ -404,3 +404,12 @@ def test_page_reads_stay_on_public_networks_within_the_deadline(monkeypatch):
     assert person_background._fetch_html("https://talks.example/dana", deadline) == "<html></html>"
     assert seen["public_only"] is True and seen["deadline_monotonic"] <= deadline + 0.01
     assert person_background._fetch_html("https://talks.example/dana", time.monotonic() - 1) is None
+
+
+def test_a_page_that_breaks_the_reader_is_skipped_and_the_others_are_kept(web):
+    deep_url, good_url = "https://deep.example/dana", "https://talks.example/dana"
+    web(FakeWeb({"all": [_result(deep_url), _result(good_url)]}))
+    deep = _page("<div>" * 3000 + KEPT_BODY + "</div>" * 3000)
+    result = _read(_context(), FakeFetch({deep_url: deep, good_url: _page(KEPT_BODY)}))
+    assert result["status"] == "checked"
+    assert [page["url"] for page in result["pages"]] == [good_url]
