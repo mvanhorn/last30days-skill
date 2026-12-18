@@ -762,3 +762,11 @@ def test_resolve_browser_consent_reads_only_configuration(
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_skip_without_a_topic_resumes_the_treg_offer_after_the_first_report():
+    from tests.skill_contract import reference_text
+
+    wizard = reference_text("setup-wizard")
+    skip = wizard[wizard.index("**If the user picks Skip for now:**"):].split("\n", 1)[0]
+    assert "Otherwise continue to Step 6, then resume Step 4, Step 5 (if a key is saved) and Step 5b after that first report." in skip
