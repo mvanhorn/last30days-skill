@@ -191,6 +191,12 @@ RESCUE_FLOOR_MAX = 40.0
 # with the engagement rescue without unbounded stacking.
 INTERACTION_FLOOR = 35.0
 
+# In a person run the person's own posts (LinkedIn, their videos) compete with
+# their X replies. A one-like "@friend thanks!" is relational colour, not the
+# lead: there the interaction floor needs at least this many likes, and a reply
+# below it keeps only the first-party floor (and its interaction tag).
+PERSON_REPLY_MIN_LIKES = 10
+
 # First-party survival floor. A post authored by a resolved handle must clear
 # the zero band regardless of which scoring path ran. The fallback path already
 # exempts it from the entity-miss penalty, but on the LLM rerank path the model
@@ -356,7 +362,7 @@ def rerank_candidates(
 
     _apply_first_party_floor(
         candidates, resolved_handles=handles, primary_entity=primary_entity, topic=topic,
-        primary_handle=primary_handle,
+        primary_handle=primary_handle, person_run=person_run,
     )
     _apply_engagement_rescue(
         candidates, primary_entity=primary_entity, resolved_handles=handles, topic=topic,
@@ -364,7 +370,7 @@ def rerank_candidates(
     )
     _apply_interaction_signal(
         candidates, resolved_handles=handles, primary_entity=primary_entity, topic=topic,
-        primary_handle=primary_handle,
+        primary_handle=primary_handle, person_run=person_run,
     )
 
     return sorted(candidates, key=candidate_sort_key)
@@ -437,6 +443,11 @@ def _build_prompt(
         # cap to the subject's own posts (which never name their own author).
         if author and author in handles:
             lines.append("  first_party: true (authored by the subject)")
+        elif _is_own_account_post(candidate):
+            if any((item.metadata or {}).get("is_reshare") for item in candidate.source_items):
+                lines.append("  first_party: true (shared by the subject; someone else wrote it)")
+            else:
+                lines.append("  first_party: true (authored by the subject)")
         if _is_capability_result(candidate):
             lines.append("  capability_search: true")
         if _is_grounding_exempt(candidate) and (
@@ -782,6 +793,7 @@ def _apply_interaction_signal(
     primary_entity: str = "",
     topic: str = "",
     primary_handle: str | None = None,
+    person_run: bool = False,
 ) -> None:
     """Float and tag first-party posts directed at another account. The relational
     tell (the subject personally engaging someone) is invisible to keyword and
@@ -802,8 +814,30 @@ def _apply_interaction_signal(
             c, resolved_handles=resolved_handles, primary_entity=primary_entity, subject_handles=subject
         ):
             continue
+        if person_run and _x_likes(c) < PERSON_REPLY_MIN_LIKES:
+            continue
         if c.final_score < INTERACTION_FLOOR:
             c.final_score = INTERACTION_FLOOR
+
+
+def _x_likes(candidate: schema.Candidate) -> int:
+    """The most likes on any of the candidate's X items (0 when unknown)."""
+    likes = 0
+    for item in candidate.source_items:
+        if item.source != "x":
+            continue
+        value = (item.engagement or {}).get("likes")
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            likes = max(likes, int(value))
+    return likes
+
+
+def _is_own_account_post(candidate: schema.Candidate) -> bool:
+    """True when every item came from the person's own resolved account
+    (their LinkedIn posts, GitHub activity), marked ``identity_anchor``."""
+    return bool(candidate.source_items) and all(
+        (item.metadata or {}).get("identity_anchor") is True for item in candidate.source_items
+    )
 
 
 def _apply_first_party_floor(
@@ -813,6 +847,7 @@ def _apply_first_party_floor(
     primary_entity: str = "",
     topic: str = "",
     primary_handle: str | None = None,
+    person_run: bool = False,
 ) -> None:
     """Floor on-topic first-party posts above the zero band, on any scoring path.
 
@@ -823,6 +858,18 @@ def _apply_first_party_floor(
     account always is); every first-party post still has its entity-miss
     marker cleared below, so none is pruned for omitting its author's name.
     """
+    if person_run:
+        # The person's own posts from accounts other than X earn the same
+        # floor as their X posts, so a reply cannot outrank them on the floor
+        # alone; ties then break on engagement.
+        for c in candidates:
+            if (
+                _is_own_account_post(c)
+                and not _is_repo_snapshot_candidate(c)
+                and not schema.candidate_out_of_window(c)
+                and c.final_score < FIRST_PARTY_FLOOR
+            ):
+                c.final_score = FIRST_PARTY_FLOOR
     if not resolved_handles:
         return
     subject = _subject_handles(primary_handle, topic)
@@ -1155,6 +1202,15 @@ def _fallback_tuple(
         # person) but is not authored in the window, so it is not labeled so.
         if _is_repo_snapshot_candidate(candidate):
             return max(0.0, min(100.0, score)), "fallback-local-score (repo snapshot)"
+        return max(0.0, min(100.0, score)), _FIRST_PARTY_FALLBACK_EXPLANATION
+    # The person's own posts from a resolved non-X account (their LinkedIn
+    # posts, GitHub activity) are first-party for the same reason: nobody
+    # names themselves in their own post.
+    if _is_own_account_post(candidate):
+        # A repo card keeps the exemption but is not a post, so no credit.
+        if _is_repo_snapshot_candidate(candidate):
+            return max(0.0, min(100.0, score)), "fallback-local-score (repo snapshot)"
+        score += FIRST_PARTY_AUTHOR_CREDIT
         return max(0.0, min(100.0, score)), _FIRST_PARTY_FALLBACK_EXPLANATION
     # Grounding-exempt evidence (currently Amazon): the adapter gated these
     # against the model-supplied keyword before they existed, so the
