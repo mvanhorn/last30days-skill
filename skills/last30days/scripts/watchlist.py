@@ -431,8 +431,15 @@ def _research_topic(
             ],
             capture_output=True,
             text=True,
+            # The engine writes UTF-8 (forced on Windows, pinned below
+            # elsewhere); the locale codec would garble or drop the report.
+            encoding="utf-8",
             timeout=300,
-            env={**child_env, envlib.ALLOW_ENGINE_PLAN_VAR: "1"},
+            env={
+                **child_env,
+                envlib.ALLOW_ENGINE_PLAN_VAR: "1",
+                "PYTHONIOENCODING": "utf-8:replace",
+            },
         )
     except (OSError, UnicodeDecodeError) as exc:
         if unknown_cost_flag is not None and isinstance(exc, UnicodeDecodeError):

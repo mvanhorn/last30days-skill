@@ -1,0 +1,1 @@
+Scheduled watchlist runs on Windows now read the research engine's output as UTF-8. Before, the locale codec (cp1252, cp1254, ...) stored garbled titles such as `CafÃ©`, or dropped the whole run as "Invalid research output" when a finding contained characters like curly quotes, CJK text or emoji.
