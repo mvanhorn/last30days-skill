@@ -444,6 +444,10 @@ def _sc_fix() -> str:
     return _fix_text(prescriptions.get("scrapecreators", "key_missing"))
 
 
+def _treg_fix() -> str:
+    return _fix_text(prescriptions.get("treg", "key_missing"))
+
+
 def _sc_key_detail(config: Dict[str, Any]) -> str:
     """How the ScrapeCreators lane is keyed: the user's key or the API key proxy."""
     if proxy.is_sentinel(config.get("SCRAPECREATORS_API_KEY")):
@@ -1103,6 +1107,8 @@ def _amazon_record(config):
     reason = amazon.treg_unavailable_reason(config)
     if reason:
         record["note"] = f"{record['note']}; {reason}" if record.get("note") else reason
+    elif not amazon.backend(config) and amazon.treg_supports_domain(amazon.configured_domain(config)):
+        record["fix"] = f"{record['fix']}; or {_treg_fix()}"
     return record
 
 
@@ -1244,7 +1250,9 @@ def _linkedin_record(config):
     requires = "SCRAPECREATORS_API_KEY + INCLUDE_SOURCES=linkedin"
     if not config.get("SCRAPECREATORS_API_KEY"):
         if not treg.is_available(config):
-            return _record(status="unconfigured", requires=requires, fix=_sc_fix())
+            return _record(
+                status="unconfigured", requires=requires, fix=f"{_sc_fix()}; or {_treg_fix()}",
+            )
         # The pipeline runs LinkedIn on treg when only TREG_API_KEY is set.
         requires = "TREG_API_KEY + INCLUDE_SOURCES=linkedin"
         if "linkedin" in env.include_sources(config):
@@ -1278,7 +1286,10 @@ def _deepline_record(config):
     if not has_deepline and not has_treg:
         return _record(
             status="unconfigured", requires=requires,
-            fix="set DEEPLINE_API_KEY or TREG_API_KEY to read LinkedIn profiles and posts in person runs",
+            fix=(
+                "to read LinkedIn profiles and posts in person runs, set DEEPLINE_API_KEY; "
+                f"or {_treg_fix()}"
+            ),
         )
     if has_deepline and has_treg:
         note = (
