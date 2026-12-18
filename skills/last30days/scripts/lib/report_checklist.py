@@ -255,8 +255,8 @@ def _person_lines(rendered: str) -> list[str]:
     elif hedged:
         opening = (
             f"• Person bio: {heading} is a likely match, not confirmed. The first sentence says "
-            "so; its profile facts follow with that hedge. Take no handle, link or employer "
-            "from it."
+            "so; its profile facts, posts, links and handles may be used, each carrying that "
+            "hedge."
         )
     else:
         opening = (

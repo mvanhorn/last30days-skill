@@ -324,7 +324,7 @@ def test_run_without_person_flags_has_no_resolve_step(monkeypatch):
 TREG = "https://treg.to/call"
 
 
-def test_hedged_name_only_run_takes_no_handles_from_the_profile(monkeypatch):
+def test_a_name_only_likely_match_feeds_its_handles_to_the_lanes(monkeypatch):
     raw = _profile(["https://x.com/danaokafor", "https://github.com/dokafor", "https://danaokafor.example"])
     treg_answers = {
         f"{TREG}/treg.linkedin.search.people": {
@@ -344,12 +344,11 @@ def test_hedged_name_only_run_takes_no_handles_from_the_profile(monkeypatch):
     assert requests == [f"{TREG}/treg.linkedin.search.people", f"{TREG}/treg.linkedin.user.profile"]
     person = _person(run_mock)
     assert person.identity_status == "hedged"
-    assert person.anchors == []
-    assert person.linkedin_url == ""
-    assert person.derived_handles == {}
+    assert person.linkedin_url == PROFILE_URL
+    assert "Northwind Freight" in person.anchors
     assert person.profile["current_roles"][0]["company"] == "Northwind Freight"
-    assert run_mock.call_args.kwargs["x_handle"] is None
-    assert run_mock.call_args.kwargs["github_user"] is None
+    assert run_mock.call_args.kwargs["x_handle"] == "danaokafor"
+    assert run_mock.call_args.kwargs["github_user"] == "dokafor"
     assert "identity: hedged" in err
 
 
@@ -562,7 +561,7 @@ def test_a_personal_link_on_a_former_employers_site_is_read_only_as_an_author_ch
     assert person.feed_posts == []
 
 
-def test_a_hedged_identity_makes_no_site_or_feed_requests(monkeypatch):
+def test_a_name_only_likely_match_reads_its_company_site_and_own_site(monkeypatch):
     raw = _full_profile(websites=["https://danaokafor.example/", "https://danaokafor.substack.com/"])
     treg_answers = {
         f"{TREG}/treg.linkedin.search.people": {
@@ -583,10 +582,9 @@ def test_a_hedged_identity_makes_no_site_or_feed_requests(monkeypatch):
     )
     assert rc is None, err
     assert _person(run_mock).identity_status == "hedged"
-    assert [call.get("domain") for call in find_bio.calls] == [None]
-    assert site.call_count == 0
-    assert read_feed.calls == []
-    assert _person(run_mock).feed_posts == []
+    assert [call.get("domain") for call in find_bio.calls][0] is None
+    assert len(find_bio.calls) == 2
+    assert site.call_count == 1
 
 
 def test_a_slow_bio_lane_times_out_cleanly_after_a_slow_linkedin_lane(monkeypatch):

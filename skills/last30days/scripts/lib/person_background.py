@@ -105,10 +105,11 @@ def window_items(ranked_candidates: Iterable[Any]) -> int:
 
 
 def should_run(ctx: person.PersonContext | None, items_in_window: int) -> bool:
-    """Only a confirmed identity with a thin window gets background."""
+    """Only a matched identity (confirmed or a likely match) with a thin
+    window gets background."""
     return (
         ctx is not None
-        and ctx.identity_status == person.IDENTITY_CONFIRMED
+        and ctx.identity_usable
         and bool(ctx.full_name.strip())
         and items_in_window < THIN_WINDOW_ITEMS
     )

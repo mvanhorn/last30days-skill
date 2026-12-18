@@ -262,9 +262,7 @@ def test_no_namesake_fact_reaches_the_report(run):
 def test_linkedin_status_is_explicit_and_never_an_unqualified_quiet(run):
     lines = run.profile.splitlines()
     assert any(line.startswith("- LinkedIn: ") for line in lines), run.profile
-    hedged = run.report.artifacts["person_profile"]["identity_status"] == "hedged"
-    if not hedged:
-        assert any(line.startswith("- LinkedIn posts in the window: ") for line in lines), run.profile
+    assert any(line.startswith("- LinkedIn posts in the window: ") for line in lines), run.profile
     assert "quiet" not in run.text.casefold()
 
 
@@ -294,6 +292,8 @@ def test_read_limits(run):
     if expect.get("no_derived_handles"):
         assert run.handles == (None, None)
         assert run.report.artifacts["person_profile"]["derived_handles"] == {}
+    if "derived_handles" in expect:
+        assert run.report.artifacts["person_profile"]["derived_handles"] == expect["derived_handles"]
 
 
 def test_past_employer_names_the_matched_role_with_dates():

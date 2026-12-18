@@ -24,11 +24,13 @@ Order of trust:
    rows. Two passing profiles, or an unread exact-name row naming the same
    employer, make the identity uncertain and nothing is stored.
 5. A name-only run (``--person`` with no employer, email or supplied URL)
-   searches treg by name alone under the LinkedIn opt-in. One exact-name row
-   is read and kept as a hedged match ("likely match, not confirmed") whose
-   employers, links and URL are never trusted. None or several exact-name
-   rows leave the identity uncertain. With only a Deepline key the lookup is
-   skipped, because Deepline cannot search a bare name.
+   reads the host's ``--linkedin-candidate`` URL when one was passed and its
+   profile name matches; otherwise it searches treg by name alone. One
+   exact-name row is read. Either way the profile is used like a confirmed
+   one (posts, employers as anchors, links) and labeled a likely match
+   ("likely match, not confirmed"). None or several exact-name rows leave
+   the identity uncertain. With only a Deepline key the lookup is skipped,
+   because Deepline cannot search a bare name.
 
 Every discovered profile must match the topic's name before it is read (on
 the search row or Exa title) and again after (on the profile). A looked-up
@@ -77,6 +79,7 @@ EMAIL_LOOKUP_BASIS = "LinkedIn profile found by email lookup"
 CANDIDATE_BASIS = "LinkedIn URL found by search, verified"
 HEDGED_BASIS = "only LinkedIn profile with this exact name; nothing to check it against"
 HEDGED_REASON = "likely match, not confirmed"
+CANDIDATE_NAME_BASIS = "LinkedIn profile found by web search for this name; nothing to check it against"
 DEEPLINE_NAME_ONLY_REASON = (
     "a name-only LinkedIn lookup needs a treg key; Deepline cannot search a bare name"
 )
@@ -884,11 +887,32 @@ def _treg_look_up(
     search.conclude()
 
 
+def _use_likely_match(ctx: PersonContext, url: str, profile: dict, basis: str) -> None:
+    """Use a name-only match like a confirmed profile, labeled a likely match."""
+    _anchor_profile(ctx, url, profile, TREG_SOURCE)
+    ctx.match_basis.append(basis)
+    ctx.set_linkedin_status(person.LINKEDIN_CHECKED)
+    ctx.set_identity(person.IDENTITY_HEDGED, HEDGED_REASON)
+
+
 def _treg_name_only(ctx: PersonContext, client, deadline) -> None:
-    """A bare-name lookup: one exact-name row is read and kept as a hedged
-    match; none or several leave the identity uncertain."""
+    """A bare-name lookup. The host's searched URL is read first when its name
+    matches; otherwise one exact-name search row is read. Either is used as a
+    likely match; none or several rows leave the identity uncertain."""
+    other_name: set[str] = set()
+    if ctx.linkedin_candidate_url:
+        # Its own search state: a candidate that fails to load must not mark
+        # the name search below as failed.
+        candidate = _TregSearch(ctx, client, deadline, None)
+        profile = candidate.read(ctx.linkedin_candidate_url, verify=False)
+        if profile is not None:
+            _use_likely_match(ctx, ctx.linkedin_candidate_url, profile, CANDIDATE_NAME_BASIS)
+            return
+        # A candidate that loaded under another name is someone else; one that
+        # failed to load is still a possible namesake.
+        other_name = candidate.tried - candidate.failed_reads
     search = _TregSearch(ctx, client, deadline, None)
-    rows = search.search()
+    rows = [url for url in search.search() if url not in other_name]
     if search.failed:
         ctx.set_linkedin_status(person.LINKEDIN_FAILED)
         ctx.set_identity(person.IDENTITY_UNCERTAIN, "the LinkedIn name lookup failed")
@@ -909,15 +933,7 @@ def _treg_name_only(ctx: PersonContext, client, deadline) -> None:
         ctx.set_linkedin_status(person.LINKEDIN_FAILED if search.failed else person.LINKEDIN_REJECTED)
         ctx.set_identity(person.IDENTITY_UNCERTAIN, "the one exact-name LinkedIn profile could not be checked")
         return
-    _store_profile(ctx, profile, TREG_SOURCE)
-    # Nothing from a hedged profile is trusted: no links, no anchors, and its
-    # URL is kept on the profile only, never as the run's LinkedIn URL.
-    ctx.profile["websites"] = []
-    ctx.profile["links"] = []
-    ctx.profile["linkedin_url"] = url
-    ctx.match_basis.append(HEDGED_BASIS)
-    ctx.set_linkedin_status(person.LINKEDIN_CHECKED)
-    ctx.set_identity(person.IDENTITY_HEDGED, HEDGED_REASON)
+    _use_likely_match(ctx, url, profile, HEDGED_BASIS)
 
 
 def _read_candidate(ctx: PersonContext, client, deadline, today: date | None) -> tuple[bool, bool]:

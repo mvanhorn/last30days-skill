@@ -1044,16 +1044,65 @@ class TestHostFoundCandidate:
         assert ctx.identity_status != "confirmed"
         assert _posts_mode(ctx, TREG_OPTED_IN) is None
 
-    def test_candidate_without_anchors_is_not_read_and_the_name_lookup_decides(self, fake):
+    def test_name_only_candidate_with_the_topic_name_is_used_as_a_likely_match(self, fake):
+        http_fake = fake(
+            treg_people=[_row(ROW_A, "Chef"), _row(ROW_B, "Design Lead")],
+            treg_profiles={_handle(CANDIDATE_URL): _routed()},
+        )
+        ctx = person.build_person_context(NAME, linkedin_candidate=CANDIDATE_URL)
+        _found(ctx, TREG_OPTED_IN)
+        assert http_fake.treg_profile_reads == [_handle(CANDIDATE_URL)]
+        assert http_fake.to(TREG_LOOKUP) == []
+        assert ctx.identity_status == "hedged"
+        assert ctx.identity_reason == "likely match, not confirmed"
+        assert ctx.linkedin_url == CANDIDATE_URL
+        assert "Studio Nine" in ctx.anchors
+        assert person_linkedin.CANDIDATE_NAME_BASIS in ctx.match_basis
+        assert _posts_mode(ctx, TREG_OPTED_IN) == "treg"
+
+    def test_name_only_candidate_that_fails_to_load_falls_back_to_the_name_lookup(self, fake):
         http_fake = fake(
             treg_people=[_row(ROW_A, "Design Lead at Studio Nine")],
             treg_profiles={_handle(ROW_A): _routed()},
         )
         ctx = person.build_person_context(NAME, linkedin_candidate=CANDIDATE_URL)
         _found(ctx, TREG_OPTED_IN)
-        assert http_fake.treg_profile_reads == [_handle(ROW_A)]
+        assert http_fake.treg_profile_reads == [_handle(CANDIDATE_URL), _handle(ROW_A)]
         assert ctx.identity_status == "hedged"
+        assert ctx.linkedin_url == ROW_A
+
+    def test_an_unread_candidate_still_counts_toward_namesakes(self, fake):
+        http_fake = fake(
+            treg_people=[_row(CANDIDATE_URL, "Design Lead"), _row(ROW_A, "Chef")],
+            treg_profiles={_handle(ROW_A): _routed()},
+        )
+        ctx = person.build_person_context(NAME, linkedin_candidate=CANDIDATE_URL)
+        _found(ctx, TREG_OPTED_IN)
+        assert http_fake.treg_profile_reads == [_handle(CANDIDATE_URL)]
+        assert ctx.identity_status == "uncertain"
         assert ctx.linkedin_url == ""
+
+    def test_a_candidate_under_another_name_is_not_a_namesake(self, fake):
+        http_fake = fake(
+            treg_people=[_row(CANDIDATE_URL, "Design Lead"), _row(ROW_A, "Design Lead at Studio Nine")],
+            treg_profiles={_handle(CANDIDATE_URL): _routed(first="Dana", last="Okafor-Reyes"), _handle(ROW_A): _routed()},
+        )
+        ctx = person.build_person_context(NAME, linkedin_candidate=CANDIDATE_URL)
+        _found(ctx, TREG_OPTED_IN)
+        assert http_fake.treg_profile_reads == [_handle(CANDIDATE_URL), _handle(ROW_A)]
+        assert ctx.identity_status == "hedged"
+        assert ctx.linkedin_url == ROW_A
+
+    def test_name_only_candidate_with_another_name_falls_back_to_the_name_lookup(self, fake):
+        http_fake = fake(
+            treg_people=[_row(ROW_A, "Design Lead at Studio Nine")],
+            treg_profiles={_handle(CANDIDATE_URL): _routed(first="Dana", last="Okafor-Reyes"), _handle(ROW_A): _routed()},
+        )
+        ctx = person.build_person_context(NAME, linkedin_candidate=CANDIDATE_URL)
+        _found(ctx, TREG_OPTED_IN)
+        assert http_fake.treg_profile_reads == [_handle(CANDIDATE_URL), _handle(ROW_A)]
+        assert ctx.identity_status == "hedged"
+        assert ctx.linkedin_url == ROW_A
 
     def test_candidate_without_opt_in_reads_nothing(self, fake):
         http_fake = fake(treg_profiles={_handle(CANDIDATE_URL): _past_at_northwind("Mar 2026")})
@@ -1065,7 +1114,7 @@ class TestHostFoundCandidate:
 
 
 class TestNameOnlyPerson:
-    def test_single_exact_name_match_is_hedged_and_trusts_nothing(self, fake):
+    def test_single_exact_name_match_is_used_as_a_likely_match(self, fake):
         http_fake = fake(
             treg_people=[_row(ROW_A, "Design Lead at Studio Nine"), _row(ROW_B, "Chef", name="Dana Okafor-Reyes")],
             treg_profiles={_handle(ROW_A): _routed(websites=[
@@ -1078,15 +1127,13 @@ class TestNameOnlyPerson:
         assert search["json"] == {"first_name": "Dana", "last_name": "Okafor"}
         assert http_fake.treg_profile_reads == [_handle(ROW_A)]
         assert ctx.identity_status == "hedged"
-        assert ctx.linkedin_url == ""
-        assert ctx.anchors == []
+        assert ctx.identity_reason == "likely match, not confirmed"
+        assert ctx.linkedin_url == ROW_A
         assert ctx.profile["current_roles"][0]["company"] == "Studio Nine"
-        assert ctx.profile["websites"] == [] and ctx.profile["links"] == []
-        assert "Studio Nine" not in ctx.anchors
+        assert "Studio Nine" in ctx.anchors
         x_handle, github_user = person.apply_derived_handles(ctx, x_handle=None, github_user=None)
-        assert (x_handle, github_user) == (None, None)
-        assert ctx.derived_handles == {}
-        assert _posts_mode(ctx, TREG_OPTED_IN) is None
+        assert (x_handle, github_user) == ("danaokafor", "dokafor")
+        assert _posts_mode(ctx, TREG_OPTED_IN) == "treg"
 
     @pytest.mark.parametrize("rows", [
         [],

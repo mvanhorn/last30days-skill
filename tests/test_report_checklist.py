@@ -83,7 +83,8 @@ def test_hedged_profile_gets_the_hedged_opening_and_no_confirmed_lead():
     )
     opening = _bullet(block, "likely match, not confirmed")
     assert "first sentence" in opening
-    assert "no handle, link or employer" in opening
+    assert "posts, links and handles may be used, each carrying that hedge" in opening
+    assert "no handle" not in opening
     assert "bold lead" not in block
     assert "past role" not in block
     _bullet(block, "home address")

@@ -3054,9 +3054,9 @@ def _person_profile_block(report: schema.Report) -> list[str]:
     its own cap, free text through the privacy sanitizer too, and each URL
     through ``_markdown_url_link``. The LinkedIn line names the one status
     the run reached; only "checked" makes an in-window post count of zero
-    real. A hedged identity shows its profile facts as unconfirmed and
-    nothing read on its behalf (posts, links, sites, feeds); an uncertain
-    one shows no profile facts at all. Older posts are listed here and
+    real. A hedged identity (a name-only likely match) is labeled as such
+    and otherwise shown like a confirmed one; an uncertain one shows no
+    profile facts at all. Older posts are listed here and
     never join the ranked evidence.
     """
     profile_artifact = (report.artifacts or {}).get("person_profile")
@@ -3109,7 +3109,7 @@ def _person_profile_block(report: schema.Report) -> list[str]:
     else:
         out.append("- Identity basis: " + "; ".join(basis) + ".")
 
-    trusted = not (hedged or uncertain)
+    trusted = not uncertain
     if not uncertain:
         out.extend(_person_career_lines(profile))
         headline = _person_text(
@@ -3149,8 +3149,6 @@ def _person_profile_block(report: schema.Report) -> list[str]:
     line = "- " + _LINKEDIN_STATUS_LINES.get(status, f"LinkedIn: {_person_text(status, 40)}")
     if posts_read:
         line += ", posts read"
-    elif hedged and checked:
-        line += ", profile only; its posts were not read because the identity is not confirmed"
     if not checked:
         line += "; LinkedIn activity unknown"
     mismatch = _person_text(profile_artifact.get("linkedin_mismatch"), _PERSON_HEADLINE_CHARS)
@@ -3163,9 +3161,7 @@ def _person_profile_block(report: schema.Report) -> list[str]:
     first_party = int(profile_artifact.get("first_party_in_window") or 0)
     in_window_posts = int(profile_artifact.get("in_window_posts") or 0)
     sources = "LinkedIn, the person's own blog feed, resolved X and GitHub"
-    if hedged:
-        pass
-    elif posts_read:
+    if posts_read:
         out.append(
             f"- LinkedIn posts in the window: {in_window_posts:,}. "
             f"First-party items in the window ({sources}): {first_party:,}."

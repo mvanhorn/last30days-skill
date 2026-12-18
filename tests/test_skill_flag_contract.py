@@ -46,7 +46,7 @@ def test_all_parser_flags_documented_in_skill_md():
     )
 
 
-def test_runbook_working_person_rule_names_the_person_flags_and_the_hedged_import_ban():
+def test_runbook_working_person_rule_names_the_person_flags_and_the_uncertain_import_ban():
     from tests.skill_contract import reference_text
 
     rule = reference_text("research-runbook").split("**Working person:**", 1)[1].split("\n", 1)[0]
@@ -55,5 +55,6 @@ def test_runbook_working_person_rule_names_the_person_flags_and_the_hedged_impor
     assert "`--employer` (current" in rule
     assert "former employer goes in the plan" in rule
     assert "no Amazon for its products" in rule
-    assert "Never import handles or employers from a hedged or uncertain profile" in rule
+    assert "Never import handles or employers from an uncertain profile" in rule
+    assert "`<name> linkedin`" in rule
     assert "full name and a verified anchor" in rule
