@@ -28,7 +28,7 @@ Order of trust:
    profile name matches; otherwise it searches treg by name alone. One
    exact-name row is read. Either way the profile is used like a confirmed
    one (posts, employers as anchors, links) and labeled a likely match
-   ("likely match, not confirmed"). None or several exact-name rows leave
+   ("not verified, matched on name only"). None or several exact-name rows leave
    the identity uncertain. With only a Deepline key the lookup is skipped,
    because Deepline cannot search a bare name.
 
@@ -79,9 +79,9 @@ SUPPLIED_BASIS = "LinkedIn URL supplied by user"
 SELF_REPORTED_BASIS = "profile employer is self-reported"
 EMAIL_LOOKUP_BASIS = "LinkedIn profile found by email lookup"
 CANDIDATE_BASIS = "LinkedIn URL found by search, verified"
-HEDGED_BASIS = "only LinkedIn profile with this exact name; nothing to check it against"
-HEDGED_REASON = "likely match, not confirmed"
-CANDIDATE_NAME_BASIS = "LinkedIn profile found by web search for this name; nothing to check it against"
+HEDGED_BASIS = "only LinkedIn profile with this exact name"
+HEDGED_REASON = "not verified, matched on name only"
+CANDIDATE_NAME_BASIS = "LinkedIn profile found by web search for this name"
 HOST_COMPANY_BASIS = (
     "LinkedIn profile found by web search; its current role at {company} "
     "matches the company from host research"

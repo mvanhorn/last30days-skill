@@ -36,7 +36,7 @@ CONFIRMED_ENGINE = """# last30days
 
 HEDGED_ENGINE = """## Person Profile
 
-- Identity: likely match, not confirmed. Basis: only LinkedIn profile with this exact name; nothing to check it against.
+- Identity: not verified, matched on name only; no employer or company was given to check the profile against. Basis: only LinkedIn profile with this exact name.
 - Current role: Head of Partnerships at Saltmarsh Ferries, since Feb 2023 (LinkedIn)
 - LinkedIn: checked, profile only; its posts were not read because the identity is not confirmed.
 """

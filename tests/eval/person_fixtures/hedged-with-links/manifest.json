@@ -53,7 +53,7 @@
       "site": "https://anouk-verhaegen.example"
     },
     "profile_contains": [
-      "- Identity: likely match, not confirmed.",
+      "- Identity: not verified, matched on name only;",
       "Links found on the profile",
       "LinkedIn: checked, posts read."
     ],

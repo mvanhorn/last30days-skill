@@ -201,7 +201,7 @@ _PERSON_PROFILE_FACTS = re.compile(
 )
 # Open-web pages about the person, printed by render._person_background_lines.
 _PERSON_BACKGROUND = re.compile(r"^- Older background, (?:dated|undated) ", re.MULTILINE)
-_PERSON_HEDGED = re.compile(r"^- Identity: likely match, not confirmed\.", re.MULTILINE)
+_PERSON_HEDGED = re.compile(r"^- Identity: not verified, matched on name only;", re.MULTILINE)
 # A basis naming a past role that ended recently (person_linkedin._verify).
 _PERSON_PAST_ROLE = re.compile(r"^- Identity basis: .*\brecent position matches\b", re.MULTILINE)
 _PERSON_POSTS_READ = re.compile(r"^- LinkedIn: checked, posts read\b", re.MULTILINE)
@@ -254,9 +254,10 @@ def _person_lines(rendered: str) -> list[str]:
             )
     elif hedged:
         opening = (
-            f"• Person bio: {heading} is a likely match, not confirmed. The first sentence says "
-            "so; its profile facts, posts, links and handles may be used, each carrying that "
-            "hedge."
+            f"• Person bio: {heading} was matched on name only and is not verified. The first "
+            "sentence says so in plain words and names what the profile was not checked against "
+            "(the identity line says which); its profile facts, posts, links and handles may be "
+            "used, each carrying that hedge."
         )
     else:
         opening = (

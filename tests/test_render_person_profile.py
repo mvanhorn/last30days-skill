@@ -461,9 +461,9 @@ def test_a_street_address_location_is_dropped_at_render():
 def test_hedged_identity_says_likely_match_and_shows_what_was_read():
     person_profile = _career_profile()
     person_profile.update(
-        identity_status="hedged", identity_reason="likely match, not confirmed",
+        identity_status="hedged", identity_reason="not verified, matched on name only",
         anchors=[], employer_name="", employer_domain="",
-        match_basis=["only LinkedIn profile with this exact name; nothing to check it against"],
+        match_basis=["only LinkedIn profile with this exact name"],
         posts_read=True, bio={}, derived_handles={}, linkedin_status="checked",
         personal_site={"status": "found", "url": "https://danaokafor.example", "bio": "Dana writes."},
         feed_posts=[{"date": "2026-11-02", "url": "https://danaokafor.example/p/1",
@@ -472,8 +472,8 @@ def test_hedged_identity_says_likely_match_and_shows_what_was_read():
     block = _block(render.render_compact(_report(person_profile)))
     identity = _lines(block, "- Identity")
     assert identity == [
-        "- Identity: likely match, not confirmed. Basis: only LinkedIn profile with this exact "
-        "name; nothing to check it against.",
+        "- Identity: not verified, matched on name only; no employer or company was given to "
+        "check the profile against. Basis: only LinkedIn profile with this exact name.",
     ]
     assert "posts read" in block
     assert _lines(block, "- Current role:")
@@ -624,3 +624,32 @@ def test_an_older_linkedin_post_with_a_phone_number_drops_that_sentence():
     block = _plain(_block(render.render_compact(_report(person_profile))))
     assert "614-555-0142" not in block
     assert "Our cold-chain lanes cut dwell time by a third." in block
+
+
+
+def _hedged_profile(**extra):
+    person_profile = _career_profile()
+    person_profile.update(
+        identity_status="hedged", identity_reason="not verified, matched on name only",
+        anchors=[], employer_name="", employer_domain="",
+        match_basis=["LinkedIn profile found by web search for this name"], **extra,
+    )
+    return person_profile
+
+
+def test_hedged_identity_names_the_companies_a_checked_profile_did_not_match():
+    block = _block(render.render_compact(_report(_hedged_profile(
+        host_company_names=["Bentgo", "Bear Down Brands"], host_company_unmatched=True,
+    ))))
+    assert _lines(block, "- Identity") == [
+        "- Identity: not verified, matched on name only; its current roles do not include "
+        "Bentgo, Bear Down Brands. Basis: LinkedIn profile found by web search for this name.",
+    ]
+
+
+def test_hedged_identity_with_unchecked_companies_says_nothing_was_checked():
+    block = _block(render.render_compact(_report(_hedged_profile(
+        host_company_names=["Bear Down Brands"], host_company_unmatched=False,
+    ))))
+    (line,) = _lines(block, "- Identity")
+    assert "no employer or company was given to check the profile against" in line

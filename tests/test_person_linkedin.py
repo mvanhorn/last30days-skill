@@ -1116,7 +1116,7 @@ class TestHostFoundCandidate:
         assert http_fake.treg_profile_reads == [_handle(CANDIDATE_URL)]
         assert http_fake.to(TREG_LOOKUP) == []
         assert ctx.identity_status == "hedged"
-        assert ctx.identity_reason == "likely match, not confirmed"
+        assert ctx.identity_reason == person_linkedin.HEDGED_REASON
         assert ctx.linkedin_url == CANDIDATE_URL
         assert "Studio Nine" in ctx.anchors
         assert person_linkedin.CANDIDATE_NAME_BASIS in ctx.match_basis
@@ -1189,7 +1189,7 @@ class TestNameOnlyPerson:
         assert search["json"] == {"first_name": "Dana", "last_name": "Okafor"}
         assert http_fake.treg_profile_reads == [_handle(ROW_A)]
         assert ctx.identity_status == "hedged"
-        assert ctx.identity_reason == "likely match, not confirmed"
+        assert ctx.identity_reason == person_linkedin.HEDGED_REASON
         assert ctx.linkedin_url == ROW_A
         assert ctx.profile["current_roles"][0]["company"] == "Studio Nine"
         assert "Studio Nine" in ctx.anchors

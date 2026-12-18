@@ -3049,6 +3049,17 @@ def _person_background_lines(background: object) -> list[str]:
     return out
 
 
+def _hedge_detail(profile_artifact: dict) -> str:
+    """What a name-only match was, and was not, checked against."""
+    companies = [
+        _person_text(name, _PERSON_SHORT_CHARS) for name in profile_artifact.get("host_company_names") or []
+    ]
+    companies = [name for name in companies if name]
+    if profile_artifact.get("host_company_unmatched") and companies:
+        return "its current roles do not include " + ", ".join(companies)
+    return "no employer or company was given to check the profile against"
+
+
 def _person_profile_block(report: schema.Report) -> list[str]:
     """What a person run's own lanes found, printed before the ranked evidence.
 
@@ -3095,7 +3106,7 @@ def _person_profile_block(report: schema.Report) -> list[str]:
     )
     reason = _person_text(profile_artifact.get("identity_reason"), _PERSON_HEADLINE_CHARS)
     if hedged:
-        line = "- Identity: likely match, not confirmed."
+        line = "- Identity: not verified, matched on name only; " + _hedge_detail(profile_artifact) + "."
         if basis:
             line += " Basis: " + "; ".join(basis) + "."
         out.append(line)

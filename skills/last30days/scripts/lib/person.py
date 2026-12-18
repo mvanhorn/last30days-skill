@@ -251,6 +251,8 @@ class PersonContext:
             "person_flagged": self.person_flagged,
             "identity_status": self.identity_status,
             "identity_reason": self.identity_reason,
+            "host_company_names": list(self.host_company_names),
+            "host_company_unmatched": self.host_company_unmatched,
             "anchors": list(self.anchors),
             "identity_weak": self.identity_weak,
             "linkedin_status": self.linkedin_status,

@@ -63,7 +63,7 @@ PROSE_CHECKS = ("bio_lead", "hedge_wording", "matched_past_role", "no_unverified
 
 _MARKDOWN_ESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|>~:])")
 _TOKEN = re.compile(r"[\w']+")
-_HEDGE = re.compile(r"likely match|not confirmed", re.IGNORECASE)
+_HEDGE = re.compile(r"likely match|not confirmed|not verified|matched on name only", re.IGNORECASE)
 _QUIET = re.compile(r"\bquiet\b", re.IGNORECASE)
 _UNVERIFIED_ROLE = re.compile(
     r"role (?:is |was |remains )?(?:unverified|unconfirmed|not verified|not confirmed"
@@ -190,7 +190,7 @@ def engine_checks(engine_text: str, label: dict[str, Any]) -> tuple[dict[str, bo
     if not block:
         return dict.fromkeys(ENGINE_CHECKS, False), ["engine output has no Person Profile block"]
 
-    hedged_line = "Identity: likely match, not confirmed" in block
+    hedged_line = "Identity: not verified, matched on name only" in block
     uncertain_line = "Identity: uncertain" in block
     confirmed_line = "Identity basis:" in block
     named = any(mentions(block, term) for term in _strings(label["identityTerms"]))
