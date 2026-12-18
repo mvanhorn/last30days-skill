@@ -1132,17 +1132,39 @@ def build_parser() -> argparse.ArgumentParser:
         "--employer",
         metavar="NAME[:DOMAIN]",
         help=(
-            "Person run: the person's current employer, as \"Name\" or \"Name:domain\" "
-            "(e.g., \"Northwind Freight:northwind.example\"). Its name and domain become "
-            "identity anchors. Not --company, which researches a company the person leads."
+            "Person run: the person's current or most recent employer, as \"Name\" or "
+            "\"Name:domain\" (e.g., \"Northwind Freight:northwind.example\"). Its name and "
+            "domain become identity anchors; a past employer still finds the person when "
+            "that role ended within the last 24 months. Not --company, which researches a "
+            "company the person leads."
         ),
     )
     parser.add_argument(
         "--linkedin",
         metavar="URL",
         help=(
-            "Person run: the person's LinkedIn profile URL "
+            "Person run: the person's LinkedIn profile URL as the user gave it "
             "(https://www.linkedin.com/in/<name>), trusted as an identity anchor."
+        ),
+    )
+    parser.add_argument(
+        "--linkedin-candidate",
+        dest="linkedin_candidate",
+        metavar="URL",
+        help=(
+            "Person run: a LinkedIn profile URL you found by search, not one the user gave. "
+            "Read only when LinkedIn is opted in, and confirmed only when its name matches "
+            "the topic and a role matches --employer or the work email. Cannot be combined "
+            "with --linkedin."
+        ),
+    )
+    parser.add_argument(
+        "--person",
+        action="store_true",
+        help=(
+            "Person run: the topic is a person's name. With no other person flag, the "
+            "engine looks the name up on LinkedIn when LinkedIn is opted in; a single "
+            "exact-name match is reported as a likely match, not confirmed."
         ),
     )
     parser.add_argument(
@@ -2074,7 +2096,7 @@ def _cache_research_options(
         "company", "jobs_board",
         "trustpilot_domain", "amazon_query", "meta_ads_page", "telegram_sources",
         "competitors", "competitors_list", "polymarket_keywords", "corpus_all_time", "drill",
-        "employer", "linkedin",
+        "employer", "linkedin", "linkedin_candidate", "person",
     )
     options = {
         name: getattr(args, name, None) for name in names
@@ -3783,7 +3805,25 @@ def _comparison_requested(args: argparse.Namespace, topic: str) -> bool:
     ) or len(_planner._comparison_entities(topic, uncapped=True)) >= 2
 
 
-PERSON_FLAGS = (("--employer", "employer"), ("--linkedin", "linkedin"), ("--email", "email"))
+PERSON_FLAGS = (
+    ("--employer", "employer"), ("--linkedin", "linkedin"),
+    ("--linkedin-candidate", "linkedin_candidate"), ("--email", "email"),
+)
+
+
+def _person_flags_passed(args: argparse.Namespace) -> list[str]:
+    passed = [flag for flag, dest in PERSON_FLAGS if getattr(args, dest, None) is not None]
+    if getattr(args, "person", False) is True:
+        passed.append("--person")
+    return passed
+
+
+def _build_person_context(args: argparse.Namespace, topic: str) -> person.PersonContext | None:
+    return person.build_person_context(
+        topic, employer=args.employer, linkedin=args.linkedin, email=args.email,
+        linkedin_candidate=getattr(args, "linkedin_candidate", None),
+        person=getattr(args, "person", False) is True,
+    )
 
 
 def _person_inputs_gate(args: argparse.Namespace, topic: str) -> int | None:
@@ -3793,7 +3833,7 @@ def _person_inputs_gate(args: argparse.Namespace, topic: str) -> int | None:
     run's lookup caps across entities, so they take no person flags.
     Malformed values fail here, before any config probe or paid call.
     """
-    passed = [flag for flag, dest in PERSON_FLAGS if getattr(args, dest) is not None]
+    passed = _person_flags_passed(args)
     if not passed:
         return None
     if not topic:
@@ -3806,9 +3846,7 @@ def _person_inputs_gate(args: argparse.Namespace, topic: str) -> int | None:
         )
         return 2
     try:
-        person.build_person_context(
-            topic, employer=args.employer, linkedin=args.linkedin, email=args.email,
-        )
+        _build_person_context(args, topic)
     except ValueError as exc:
         sys.stderr.write(f"[last30days] {exc}\n")
         return 2
@@ -3820,15 +3858,147 @@ PERSON_RESOLVE_SECONDS = 60.0
 PERSON_NO_X_REASON = "person run: no X account linked from the person's LinkedIn profile or employer bio"
 
 
+# Feed posts kept across all of the person's own feeds, newest first.
+PERSON_FEED_POSTS_MAX = 6
+# Personal-tagged sites read for a self-description and feed links.
+PERSON_OWN_SITES_MAX = 2
+_NO_BIO = {"status": "not found", "url": "", "title": "", "bio": "", "links": [], "domain": ""}
+
+
+def _stored_bio(bio: dict) -> dict:
+    """A bio-page result with its fenced text sanitized again at storage."""
+    from lib import person_privacy
+
+    stored = dict(bio)
+    stored["bio"] = person_privacy.sanitize_text(stored.get("bio") or "")
+    return stored
+
+
+def _host_of(url: str) -> str:
+    return person._site_domain(url)
+
+
+def _current_company_sites(ctx: "person.PersonContext") -> list[str]:
+    """Hosts of the confirmed profile's current-role company websites, for
+    roles that are not at the run's own employer (by name or site), which
+    the employer-site read already covers."""
+    from lib import person_linkedin
+
+    own = {_host_of(d) for d in (ctx.employer_domain, ctx.email_domain) if d}
+    hosts: list[str] = []
+    for role in (ctx.profile or {}).get("current_roles") or []:
+        host = _host_of(str(role.get("company_website") or ""))
+        if person_linkedin._role_match(role, ctx):
+            continue
+        if host and host not in hosts and not any(person.same_or_subdomain(host, d) for d in own):
+            hosts.append(host)
+    return hosts
+
+
+def _own_links(ctx: "person.PersonContext") -> tuple[list[tuple[str, bool]], list[tuple[str, bool]]]:
+    """(sites to read, Medium or Substack feeds) from the profile's
+    personal-tagged links. Each carries whether its feed needs the author
+    check: a link on a known employer's site is a company blog."""
+    from lib import deepline, employer_site
+
+    profile = ctx.profile or {}
+    employer_hosts = {_host_of(d) for d in (ctx.employer_domain, ctx.email_domain) if d}
+    for role in list(profile.get("current_roles") or []) + list(profile.get("history") or []):
+        host = _host_of(str(role.get("company_website") or ""))
+        if host:
+            employer_hosts.add(host)
+    employer_hosts.discard("")
+    sites: list[tuple[str, bool]] = []
+    feeds: list[tuple[str, bool]] = []
+    for link in profile.get("links") or []:
+        if not isinstance(link, dict) or link.get("provenance") != deepline.LINK_PERSONAL:
+            continue
+        url = str(link.get("url") or "").strip()
+        if not url.startswith(("http://", "https://")):
+            continue
+        feed = employer_site.feed_url_for(url)
+        if feed is not None:
+            if feed not in feeds:
+                feeds.append(feed)
+            continue
+        host = _host_of(url)
+        if not host or any(person.same_or_subdomain(host, social) for social in person._NON_SITE_HOSTS):
+            continue
+        sites.append((url, any(person.same_or_subdomain(host, d) for d in employer_hosts)))
+    return sites[:PERSON_OWN_SITES_MAX], feeds
+
+
+def _read_own_site_and_feeds(
+    ctx: "person.PersonContext", deadline: float,
+) -> tuple[dict, list[dict], bool]:
+    """The person's own site bio, their newest authored feed posts, and
+    whether any site or feed read was cut short (timed out or skipped at the
+    deadline), so an empty feed is not taken for a quiet month.
+
+    Sites come from personal-tagged profile links only; a link on an
+    employer's site gives no bio and its feed is author-checked. Medium and
+    Substack feeds are always author-checked.
+    """
+    from lib import employer_site, log
+
+    sites, hosted_feeds = _own_links(ctx)
+    personal_site: dict = {}
+    site_feeds: list[tuple[str, bool]] = []
+    incomplete = False
+    for url, company_blog in sites:
+        if time.monotonic() >= deadline:
+            incomplete = True
+            break
+        found = employer_site.read_personal_site(ctx.full_name, url, deadline_monotonic=deadline)
+        if found.get("status") == employer_site.TIMEOUT:
+            incomplete = True
+        if found.get("status") != employer_site.FOUND:
+            continue
+        if not company_blog and not personal_site:
+            personal_site = _stored_bio(found)
+        site_feeds += [(feed_url, company_blog) for feed_url in found.get("feeds") or []]
+    feeds = list(dict.fromkeys(site_feeds + hosted_feeds))
+    posts: list[dict] = []
+    seen: set[str] = set()
+    for feed_url, strict in feeds:
+        if time.monotonic() >= deadline:
+            incomplete = True
+            break
+        result = employer_site.read_feed(ctx.full_name, feed_url, strict=strict, deadline_monotonic=deadline)
+        if result.get("status") == employer_site.TIMEOUT:
+            incomplete = True
+        for post in result.get("posts") or []:
+            url = str(post.get("url") or "")
+            if url and url not in seen:
+                seen.add(url)
+                posts.append(dict(post))
+    posts.sort(key=lambda post: str(post.get("date") or ""), reverse=True)
+    posts = posts[:PERSON_FEED_POSTS_MAX]
+    if sites or feeds:
+        log.source_log(
+            "Person",
+            f"own site: {personal_site.get('status') or 'not found'}; feed posts: {len(posts)}",
+            tty_only=False,
+        )
+    return personal_site, posts, incomplete
+
+
 def _resolve_person(
     ctx: "person.PersonContext", config: dict, requested_sources: list[str] | None,
 ) -> "person.PersonContext":
-    """Run the LinkedIn resolution and the employer bio lane concurrently under
-    one shared deadline; return the context with whatever resolved in time.
+    """Resolve the person under one shared deadline; return the context with
+    whatever resolved in time.
+
+    The LinkedIn resolution and the run's employer-site read start together.
+    Once LinkedIn confirms who the person is, the verified current company's
+    site (when it is not the run's employer), the person's own site and their
+    authored feeds are read in the time left. A hedged or uncertain identity
+    reads none of them. The employer-site bio is dropped when the confirmed
+    profile shows that employer only as a past job.
 
     Daemon threads, not an executor: a hung lane must not hold the process
-    open past the deadline. The LinkedIn lane works on its own copy of the
-    context, so a straggler can never write to the one the run continues with.
+    open past the deadline. Each lane works on its own copy of the context,
+    so a straggler can never write to the one the run continues with.
     """
     import copy
     import queue
@@ -3841,6 +4011,9 @@ def _resolve_person(
     linkedin_ctx = copy.deepcopy(ctx)
     results: "queue.Queue[tuple[str, object]]" = queue.Queue()
     run_id = uuid.uuid4().hex
+
+    def _start(name: str, target) -> None:
+        threading.Thread(target=target, name=f"person-{name}", daemon=True).start()
 
     def _linkedin() -> None:
         try:
@@ -3862,14 +4035,38 @@ def _resolve_person(
             )
         except Exception as exc:  # noqa: BLE001 - a lane failure is a status
             sys.stderr.write(f"[Person] Employer bio lane failed: {type(exc).__name__}\n")
-            value = {"status": "failed", "url": "", "title": "", "bio": "", "links": [], "domain": ""}
+            value = dict(_NO_BIO, status="failed")
         results.put(("bio", value))
 
-    for name, target in (("linkedin", _linkedin), ("bio", _bio)):
-        threading.Thread(target=target, name=f"person-{name}", daemon=True).start()
+    def _company(confirmed: "person.PersonContext") -> None:
+        found: object = None
+        try:
+            for host in _current_company_sites(confirmed):
+                if time.monotonic() >= deadline:
+                    break
+                found = employer_site.find_bio(
+                    confirmed.full_name, domain=host, deadline_monotonic=deadline, site_search=None,
+                )
+                if isinstance(found, dict) and found.get("status") == employer_site.FOUND:
+                    break
+        except Exception as exc:  # noqa: BLE001 - a lane failure is a status
+            sys.stderr.write(f"[Person] Company bio lane failed: {type(exc).__name__}\n")
+            found = None
+        results.put(("company", found))
+
+    def _own(confirmed: "person.PersonContext") -> None:
+        try:
+            value: object = _read_own_site_and_feeds(confirmed, deadline)
+        except Exception as exc:  # noqa: BLE001 - a lane failure is a status
+            sys.stderr.write(f"[Person] Own site lane failed: {type(exc).__name__}\n")
+            value = None
+        results.put(("own", value))
+
+    _start("linkedin", _linkedin)
+    _start("bio", _bio)
 
     pending = {"linkedin", "bio"}
-    resolved, bio = None, None
+    values: dict[str, object] = {}
     while pending:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -3879,26 +4076,65 @@ def _resolve_person(
         except queue.Empty:
             break
         pending.discard(name)
-        if name == "linkedin":
-            resolved = value
-        else:
-            bio = value
+        values[name] = value
+        if (
+            name == "linkedin" and isinstance(value, person.PersonContext)
+            and value.identity_status == person.IDENTITY_CONFIRMED
+        ):
+            confirmed = copy.deepcopy(value)
+            for lane, target in (("company", _company), ("own", _own)):
+                pending.add(lane)
+                _start(lane, lambda target=target, confirmed=confirmed: target(confirmed))
 
+    resolved = values.get("linkedin")
     if isinstance(resolved, person.PersonContext):
         ctx = resolved
     elif "linkedin" not in pending:
         ctx.set_linkedin_status(person.LINKEDIN_FAILED)
+    bio = values.get("bio")
+    if (
+        isinstance(bio, dict) and ctx.identity_status == person.IDENTITY_CONFIRMED
+        and person_linkedin.employer_shown_past(ctx)
+    ):
+        # The confirmed profile says they left: that team page is stale.
+        bio = dict(_NO_BIO, domain=bio.get("domain") or "")
+    company = values.get("company")
+    if isinstance(company, dict) and company.get("status") == employer_site.FOUND and not (
+        isinstance(bio, dict) and bio.get("status") == employer_site.FOUND
+    ):
+        bio = company
+    # Only a bio lane still running can leave the bio unknown; a slow own-site
+    # lane never relabels a finished employer bio.
+    if not (isinstance(bio, dict) and bio.get("status") == employer_site.FOUND) and pending & {"bio", "company"}:
+        bio = dict(bio if isinstance(bio, dict) else _NO_BIO, status=employer_site.TIMEOUT)
     if isinstance(bio, dict):
-        ctx.bio = bio
+        ctx.bio = _stored_bio(bio)
+    own = values.get("own")
+    if isinstance(own, tuple):
+        ctx.personal_site, ctx.feed_posts, own_incomplete = own
+        if own_incomplete:
+            # An unread feed supports no quiet claim; render prints the
+            # timed-out note the checklist reads.
+            ctx.timed_out = True
     if pending:
         ctx.timed_out = True
         if "linkedin" in pending and ctx.linkedin_status is None:
             ctx.set_linkedin_status(person.LINKEDIN_FAILED)
+        if "linkedin" in pending and ctx.identity_status == person.IDENTITY_NOT_CHECKED:
+            ctx.set_identity(person.IDENTITY_UNCERTAIN, "the LinkedIn lookup timed out")
         sys.stderr.write(
             f"[Person] Resolve step hit its {PERSON_RESOLVE_SECONDS:g}s deadline; "
             f"continuing without: {', '.join(sorted(pending))}\n"
         )
     return ctx
+
+
+_BIO_STATUS_WORDS = {"timeout": "timed out"}
+
+
+def _bio_status_words(ctx: "person.PersonContext") -> str:
+    status = str((ctx.bio or {}).get("status") or "not checked")
+    return _BIO_STATUS_WORDS.get(status, status)
 
 
 def _person_resolve_step(
@@ -3909,9 +4145,7 @@ def _person_resolve_step(
     Returns None (and changes nothing) when no person flag was passed. Mock
     runs build the context but make no lookups.
     """
-    ctx = person.build_person_context(
-        topic, employer=args.employer, linkedin=args.linkedin, email=args.email,
-    )
+    ctx = _build_person_context(args, topic)
     if ctx is None:
         return None
     if not args.mock:
@@ -3926,7 +4160,8 @@ def _person_resolve_step(
         args.no_x_handle = PERSON_NO_X_REASON
     sys.stderr.write(
         f"[Person] LinkedIn: {ctx.linkedin_status or 'not checked'}; "
-        f"anchors: {len(ctx.anchors)}; bio page: {(ctx.bio or {}).get('status') or 'not checked'}\n"
+        f"identity: {ctx.identity_status}; "
+        f"anchors: {len(ctx.anchors)}; bio page: {_bio_status_words(ctx)}\n"
     )
     return ctx
 
@@ -4803,6 +5038,8 @@ def _unsupported_hosted_options(args: argparse.Namespace) -> list[str]:
         ("--github-repo", args.github_repo is not None),
         ("--employer", args.employer is not None),
         ("--linkedin", args.linkedin is not None),
+        ("--linkedin-candidate", args.linkedin_candidate is not None),
+        ("--person", args.person is True),
         ("--email", args.email is not None),
         ("--trustpilot-domain", args.trustpilot_domain is not None),
         ("--amazon-query", args.amazon_query is not None),

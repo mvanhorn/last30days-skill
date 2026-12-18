@@ -446,3 +446,82 @@ def test_opted_in_looked_up_profile_reads_posts_through_treg():
     config = {**TREG_KEY, "INCLUDE_SOURCES": "linkedin", "_person": _context()}
     assert pipeline._person_posts_mode(config) == "treg"
     assert pipeline._person_posts_mode({**TREG_KEY, "_person": _context()}, ["linkedin"]) == "treg"
+
+
+# -- authored feed posts ---------------------------------------------------------
+
+
+def _window() -> tuple[str, str]:
+    return dates.get_date_range(30)
+
+
+def _feed_post(day: str, slug: str) -> dict:
+    return {"date": day, "url": f"https://danaokafor.example/posts/{slug}", "title": slug, "feed": "Notes"}
+
+
+def test_a_feed_post_inside_the_window_lifts_the_first_party_count_to_three():
+    from_date, _to_date = _window()
+    day_before = (date.fromisoformat(from_date) - timedelta(days=1)).isoformat()
+    ctx = _context(feed_posts=[
+        _feed_post(from_date, "inside"),
+        _feed_post(day_before, "before"),
+    ])
+    request, _ = _fake_http([
+        _element(1, 5, "Our cold-chain lanes cut dwell time by a third this quarter."),
+        _element(2, 20, "Hiring two planners for the Rotterdam hub this month."),
+        _element(3, 120, "Notes from the regional logistics meetup in the spring."),
+    ])
+    report = _run({"DEEPLINE_API_KEY": "test-key", "_person": ctx}, request=request)
+
+    profile = report.artifacts["person_profile"]
+    # The LinkedIn merge sets older_posts; it leaves the feed posts alone.
+    assert [post["url"] for post in profile["older_posts"]] == ["https://www.linkedin.com/posts/dana-okafor-3"]
+    assert [(post["url"].rsplit("/", 1)[-1], post["in_window"]) for post in profile["feed_posts"]] == [
+        ("inside", True), ("before", False),
+    ]
+    assert profile["in_window_posts"] == 2
+    assert profile["first_party_in_window"] == 3
+    rendered = render.render_compact(report)
+    assert "Older activity on LinkedIn" not in rendered
+
+
+def test_without_the_feed_post_the_count_stays_at_two_and_older_activity_shows():
+    from_date, _to_date = _window()
+    day_before = (date.fromisoformat(from_date) - timedelta(days=1)).isoformat()
+    ctx = _context(feed_posts=[_feed_post(day_before, "before")])
+    request, _ = _fake_http([
+        _element(1, 5, "Our cold-chain lanes cut dwell time by a third this quarter."),
+        _element(2, 20, "Hiring two planners for the Rotterdam hub this month."),
+        _element(3, 120, "Notes from the regional logistics meetup in the spring."),
+    ])
+    report = _run({"DEEPLINE_API_KEY": "test-key", "_person": ctx}, request=request)
+
+    assert report.artifacts["person_profile"]["first_party_in_window"] == 2
+    assert "Older activity on LinkedIn" in render.render_compact(report)
+
+
+def test_feed_posts_are_deduped_by_url_against_each_other_and_the_linkedin_posts():
+    _from_date, to_date = _window()
+    linkedin_url = "https://www.linkedin.com/posts/dana-okafor-1"
+    ctx = _context(feed_posts=[
+        _feed_post(to_date, "same"),
+        _feed_post(to_date, "same"),
+        {"date": to_date, "url": linkedin_url, "title": "cross-posted", "feed": "Notes"},
+    ])
+    request, _ = _fake_http([_element(1, 5, "Our cold-chain lanes cut dwell time by a third this quarter.")])
+    report = _run({"DEEPLINE_API_KEY": "test-key", "_person": ctx}, request=request)
+
+    profile = report.artifacts["person_profile"]
+    assert [post["url"] for post in profile["feed_posts"]] == ["https://danaokafor.example/posts/same"]
+    assert profile["first_party_in_window"] == 2
+
+
+def test_feed_posts_count_without_any_linkedin_read():
+    _from_date, to_date = _window()
+    ctx = _context(linkedin_status="no key", linkedin_url="", profile={},
+                   feed_posts=[_feed_post(to_date, "fresh")])
+    report = _run({"_person": ctx})
+
+    profile = report.artifacts["person_profile"]
+    assert profile["feed_posts"][0]["in_window"] is True
+    assert profile["first_party_in_window"] == 1

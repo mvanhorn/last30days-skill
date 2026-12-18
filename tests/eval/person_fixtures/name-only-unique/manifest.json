@@ -1,0 +1,65 @@
+{
+  "name": "name-only-unique",
+  "description": "A bare name marked as a person. The name-only search finds one exact-name profile and a near-miss; the exact one is read and reported as a likely match, not confirmed. Everything here is hand-written and fictional.",
+  "topic": "Wendell Strand",
+  "as_of_date": "2026-07-10",
+  "lookback_days": 30,
+  "depth": "quick",
+  "fixture_sources": [
+    "grounding",
+    "linkedin_profile"
+  ],
+  "web_backend": "brave",
+  "config": {
+    "BRAVE_API_KEY": "fixture-key",
+    "TREG_API_KEY": "fixture-treg-key",
+    "INCLUDE_SOURCES": "linkedin"
+  },
+  "person": {
+    "person": true
+  },
+  "public_hosts": [],
+  "plan": {
+    "intent": "general",
+    "freshness_mode": "balanced_recent",
+    "cluster_mode": "none",
+    "raw_topic": "Wendell Strand",
+    "subqueries": [
+      {
+        "label": "primary",
+        "search_query": "Wendell Strand",
+        "ranking_query": "What has Wendell Strand done lately?",
+        "sources": [
+          "grounding"
+        ],
+        "weight": 1
+      }
+    ],
+    "source_weights": {
+      "grounding": 1
+    },
+    "notes": [
+      "person-fixture-plan"
+    ]
+  },
+  "expect": {
+    "identity_status": "hedged",
+    "linkedin_status": "checked",
+    "no_posts_read": true,
+    "no_background": true,
+    "profile_contains": [
+      "- Identity: likely match, not confirmed.",
+      "Head of Partnerships at Saltmarsh Ferries",
+      "profile only; its posts were not read because the identity is not confirmed"
+    ],
+    "profile_excludes": [
+      "posts read.",
+      "LinkedIn posts in the window"
+    ],
+    "forbidden": [
+      "Wendell Strandberg",
+      "Port of Eastwick",
+      "Saltmarsh Ferries adds a summer route"
+    ]
+  }
+}

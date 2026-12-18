@@ -502,7 +502,7 @@ def test_runbook_sends_amazon_on_a_person_topic_only_for_an_employer_product():
     assert "the topic is a person with no product on Amazon" in skip.split("\n", 1)[0]
     # The person's name is never the keyword; only the employer's product line.
     assert "never their bare name" in step
-    assert '| "Dana Okafor" (no product of her own or her company\'s on Amazon) | No |' in step
+    assert '| "Dana Okafor" (nothing on Amazon) | No |' in step
     flag_row = next(line for line in runbook.splitlines() if line.startswith("| `--amazon-query="))
     assert "only for a product they make or sell" in flag_row
     # The host relies on --diagnose, never on reading .env for the disclosure.

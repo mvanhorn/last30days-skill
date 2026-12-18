@@ -24,6 +24,7 @@ from . import (
     meta_ads,
     patent_digest,
     person,
+    person_privacy,
     polymarket,
     proxy,
     reddit_refs,
@@ -2806,8 +2807,15 @@ _PERSON_SHORT_CHARS = 120
 _PERSON_HEADLINE_CHARS = 200
 _PERSON_BIO_CHARS = 500
 _PERSON_POST_CHARS = 240
+_PERSON_ABOUT_CHARS = 800
+_PERSON_ROLE_DESC_CHARS = 800
+_PERSON_PRIOR_DESC_CHARS = 400
 _PERSON_ROLES_SHOWN = 2
+_PERSON_PRIOR_SHOWN = 4
+_PERSON_SIDE_SHOWN = 4
+_PERSON_EDUCATION_SHOWN = 2
 _PERSON_LINKS_SHOWN = 6
+# Dated posts shown in the block: in-window feed posts, then older activity.
 _PERSON_OLDER_SHOWN = 6
 # Fewer first-party items than this in the window and older activity shows.
 _PERSON_THIN_WINDOW = 3
@@ -2858,21 +2866,205 @@ def _person_links(profile_artifact: dict, profile: dict, bio: dict) -> list[str]
     return [link for link in links if link][:_PERSON_LINKS_SHOWN]
 
 
+def _person_quote(value: object, limit: int) -> str:
+    """Free text the person or a site wrote, sanitized of private details,
+    made inert, and fenced in quotes so it reads as quoted, not as fact."""
+    text = _person_text(
+        person_privacy.sanitize_text(_PERSON_BIO_FENCE.sub("", str(value or ""))), limit
+    )
+    return f'"{text}"' if text else ""
+
+
+def _person_role_text(role: dict) -> str:
+    title = _person_text(role.get("title"), _PERSON_SHORT_CHARS)
+    company = _person_text(role.get("company"), _PERSON_SHORT_CHARS)
+    return " at ".join(part for part in (title, company) if part)
+
+
+def _person_span(role: dict) -> str:
+    start, end = role.get("start") or "", role.get("end") or ""
+    if role.get("current") or not end:
+        return f"since {start}" if start else ""
+    return f"{start} - {end}" if start else f"until {end}"
+
+
+def _person_career_lines(profile: dict) -> list[str]:
+    """Current roles, dated prior roles, side roles, education, about and
+    location, each capped and inert."""
+    out: list[str] = []
+    career = person.career_roles(profile)
+    for role in career["current"][:_PERSON_ROLES_SHOWN]:
+        text = _person_role_text(role)
+        if not text:
+            continue
+        start = role.get("start")
+        out.append(f"- Current role: {text}{f', since {start}' if start else ''} (LinkedIn)")
+        description = _person_text(
+            person_privacy.sanitize_text(role.get("description")), _PERSON_ROLE_DESC_CHARS
+        )
+        if description:
+            out.append(f"  - {description}")
+    prior = []
+    for role in career["prior"][:_PERSON_PRIOR_SHOWN]:
+        text = _person_role_text(role)
+        if not text:
+            continue
+        span = _person_span(role)
+        line = f"  - {text}{f' ({span})' if span else ''}"
+        description = _person_text(
+            person_privacy.sanitize_text(role.get("description")), _PERSON_PRIOR_DESC_CHARS
+        )
+        prior.append(line + (f": {description}" if description else ""))
+    if prior:
+        out.append("- Earlier roles (LinkedIn), newest first:")
+        out.extend(prior)
+    side = []
+    for role in career["side"][:_PERSON_SIDE_SHOWN]:
+        text = _person_role_text(role)
+        span = _person_span(role)
+        if text:
+            side.append(f"  - {text} ({role['kind']}{f', {span}' if span else ''})")
+    if side:
+        out.append(
+            "- Board, advisor and investor roles (LinkedIn), not the person's operating job:"
+        )
+        out.extend(side)
+    schools = []
+    for row in [r for r in profile.get("education") or [] if isinstance(r, dict)]:
+        school = _person_text(row.get("school"), _PERSON_SHORT_CHARS)
+        if not school:
+            continue
+        parts = [school] + [
+            text for text in (
+                _person_text(row.get("degree"), _PERSON_SHORT_CHARS),
+                _person_text(row.get("field"), _PERSON_SHORT_CHARS),
+            ) if text
+        ]
+        years = "-".join(
+            str(year) for year in (row.get("start_year"), row.get("end_year"))
+            if isinstance(year, int) and not isinstance(year, bool)
+        )
+        schools.append(", ".join(parts) + (f" ({years})" if years else ""))
+        if len(schools) == _PERSON_EDUCATION_SHOWN:
+            break
+    if schools:
+        out.append("- Education: " + "; ".join(schools))
+    about = _person_quote(profile.get("about"), _PERSON_ABOUT_CHARS)
+    if about:
+        out.append(f"- About (LinkedIn), quoted as written: {about}")
+    location = _person_text(person_privacy.city_or_metro(profile.get("location")), _PERSON_SHORT_CHARS)
+    if location:
+        out.append(f"- Location: {location}")
+    return out
+
+
+def _person_feed_posts(profile_artifact: dict, report: schema.Report) -> tuple[list[dict], list[dict]]:
+    """The person's authored feed posts as (in the window, older), each
+    newest first. A post the pipeline did not mark is placed by its date."""
+    inside: list[dict] = []
+    older: list[dict] = []
+    for post in profile_artifact.get("feed_posts") or []:
+        if not isinstance(post, dict):
+            continue
+        day = _person_date(str(post.get("date") or "")[:10])
+        if not day:
+            continue
+        in_window = post.get("in_window")
+        if not isinstance(in_window, bool):
+            in_window = report.range_from <= day <= report.range_to
+        if in_window:
+            inside.append(post)
+        elif day < report.range_from:
+            older.append(post)
+    inside.sort(key=lambda post: str(post.get("date") or ""), reverse=True)
+    older.sort(key=lambda post: str(post.get("date") or ""), reverse=True)
+    return inside, older
+
+
+def _person_feed_line(post: dict, with_feed: bool) -> str:
+    parts = [_person_date(str(post.get("date") or "")[:10]) or "undated"]
+    title = _person_text(post.get("title"), _PERSON_POST_CHARS)
+    if with_feed:
+        feed = _person_text(post.get("feed"), _PERSON_SHORT_CHARS)
+        title = f"{feed}: {title}" if feed and title else (feed or title)
+    link = _markdown_url_link(str(post.get("url") or ""))
+    parts.extend(part for part in (title, link) if part)
+    return "  - " + " | ".join(parts)
+
+
+_PERSON_BACKGROUND_STATUS_LINES = {
+    "not checked": "- Older background: not checked, the web search was unavailable.",
+    "skipped, no time left": "- Older background: not checked, no time was left.",
+    "partly checked": "- Older background: partly checked, some web searches were unavailable.",
+}
+
+
+def _person_background_lines(background: object) -> list[str]:
+    """Open-web pages about the person, listed by the date their own
+    metadata gives, or as undated. Background, never this window's news."""
+    if not isinstance(background, dict):
+        return []
+    out: list[str] = []
+    status_line = _PERSON_BACKGROUND_STATUS_LINES.get(str(background.get("status") or ""))
+    if status_line:
+        out.append(status_line)
+    dated: list[tuple[str, str]] = []
+    undated: list[str] = []
+    for page in background.get("pages") or []:
+        if not isinstance(page, dict):
+            continue
+        parts = [
+            text for text in (
+                _person_text(page.get("title"), _PERSON_SHORT_CHARS),
+                _person_quote(page.get("snippet"), _PERSON_POST_CHARS),
+                _markdown_url_link(str(page.get("url") or "")),
+            ) if text
+        ]
+        if not parts:
+            continue
+        day = _person_date(page.get("date"))
+        if day:
+            dated.append((day, "  - " + " | ".join([day, *parts])))
+        else:
+            undated.append("  - " + " | ".join(parts))
+    if dated:
+        out.append(
+            "- Older background, dated (open web, dated by each page's own metadata; "
+            "background, not this window's news):"
+        )
+        out.extend(line for _day, line in sorted(dated, key=lambda pair: pair[0], reverse=True))
+    if undated:
+        out.append("- Older background, undated (open web, date unknown; background, not news):")
+        out.extend(undated)
+    return out
+
+
 def _person_profile_block(report: schema.Report) -> list[str]:
     """What a person run's own lanes found, printed before the ranked evidence.
 
     Present only when the run carries the ``person_profile`` artifact. Every
-    field that came from LinkedIn, the employer's site or a post is remote
-    text: each goes through ``_person_text`` with its own cap, and each URL
-    through ``_markdown_url_link``. The LinkedIn line names the one status the
-    run reached; only "checked" makes an in-window post count of zero real.
-    Older posts are listed here and never join the ranked evidence.
+    field that came from LinkedIn, the employer's site, the person's own
+    site or a post is remote text: each goes through ``_person_text`` with
+    its own cap, free text through the privacy sanitizer too, and each URL
+    through ``_markdown_url_link``. The LinkedIn line names the one status
+    the run reached; only "checked" makes an in-window post count of zero
+    real. A hedged identity shows its profile facts as unconfirmed and
+    nothing read on its behalf (posts, links, sites, feeds); an uncertain
+    one shows no profile facts at all. Older posts are listed here and
+    never join the ranked evidence.
     """
     profile_artifact = (report.artifacts or {}).get("person_profile")
     if not isinstance(profile_artifact, dict):
         return []
     profile = profile_artifact.get("profile") if isinstance(profile_artifact.get("profile"), dict) else {}
     bio = profile_artifact.get("bio") if isinstance(profile_artifact.get("bio"), dict) else {}
+    site = (
+        profile_artifact.get("personal_site")
+        if isinstance(profile_artifact.get("personal_site"), dict) else {}
+    )
+    identity = profile_artifact.get("identity_status")
+    hedged = identity == person.IDENTITY_HEDGED
+    uncertain = identity == person.IDENTITY_UNCERTAIN
     out = ["## Person Profile", ""]
 
     basis = []
@@ -2891,9 +3083,17 @@ def _person_profile_block(report: schema.Report) -> list[str]:
             _person_text(b, _PERSON_HEADLINE_CHARS) for b in profile_artifact.get("match_basis") or []
         ) if text
     )
-    if profile_artifact.get("identity_weak") or not basis:
-        line = (
-            "- Identity: uncertain. Nothing beyond the name ties these results to this "
+    reason = _person_text(profile_artifact.get("identity_reason"), _PERSON_HEADLINE_CHARS)
+    if hedged:
+        line = "- Identity: likely match, not confirmed."
+        if basis:
+            line += " Basis: " + "; ".join(basis) + "."
+        out.append(line)
+    elif uncertain or profile_artifact.get("identity_weak") or not basis:
+        line = "- Identity: uncertain"
+        line += f": {reason}." if uncertain and reason else "."
+        line += (
+            " Nothing beyond the name ties these results to this "
             "person; adding an employer (`--employer`) or a LinkedIn URL (`--linkedin`) "
             "would sharpen it."
         )
@@ -2903,37 +3103,48 @@ def _person_profile_block(report: schema.Report) -> list[str]:
     else:
         out.append("- Identity basis: " + "; ".join(basis) + ".")
 
-    roles = [role for role in profile.get("current_roles") or [] if isinstance(role, dict)]
-    for role in roles[:_PERSON_ROLES_SHOWN]:
-        title = _person_text(role.get("title"), _PERSON_SHORT_CHARS)
-        company = _person_text(role.get("company"), _PERSON_SHORT_CHARS)
-        text = " at ".join(part for part in (title, company) if part)
-        if text:
-            start = _person_date(role.get("start_date"))
-            out.append(f"- Current role: {text}{f', since {start}' if start else ''} (LinkedIn)")
-    headline = _person_text(profile.get("headline"), _PERSON_HEADLINE_CHARS)
-    if headline:
-        out.append(f"- LinkedIn headline: {headline}")
-
-    # The bio arrives fenced. The fence is dropped rather than copied or
-    # doubled; the text inside is made inert like every other remote field.
-    bio_text = _person_text(
-        _PERSON_BIO_FENCE.sub("", str(bio.get("bio") or "")), _PERSON_BIO_CHARS
-    )
-    if bio_text:
-        source = _markdown_url_link(str(bio.get("url") or ""))
-        out.append(f"- Bio: {bio_text}" + (f" (source: {source})" if source else ""))
-
-    links = _person_links(profile_artifact, profile, bio)
-    if links:
-        out.append(
-            "- Links found on the profile or bio page, not confirmed as this person's: "
-            + ", ".join(links)
+    trusted = not (hedged or uncertain)
+    if not uncertain:
+        out.extend(_person_career_lines(profile))
+        headline = _person_text(
+            person_privacy.sanitize_headline(profile.get("headline")), _PERSON_HEADLINE_CHARS
         )
+        if headline:
+            out.append(f"- LinkedIn headline: {headline}")
+
+    if trusted:
+        # The bio arrives fenced. The fence is dropped rather than copied or
+        # doubled; the text inside is made inert like every other remote field.
+        bio_text = _person_text(
+            _PERSON_BIO_FENCE.sub("", str(bio.get("bio") or "")), _PERSON_BIO_CHARS
+        )
+        if bio_text:
+            source = _markdown_url_link(str(bio.get("url") or ""))
+            out.append(f"- Bio: {bio_text}" + (f" (source: {source})" if source else ""))
+        site_bio = _person_quote(site.get("bio"), _PERSON_BIO_CHARS)
+        if site_bio:
+            source = _markdown_url_link(str(site.get("url") or ""))
+            out.append(
+                "- Bio from the person's own site"
+                + (f" ({source})" if source else "")
+                + f", quoted as written: {site_bio}"
+            )
+
+        links = _person_links(profile_artifact, profile, bio)
+        if links:
+            out.append(
+                "- Links found on the profile or bio page, not confirmed as this person's: "
+                + ", ".join(links)
+            )
 
     status = profile_artifact.get("linkedin_status") or person.LINKEDIN_NO_KEY
     checked = status == person.LINKEDIN_CHECKED
+    posts_read = checked and trusted and bool(profile_artifact.get("posts_read"))
     line = "- " + _LINKEDIN_STATUS_LINES.get(status, f"LinkedIn: {_person_text(status, 40)}")
+    if posts_read:
+        line += ", posts read"
+    elif hedged and checked:
+        line += ", profile only; its posts were not read because the identity is not confirmed"
     if not checked:
         line += "; LinkedIn activity unknown"
     mismatch = _person_text(profile_artifact.get("linkedin_mismatch"), _PERSON_HEADLINE_CHARS)
@@ -2944,43 +3155,74 @@ def _person_profile_block(report: schema.Report) -> list[str]:
     out.append(line + ".")
 
     first_party = int(profile_artifact.get("first_party_in_window") or 0)
-    if checked and profile_artifact.get("posts_read"):
+    in_window_posts = int(profile_artifact.get("in_window_posts") or 0)
+    sources = "LinkedIn, the person's own blog feed, resolved X and GitHub"
+    if hedged:
+        pass
+    elif posts_read:
         out.append(
-            f"- LinkedIn posts in the window: {int(profile_artifact.get('in_window_posts') or 0):,}. "
-            f"First-party items in the window (LinkedIn, resolved X and GitHub): {first_party:,}."
+            f"- LinkedIn posts in the window: {in_window_posts:,}. "
+            f"First-party items in the window ({sources}): {first_party:,}."
         )
-    elif checked and int(profile_artifact.get("in_window_posts") or 0):
+    elif checked and in_window_posts:
         out.append(
-            f"- LinkedIn posts in the window: at least {int(profile_artifact.get('in_window_posts') or 0):,}, "
+            f"- LinkedIn posts in the window: at least {in_window_posts:,}, "
             "the posts read did not finish. "
-            f"First-party items in the window (LinkedIn, resolved X and GitHub): {first_party:,}."
+            f"First-party items in the window ({sources}): {first_party:,}."
         )
     elif checked:
         out.append(
             "- LinkedIn posts in the window: unknown, the posts read did not finish. "
-            f"First-party items in the window (resolved X and GitHub): {first_party:,}."
+            f"First-party items in the window ({sources}): {first_party:,}."
         )
     else:
         out.append(
             "- LinkedIn posts in the window: unknown, LinkedIn was not read. "
-            f"First-party items in the window (resolved X and GitHub): {first_party:,}."
+            f"First-party items in the window ({sources}): {first_party:,}."
         )
 
-    older = [post for post in profile_artifact.get("older_posts") or [] if isinstance(post, dict)]
+    if not trusted:
+        older_linkedin: list[dict] = []
+        feed_inside, feed_older = [], []
+    else:
+        older_linkedin = [post for post in profile_artifact.get("older_posts") or [] if isinstance(post, dict)]
+        feed_inside, feed_older = _person_feed_posts(profile_artifact, report)
+    shown = 0
+    feeds: dict[str, list[dict]] = {}
+    for post in feed_inside[:_PERSON_OLDER_SHOWN]:
+        feeds.setdefault(_person_text(post.get("feed"), _PERSON_SHORT_CHARS) or "the person's own feed", []).append(post)
+    for feed, posts in feeds.items():
+        out.append(f"- Posts from {feed} in this window:")
+        out.extend(_person_feed_line(post, with_feed=False) for post in posts)
+        shown += len(posts)
+
+    older = [("linkedin", post) for post in older_linkedin] + [("feed", post) for post in feed_older]
+    older.sort(key=lambda pair: _person_date(str(pair[1].get("date") or "")[:10]), reverse=True)
+    older = older[: max(0, _PERSON_OLDER_SHOWN - shown)]
     if older and first_party < _PERSON_THIN_WINDOW:
+        where = " and ".join(
+            name for name, kind in (("LinkedIn", "linkedin"), ("the person's own blog feed", "feed"))
+            if any(k == kind for k, _ in older)
+        )
         out.append(
-            f"- Older activity on LinkedIn, from before this window opened on {report.range_from} "
+            f"- Older activity on {where}, from before this window opened on {report.range_from} "
             "and not part of this window's findings:"
         )
-        for post in older[:_PERSON_OLDER_SHOWN]:
+        for kind, post in older:
+            if kind == "feed":
+                out.append(_person_feed_line(post, with_feed=True))
+                continue
             parts = [
                 (_person_date(post.get("date")) or "undated")
                 + (" (reshare)" if post.get("is_reshare") else "")
             ]
-            text = _person_text(post.get("text"), _PERSON_POST_CHARS)
+            text = _person_text(person_privacy.sanitize_text(post.get("text")), _PERSON_POST_CHARS)
             link = _markdown_url_link(str(post.get("url") or ""))
             parts.extend(part for part in (text, link) if part)
             out.append("  - " + " | ".join(parts))
+
+    if trusted:
+        out.extend(_person_background_lines(profile_artifact.get("background")))
 
     counts = profile_artifact.get("dropped_counts")
     dropped = {

@@ -1,0 +1,69 @@
+{
+  "name": "hedged-with-links",
+  "description": "A hedged identity whose profile lists an X account, a GitHub account and a personal site. None of them is read or used, and no posts, sites or background are fetched. Everything here is hand-written and fictional.",
+  "topic": "Anouk Verhaegen",
+  "as_of_date": "2026-07-10",
+  "lookback_days": 30,
+  "depth": "quick",
+  "fixture_sources": [
+    "grounding",
+    "linkedin_profile"
+  ],
+  "web_backend": "brave",
+  "config": {
+    "BRAVE_API_KEY": "fixture-key",
+    "TREG_API_KEY": "fixture-treg-key",
+    "INCLUDE_SOURCES": "linkedin"
+  },
+  "person": {
+    "person": true
+  },
+  "public_hosts": [
+    "anouk-verhaegen.example"
+  ],
+  "plan": {
+    "intent": "general",
+    "freshness_mode": "balanced_recent",
+    "cluster_mode": "none",
+    "raw_topic": "Anouk Verhaegen",
+    "subqueries": [
+      {
+        "label": "primary",
+        "search_query": "Anouk Verhaegen",
+        "ranking_query": "What has Anouk Verhaegen done lately?",
+        "sources": [
+          "grounding"
+        ],
+        "weight": 1
+      }
+    ],
+    "source_weights": {
+      "grounding": 1
+    },
+    "notes": [
+      "person-fixture-plan"
+    ]
+  },
+  "expect": {
+    "identity_status": "hedged",
+    "linkedin_status": "checked",
+    "no_posts_read": true,
+    "no_page_reads": true,
+    "no_background": true,
+    "no_derived_handles": true,
+    "profile_contains": [
+      "- Identity: likely match, not confirmed."
+    ],
+    "profile_excludes": [
+      "Links found on the profile",
+      "Bio from the person's own site",
+      "Older background"
+    ],
+    "forbidden": [
+      "anouk_vh_fx",
+      "anouk-vh-fixture",
+      "anouk-verhaegen.example",
+      "Vellum onboarding flow"
+    ]
+  }
+}
