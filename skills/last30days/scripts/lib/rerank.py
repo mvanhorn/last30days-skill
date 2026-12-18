@@ -441,8 +441,13 @@ def _build_prompt(
             lines.append(f"  author: @{author}")
         # Flag first-party posts so the model does not apply the entity-grounding
         # cap to the subject's own posts (which never name their own author).
-        if (author and author in handles) or _is_own_account_post(candidate):
+        if author and author in handles:
             lines.append("  first_party: true (authored by the subject)")
+        elif _is_own_account_post(candidate):
+            if any((item.metadata or {}).get("is_reshare") for item in candidate.source_items):
+                lines.append("  first_party: true (shared by the subject; someone else wrote it)")
+            else:
+                lines.append("  first_party: true (authored by the subject)")
         if _is_capability_result(candidate):
             lines.append("  capability_search: true")
         if _is_grounding_exempt(candidate) and (
@@ -860,6 +865,7 @@ def _apply_first_party_floor(
         for c in candidates:
             if (
                 _is_own_account_post(c)
+                and not _is_repo_snapshot_candidate(c)
                 and not schema.candidate_out_of_window(c)
                 and c.final_score < FIRST_PARTY_FLOOR
             ):
@@ -1201,6 +1207,9 @@ def _fallback_tuple(
     # posts, GitHub activity) are first-party for the same reason: nobody
     # names themselves in their own post.
     if _is_own_account_post(candidate):
+        # A repo card keeps the exemption but is not a post, so no credit.
+        if _is_repo_snapshot_candidate(candidate):
+            return max(0.0, min(100.0, score)), "fallback-local-score (repo snapshot)"
         score += FIRST_PARTY_AUTHOR_CREDIT
         return max(0.0, min(100.0, score)), _FIRST_PARTY_FALLBACK_EXPLANATION
     # Grounding-exempt evidence (currently Amazon): the adapter gated these
