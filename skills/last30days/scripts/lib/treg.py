@@ -453,11 +453,12 @@ class TregClient:
 
     def _balance_ok(self) -> None:
         """A paid answer clears a saved 402 marker, once per client."""
+        # File writes stay under the lock so a sibling 402 cannot be erased.
         with self._lock:
-            if self._balance_checked:
+            if self._balance_checked or self.stopped == OUT_OF_CREDITS:
                 return
             self._balance_checked = True
-        _record_balance(False)
+            _record_balance(False)
 
     def _failure(self, exc: "http.HTTPError"):
         code = exc.status_code
@@ -467,7 +468,7 @@ class TregClient:
             with self._lock:
                 self.stopped = OUT_OF_CREDITS
                 self._balance_checked = True
-            _record_balance(True)
+                _record_balance(True)
             return _result(OUT_OF_CREDITS, detail=detail), False
         if state == health.AUTH_FAILED:
             return _result(AUTH_FAILED, detail=detail), False

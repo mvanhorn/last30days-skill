@@ -42,7 +42,7 @@ Common patterns:
 
 `--include-research-backend` adds `research_backend` (`hosted` or `local`) to the diagnostic JSON. Include any requested `--corpus`, `--deep-research`, and `--perplexity-search-type` flags to account for local routing.
 
-If its stderr prints `treg-disclosure-pending`, read the setup-wizard reference's **treg offer** and ask its existing-key question once before research.
+If its stderr prints `treg-disclosure-pending`, read the setup-wizard reference's **treg offer** and ask its existing-key question once before research. After an accepted answer is saved, rerun the diagnosis command above and use its fresh `available_sources` and `amazon_backend` for the rest of this run.
 
 ### Hosted API route
 

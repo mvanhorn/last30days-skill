@@ -2413,7 +2413,7 @@ class TregDisclosure(unittest.TestCase):
         for name in ("linkedin", "amazon", "deepline"):
             self.assertEqual("ok", sources[name]["status"], name)
             self.assertEqual("treg", sources[name]["active_backend"], name)
-        self.assertIn("product topics only", sources["amazon"]["note"])
+        self.assertIn("on a person run only for a consumer-products employer", sources["amazon"]["note"])
 
     def test_unanswered_and_declined_disclosure_name_the_reason(self):
         for answer, reason in ((None, "not yet answered"), ("declined", "declined")):
@@ -2436,6 +2436,16 @@ class TregDisclosure(unittest.TestCase):
             self.assertIn("out of treg balance", sources[name]["note"], name)
         treg._record_balance(False)
         self.assertEqual("ok", self._build(self.ACCEPTED)["linkedin"]["status"])
+
+    def test_a_success_after_a_402_in_the_same_run_keeps_the_marker(self):
+        from lib import treg
+
+        client = treg.TregClient("dummy-treg-secret-000")
+        client.stopped = treg.OUT_OF_CREDITS
+        treg._record_balance(True)
+        client._balance_ok()
+        self.assertIsNotNone(treg.out_of_balance())
+        treg._record_balance(False)
 
     def test_excluded_lanes_say_excluded_on_every_backend(self):
         config = {**self.ACCEPTED, "DEEPLINE_API_KEY": "dl", "EXCLUDE_SOURCES": "linkedin,amazon"}
