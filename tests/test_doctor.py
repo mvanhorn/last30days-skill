@@ -2344,7 +2344,7 @@ class AmazonOnTreg(unittest.TestCase):
         sources = self._build({})["sources"]
         for name in ("amazon", "linkedin", "deepline"):
             with self.subTest(source=name):
-                self.assertIn("https://treg.to/install.sh", sources[name]["fix"])
+                self.assertIn(prescriptions.TREG_SETUP_URL, sources[name]["fix"])
                 self.assertIn("treg login --github --source last30days", sources[name]["fix"])
                 self.assertIn("setup --store-key TREG_API_KEY", sources[name]["fix"])
         other = self._build({"LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.co.uk"})
