@@ -240,6 +240,7 @@ The magic of /last30days is Reddit comments + X posts together - and both are fr
 - Telegram (public channels) is opt-in via `--telegram-sources=handle1,handle2` (auto-activates for that run) or persistently via `TELEGRAM_SOURCES=handles` + `INCLUDE_SOURCES=telegram`. Requires `SCRAPECREATORS_API_KEY`. Named public channels only; no keyword discovery.
 - `BSKY_HANDLE=you.bsky.social` + `BSKY_APP_PASSWORD=xxx` - Bluesky (free app password).
 - `BRAVE_API_KEY=xxx` or `EXA_API_KEY=xxx` - web search backends.
+- `TREG_API_KEY` - LinkedIn and amazon.com, paid: `treg login --github --source last30days`; all steps: https://github.com/mvanhorn/last30days-skill/blob/main/CONFIGURATION.md#api-keys-env
 
 **CRITICAL: NEVER overwrite an existing `.env`.** Before writing ANY key:
 1. Check if the file exists: `test -f ~/.config/last30days/.env`
@@ -249,6 +250,6 @@ The magic of /last30days is Reddit comments + X posts together - and both are fr
 
 Always add this last line: `SETUP_COMPLETE=true`. Then proceed to research.
 
-The setup wizard's mechanical work lives in a Python module so it runs across all hosts (Claude Code, Codex, Cursor, etc.) while you drive the consent conversation above. The common-case (already set up) path through this file stays short.
+Setup's mechanical work lives in a Python module; you drive the consent conversation above.
 
 ---

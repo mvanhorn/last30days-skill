@@ -39,6 +39,16 @@ from .x_api import BEARER_COVERAGE_NOTE
 ENGINE_CLI = "python3 skills/last30days/scripts/last30days.py"
 SETUP_BROWSER_COOKIES_CLI = f"{ENGINE_CLI} setup --allow-browser-cookies"
 SETUP_GITHUB_CLI = f"{ENGINE_CLI} setup --github"
+# Full URL: installed skill packages do not ship CONFIGURATION.md.
+TREG_SETUP_URL = "https://github.com/mvanhorn/last30days-skill/blob/main/CONFIGURATION.md#api-keys-env"
+TREG_LOGIN_CLI = "treg login --github --source last30days"
+# `treg login` saves the key in treg's own file, which the engine does not
+# read: the user connects it by storing it in the engine's .env.
+TREG_STORE_KEY_CLI = (
+    "python3 -c \"import json,pathlib;"
+    "print(json.loads((pathlib.Path.home()/'.treg/config.json').read_text())['token'])\" | "
+    f"{ENGINE_CLI} setup --store-key TREG_API_KEY"
+)
 
 # U1 owns these remediation strings; reference them instead of restating.
 _YTDLP_BREW_INSTALL, _YTDLP_BREW_REINSTALL = health.static_prescription("yt-dlp", "brew")
@@ -73,6 +83,16 @@ def _entry(source: str, failure: str, **kwargs) -> Tuple[Tuple[str, str], Prescr
 
 
 REGISTRY: Dict[Tuple[str, str], Prescription] = dict((
+    _entry(
+        "treg", "key_missing",
+        cause="TREG_API_KEY is not set",
+        fix_nl=(
+            f"get a treg key (paid per call): install the treg CLI if it is missing ({TREG_SETUP_URL}), "
+            f"run `{TREG_LOGIN_CLI}`, then store the key for last30days"
+        ),
+        fix_cli=TREG_STORE_KEY_CLI,
+        anchor="api-keys-env",
+    ),
     _entry(
         "x", "cookies_missing",
         cause="X browser cookies (AUTH_TOKEN/CT0) are not configured",
