@@ -22,7 +22,7 @@
 
 **Le moteur de recherche sociale agentique n° 1 — classé par upvotes, likes, vues et argent réel, pas par des rédacteurs.**
 
-Ce README décrit le pipeline v4 actuel. La spécification d'exécution de la skill se trouve dans [skills/last30days/SKILL.md](skills/last30days/SKILL.md), qui fait référence pour le comportement des commandes et de la configuration.
+Ce README décrit le pipeline v5 actuel. La spécification d'exécution de la skill se trouve dans [skills/last30days/SKILL.md](skills/last30days/SKILL.md), qui fait référence pour le comportement des commandes et de la configuration.
 
 **Claude Code (recommandé — mises à jour automatiques via la marketplace) :**
 ```
@@ -80,7 +80,7 @@ Si vous rencontrez un PDG, avez-vous lu tous ses tweets et toutes ses transcript
 | **arXiv** | Les articles scientifiques derrière le battage médiatique. La recherche publiée dans la fenêtre, gratuit, sans clé API. Activé automatiquement quand `arxiv-pp-cli` est présent dans le PATH (la configuration initiale l'installe). |
 | **Techmeme** | La couche éditoriale de l'actu tech, restreinte à votre fenêtre de 30 jours. Gratuit, sans clé API. Activé automatiquement quand `techmeme-pp-cli` est présent dans le PATH (la configuration initiale l'installe). |
 | **Yahoo Finance** | Le verdict du marché sur une entreprise. La variation du cours de l'action sur vos 30 jours, à côté du S&P 500 pour les sociétés cotées aux États-Unis. Gratuit, sans clé API. S'affiche quand votre sujet est une société cotée ou la personne qui la dirige et que `yahoo-finance-pp-cli` est présent dans le PATH (la configuration initiale l'installe). |
-| **LinkedIn** | Le signal professionnel. Posts et articles, les articles étant pondérés comme signal fort. |
+| **LinkedIn** | Le signal professionnel. Posts et articles, les articles étant pondérés comme signal fort. Actif par défaut avec une clé treg. |
 | **Meta Ads** | Ce qu'une marque paie pour dire. Les créations publicitaires Meta lancées ce mois-ci, avec le texte, les codes promo et les transcriptions. |
 | **StockTwits** | Le sentiment des traders. S'active automatiquement quand votre sujet est un ticker ou une crypto. |
 | **Threads** | La couche texte de l'après-Twitter. Les conversations des créateurs et des marques. |
@@ -94,7 +94,7 @@ Si vous rencontrez un PDG, avez-vous lu tous ses tweets et toutes ses transcript
 | **Truth Social** | Recherche de publications avec `TRUTHSOCIAL_TOKEN` ; disponible après authentification. |
 | **Telegram** | Publications de canaux publics nommés. Sur activation ; nécessite `SCRAPECREATORS_API_KEY` et une liste de canaux. Pas de découverte par mots-clés. |
 | **Trustpilot** | TrustScore de l'entreprise, nombre d'avis et résumé des retours clients par IA. Sur activation ; nécessite `trustpilot-pp-cli` dans le PATH et une session utilisable. |
-| **Amazon** | Notes, prix et avis clients sur les produits. Sur activation ; nécessite une CLI `brightdata` authentifiée et utilise vos crédits Bright Data. |
+| **Amazon** | Notes, prix et avis clients sur les produits. Avec une clé treg, amazon.com est interrogé pour les questions sur des produits ou des achats ; les autres boutiques nécessitent une CLI `brightdata` authentifiée et utilisent vos crédits Bright Data. |
 | **DripStack** | Newsletters financières et analyses via une API publique, sans clé. Activation avec `--search dripstack` ou `INCLUDE_SOURCES=dripstack`. |
 | **Offres d'emploi / carrières** | Ce que recrute une entreprise, lu sur sa propre page carrières (Workday, Apple, Amazon, Google, Microsoft, Netflix, Oracle et d'autres). Un run sur une entreprise la lit automatiquement, et les postes qui laissent entrevoir quelque chose de non annoncé deviennent des Jobs Page Secret Signals. Aussi sélectionnée avec `--hiring-signals`, `--search jobs` ou le plan de recherche. |
 | **Brevets** | Les nouveaux dépôts de brevets américains d'une entreprise, comme indice de ce qu'elle construit avant de le lancer. Gratuit, sans clé d'API. Apparaît quand votre sujet est une entreprise. Un dépôt ne devient un Patent Secret Signal que s'il sort de l'ordinaire pour l'entreprise ou décrit quelque chose qu'elle n'a ni lancé ni annoncé. |
@@ -126,6 +126,15 @@ La synthèse classe selon ce avec quoi de vraies personnes ont vraiment interagi
 **Pour apprendre vite.** `/last30days Nano Banana Pro prompting` — les prompts structurés en JSON remplacent l'empilement de tags. Le format imbriqué de @pictsbyai évite le « concept bleeding ». Mieux vaut éditer que régénérer. Et ensuite, la skill vous écrit un prompt de production en appliquant exactement ce que la communauté a validé.
 
 ## Nouveautés
+
+La v5 sert deux usages : vérifier un produit avant de l'acheter, et se renseigner sur une personne et son entreprise avant un rendez-vous. Les nouvelles preuves viennent des avis Amazon et de LinkedIn, lus via treg :
+
+- Avant d'acheter : posez une question sur un produit et le rapport ajoute les notes, les prix et les avis écrits d'Amazon (amazon.com) à ce que disent Reddit, YouTube et TikTok.
+- Avant un rendez-vous : une recherche sur une personne (`--employer`, `--linkedin` ou `--email`) lit son profil LinkedIn, son parcours et ses posts récents, à côté de ce que fait son entreprise.
+- Une seule connexion : la configuration initiale propose `treg login --github --source last30days` (connexion avec GitHub) juste après l'étape ScrapeCreators. Avec cette clé, LinkedIn est actif par défaut, et Amazon ne tourne que pour les questions sur des produits ou des achats.
+- Coût : les appels sont facturés sur le solde de votre équipe treg. Aux prix du catalogue, environ 0,001-0,004 $ par recherche de personne LinkedIn, 0,002-0,004 $ par recherche de posts LinkedIn, 0,0135 $ par recherche de produit Amazon et 0,00015 $ par lecture d'avis. 10 $ couvrent environ 2 500 recherches de personnes, ou 650-700 recherches Amazon par défaut (une recherche plus trois lectures d'avis).
+- Vous avez déjà une clé treg : votre premier lancement de la v5 pose la question une fois. La réponse est enregistrée dans `TREG_DISCLOSURE` (`accepted` ou `declined`) dans `~/.config/last30days/.env` ; modifiez cette ligne pour changer d'avis. Refuser conserve le comportement de la v4.
+- Avant la mise à jour : `EXCLUDE_SOURCES=linkedin` arrête désormais toute lecture LinkedIn sur une personne, y compris les recherches Deepline.
 
 La v4 lit ce que fait une entreprise avant qu'elle ne l'annonce, et rend chaque rapport plus facile à citer :
 
@@ -294,6 +303,7 @@ Ces plateformes n'ont aucune relation entre elles. X ignore ce que pense Reddit.
 | YouTube | `brew install yt-dlp` | Gratuit |
 | Bluesky | Un mot de passe d'application depuis bsky.app | Gratuit |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + commentaires YouTube | Une clé ScrapeCreators | 10 000 appels gratuits, puis paiement à l'usage |
+| LinkedIn (posts et personnes) + avis Amazon (amazon.com) | Une clé treg : la configuration initiale propose `treg login --github --source last30days` | Facturé à l'appel sur le solde de votre équipe treg : environ 0,001-0,004 $ par recherche LinkedIn, 0,0135 $ par recherche Amazon, 0,00015 $ par lecture d'avis |
 | TikTok (et Instagram, couverture limitée) sans clé | `yt-dlp`, utilisé quand aucune clé ScrapeCreators n'est définie ; moins de résultats, sans commentaires | Gratuit |
 | Xiaohongshu (RED) | Faites tourner un plugin de navigateur x-mcp connecté ou un service `xiaohongshu-mcp`, puis activez la source avec `--search xhs` pour une exécution ou `INCLUDE_SOURCES=xiaohongshu` dans `.env` ; last30days teste automatiquement `http://localhost:18060` puis `http://host.docker.internal:18060`, ou utilisez `XIAOHONGSHU_API_BASE` pour une URL personnalisée | Aucune clé API last30days ; dépend de votre service local de session de navigateur |
 | DripStack (newsletters financières premium) | Sur activation : `--search dripstack` pour une exécution, ou `INCLUDE_SOURCES=dripstack` dans `.env` | Aucune clé ; API de recherche publique et gratuite |
@@ -377,6 +387,8 @@ Voir [CONTRIBUTING.md](CONTRIBUTING.md) pour ouvrir une PR, [CONTRIBUTORS.md](CO
 ## Gestion des données
 
 Par défaut, l'outil fonctionne entièrement sur votre machine — aucune donnée ne quitte votre appareil, sauf vers les API de recherche que vous appelez (Reddit, ScrapeCreators, etc.).
+
+**treg.** Avec une clé treg, treg (`treg.to`) reçoit vos requêtes de recherche et, pour les recherches sur une personne, les noms, les employeurs et les identifiants LinkedIn. Les appels sont facturés sur le solde de votre équipe treg. `TREG_DISCLOSURE=declined` dans `~/.config/last30days/.env` garde LinkedIn et Amazon sur activation uniquement, et `EXCLUDE_SOURCES=linkedin,amazon` désactive les deux.
 
 **Reclassement (reranking).** En mode `auto` par défaut, le moteur utilise les identifiants disponibles pour sélectionner un fournisseur de raisonnement. Cela inclut les clés héritées de votre shell (`OPENAI_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`, `GOOGLE_API_KEY`, `GEMINI_API_KEY` ou `GOOGLE_GENAI_API_KEY`), y compris celles configurées pour un autre outil. Si un fournisseur est sélectionné, le moteur lui envoie votre sujet de recherche et les extraits présélectionnés pour le scoring de pertinence. Lorsqu'aucun fournisseur de raisonnement n'est disponible, le scoring reste local. Consultez [la priorité des fournisseurs de raisonnement](CONFIGURATION.md#reasoning-provider-priority) pour l'ordre de sélection et la façon de garder le reclassement local.
 

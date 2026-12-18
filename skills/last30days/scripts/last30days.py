@@ -1169,10 +1169,10 @@ def build_parser() -> argparse.ArgumentParser:
             "Defaults to the topic. Supply it whenever the topic is not the product: "
             "a person topic searches their company's product line "
             "(--amazon-query='June Oven'), and a brand searches brand-plus-category "
-            "(--amazon-query='Weber grill', not 'Weber' -- a bare brand keyword lands "
+            "(--amazon-query='Weber grill', not 'Weber'; a bare brand keyword lands "
             "on an ad-heavy page that can miss the brand's own bestsellers). "
-            "Runs on the brightdata CLI (on PATH and logged in) when it is available, "
-            "else on TREG_API_KEY (amazon.com storefront only)."
+            "On amazon.com it runs on TREG_API_KEY when that key is set, else on the "
+            "brightdata CLI (on PATH and logged in); other storefronts need brightdata."
         ),
     )
     parser.add_argument(
