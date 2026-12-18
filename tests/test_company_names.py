@@ -173,3 +173,8 @@ def test_real_data_confirmed_is_the_key_or_a_structure_extension(company):
 def test_real_data_keeps_name_matched_names(company):
     kinds = [classify_applicant(name, company) for name in _names_for(company)]
     assert NAME_MATCHED in kinds
+
+
+def test_name_key_folds_diacritics():
+    assert name_key("ŌURA") == name_key("Oura")
+    assert name_key("Société Générale") == "societe generale"
