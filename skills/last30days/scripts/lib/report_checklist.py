@@ -182,6 +182,90 @@ def _patent_digest_has_text(rendered: str) -> bool:
     return bool(_PATENT_ENTRY_WITH_TEXT.search(block))
 
 
+def _person_profile_block(rendered: str) -> str:
+    """The ``## Person Profile`` block's text, or "" when the output has none."""
+    marker = f"\n{_PERSON_PROFILE_HEADING}\n"
+    if marker not in rendered:
+        return ""
+    return rendered.split(marker, 1)[1].split("\n## ", 1)[0]
+
+
+# The block's own lines, as render.py prints them.
+_PERSON_CONFIRMED = re.compile(r"^- Identity basis: ", re.MULTILINE)
+_PERSON_HEDGED = re.compile(r"^- Identity: likely match, not confirmed\.", re.MULTILINE)
+# A basis naming a past role that ended recently (person_linkedin._verify).
+_PERSON_PAST_ROLE = re.compile(r"^- Identity basis: .*\brecent position matches\b", re.MULTILINE)
+_PERSON_POSTS_READ = re.compile(r"^- LinkedIn: checked, posts read\b", re.MULTILINE)
+_PERSON_NONE_IN_WINDOW = re.compile(
+    r"^- LinkedIn posts in the window: 0\. First-party items in the window \([^)]*\): 0\.$",
+    re.MULTILINE,
+)
+_PERSON_FEED_IN_WINDOW = re.compile(r"^- Posts from .* in this window:$", re.MULTILINE)
+
+
+def _person_lines(rendered: str) -> list[str]:
+    """The bio rules for a person run, read off its ``## Person Profile`` block:
+    the opening its identity line calls for, dating, the quiet test and privacy."""
+    block = _person_profile_block(rendered)
+    if not block:
+        return []
+    heading = f"`{_PERSON_PROFILE_HEADING}`"
+    confirmed = bool(_PERSON_CONFIRMED.search(block))
+    hedged = not confirmed and bool(_PERSON_HEDGED.search(block))
+    if confirmed:
+        opening = (
+            f"• Person bio: {heading} confirms the identity. Open with a bold lead naming the "
+            "current role and organization, with a start date only when the block gives one, "
+            "then 1-3 sentences of career background (earlier roles with dates, education). "
+            "Board, advisor and investor roles are not the operating job."
+        )
+        if _PERSON_PAST_ROLE.search(block):
+            opening += (
+                " The identity basis is a past role: say which past role and dates confirmed "
+                "the identity."
+            )
+    elif hedged:
+        opening = (
+            f"• Person bio: {heading} is a likely match, not confirmed. The first sentence says "
+            "so; its profile facts follow with that hedge. Take no handle, link or employer "
+            "from it."
+        )
+    else:
+        opening = (
+            f"• Person bio: {heading} could not confirm who this is. Open by saying who could "
+            "not be identified and why; use no profile facts."
+        )
+    opening += " Use no fact from an item that does not match the person's identity."
+    lines = [opening]
+    if confirmed or hedged:
+        lines.append(
+            "• Every fact from before the window carries its real date at the precision the "
+            "source gives, or says the date is unknown; background is never this month's news."
+        )
+    quiet = (
+        confirmed
+        and _PERSON_POSTS_READ.search(block)
+        and _PERSON_NONE_IN_WINDOW.search(block)
+        and not _PERSON_FEED_IN_WINDOW.search(block)
+    )
+    if quiet:
+        lines.append(
+            "• LinkedIn posts were read and nothing first-party is in the window: the person is "
+            "quiet; say so once, neutrally. A bio built mostly from older material carries one "
+            "line like `Quiet month, built from older background`."
+        )
+    else:
+        lines.append(
+            "• Do not call the person quiet: the block does not show LinkedIn posts read with "
+            "nothing first-party in the window. Name any source that was not checked."
+        )
+    lines.append(
+        "• Never surface a home address, phone number, personal email, family members or net "
+        "worth, even from a quoted field; data-broker pages are never evidence about a person."
+    )
+    return lines
+
+
 def on_claude_code(environ: Mapping[str, Any] | None = None) -> bool:
     """True when the run's environment carries Claude Code's ``CLAUDECODE``."""
     source = os.environ if environ is None else environ
@@ -312,17 +396,8 @@ def build(
                 f"This output has no `{_PATENT_DIGEST_HEADING}` block, so the report has "
                 "no Patent Secret Signals section."
             )
-        digests = f"• {jobs} {patents}"
-        if _has_heading(rendered, _PERSON_PROFILE_HEADING):
-            # Shares the digest line: the checklist stays a few lines long.
-            digests += (
-                f" This output has a `{_PERSON_PROFILE_HEADING}` block: call the person quiet "
-                "only when it says `LinkedIn: checked` and gives a count of zero LinkedIn posts in "
-                "the window (not `unknown`); otherwise "
-                "name the sources that were not checked. Use no fact from an item that does not "
-                "match the person's identity, and say so when identity is uncertain."
-            )
-        lines.append(digests)
+        lines.append(f"• {jobs} {patents}")
+        lines.extend(_person_lines(rendered))
     lines.append(
         "• The fenced footer (```text ... ```) is copied whole, fence included, "
         "after the body and before the invitation."
