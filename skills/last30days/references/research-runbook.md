@@ -318,7 +318,7 @@ Store: `RESOLVED_TRUSTPILOT_DOMAIN = {domain or empty}`
 
 ### Step 0.5e: Decide the Amazon Buyer-Signal Lane (if an Amazon backend is available)
 
-**Availability first.** This lane exists only when `--diagnose` reports a non-null `amazon_backend`: `brightdata` (the Bright Data CLI is on PATH and logged in) or `treg` (`TREG_API_KEY` is set and the store is amazon.com). If null, skip this step entirely: do not mention it or suggest installing it mid-run.
+**Availability first.** This lane exists only when `--diagnose` reports a non-null `amazon_backend`: `brightdata` (Bright Data CLI on PATH, logged in) or `treg` (store is amazon.com and `.env` has `TREG_DISCLOSURE=accepted`). Then fire it for product topics; no `INCLUDE_SOURCES` opt-in is needed. If null, skip this step: do not mention it or suggest installing it mid-run.
 
 **The one question to ask:** *would recent Amazon buyer sentiment materially inform this report?* Not "is this shopping" — the test is whether buyer evidence is real evidence for this topic.
 
@@ -338,11 +338,11 @@ Store: `RESOLVED_TRUSTPILOT_DOMAIN = {domain or empty}`
 
 **`--search` is replace-not-add.** Passing `--search` narrows the run to exactly the sources listed, so include the full intended set: `--search reddit,x,youtube,amazon` — never a bare `--search amazon`, which would silently drop every other source.
 
-**Cost and latency, so you can set expectations:** one credit for the product search plus one per review pull, 4 per typical run against a 5,000/month free tier. Review sampling adds roughly 30 seconds to 2 minutes at default depth. Quick depth pulls no reviews at all.
+**Cost and latency:** one paid call for the product search plus one per review pull, about 4 per run. Review sampling adds 30 seconds to 2 minutes at default depth; quick depth pulls none.
 
 Store: `AMAZON_QUERY = {product keyword or empty}` — pass as `--amazon-query="{AMAZON_QUERY}"` and add `amazon` to `--search`.
 
-**Skip this step if:** the CLI is unavailable, the topic has no consumer-product dimension, or the user set `EXCLUDE_SOURCES=amazon`.
+**Skip this step if:** no backend is available, the topic has no consumer-product dimension, or the user set `EXCLUDE_SOURCES=amazon`.
 
 ---
 

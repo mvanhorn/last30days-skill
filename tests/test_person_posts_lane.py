@@ -398,14 +398,48 @@ def test_deepline_keeps_the_posts_lane_without_a_treg_key():
     assert pipeline._person_posts_mode({"DEEPLINE_API_KEY": "dl-key", "_person": _treg_context()}) == "deepline"
 
 
-@pytest.mark.parametrize("config", [
-    # A looked-up profile, LinkedIn not opted in.
-    {**TREG_KEY, "DEEPLINE_API_KEY": "dl-key", "_person": _context()},
-    # A supplied URL, but linkedin is excluded.
-    {**TREG_KEY, "DEEPLINE_API_KEY": "dl-key", "EXCLUDE_SOURCES": "linkedin", "_person": _treg_context()},
-])
-def test_treg_posts_need_consent(config):
+@pytest.mark.parametrize("disclosure", [None, "declined", "maybe"])
+def test_treg_posts_need_consent(disclosure):
+    # A looked-up profile, LinkedIn not opted in, disclosure not accepted:
+    # Deepline keeps the posts read (v4.10.0 behavior).
+    config = {**TREG_KEY, "DEEPLINE_API_KEY": "dl-key", "_person": _context()}
+    if disclosure:
+        config["TREG_DISCLOSURE"] = disclosure
     assert pipeline._person_posts_mode(config) == "deepline"
+
+
+def test_accepted_treg_reads_posts_first_with_a_deepline_key():
+    config = {
+        **TREG_KEY, "TREG_DISCLOSURE": "accepted", "DEEPLINE_API_KEY": "dl-key",
+        "_person": _context(),
+    }
+    assert pipeline._person_posts_mode(config) == "treg"
+    assert pipeline.PERSON_POSTS_SOURCE in pipeline.available_sources(config, None)
+
+
+@pytest.mark.parametrize("config", [
+    {**TREG_KEY, "DEEPLINE_API_KEY": "dl-key", "_person": _treg_context()},
+    {**TREG_KEY, "TREG_DISCLOSURE": "accepted", "_person": _treg_context()},
+    {"DEEPLINE_API_KEY": "dl-key", "_person": _context()},
+    {"SCRAPECREATORS_API_KEY": "sc-key", "_person": _treg_context(
+        profile={"source": "scrapecreators", "posts": list(STORED_POSTS)},
+    )},
+])
+def test_excluded_linkedin_reads_no_posts_on_any_backend(config):
+    config = {**config, "EXCLUDE_SOURCES": "linkedin"}
+    assert pipeline._person_posts_mode(config) is None
+    assert pipeline.PERSON_POSTS_SOURCE not in pipeline.available_sources(config, ["linkedin"])
+
+
+def test_excluded_linkedin_makes_no_posts_call():
+    request, calls = _treg_http()
+    report = _run(
+        {**TREG_KEY, "TREG_DISCLOSURE": "accepted", "DEEPLINE_API_KEY": "dl-key",
+         "EXCLUDE_SOURCES": "linkedin", "_person": _treg_context()},
+        request=request,
+    )
+    assert calls == []
+    assert "linkedin_profile" not in report.source_status
 
 
 def test_opted_in_looked_up_profile_reads_posts_through_treg():

@@ -797,6 +797,48 @@ def test_doctor_reports_treg_backend_ready():
     assert both["active_backend"] is None
 
 
+_TREG_ACCEPTED = {"TREG_API_KEY": "treg-test-token", "TREG_DISCLOSURE": "accepted"}
+
+
+def test_accepted_treg_with_scrapecreators_searches_on_scrapecreators(treg_transport):
+    from lib import pipeline
+
+    fake = treg_transport()
+    config = dict(_TREG_ACCEPTED, SCRAPECREATORS_API_KEY="dummy-sc-key")
+    assert "linkedin" in pipeline.available_sources(dict(config))
+
+    with mock.patch("lib.linkedin.search_linkedin", return_value={"posts": []}) as sc_search, \
+            mock.patch("lib.linkedin.enrich_articles", return_value=[]):
+        _retrieve_linkedin(config)
+
+    assert sc_search.call_count == 1
+    assert fake.requests == []
+
+
+def test_treg_402_leaves_an_out_of_balance_marker_until_a_call_succeeds(treg_transport):
+    from lib import treg
+
+    treg_transport(_http_402())
+    _retrieve_linkedin(dict(_TREG_ACCEPTED))
+    assert treg.out_of_balance()
+
+    treg_transport(_fixture("linkedin_search_figma.json"))
+    _retrieve_linkedin(dict(_TREG_ACCEPTED))
+    assert treg.out_of_balance() is None
+
+
+def test_doctor_reports_accepted_treg_linkedin_ready_by_default():
+    from lib import doctor
+
+    record = doctor._linkedin_record(dict(_TREG_ACCEPTED))
+    assert record["status"] == "ok"
+    assert record["active_backend"] == "treg"
+    assert "disclosure accepted" in record["note"]
+    both = doctor._linkedin_record(dict(_TREG_ACCEPTED, SCRAPECREATORS_API_KEY="dummy-sc-key"))
+    assert both["status"] == "ok"
+    assert both["active_backend"] == "scrapecreators"
+
+
 if __name__ == "__main__":
     unittest.main()
 

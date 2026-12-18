@@ -445,3 +445,49 @@ def test_unavailable_lanes_do_not_consume_external_plan_slots():
         ("part-2", ["reddit"]),
         ("part-3", ["hackernews"]),
     ]
+
+
+# -- accepted treg key (v5 defaults) ------------------------------------------
+
+TREG_ACCEPTED = {"TREG_API_KEY": "treg-test-token", "TREG_DISCLOSURE": "accepted"}
+
+
+def _run_accepted(topic, *, plan=None, requested_sources=None, depth="default", config=None):
+    # Not mock mode: mock runs treat every source as available.
+    with patch.object(pipeline.brightdata, "is_available", return_value=False), \
+            patch.object(pipeline, "_retry_thin_sources"), \
+            patch.object(pipeline, "_retrieve_stream", return_value=([], {})) as retrieve:
+        report = pipeline.run(
+            topic=topic, config=dict(config or TREG_ACCEPTED), mock=False, web_backend="none",
+            depth=depth, external_plan=plan, requested_sources=requested_sources,
+        )
+    return report, {call.kwargs["source"] for call in retrieve.call_args_list}
+
+
+@pytest.mark.parametrize("topic", ["Dana Okafor", "the 2026 election", "Kubernetes operators"])
+@pytest.mark.parametrize("depth", ["quick", "default"])
+def test_accepted_treg_without_a_plan_never_runs_amazon(topic, depth):
+    # The engine planner and fallback plan expand to every available source,
+    # so Amazon must not be available without a per-run request.
+    report, fetched = _run_accepted(topic, depth=depth)
+    assert "amazon" not in fetched
+    assert all("amazon" not in sq.sources for sq in report.query_plan.subqueries)
+    if depth == "default":  # quick keeps a smaller source budget
+        assert "linkedin" in fetched
+
+
+def test_accepted_treg_shopping_host_plan_with_search_amazon_runs_amazon():
+    report, fetched = _run_accepted(
+        "best air fryer", plan=plan_with(["reddit"]),
+        requested_sources=["reddit", "amazon"],
+    )
+    assert "amazon" in fetched
+
+
+def test_accepted_treg_excluded_lanes_are_never_fetched():
+    config = {**TREG_ACCEPTED, "EXCLUDE_SOURCES": "linkedin,amazon"}
+    _report, fetched = _run_accepted(
+        "best air fryer", plan=plan_with(["reddit"]),
+        requested_sources=["reddit", "amazon", "linkedin"], config=config,
+    )
+    assert not {"amazon", "linkedin"} & fetched

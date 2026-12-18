@@ -2354,6 +2354,64 @@ class AmazonOnTreg(unittest.TestCase):
         self.assertIn("amazon", probed)
 
 
+class TregDisclosure(unittest.TestCase):
+    """An accepted treg disclosure flips LinkedIn, Amazon and the person lane
+    to ready; otherwise doctor says why each lane stays off."""
+
+    ACCEPTED = {"TREG_API_KEY": "dummy-treg-secret-000", "TREG_DISCLOSURE": "accepted"}
+
+    def _build(self, config):
+        with _Hermetic(), mock.patch("lib.brightdata.is_installed", return_value=False):
+            return doctor.build_report(dict(config))["sources"]
+
+    def test_accepted_key_reports_every_treg_lane_ready_with_its_backend(self):
+        sources = self._build(self.ACCEPTED)
+        for name in ("linkedin", "amazon", "deepline"):
+            self.assertEqual("ok", sources[name]["status"], name)
+            self.assertEqual("treg", sources[name]["active_backend"], name)
+        self.assertIn("product topics only", sources["amazon"]["note"])
+
+    def test_unanswered_and_declined_disclosure_name_the_reason(self):
+        for answer, reason in ((None, "not yet answered"), ("declined", "declined")):
+            config = {"TREG_API_KEY": "dummy-treg-secret-000"}
+            if answer:
+                config["TREG_DISCLOSURE"] = answer
+            sources = self._build(config)
+            for name in ("linkedin", "amazon"):
+                self.assertEqual("opt-in", sources[name]["status"], name)
+                self.assertIn(f"treg disclosure {reason}", sources[name]["note"], name)
+            self.assertIn(f"treg disclosure {reason}", sources["deepline"]["note"])
+
+    def test_payment_required_reports_out_of_balance_on_the_next_check(self):
+        from lib import treg
+
+        treg._record_balance(True)
+        sources = self._build(self.ACCEPTED)
+        for name in ("linkedin", "amazon", "deepline"):
+            self.assertEqual(health.DEGRADED, sources[name]["status"], name)
+            self.assertIn("out of treg balance", sources[name]["note"], name)
+        treg._record_balance(False)
+        self.assertEqual("ok", self._build(self.ACCEPTED)["linkedin"]["status"])
+
+    def test_excluded_lanes_say_excluded_on_every_backend(self):
+        config = {**self.ACCEPTED, "DEEPLINE_API_KEY": "dl", "EXCLUDE_SOURCES": "linkedin,amazon"}
+        sources = self._build(config)
+        for name in ("linkedin", "amazon", "deepline"):
+            self.assertEqual("excluded", sources[name]["status"], name)
+        self.assertIn("any backend", sources["deepline"]["note"])
+
+    def test_non_com_storefront_without_bright_data_is_off_with_a_reason(self):
+        sources = self._build({**self.ACCEPTED, "LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.de"})
+        self.assertNotEqual("ok", sources["amazon"]["status"])
+        self.assertIn("amazon.com storefront only", sources["amazon"]["note"])
+
+    def test_no_keys_is_unchanged(self):
+        sources = self._build({})
+        self.assertEqual("unconfigured", sources["linkedin"]["status"])
+        self.assertEqual("unconfigured", sources["deepline"]["status"])
+        self.assertNotIn("treg disclosure", sources["linkedin"]["note"])
+
+
 if __name__ == "__main__":
     unittest.main()
 
