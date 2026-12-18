@@ -2909,6 +2909,39 @@ def _scoped_fetch_memo(fn: Callable[..., schema.Report]) -> Callable[..., schema
     return _wrapped
 
 
+def _subquery_stream_topic(
+    topic: str,
+    subquery: schema.SubQuery,
+    plan: schema.QueryPlan,
+    person_ctx: Any = None,
+) -> str:
+    """The topic a source searches for one subquery.
+
+    Most sources search the run topic, not the subquery's search text, so
+    their query expanders see the user's own words. In a person run that
+    topic is the person's name, which turned a planned company subquery
+    ("Weber grills company news") into one more search for the name, and a
+    pre-meeting brief came back with no company news at all. A person-run
+    subquery that does not name the person searches its own text instead;
+    the person-identity gate still decides what is kept.
+    """
+    if not getattr(plan, "person_run", False):
+        return topic
+    query = " ".join(str(subquery.search_query or "").split())
+    if not query:
+        return topic
+    name = str(getattr(person_ctx, "full_name", "") or topic)
+    name_tokens = re.findall(r"\w+", name.casefold())
+    if not name_tokens:
+        return topic
+    query_tokens = set(re.findall(r"\w+", query.casefold()))
+    # The surname is the part a person subquery always carries ("Heston
+    # Liebowitz Weber", "Liebowitz interview"); a company query does not.
+    if name_tokens[-1] in query_tokens:
+        return topic
+    return query
+
+
 @_scoped_fetch_memo
 def run(
     *,
@@ -3642,6 +3675,7 @@ def run(
         stack.enter_context(podcasts.vtt_fast_fail_scope())
         executor = stack.enter_context(_abandoning_executor(max_workers=max_workers))
         for subquery in plan.subqueries:
+            stream_topic = _subquery_stream_topic(topic, subquery, plan, person_ctx)
             for source in subquery.sources:
                 if source not in available:
                     continue
@@ -3753,7 +3787,7 @@ def run(
                         rate_limited_sources=rate_limited_sources,
                         rate_limit_lock=rate_limit_lock,
                         web_backend=web_backend,
-                        raw_topic=topic,
+                        raw_topic=stream_topic,
                         subreddits=subreddits,
                         tiktok_hashtags=tiktok_hashtags,
                         tiktok_creators=tiktok_creators,
@@ -3845,7 +3879,7 @@ def run(
                         rate_limited_sources=rate_limited_sources,
                         rate_limit_lock=rate_limit_lock,
                         web_backend=web_backend,
-                        raw_topic=topic,
+                        raw_topic=_subquery_stream_topic(topic, subquery, plan, person_ctx),
                         subreddits=subreddits,
                         tiktok_hashtags=tiktok_hashtags,
                         tiktok_creators=tiktok_creators,

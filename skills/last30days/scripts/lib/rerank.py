@@ -326,6 +326,15 @@ def rerank_candidates(
             )
             for item in candidate.source_items
         )]
+        # A company or product post whose own title or body names one of the
+        # person's anchors (their employer, its domain) is evidence about the
+        # person's context, so it is exempt from the entity-miss demotion that
+        # would otherwise hide it for not naming the person. A match only in a
+        # transcript or comment ("I'm Jesse Weber") earns no exemption.
+        if person_run:
+            for candidate in candidates:
+                if _anchor_in_own_text(candidate, plan.person_identity_anchors):
+                    candidate.metadata = {**(candidate.metadata or {}), PERSON_ANCHORED_KEY: True}
     handles = resolved_handles or set()
     shortlisted = candidates[:shortlist_size]
     primary_entity = _primary_entity(topic)
@@ -455,6 +464,8 @@ def _build_prompt(
             or any(item.source == "amazon" for item in candidate.source_items)
         ):
             lines.append("  keyword_matched_product: true")
+        if _is_person_anchored(candidate) and not (author and author in handles):
+            lines.append("  person_anchor: true (matches the person's employer or identity anchor)")
         return lines
 
     candidate_block = "\n".join(
@@ -476,6 +487,14 @@ def _build_prompt(
             "product keyword at retrieval and is also EXEMPT: its buyer reviews rarely "
             "name the brand.\n"
         )
+        if any(_is_person_anchored(candidate) for candidate in candidates):
+            grounding_hint += (
+                "EXCEPTION: this is research on a person. A candidate marked "
+                "`person_anchor: true` matched the person's employer or another identity anchor "
+                "and is EXEMPT from this cap: news and discussion about their company and its "
+                "products is part of the brief. Score it on how informative it is about the "
+                "person or their company.\n"
+            )
         if any(_is_capability_result(candidate) for candidate in candidates):
             grounding_hint += (
                 "EXCEPTION: the topic asks how to give the entity a capability. A candidate marked "
@@ -1223,6 +1242,10 @@ def _fallback_tuple(
     # docs/solutions/logic-errors/entity-grounding-full-phrase-false-demotion.md
     if _is_grounding_exempt(candidate):
         return max(0.0, min(100.0, score)), "fallback-local-score (grounding-exempt source)"
+    # A person-run candidate already passed the identity gate on the person's
+    # anchors (employer, domain, profile URL); see rerank_candidates.
+    if _is_person_anchored(candidate):
+        return max(0.0, min(100.0, score)), "fallback-local-score (person identity anchor)"
     # A capability-only search on an enablement plan finds the tools that give
     # the host the capability; they rarely name the host, and need not.
     if _is_capability_result(candidate):
@@ -1278,6 +1301,34 @@ def _is_grounding_exempt(candidate: schema.Candidate) -> bool:
         isinstance(item.metadata, dict) and item.metadata.get("grounding_exempt")
         for item in candidate.source_items
     )
+
+
+#: Candidate.metadata flag for a person-run candidate that passed the person
+#: identity gate, so it counts as grounded without naming the person.
+PERSON_ANCHORED_KEY = "person_identity_anchored"
+
+
+def _is_person_anchored(candidate: schema.Candidate) -> bool:
+    return bool((candidate.metadata or {}).get(PERSON_ANCHORED_KEY))
+
+
+def _anchor_in_own_text(candidate: schema.Candidate, anchors: list[str]) -> bool:
+    """True when an anchor appears in the candidate's or an item's title or body."""
+    parts = [candidate.title or ""]
+    for item in candidate.source_items:
+        body = item.body or ""
+        # Video bodies append the transcript; strip it so a passing mention
+        # by a speaker does not count as the item naming the anchor.
+        transcript = (item.metadata or {}).get("transcript_snippet")
+        if isinstance(transcript, str) and transcript:
+            body = body.replace(transcript, "")
+        parts.extend([item.title or "", body])
+    text = " ".join(re.findall(r"\w+", " ".join(parts).casefold()))
+    for anchor in anchors:
+        phrase = " ".join(re.findall(r"\w+", str(anchor or "").casefold()))
+        if phrase and re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", text):
+            return True
+    return False
 
 
 #: Candidate.metadata flag for a result of a capability-only search on an
