@@ -1082,6 +1082,17 @@ class TestHostFoundCandidate:
         assert ctx.identity_status == "uncertain"
         assert ctx.linkedin_url == ""
 
+    def test_a_candidate_under_another_name_is_not_a_namesake(self, fake):
+        http_fake = fake(
+            treg_people=[_row(CANDIDATE_URL, "Design Lead"), _row(ROW_A, "Design Lead at Studio Nine")],
+            treg_profiles={_handle(CANDIDATE_URL): _routed(first="Dana", last="Okafor-Reyes"), _handle(ROW_A): _routed()},
+        )
+        ctx = person.build_person_context(NAME, linkedin_candidate=CANDIDATE_URL)
+        _found(ctx, TREG_OPTED_IN)
+        assert http_fake.treg_profile_reads == [_handle(CANDIDATE_URL), _handle(ROW_A)]
+        assert ctx.identity_status == "hedged"
+        assert ctx.linkedin_url == ROW_A
+
     def test_name_only_candidate_with_another_name_falls_back_to_the_name_lookup(self, fake):
         http_fake = fake(
             treg_people=[_row(ROW_A, "Design Lead at Studio Nine")],

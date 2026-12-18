@@ -899,6 +899,7 @@ def _treg_name_only(ctx: PersonContext, client, deadline) -> None:
     """A bare-name lookup. The host's searched URL is read first when its name
     matches; otherwise one exact-name search row is read. Either is used as a
     likely match; none or several rows leave the identity uncertain."""
+    other_name: set[str] = set()
     if ctx.linkedin_candidate_url:
         # Its own search state: a candidate that fails to load must not mark
         # the name search below as failed.
@@ -907,10 +908,11 @@ def _treg_name_only(ctx: PersonContext, client, deadline) -> None:
         if profile is not None:
             _use_likely_match(ctx, ctx.linkedin_candidate_url, profile, CANDIDATE_NAME_BASIS)
             return
-    # Every exact-name row counts, the unread candidate included: two of them
-    # mean a namesake, whichever one the host found.
+        # A candidate that loaded under another name is someone else; one that
+        # failed to load is still a possible namesake.
+        other_name = candidate.tried - candidate.failed_reads
     search = _TregSearch(ctx, client, deadline, None)
-    rows = search.search()
+    rows = [url for url in search.search() if url not in other_name]
     if search.failed:
         ctx.set_linkedin_status(person.LINKEDIN_FAILED)
         ctx.set_identity(person.IDENTITY_UNCERTAIN, "the LinkedIn name lookup failed")
