@@ -64,6 +64,7 @@ from . import (
     permission_preflight,
     perplexity,
     person,
+    person_background,
     person_linkedin,
     pinterest,
     planner,
@@ -4235,8 +4236,10 @@ def run(
         person_ctx.first_party_in_window = _first_party_in_window(
             items_by_source, x_handle=x_handle, github_person=_github_person_done,
             from_date=from_date, to_date=to_date,
+        ) + _settle_feed_posts(
+            person_ctx, items_by_source.get(PERSON_POSTS_SOURCE, []),
+            from_date=from_date, to_date=to_date,
         )
-        bundle.artifacts["person_profile"] = person_ctx.to_dict()
     retained_poly = items_by_source.get("polymarket", [])
     poly_eids = fusion.polymarket_event_ids_by_url(
         (
@@ -4391,6 +4394,23 @@ def run(
     clusters = diversify_clusters(
         cluster_candidates(ranked_candidates, plan), ranked_candidates, plan,
     )
+    if person_ctx is not None:
+        # Background runs after ranking, so a page it keeps is never ranked,
+        # and the person artifact is written only once it has finished.
+        if not mock and person_background.should_run(
+            person_ctx, person_background.window_items(ranked_candidates),
+        ):
+            try:
+                person_ctx.background = person_background.read_background(
+                    person_ctx, config=config, to_date=to_date,
+                    deadline=person_background.allowance_deadline(config, finalization_deadline),
+                )
+            except Exception as exc:  # noqa: BLE001 - the background lane never fails the run
+                log.source_log(
+                    "Person", f"background lane failed: {type(exc).__name__}", tty_only=False,
+                )
+                person_ctx.background = {"status": person_background.NOT_CHECKED, "pages": []}
+        bundle.artifacts["person_profile"] = person_ctx.to_dict()
     warnings = _warnings(items_by_source, ranked_candidates, bundle.errors_by_source, degraded_by_source)
     # One-sided entity coverage is a reporting warning, not a source failure:
     # marking the source PARTIAL would trip LAST30DAYS_STRICT_EXIT on runs that
@@ -6104,6 +6124,33 @@ def _first_party_in_window(
     return count
 
 
+def _settle_feed_posts(
+    person_ctx: person.PersonContext,
+    linkedin_items: list[schema.SourceItem],
+    *,
+    from_date: str,
+    to_date: str,
+) -> int:
+    """Settle the person's authored feed posts once both post lanes are done.
+
+    Each URL is kept once, and a feed post that is also one of the LinkedIn
+    posts (in the window or older) is dropped. Every kept post is marked
+    ``in_window`` against the requested window. Returns how many are in it.
+    """
+    taken = {item.url for item in linkedin_items if item.url}
+    taken |= {str(post.get("url") or "") for post in person_ctx.older_posts if post.get("url")}
+    settled: list[dict] = []
+    for post in person_ctx.feed_posts:
+        url = str(post.get("url") or "")
+        day = str(post.get("date") or "")[:10]
+        if not url or not day or url in taken:
+            continue
+        taken.add(url)
+        settled.append({**post, "in_window": from_date <= day <= to_date})
+    person_ctx.feed_posts = settled
+    return sum(post["in_window"] for post in settled)
+
+
 def _rejected_job_keys(
     candidates: list[schema.Candidate],
     ranked: list[schema.Candidate],
@@ -6815,6 +6862,17 @@ def _reddit_timeout_artifact() -> dict[str, Any]:
     return _outcome_artifact(
         health.TIMEOUT, "Reddit ran out of search time before it found threads",
     )
+
+
+def _pinned_person_profile(config: dict[str, Any] | None) -> str | None:
+    """The LinkedIn profile a person run confirmed, "" for a person run
+    without one, or None when this is not a person run."""
+    person_ctx = (config or {}).get("_person")
+    if person_ctx is None:
+        return None
+    if person_ctx.identity_status == person.IDENTITY_CONFIRMED:
+        return person_ctx.linkedin_url or ""
+    return ""
 
 
 def _result_outcome_artifact(source: str, result: Any) -> dict[str, Any]:
@@ -9604,7 +9662,7 @@ def _retrieve_stream_impl(
             )
             items += linkedin.enrich_author_posts_treg(
                 items, raw_topic or topic, config, from_date=from_date, to_date=to_date,
-                deadline_monotonic=li_deadline,
+                deadline_monotonic=li_deadline, person_url=_pinned_person_profile(config),
             )
             return items, _result_outcome_artifact(source, result)
         result = linkedin.search_linkedin(
@@ -9620,7 +9678,8 @@ def _retrieve_stream_impl(
         # Articles never appear in post search — surface them (high signal)
         # via a bounded profile-enrichment lane on person topics.
         items += linkedin.enrich_articles(
-            items, raw_topic or topic, token, from_date=from_date, to_date=to_date
+            items, raw_topic or topic, token, from_date=from_date, to_date=to_date,
+            person_url=_pinned_person_profile(config),
         )
         return items, _result_outcome_artifact(source, result)
     if source == "hackernews":

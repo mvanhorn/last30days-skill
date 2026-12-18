@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import html
 import re
+import unicodedata
 from collections.abc import Iterable
 
 CONFIRMED = "confirmed"
@@ -49,12 +50,13 @@ def _structure_only(words: list[str]) -> bool:
 
 
 def name_key(name: str | None) -> str:
-    """A name for comparison: case-folded, HTML entities decoded, punctuation
+    """A name for comparison: case-folded, accents removed, HTML entities decoded, punctuation
     removed, whitespace collapsed, trailing legal designators dropped. The
     last remaining word is never dropped."""
     if not name:
         return ""
-    text = html.unescape(str(name)).casefold()
+    text = unicodedata.normalize("NFKD", html.unescape(str(name)))
+    text = "".join(ch for ch in text if not unicodedata.combining(ch)).casefold()
     text = re.sub(r"[.'’]", "", text)
     words = re.sub(r"[^\w\s]|_", " ", text).split()
     while len(words) > 1 and words[-1] in _DESIGNATORS:

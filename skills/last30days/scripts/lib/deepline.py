@@ -23,6 +23,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import re
 import time
 from typing import Any, Dict, List, Optional
 
@@ -289,6 +290,9 @@ def _role(entry: Dict[str, Any]) -> Dict[str, Any]:
         "company_universal_name": _text(entry.get("companyUniversalName")) or None,
         "start_date": _date_text(entry.get("startDate")) or None,
         "end_date": _date_text(entry.get("endDate")) or None,
+        "description": _text(entry.get("description")),
+        "location": _text(entry.get("location")) or None,
+        "duration": _text(entry.get("duration")) or None,
     }
     website = _text(entry.get("companyWebsite") or entry.get("companyWebsiteUrl"))
     if website:
@@ -302,6 +306,66 @@ def _roles(raw: Any) -> List[Dict[str, Any]]:
     return [_role(entry) for entry in raw if isinstance(entry, dict)]
 
 
+def _year(value: Any) -> Optional[int]:
+    """A four-digit year from a ``{"year", "text"}`` date object or text."""
+    if isinstance(value, dict):
+        year = value.get("year")
+        if isinstance(year, int) and not isinstance(year, bool):
+            return year
+        value = value.get("text")
+    match = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", value if isinstance(value, str) else "")
+    return int(match.group(1)) if match else None
+
+
+def _education(raw: Any) -> List[Dict[str, Any]]:
+    """School rows: school, degree, field, start and end years. A row with no
+    school name is skipped."""
+    rows: List[Dict[str, Any]] = []
+    for entry in raw if isinstance(raw, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        school = _text(entry.get("schoolName"))
+        if not school:
+            continue
+        rows.append({
+            "school": school,
+            "degree": _text(entry.get("degree")),
+            "field": _text(entry.get("fieldOfStudy")),
+            "start_year": _year(entry.get("startDate")),
+            "end_year": _year(entry.get("endDate")),
+        })
+    return rows
+
+
+# Where a profile link came from. Only personal links are the person's own.
+LINK_PERSONAL = "personal"
+LINK_CURRENT_EMPLOYER = "current-employer"
+LINK_PREVIOUS_EMPLOYER = "previous-employer"
+_ONGOING_END = frozenset({"", "present", "current", "now"})
+
+
+def _profile_links(personal: List[str], current: List[Dict[str, Any]], history: List[Dict[str, Any]]) -> List[Dict[str, str]]:
+    """Every profile link tagged by provenance, personal sites first.
+
+    A company website is tagged current-employer when it belongs to a current
+    role (or an ongoing history entry), else previous-employer. A site the
+    person also lists as their own keeps the employer tag, so a company site
+    never passes as theirs.
+    """
+    employer: Dict[str, str] = {}
+    for role in current + history:
+        site = role.get("company_website")
+        if not site:
+            continue
+        ongoing = role in current or str(role.get("end_date") or "").strip().lower() in _ONGOING_END
+        tag = LINK_CURRENT_EMPLOYER if ongoing else LINK_PREVIOUS_EMPLOYER
+        if employer.get(site) != LINK_CURRENT_EMPLOYER:
+            employer[site] = tag
+    links = [{"url": url, "provenance": employer.pop(url, LINK_PERSONAL)} for url in personal]
+    links += [{"url": url, "provenance": tag} for url, tag in employer.items()]
+    return links
+
+
 def _url_list(raw: Any) -> List[str]:
     if isinstance(raw, (str, dict)):
         raw = [raw]
@@ -313,6 +377,14 @@ def _url_list(raw: Any) -> List[str]:
         if url and url not in urls:
             urls.append(url)
     return urls
+
+
+def _city(raw: Any) -> str:
+    """The structured city from a location object, or ""."""
+    if not isinstance(raw, dict):
+        return ""
+    parsed = raw.get("parsed")
+    return _text(parsed.get("city")) if isinstance(parsed, dict) else ""
 
 
 def _location(raw: Any) -> str:
@@ -336,14 +408,11 @@ def parse_profile(response: Dict[str, Any]) -> Dict[str, Any]:
     current = _roles(element.get("currentPosition"))
     history = _roles(element.get("experience"))
     company_urls: List[str] = []
-    websites = _url_list(element.get("websites"))
     for role in current + history:
         url = role.get("company_linkedin_url")
         if url and url not in company_urls:
             company_urls.append(url)
-        site = role.get("company_website")
-        if site and site not in websites:
-            websites.append(site)
+    links = _profile_links(_url_list(element.get("websites")), current, history)
     name = " ".join(p for p in (_text(element.get("firstName")), _text(element.get("lastName"))) if p)
     return {
         "name": name,
@@ -352,9 +421,12 @@ def parse_profile(response: Dict[str, Any]) -> Dict[str, Any]:
         "public_identifier": _text(element.get("publicIdentifier")) or None,
         "about": _text(element.get("about")),
         "location": _location(element.get("location")),
+        "city": _city(element.get("location")),
         "current_roles": current,
         "history": history,
-        "websites": websites,
+        "education": _education(element.get("education")),
+        "websites": [link["url"] for link in links if link["provenance"] == LINK_PERSONAL],
+        "links": links,
         "company_linkedin_urls": company_urls,
     }
 
