@@ -242,6 +242,7 @@ KEY_PRESENCE_VARS = (
     "X_BEARER_TOKEN",
     "DEEPLINE_API_KEY",
     "TREG_API_KEY",
+    "SOCIALFETCH_API_KEY",
     "BRIGHTDATA_API_KEY",
     "BRAVE_API_KEY",
     "EXA_API_KEY",
@@ -460,6 +461,12 @@ def _sc_gated_record(config: Dict[str, Any], purpose: str) -> Dict[str, Any]:
             status=health.OK,
             requires="yt-dlp + web discovery (SearXNG/Serper/Exa/Brave/keyless floor/host search)",
             detail=_shortform_keyless_detail(config, purpose),
+        )
+    if purpose in ("tiktok", "instagram") and env.is_socialfetch_available(config):
+        return _record(
+            status=health.OK,
+            requires="SOCIALFETCH_API_KEY",
+            detail=f"Social Fetch fallback ({purpose}); ScrapeCreators key absent",
         )
     return _record(status="unconfigured", requires="SCRAPECREATORS_API_KEY",
                    fix=_sc_fix())
@@ -1244,7 +1251,19 @@ def _linkedin_record(config):
     requires = "SCRAPECREATORS_API_KEY + INCLUDE_SOURCES=linkedin"
     if not config.get("SCRAPECREATORS_API_KEY"):
         if not treg.is_available(config):
-            return _record(status="unconfigured", requires=requires, fix=_sc_fix())
+            if not env.is_socialfetch_available(config):
+                return _record(status="unconfigured", requires=requires, fix=_sc_fix())
+            requires = "SOCIALFETCH_API_KEY + INCLUDE_SOURCES=linkedin"
+            if "linkedin" in env.include_sources(config):
+                return _record(
+                    status=health.OK, requires=requires, active_backend="socialfetch",
+                    note="will use: Social Fetch (no ScrapeCreators or treg key set)",
+                )
+            return _record(
+                status="opt-in", requires=requires, active_backend="socialfetch",
+                fix="add linkedin to INCLUDE_SOURCES (or request it via --search linkedin)",
+                note="Social Fetch key present; power-user opt-in, never auto-activates",
+            )
         # The pipeline runs LinkedIn on treg when only TREG_API_KEY is set.
         requires = "TREG_API_KEY + INCLUDE_SOURCES=linkedin"
         if "linkedin" in env.include_sources(config):

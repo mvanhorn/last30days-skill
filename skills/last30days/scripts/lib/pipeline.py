@@ -86,6 +86,7 @@ from . import (
     shortform_oss,
     signals,
     snippet,
+    socialfetch,
     stocktwits,
     techmeme,
     news_rss,
@@ -910,7 +911,12 @@ def available_sources(
                 x_pending = env.x_pending_browser_auth(config, local_only=local_only)
             if x_pending and health.probe_dependency("node").status == health.OK:
                 available.append("x")
-        if has_ytdlp or env.is_youtube_sc_available(config):
+            elif env.x_socialfetch_fallback(config):
+                available.append("x")
+        socialfetch_youtube = (
+            env.is_socialfetch_available(config) and not env.youtube_backend_pin(config)
+        )
+        if has_ytdlp or env.is_youtube_sc_available(config) or socialfetch_youtube:
             available.append("youtube")
         # Podcasts requires yt-dlp (no ScrapeCreators chain). EXCLUDE_SOURCES=youtube
         # also suppresses podcasts unless explicitly requested via --search podcasts,
@@ -1004,7 +1010,11 @@ def available_sources(
     # offered during SKILL.md Step 0 onboarding, LinkedIn is power-user-only
     # and must not silently activate for existing SCRAPECREATORS_API_KEY
     # holders. TREG_API_KEY runs it when no ScrapeCreators key is set.
-    if (config.get("SCRAPECREATORS_API_KEY") or treg.is_available(config)) and (
+    if (
+        config.get("SCRAPECREATORS_API_KEY")
+        or treg.is_available(config)
+        or env.is_socialfetch_available(config)
+    ) and (
         "linkedin" in include_sources or (requested_sources and "linkedin" in requested_sources)
     ):
         available.append("linkedin")
@@ -9078,6 +9088,13 @@ def _retrieve_stream_impl(
         if pinned:
             chain = [pinned] + [b for b in chain if b != pinned]
         if not chain:
+            if env.x_socialfetch_fallback(config):
+                deadline = _research_deadline(config, _x_chain_budget_seconds(config))
+                result = socialfetch.search_x(
+                    x_query, from_date, to_date, depth=depth, config=config,
+                    deadline=deadline, cancel=config.get("_enrich_cancel"),
+                )
+                return result.get("items") or [], _result_outcome_artifact(source, result)
             raise SourceRunError(
                 "No X backend is available (not configured).",
                 schema.SKIPPED_UNCONFIGURED,
@@ -9319,6 +9336,31 @@ def _retrieve_stream_impl(
         # from the original user topic, not the planner's narrowed search_query.
         yt_query = raw_topic or subquery.search_query
         has_ytdlp, ssh_host = _resolve_ytdlp(config)
+        if (
+            not has_ytdlp
+            and not env.is_youtube_sc_available(config)
+            and env.is_socialfetch_available(config)
+            and not env.youtube_backend_pin(config)
+        ):
+            def _fetch_socialfetch_youtube() -> tuple[list[dict], dict]:
+                deadline = _research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS)
+                result = socialfetch.search_youtube(
+                    yt_query, from_date, to_date, depth=depth, config=config,
+                    deadline=deadline, cancel=config.get("_enrich_cancel"),
+                )
+                items = result.get("items") or []
+                return items, _result_outcome_artifact(source, result)
+
+            return fetch_memo.fetch_once(
+                (
+                    "youtube-socialfetch", yt_query, from_date, to_date, depth,
+                    _comparison_entity_count(config),
+                ),
+                _fetch_socialfetch_youtube,
+                timeout=_memo_wait_seconds(config),
+                cacheable=_clean_stream_result,
+                cancel=config.get("_enrich_cancel"),
+            )
         with youtube_yt.ssh_host_scope(ssh_host):
             # One memo unit covers yt-dlp search, the ScrapeCreators fallback and
             # merge, transcripts, and comments, so subquery streams and the
@@ -9418,6 +9460,16 @@ def _retrieve_stream_impl(
             # Leave time to publish collected videos before the outer stream wait expires.
             deadline = _research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS) - 1.0
             cancel = config.get("_enrich_cancel")
+            if (
+                not env.get_tiktok_token(config)
+                and not env.is_shortform_oss_available(config, "tiktok")
+                and env.is_socialfetch_available(config)
+            ):
+                result = socialfetch.search_tiktok(
+                    tiktok_query, from_date, to_date, depth=depth, config=config,
+                    deadline=deadline, cancel=cancel,
+                )
+                return result.get("items") or [], _result_outcome_artifact(source, result)
             result = tiktok.search_and_enrich(
                 tiktok_query,
                 from_date,
@@ -9520,6 +9572,17 @@ def _retrieve_stream_impl(
 
         def _fetch_instagram() -> tuple[list[dict], dict]:
             token = env.get_instagram_token(config)
+            if (
+                not ig_creator_feed
+                and not token
+                and not env.is_shortform_oss_available(config, "instagram")
+                and env.is_socialfetch_available(config)
+            ):
+                result = socialfetch.search_instagram(
+                    ig_query, from_date, to_date, depth=depth, config=config,
+                    deadline=ig_deadline, cancel=ig_cancel,
+                )
+                return result.get("items") or [], _result_outcome_artifact(source, result)
             if ig_creator_feed:
                 result = instagram.search_creator_feed(
                     ig_query, ig_creators or [], from_date, to_date, depth, token,
@@ -9581,6 +9644,19 @@ def _retrieve_stream_impl(
             )
     if source == "linkedin":
         token = config.get("SCRAPECREATORS_API_KEY", "")
+        if not token and not treg.is_available(config) and env.is_socialfetch_available(config):
+            li_deadline = time.monotonic() + linkedin.SEARCH_BUDGET_SECONDS
+            research_deadline = config.get("_research_deadline")
+            if isinstance(research_deadline, (int, float)):
+                li_deadline = min(li_deadline, float(research_deadline))
+            result = socialfetch.search_linkedin(
+                subquery.search_query, from_date, to_date, depth=depth, config=config,
+                deadline=li_deadline, cancel=config.get("_enrich_cancel"),
+            )
+            items = linkedin.parse_linkedin_response(
+                result, from_date=from_date, to_date=to_date
+            )
+            return items, _result_outcome_artifact(source, result)
         if not token and treg.is_available(config):
             # No ScrapeCreators key: the same search and author enrichment on treg.
             li_deadline = time.monotonic() + linkedin.SEARCH_BUDGET_SECONDS

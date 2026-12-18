@@ -21,6 +21,7 @@ ENDPOINT_OVERRIDE_KEYS = {
     "OPENAI_BASE_URL",
     "OPENROUTER_BASE_URL",
     "SCRAPECREATORS_BASE_URL",
+    "SOCIALFETCH_BASE_URL",
     "XAI_BASE_URL",
     "XIAOHONGSHU_API_BASE",
     "YOUTUBE_PROXY",
@@ -54,6 +55,7 @@ PROVIDER_CREDENTIALS = {
     "groq": "Groq API key",
     "deepline": "Deepline API key",
     "treg": "treg API key",
+    "socialfetch": "Social Fetch API key",
     "hosted_api": "last30days hosted/proxy API key",
     "publish_password": "HTML publish password",
 }
@@ -312,6 +314,10 @@ def build(
         "treg": {
             "present": _has_secret(config.get("TREG_API_KEY")),
             "label": PROVIDER_CREDENTIALS["treg"],
+        },
+        "socialfetch": {
+            "present": _has_secret(config.get("SOCIALFETCH_API_KEY")),
+            "label": PROVIDER_CREDENTIALS["socialfetch"],
         },
         "hosted_api": {"present": hosted_api_key_present, "label": PROVIDER_CREDENTIALS["hosted_api"]},
         "publish_password": {

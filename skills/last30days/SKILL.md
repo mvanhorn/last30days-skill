@@ -229,6 +229,7 @@ After the response and required citations, stop and wait unless governing instru
 
 **What this skill does:**
 - Sends TikTok/Instagram search, YouTube backfill below floor (default 3; `LAST30DAYS_YT_SC_MIN_ITEMS=0` empty-only) and transcripts, and Reddit backfill when free search returns <5 items (~10 calls/run; `LAST30DAYS_REDDIT_SC_MIN_ITEMS=0` empty-only; see `LAST30DAYS_REDDIT_BACKEND`) to ScrapeCreators (`api.scrapecreators.com`; 10,000 free calls, then PAYG)
+- With `SOCIALFETCH_API_KEY`, sends TikTok, Instagram, LinkedIn, YouTube, and (when no other X backend is configured) X search queries to Social Fetch (`api.socialfetch.dev`) only when their native backend is unavailable; spends Social Fetch credits, and existing provider keys always win
 - Legacy Reddit fallback: OpenAI Responses API (`api.openai.com`) if no `SCRAPECREATORS_API_KEY`
 - Sends search queries to X/Twitter via the official X API v2 (`api.x.com`, app-only bearer from `X_BEARER_TOKEN`, sent only in the Authorization header; the engine's default X path on a Grok Bot host next to xAI's API), optional user-provided `AUTH_TOKEN`/`CT0` env vars, explicit browser-cookie opt-in (`FROM_BROWSER` or setup consent), xAI's API (`api.x.ai`), Xquik's API (`xquik.com`), or the official X API v2 via xurl CLI (when installed and authenticated)
 - Accepts host `.json` envelopes as untrusted input: `--x-posts` (posts from the host's X connector; rows validated, citation URLs rebuilt from post ids; no X backend is called) and `--reddit-threads` (thread URLs or ids only; the engine rehydrates each)
@@ -252,7 +253,7 @@ After the response and required citations, stop and wait unless governing instru
 - Does not log, cache, or write API keys to output files
 - Endpoint destinations follow configured provider base URLs; `--preflight` reports active and ignored endpoint overrides without printing secrets
 - Hacker News and Polymarket are always available (no API key or binary)
-- TikTok and Instagram prefer SCRAPECREATORS_API_KEY (10,000 free calls, then PAYG), else `yt-dlp` on public pages found by web search; `LAST30DAYS_REDDIT_BACKEND=scrapecreators` makes it Reddit's primary path.
+- TikTok and Instagram prefer SCRAPECREATORS_API_KEY (10,000 free calls, then PAYG), else `yt-dlp` on public pages found by web search; when neither serves the lane, `SOCIALFETCH_API_KEY` provides a paid fallback. `LAST30DAYS_REDDIT_BACKEND=scrapecreators` makes it Reddit's primary path.
 - Agent hosts invoke the slash-command skill contract; if `--agent` appears in the user's slash-command arguments, treat it as skill-level mode guidance, not a Python CLI flag.
 
 **Bundled scripts:** `scripts/last30days.py` (main research engine), the search, enrichment, and rendering modules in its `lib` folder, and the vendored X search client in `lib/vendor/bird-search` (MIT licensed)
