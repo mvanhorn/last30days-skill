@@ -1098,7 +1098,13 @@ def matching_handles(slot: str, full_name: str, rows: Iterable[dict]) -> list[st
         if not handle or handle.lower() in {h.lower() for h in found}:
             continue
         title = str(row.get("title") or "")
-        if any(name_matches(full_name, name) for name in _title_names(title, handle)):
+        # Exactly the searched name's words: name_matches alone would take an
+        # extra word (another surname, the handle) for a middle name.
+        size = len(full_name.split())
+        if any(
+            len(name.split()) == size and name_matches(full_name, name)
+            for name in _title_names(title, handle)
+        ):
             found.append(handle)
     return found
 

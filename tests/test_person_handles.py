@@ -67,6 +67,15 @@ def test_a_last_name_equal_to_the_handle_is_kept():
     assert person_handles.matching_handles("github", NAME, rows) == ["okafor"]
 
 
+def test_an_extra_word_in_the_title_is_not_a_middle_name():
+    rows = [
+        _row("https://github.com/okafor", "Dana Smith okafor"),
+        _row("https://x.com/dsokafor", "Dana Smith Okafor (@dsokafor) / X"),
+    ]
+    assert person_handles.matching_handles("github", NAME, rows[:1]) == []
+    assert person_handles.matching_handles("x", NAME, rows[1:]) == []
+
+
 def test_one_match_per_slot_is_used():
     client = _FakeClient({
         f"{NAME} site:x.com": [_row("https://x.com/danaokafor", "Dana Okafor (@danaokafor) / X")],
