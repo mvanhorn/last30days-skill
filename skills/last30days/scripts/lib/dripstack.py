@@ -30,7 +30,7 @@ import sys
 import urllib.parse
 from typing import Any
 
-from . import http
+from . import dates, http
 
 _BASE_URL = "https://dripstack.xyz"
 _SEARCH_URL = f"{_BASE_URL}/api/v1/search"
@@ -90,7 +90,14 @@ def search_dripstack(
         _log(f"search failed for '{topic}': {e}")
         return []
 
+    if not isinstance(data, dict):
+        _log(f"search returned a non-object body ({type(data).__name__}); no results")
+        return []
+
     items = data.get("items") or []
+    if not isinstance(items, list):
+        items = []
+    items = [item for item in items if isinstance(item, dict)]
     if from_date or to_date:
         windowed = []
         dropped = 0
@@ -110,6 +117,14 @@ def search_dripstack(
     return items
 
 
+def _published_day(raw: Any) -> str | None:
+    """YYYY-MM-DD from a ``publishedAt`` value, or None when unreadable."""
+    if isinstance(raw, bool) or not isinstance(raw, (str, int, float)):
+        return None
+    parsed = dates.parse_date(str(raw))
+    return parsed.date().isoformat() if parsed else None
+
+
 def parse_dripstack_response(
     items: list[dict[str, Any]],
     query: str = "",
@@ -126,12 +141,14 @@ def parse_dripstack_response(
     """
     parsed: list[dict[str, Any]] = []
     for i, item in enumerate(items):
-        title = (item.get("title") or "").strip()
-        subtitle = (item.get("subtitle") or "").strip()
-        snippet_text = (item.get("snippet") or "").strip()
-        pub_slug = (item.get("publicationSlug") or "").strip()
-        post_slug = (item.get("slug") or "").strip()
-        published_at = (item.get("publishedAt") or "")[:10] or None
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or "").strip()
+        subtitle = str(item.get("subtitle") or "").strip()
+        snippet_text = str(item.get("snippet") or "").strip()
+        pub_slug = str(item.get("publicationSlug") or "").strip()
+        post_slug = str(item.get("slug") or "").strip()
+        published_at = _published_day(item.get("publishedAt"))
 
         # Build the article URL. For Substack-hosted publications the slug is
         # the full hostname (e.g. "newsletter.doomberg.com") and the post slug
@@ -153,11 +170,12 @@ def parse_dripstack_response(
             relevance = 0.5
 
         # Build a human-readable why_relevant from the whyMatched array.
-        why_parts = item.get("whyMatched") or []
+        why_parts = item.get("whyMatched")
+        why_parts = why_parts if isinstance(why_parts, list) else []
         # Filter out internal RRF details; keep the useful match explanations.
         why_clean = [
             w for w in why_parts
-            if "RRF" not in w and "Hybrid" not in w
+            if isinstance(w, str) and "RRF" not in w and "Hybrid" not in w
         ]
         why_relevant = "; ".join(why_clean) if why_clean else f"DripStack newsletter match for: {query}"
 
