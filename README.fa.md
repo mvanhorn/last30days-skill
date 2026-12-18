@@ -88,6 +88,10 @@ npx skills add mvanhorn/last30days-skill -g
 | **Xiaohongshu (RED)** | سیگنال‌های سبک زندگی، محصول و تولیدکنندگان محتوای چینی. به طور صریح با `--search xhs` فراخوانی می‌شود در صورتی که پلاگین مرورگر ورود به سیستم x-mcp یا سرویس `xiaohongshu-mcp` به صورت محلی در حال اجرا باشد. |
 | **Juejin** | نوشته‌های توسعه‌دهندگان چینی درباره آنچه تازه منتشر شده، رتبه‌بندی‌شده بر اساس لایک، نظر، ذخیره و بازدید. فعال‌سازی اختیاری با `--search juejin` یا `INCLUDE_SOURCES=juejin`. رایگان و بدون کلید API. |
 | **V2EX** | انجمن توسعه‌دهندگان چینی: رشته‌ها و پاسخ‌ها از موضوعات برتر. فعال‌سازی اختیاری با `--search v2ex` یا `INCLUDE_SOURCES=v2ex`. رایگان و بدون کلید API. |
+| **Bilibili** | ویدیو به اشتراک چینی: مرتب بر اساس لیک، نظر، ذخیره و بازدید. فعال‌سازی اختیاری با `--search bilibili` یا `INCLUDE_SOURCES=bilibili`. رایگان و بدون کلید API. |
+| **Douyin** | ویدیو کوتاه چینی: فعال‌سازی اختیاری با `--search douyin` یا `INCLUDE_SOURCES=douyin`. رایگان و بدون کلید API. |
+| **Weibo** | پست‌های microblogging چینی: فعال‌سازی اختیاری با `--search weibo` یا `INCLUDE_SOURCES=weibo`. رایگان و بدون کلید API. |
+| **Zhihu** | سؤال و پاسخ چینی: فعال‌سازی اختیاری با `--search zhihu` یا `INCLUDE_SOURCES=zhihu`. رایگان و بدون کلید API. |
 | **Bluesky** | لایه اجتماعی غیرمتمرکز. پست‌های پروتکل AT حاصل از مهاجرت پس از توییتر. |
 | **Perplexity** | سنتز کنترل‌شده Agent API، جایگزین OpenRouter Sonar، ردیف‌های خام Search API و جستجوی عمیق صریح Deep Research. |
 | **DEV Community (dev.to)** | مقالات توسعه‌دهندگان و نظرات برتر از طریق API عمومی و بدون کلید. فعال‌سازی اختیاری با `--devto-tags`، `--search devto` یا `INCLUDE_SOURCES=devto`. |

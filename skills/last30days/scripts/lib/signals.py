@@ -42,6 +42,11 @@ SOURCE_QUALITY = {
     "tiktok": 0.58,
     "jobs": 0.72,
     "corpus": 0.75,
+    # New Chinese platforms:
+    "bilibili": 0.7,
+    "douyin": 0.58,
+    "weibo": 0.55,
+    "zhihu": 0.68,
 }
 
 
@@ -224,6 +229,14 @@ ENGAGEMENT_WEIGHTS: dict[str, list[tuple[str, float]]] = {
     # brand cut of one creative is the closest honest proxy for how hard it is
     # pushing that message.
     "meta_ads":         [("variants", 1.0)],
+    # Bilibili: likes, comments, views, favorites
+    "bilibili":         [("likes", 0.40), ("comments", 0.30), ("views", 0.20), ("favorites", 0.10)],
+    # Douyin/TikTok: likes, comments, views
+    "douyin":           [("likes", 0.45), ("comments", 0.25), ("views", 0.30)],
+    # Weibo: likes, comments, views
+    "weibo":            [("likes", 0.40), ("comments", 0.30), ("views", 0.30)],
+    # Zhihu: likes, comments, views, favorites
+    "zhihu":            [("likes", 0.40), ("comments", 0.30), ("views", 0.20), ("favorites", 0.10)],
 }
 
 
@@ -385,6 +398,15 @@ _ENGAGEMENT_LOG_REFERENCE: dict[str, float] = {
     # consumer brands and best-sellers carry ~100k, so ~300 lands near 50.
     "trustpilot": 11.5,  # ~log1p(100000) reviews
     "amazon":     11.5,  # ~log1p(100000) ratings
+    # Bilibili: video likes/views/comments on Chinese platform. Very high
+    # videos reach ~1M views (log1p ~13.8), likes ~100k (log1p ~11.5).
+    "bilibili":   12.0,
+    # Douyin/TikTok: likes/views/comments. Top videos reach millions of views.
+    "douyin":     13.0,
+    # Weibo: likes/views/comments. Top posts reach millions of reads.
+    "weibo":      13.0,
+    # Zhihu: likes/views/comments. Top answers reach ~1M views.
+    "zhihu":      12.0,
 }
 
 # Sources whose engagement fields are not an audience response, so no

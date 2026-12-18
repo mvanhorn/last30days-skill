@@ -189,6 +189,10 @@ SOURCE_ORDER = (
     "devto",
     "v2ex",
     "juejin",
+    "bilibili",
+    "douyin",
+    "weibo",
+    "zhihu",
     "digg",
     "techmeme",
     "news_rss",
@@ -913,6 +917,50 @@ def _juejin_record(config):
     )
 
 
+def _bilibili_record(config):
+    requires = "none (public Bilibili web API)"
+    if "bilibili" in env.include_sources(config):
+        return _record(status=health.OK, requires=requires)
+    return _record(
+        status="opt-in", requires=requires,
+        fix="add bilibili to INCLUDE_SOURCES (or request it via --search bilibili)",
+        note="off by default",
+    )
+
+
+def _douyin_record(config):
+    requires = "none (keyless web search, site:douyin.com)"
+    if "douyin" in env.include_sources(config):
+        return _record(status=health.OK, requires=requires)
+    return _record(
+        status="opt-in", requires=requires,
+        fix="add douyin to INCLUDE_SOURCES (or request it via --search douyin)",
+        note="off by default",
+    )
+
+
+def _weibo_record(config):
+    requires = "none (keyless web search, site:weibo.com)"
+    if "weibo" in env.include_sources(config):
+        return _record(status=health.OK, requires=requires)
+    return _record(
+        status="opt-in", requires=requires,
+        fix="add weibo to INCLUDE_SOURCES (or request it via --search weibo)",
+        note="off by default",
+    )
+
+
+def _zhihu_record(config):
+    requires = "none (keyless web search, site:zhihu.com)"
+    if "zhihu" in env.include_sources(config):
+        return _record(status=health.OK, requires=requires)
+    return _record(
+        status="opt-in", requires=requires,
+        fix="add zhihu to INCLUDE_SOURCES (or request it via --search zhihu)",
+        note="off by default",
+    )
+
+
 def _polymarket_record(config):
     return _record(status=health.OK, requires="none (public API)")
 
@@ -1419,6 +1467,10 @@ _SOURCE_BUILDERS: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
     "devto": _devto_record,
     "v2ex": _v2ex_record,
     "juejin": _juejin_record,
+    "bilibili": _bilibili_record,
+    "douyin": _douyin_record,
+    "weibo": _weibo_record,
+    "zhihu": _zhihu_record,
     "digg": _digg_record,
     "techmeme": _techmeme_record,
     "news_rss": _news_rss_record,

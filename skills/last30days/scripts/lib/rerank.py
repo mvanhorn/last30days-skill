@@ -48,6 +48,10 @@ _DISCOVERY_ENGAGEMENT_FIELDS = {
     "devto": ("reactions", "comments"),
     "v2ex": ("replies",),
     "juejin": ("likes", "comments"),
+    "bilibili": ("likes", "comments", "views"),
+    "douyin": ("likes", "comments", "views"),
+    "weibo": ("likes", "comments", "views"),
+    "zhihu": ("likes", "comments", "views"),
     "digg": ("postCount", "uniqueAuthors"),
     "x": ("likes", "reposts", "replies", "quotes"),
 }

@@ -52,6 +52,10 @@ metadata:
       - devto
       - v2ex
       - juejin
+      - bilibili
+      - douyin
+      - weibo
+      - zhihu
       - polymarket
       - digg
       - bluesky
@@ -233,7 +237,7 @@ After the response and required citations, stop and wait unless governing instru
 - Sends search queries to X/Twitter via the official X API v2 (`api.x.com`, app-only bearer from `X_BEARER_TOKEN`, sent only in the Authorization header; the engine's default X path on a Grok Bot host next to xAI's API), optional user-provided `AUTH_TOKEN`/`CT0` env vars, explicit browser-cookie opt-in (`FROM_BROWSER` or setup consent), xAI's API (`api.x.ai`), Xquik's API (`xquik.com`), or the official X API v2 via xurl CLI (when installed and authenticated)
 - Accepts host `.json` envelopes as untrusted input: `--x-posts` (posts from the host's X connector; rows validated, citation URLs rebuilt from post ids; no X backend is called) and `--reddit-threads` (thread URLs or ids only; the engine rehydrates each)
 - Free keyless search: Algolia HN (`hn.algolia.com`), Polymarket Gamma (`gamma-api.polymarket.com`), public `reddit.com` threads, and local `yt-dlp` for YouTube
-- dev.to API only on `--devto-tags`/`INCLUDE_SOURCES=devto`; V2EX (`www.sov2ex.com`, `www.v2ex.com`) only on `v2ex`; Juejin (`api.juejin.cn`) only on `juejin`
+- dev.to API only on `--devto-tags`/`INCLUDE_SOURCES=devto`; V2EX (`www.sov2ex.com`, `www.v2ex.com`) only on `v2ex`; Juejin (`api.juejin.cn`) only on `juejin`; Bilibili (`bilibili.com`), Douyin (`douyin.com`), Weibo (`weibo.com`), Zhihu (`zhihu.com`) only via `INCLUDE_SOURCES=bilibili`/`douyin`/`weibo`/`zhihu` or `--search` equivalents (keyless web search where no public API is available)
 - Person runs (`--employer`, `--linkedin`, `--email`) fetch employer public pages; with `DEEPLINE_API_KEY` they send name, employer, and supplied LinkedIn URL or email to Deepline (`code.deepline.com`), spending credits; with `TREG_API_KEY` (LinkedIn opted in or URL supplied), the handle or name goes to treg, spending credits
 - With `TREG_API_KEY`, opted-in Amazon and LinkedIn searches send the query to treg (`treg.to`), spending credits
 - Sends the topic text to Wikidata (`www.wikidata.org`, no key) when it looks like a company or person's name; when installed, `yahoo-finance-pp-cli` sends Yahoo Finance a ticker and, to confirm it, the company name; company runs send USPTO patent search (`ppubs.uspto.gov`, no key) the company name

@@ -87,8 +87,12 @@ CEOと会うとして、直近30日間のツイートと YouTube の文字起こ
 | **Pinterest** | ビジュアル起点の発見。プロダクトやアイデアに対するピン・保存・コメント。 |
 | **Xiaohongshu(RED)** | 中国のライフスタイル・プロダクト・クリエイターのシグナル。ログイン済みの x-mcp ブラウザプラグイン、または `xiaohongshu-mcp` サービスがローカルで動いているときに、`--search xhs` で明示的に指定して使います。 |
 | **Juejin** | リリースされたばかりの話題を扱う中国の開発者記事。いいね・コメント・保存・閲覧数で順位付けします。`--search juejin` または `INCLUDE_SOURCES=juejin` で有効にします。無料で、API キーは不要です。 |
-| **V2EX** | 中国の開発者フォーラム。主要トピックのスレッドと返信を取得します。`--search v2ex` または `INCLUDE_SOURCES=v2ex` で有効にします。無料で、API キーは不要です。 |
-| **Bluesky** | 分散型のソーシャル層。Twitter 以後の移住で生まれた AT Protocol の投稿です。 |
+ | **V2EX** | 中国の開発者フォーラム。主要トピックのスレッドと返信を取得します。`--search v2ex` または `INCLUDE_SOURCES=v2ex` で有効にします。無料で、API キーは不要です。 |
+ | **Bilibili** | Bilibili: ビデオ共有プラットフォーム。点赞、コメント、保存、閲覧数で順位付け。`--search bilibili` または `INCLUDE_SOURCES=bilibili` で有効にします。無料で、API キーは不要です。 |
+ | **Douyin** | Douyin: ダウイン短動画プラットフォーム。検索してエンゲージメントを推定。`--search douyin` または `INCLUDE_SOURCES=douyin` で有効にします。無料で、API キーは不要です。 |
+ | **Weibo** | Weibo: 微博微博客プラットフォーム。キーワード検索で投稿を探す。`--search weibo` または `INCLUDE_SOURCES=weibo` で有効にします。無料で、API キーは不要です。 |
+ | **Zhihu** | Zhihu: 知乎質問記事回答プラットフォーム。質問、記事、回答を検索。`--search zhihu` または `INCLUDE_SOURCES=zhihu` で有効にします。無料で、API キーは不要です。 |
+ | **Bluesky** | 分散型ソーシャル層。Twitter からの移住後の AT Protocol の投稿。 |
 | **Perplexity** | 制御された Agent API の統合、OpenRouter の Sonar フォールバック、Search API の生の結果、明示的な Deep Research。 |
 | **DEV Community (dev.to)** | 公開 API で開発者の記事とトップコメントを検索します。キーは不要です。`--devto-tags`、`--search devto`、または `INCLUDE_SOURCES=devto` で有効にします。 |
 | **Truth Social** | `TRUTHSOCIAL_TOKEN` で投稿を検索します。認証情報の設定後に利用できます。 |
