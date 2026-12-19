@@ -978,7 +978,6 @@ def search(queries: List[str], modes: List[str], timeout_s: float, scrolls: int,
     deadline = time.monotonic() + timeout_s
     seen: Dict[str, Dict[str, Any]] = {}
     pages: List[Dict[str, Any]] = []
-    login_wall = False
 
     def add(found: List[Dict[str, Any]], mode: str) -> int:
         added = 0
@@ -1013,6 +1012,7 @@ def search(queries: List[str], modes: List[str], timeout_s: float, scrolls: int,
                 for query in queries:
                     remaining_ms = (deadline - time.monotonic()) * 1000
                     if remaining_ms < 3000:
+                        pages.append({"mode": mode, "query": query, "error": "search deadline reached"})
                         break
                     url = SEARCH_URL.format(q=quote(query)) + MODE_SUFFIX.get(mode, "")
                     before = len(seen)
@@ -1031,9 +1031,11 @@ def search(queries: List[str], modes: List[str], timeout_s: float, scrolls: int,
                             wait = max(500, min(2000, (deadline - time.monotonic()) * 1000))
                             body = (page.inner_text("body", timeout=wait) or "").lower()[:2000]
                             if any(h in body for h in _LOGIN_HINTS):
-                                login_wall = True
+                                pages.append({"mode": mode, "query": query,
+                                              "error": "login_wall: Threads showed a login page instead of results"})
+                                continue
                     except Exception as exc:  # noqa: BLE001 - keep other modes
-                        first = (str(exc).splitlines() or [""])[0]
+                        first = (str(exc).splitlines() or [""])[0] or type(exc).__name__
                         pages.append({"mode": mode, "query": query, "error": first})
                         continue
                     got = len(seen) - before
@@ -1047,10 +1049,9 @@ def search(queries: List[str], modes: List[str], timeout_s: float, scrolls: int,
             browser.close()
 
     out: Dict[str, Any] = {"posts": list(seen.values()), "pages": pages}
-    if not seen and login_wall:
-        out["error"] = "login_wall: Threads showed a login page instead of results"
-    elif not seen and pages and all("error" in pg for pg in pages):
-        out["error"] = "; ".join(pg["error"] for pg in pages)
+    failures = [f"{pg['mode']}: {pg['error']}" for pg in pages if "error" in pg]
+    if failures:
+        out["error"] = "; ".join(dict.fromkeys(failures))
     return out
 
 

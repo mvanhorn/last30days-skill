@@ -161,6 +161,22 @@ class TestMatchingTrend(unittest.TestCase):
 
 @mock.patch("lib.threads.browser_installed", new=lambda: True)
 class TestSearchThreadsWithApi(unittest.TestCase):
+    def test_browser_timeout_keeps_recent_posts_and_reports_failed_mode(self):
+        api = mock.MagicMock()
+        browser = mock.MagicMock()
+        page = browser.new_context.return_value.new_page.return_value
+        page.goto.side_effect = [None, TimeoutError("navigation timed out")]
+        post = threads._to_web_shape(_api_post("A1"))
+        with mock.patch.dict(sys.modules, {"playwright.sync_api": api}), \
+                mock.patch.object(threads, "_launch", return_value=browser), \
+                mock.patch.object(threads, "posts_from_html", return_value=[post]):
+            result = threads.search(["claude"], ["recent", "top"], 60, 0, True)
+        with mock.patch.object(threads, "_run_helper", return_value=result):
+            out = threads.search_threads("claude", "2026-10-29", "2026-11-28",
+                                         config={threads.PYTHON_ENV: sys.executable})
+        self.assertEqual(len(out["items"]), 1)
+        self.assertIn("top: navigation timed out", out["partial_error"])
+
     def _browser(self, posts):
         result = subproc.SubprocResult(returncode=0, stdout=__import__("json").dumps({"posts": posts}), stderr="")
         return mock.patch.object(subproc, "run_with_timeout", return_value=result)
