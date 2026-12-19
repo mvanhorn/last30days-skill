@@ -3848,13 +3848,19 @@ def run(
     source_status = _finalize_source_status(bundle.source_status, items_by_source)
     _attach_reddit_lane_notes(bundle, source_status)
 
+    ranking_handles: dict[str, set[str] | None] = {}
+    by_source = {**creator_first_party, "x": real_x_handles}
+    if github_user:
+        by_source["github"] = {github_user.strip().lstrip("@").lower()}
+    for handle in resolved_handles:
+        ranking_handles[handle] = {s for s, names in by_source.items() if handle in names} or None
     candidates = weighted_rrf(
         bundle.items_by_source_and_query,
         plan,
         pool_limit=settings["pool_limit"],
         range_from=from_date,
         range_to=to_date,
-        first_party_handles=resolved_handles,
+        first_party_handles=ranking_handles,
         primary_handle=x_handle,
     )
     digg_prunable = {
@@ -3890,7 +3896,7 @@ def run(
         provider=None if mock else reasoning_provider,
         model=None if mock else runtime.rerank_model,
         shortlist_size=settings["rerank_limit"],
-        resolved_handles=resolved_handles,
+        resolved_handles=ranking_handles,
         primary_handle=x_handle,
     )
     ranked_private = rerank.rerank_candidates(
@@ -3900,7 +3906,7 @@ def run(
         provider=None,
         model=None,
         shortlist_size=settings["rerank_limit"],
-        resolved_handles=resolved_handles,
+        resolved_handles=ranking_handles,
         primary_handle=x_handle,
     )
     reranked_public = ranked_public
