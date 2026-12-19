@@ -11,6 +11,30 @@ import last30days
 from lib import env, fusion, health, pipeline, planner, podcasts, schema, youtube_yt
 
 
+def test_clean_empty_podcast_search_reports_reason_without_failure():
+    reason = "2 long-form videos checked; 0 matched topic/window"
+    with patch.object(pipeline, "_resolve_ytdlp", return_value=(True, None)), \
+            patch.object(podcasts, "search_podcasts", return_value={"items": [], "meta": {"reason": reason}}):
+        report = pipeline.run(
+            topic="chip design", depth="quick", requested_sources=["podcasts"],
+            config={}, web_backend="none",
+        )
+    assert "podcasts" not in report.errors_by_source
+    assert report.source_status["podcasts"].state == schema.NO_RESULTS
+    assert report.source_status["podcasts"].detail == reason
+
+
+def test_caption_failure_with_no_survivors_is_not_clean_empty():
+    with patch.object(pipeline, "_resolve_ytdlp", return_value=(True, None)), \
+            patch.object(podcasts, "search_podcasts", return_value={"items": [], "meta": {"partial_vtt": True}}):
+        report = pipeline.run(
+            topic="chip design", depth="quick", requested_sources=["podcasts"],
+            config={}, web_backend="none",
+        )
+    assert report.source_status["podcasts"].state == health.ERROR
+    assert "caption" in report.errors_by_source["podcasts"]
+
+
 def test_partial_podcast_captions_keep_episodes():
     response = {"items": [{"title": "Episode"}], "meta": {"partial_vtt": True}}
     with patch.object(podcasts, "search_podcasts", return_value=response):

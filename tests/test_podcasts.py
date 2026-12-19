@@ -622,7 +622,12 @@ class TestSearchPodcastsEndToEnd:
             patch.object(youtube_yt, "_read_transcript_url", side_effect=fake_403_then_ok),
         ):
             out2 = podcasts.search_podcasts("Apple", "2026-11-06", "2026-12-06", today=_dt.date(2026, 12, 6))
-        assert calls_403 == 2
+            assert calls_403 == 2
+            assert out2["meta"]["partial_vtt"] is True
+            assert out2["meta"]["vtt_failed"] == 1
+            recovered = podcasts.search_podcasts("Apple", "2026-11-06", "2026-12-06", today=_dt.date(2026, 12, 6))
+            assert calls_403 == 4
+            assert recovered["meta"]["partial_vtt"] is False
         assert any(i["has_transcript"] for i in out2["items"])
 
     def test_isolated_block_scope_does_not_trip_outer_youtube_block(self):

@@ -1345,7 +1345,7 @@ def search_podcasts(
 
     kept_items.sort(key=lambda x: (-(x.get("engagement") or {}).get("views", 0), x.get("title", "")))
 
-    partial_vtt = bool(kept_items and vtt_attempted > 0 and vtt_failed == vtt_attempted and not vtt_map)
+    partial_vtt = vtt_failed > 0
     meta: Dict[str, Any] = {
         "checked": checked_count,
         "kept": len(kept_items),
@@ -1355,7 +1355,7 @@ def search_podcasts(
         "evergreen_used": evergreen_used,
         "partial_vtt": partial_vtt,
     }
-    if not kept_items and not search_error and not blocked:
+    if not kept_items and not search_error and not blocked and not partial_vtt:
         meta["reason"] = f"{checked_count} long-form videos checked; 0 matched topic/window"
         _log(meta["reason"])
     else:

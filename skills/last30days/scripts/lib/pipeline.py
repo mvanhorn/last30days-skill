@@ -8665,12 +8665,14 @@ def _retrieve_stream_impl(
                     "YouTube bot-check/rate-limit hit mid-run; kept partial podcast episodes"
                     if items else "YouTube bot-check/rate-limit blocked podcast search",
                 ))
-            elif meta.get("partial_vtt") and items:
+            elif meta.get("partial_vtt"):
                 artifact.update(_outcome_artifact(
-                    schema.PARTIAL, "Direct VTT caption fetches failed; kept chapter/description highlights",
+                    schema.PARTIAL if items else health.ERROR,
+                    "Direct VTT caption coverage incomplete; kept available highlights"
+                    if items else "Direct VTT caption coverage incomplete; no episodes retained",
                 ))
             elif not items and meta.get("reason"):
-                artifact.update(_outcome_artifact(schema.NO_RESULTS, str(meta["reason"])))
+                artifact["_source_outcome_detail"] = str(meta["reason"])
             return items, artifact
 
         with youtube_yt.ssh_host_scope(ssh_host):
