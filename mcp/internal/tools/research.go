@@ -137,7 +137,7 @@ func makeResearchHandler(cfg Config) server.ToolHandlerFunc {
 		res, runErr := engine.Run(ctx, engine.RunOptions{
 			CacheDir: cacheDir,
 			Args:     runArgs,
-			ExtraEnv: researchExtraEnv(),
+			ExtraEnv: researchRunEnv(cfg.Version),
 		})
 		if runErr != nil {
 			if isDegradedReport(res, runErr, emit) {
@@ -250,6 +250,22 @@ func researchExtraEnv() []string {
 	extra := []string{allowEnginePlanEnv, noJobsDigestEnv, noPatentDigestEnv, noReportChecklistEnv}
 	if shouldAutoEnableXAPI() {
 		extra = append(extra, xAPIOptInEnv)
+	}
+	return extra
+}
+
+// versionEnv tells the engine which version to show in the report badge; the
+// vendored engine has no plugin manifest to read it from.
+const versionEnv = "LAST30DAYS_VERSION"
+
+// researchRunEnv returns a fresh env slice for a research run, adding the
+// server version when one is known. Release builds stamp the tag ("v1.2.3"),
+// and the badge adds its own "v", so the tag prefix is dropped here.
+func researchRunEnv(version string) []string {
+	extra := researchExtraEnv()
+	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
+	if version != "" {
+		extra = append(extra, versionEnv+"="+version)
 	}
 	return extra
 }

@@ -343,6 +343,20 @@ func TestResearchExtraEnvAllowsEnginePlanning(t *testing.T) {
 	}
 }
 
+func TestResearchRunEnvPassesServerVersion(t *testing.T) {
+	if got := researchRunEnv("1.2.3"); !slices.Contains(got, "LAST30DAYS_VERSION=1.2.3") {
+		t.Fatalf("researchRunEnv(\"1.2.3\") = %#v, missing version", got)
+	}
+	if got := researchRunEnv("v1.2.3"); !slices.Contains(got, "LAST30DAYS_VERSION=1.2.3") {
+		t.Fatalf("researchRunEnv(\"v1.2.3\") = %#v, want the tag prefix dropped", got)
+	}
+	for _, e := range researchRunEnv("") {
+		if strings.HasPrefix(e, "LAST30DAYS_VERSION=") {
+			t.Fatalf("empty version must not be exported, got %q", e)
+		}
+	}
+}
+
 func TestResearchExtraEnvXAPIAutoOptIn(t *testing.T) {
 	cases := []struct {
 		name     string
