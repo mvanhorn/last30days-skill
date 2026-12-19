@@ -1,1 +1,0 @@
-Add a one-time post-value GitHub star prompt (after 5+ interactive runs across 2+ days, with a read-only `gh` pre-check, explicit-consent `--star-repo` / `--dismiss-star-prompt` commands, and `LAST30DAYS_NO_STAR_PROMPT=1` opt-out), static repository attribution links in exported HTML and library briefs, and live GitHub Stars badges across all localized READMEs.
