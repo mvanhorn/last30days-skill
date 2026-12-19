@@ -1,11 +1,13 @@
 """FXMacroData source: opt-in gating, currency detection, keys, ranking."""
 
 import datetime
+import threading
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from lib import fxmacrodata, normalize, pipeline
+from lib import fetch_memo, fxmacrodata, normalize, pipeline
 
 NOW = datetime.datetime(2026, 10, 15, 12, 0, tzinfo=datetime.timezone.utc)
 FROM, TO = "2026-09-15", "2026-10-15"
@@ -151,9 +153,8 @@ class FakeApi:
 
 @pytest.fixture(autouse=True)
 def _fresh_cache():
-    fxmacrodata.clear_cache()
-    yield
-    fxmacrodata.clear_cache()
+    with fetch_memo.run_scope() as store:
+        yield store
 
 
 def _install(monkeypatch, api):
@@ -410,7 +411,44 @@ def test_total_failure_is_reported(monkeypatch):
     assert "FXMacroData request failed" in result["error"]
 
 
-def test_payloads_are_fetched_once_per_process(monkeypatch):
+def test_pipeline_refreshes_releases_between_runs(monkeypatch):
+    api = _install(monkeypatch, FakeApi())
+    for value in (3.1, 4.5):
+        release = _indicator("policy_rate", "Fed Funds Target Rate", "2026-10-10T12:30:00", val=value)
+        api.payloads = {"usd": ({"data": [release]}, USD_CALENDAR)}
+        report = pipeline.run(
+            topic="Powell speech", config={}, depth="quick", requested_sources=["fxmacrodata"],
+            as_of_date=TO, web_backend="none",
+        )
+        assert [item.metadata["value"] for item in report.items_by_source["fxmacrodata"]] == [value]
+    assert len(api.calls) == 4
+
+
+def test_concurrent_runs_keep_separate_snapshots(monkeypatch):
+    barrier = threading.Barrier(2, timeout=5)
+    calls = []
+
+    def fetch(url, **kwargs):
+        calls.append(url)
+        return {"data": [{"owner": threading.get_ident()}]}
+
+    def run():
+        with fetch_memo.run_scope():
+            url = fxmacrodata.API_BASE + "/calendar/usd"
+            first = fxmacrodata._get_json(url, None)
+            barrier.wait()
+            assert fxmacrodata._get_json(url, None) == first
+            assert first["data"][0]["owner"] == threading.get_ident()
+
+    _install(monkeypatch, fetch)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(run) for _ in range(2)]
+        for future in futures:
+            future.result()
+    assert len(calls) == 2
+
+
+def test_payloads_are_fetched_once_per_run(monkeypatch):
     api = _install(monkeypatch, FakeApi())
     _search("Fed rate cut")
     _search("Fed rate cut")
@@ -495,7 +533,7 @@ def test_central_bank_topic_ranks_the_policy_rate_first(monkeypatch):
 def test_daily_series_only_when_the_topic_asks(monkeypatch):
     slugs = {i["metadata"]["indicator"] for i in _parsed(monkeypatch, "US economy")}
     assert "gov_bond_10y" not in slugs
-    fxmacrodata.clear_cache()
+    fetch_memo.reset()
     slugs = {
         i["metadata"]["indicator"] for i in _parsed(monkeypatch, "US treasury yields")
     }
@@ -666,11 +704,17 @@ def test_keyless_and_authenticated_requests_do_not_share_cache(monkeypatch):
     assert len(calls) == 2
 
 
-def test_cache_keys_do_not_store_raw_credentials(monkeypatch):
-    monkeypatch.setattr(fxmacrodata.http, "get", lambda *args, **kwargs: {"data": []})
+def test_cache_keys_do_not_store_raw_credentials(monkeypatch, _fresh_cache):
+    inflight = []
+
+    def fetch(*args, **kwargs):
+        inflight.extend(_fresh_cache.inflight)
+        return {"data": []}
+
+    monkeypatch.setattr(fxmacrodata.http, "get", fetch)
     fxmacrodata._get_json(fxmacrodata.API_BASE + "/calendar/usd", "test-key")
-    assert "test-key" not in repr(list(fxmacrodata._RESPONSE_CACHE))
-    assert "test-key" not in repr(list(fxmacrodata._URL_LOCKS))
+    assert _fresh_cache.cache and "test-key" not in repr(list(_fresh_cache.cache))
+    assert inflight and "test-key" not in repr(inflight)
 
 
 def test_error_payload_with_rows_is_not_cached(monkeypatch):
