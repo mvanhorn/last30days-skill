@@ -166,6 +166,8 @@ class WorkdayListingTests(unittest.TestCase):
         self.assertEqual(23, len(items))
         self.assertNotIn("", [item["title"] for item in items])
         self.assertFalse(info["board_cut_short"])
+        counts = jobs._board_counts(items, info, ("2026-10-11", "2026-11-10"))
+        self.assertTrue(counts["open_roles_floor"])
 
     def test_stops_fetching_when_the_budget_is_spent(self):
         board = FakeBoard(400)
@@ -182,6 +184,24 @@ class WorkdayListingTests(unittest.TestCase):
         self.assertLess(len(items), 400)
         # One page before the budget ran out, plus at most one in-flight call per worker.
         self.assertLessEqual(len(board.list_calls), 1 + jobs.WORKDAY_MAX_WORKERS)
+
+    def test_missing_empty_or_short_second_page_is_incomplete(self):
+        for second in ({}, {"jobPostings": []}, {"jobPostings": [_row(20)]}):
+            with self.subTest(second=second):
+                board = FakeBoard(40)
+                first = board.post(LIST_URL, {"offset": 0, "limit": 20})
+                with patch("lib.jobs.http.post", side_effect=[first, second]):
+                    items, info = jobs.search_workday_board(TOKEN)
+                self.assertEqual(len(items), 20 + len(second.get("jobPostings", [])))
+                self.assertTrue(info["board_cut_short"])
+
+    def test_full_but_unusable_second_page_is_incomplete(self):
+        first = FakeBoard(40).post(LIST_URL, {"offset": 0, "limit": 20})
+        for bad in (None, {}):
+            with patch("lib.jobs.http.post", side_effect=[first, {"jobPostings": [bad] * 20}]):
+                items, info = jobs.search_workday_board(TOKEN)
+            self.assertEqual(len(items), 20)
+            self.assertTrue(info["board_cut_short"])
 
     def test_a_failed_later_page_is_recorded_as_cut_short(self):
         board = FakeBoard(45)
@@ -523,6 +543,18 @@ class WorkdayTenantSitesTests(unittest.TestCase):
             line for line in render._jobs_digest_block(report)[0] if line.startswith("- Roles listed:")
         )
         self.assertIn("Read from 3 Workday sites: nke2 (2 roles), nke (3 roles), nke4 (1 role).", roles_line)
+
+    def test_unusable_secondary_listing_makes_primary_count_a_floor(self):
+        tenant = FakeTenant(
+            {f"{NIKE}/nke2": [_site_row("nke2", 0)],
+             f"{NIKE}/nke": {"total": 20, "jobPostings": [None] * 20}},
+            robots="User-agent: *\nDisallow: /nke/\n", page=NIKE_PAGE,
+        )
+        items, artifact = tenant.search("Nike", "https://www.nike.com")
+        self.assertEqual(1, len(items))
+        self.assertTrue(artifact["board_cut_short"])
+        self.assertTrue(artifact["open_roles_floor"])
+        self.assertIsNone(artifact["new_in_window"])
 
     def test_sites_listed_only_in_allow_and_sitemap_lines_are_found(self):
         host = "salesforce.wd12.myworkdayjobs.com"
