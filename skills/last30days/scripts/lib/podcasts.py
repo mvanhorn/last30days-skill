@@ -1363,7 +1363,7 @@ def search_podcasts(
 
     payload: Dict[str, Any] = {
         "items": kept_items,
-        "error": search_error if not kept_items else None,
+        "error": search_error,
         "meta": meta,
     }
     if not (search_error or blocked or partial_vtt):

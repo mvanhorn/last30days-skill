@@ -8653,7 +8653,9 @@ def _retrieve_stream_impl(
             meta = dict(res.get("meta") or {})
             err = res.get("error")
             artifact: dict[str, Any] = {"podcasts_meta": meta}
-            if err and not items:
+            if err and items:
+                artifact.update(_outcome_artifact(schema.PARTIAL, err))
+            elif err:
                 state = youtube_yt.classify_run_failure(err)
                 artifact["_error"] = err
                 artifact.update(_outcome_artifact(state, err))

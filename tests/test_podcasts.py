@@ -106,6 +106,33 @@ def test_podcast_timeout_does_not_poison_either_cache():
         assert artifact["_source_outcome"]["state"] == health.TIMEOUT
 
 
+def test_channel_episode_survives_search_timeout_without_caching_partial_result():
+    from lib import pipeline, schema
+
+    episode = podcasts._parse_video_json(_make_video(
+        title="Deep Dive on Apple Silicon", channel="Acquired", automatic_captions={},
+    ))
+    kwargs = dict(topic="Apple", source="podcasts", config={"_podcast_channels": ["AcquiredFM"]},
+                  depth="quick", date_range=("2026-11-06", "2026-12-06"), runtime=None, mock=False,
+                  subquery=schema.SubQuery(label="primary", search_query="Apple",
+                                           ranking_query="Apple", sources=["podcasts"]))
+    with (
+        patch.object(youtube_yt, "is_ytdlp_installed", return_value=True),
+        patch.object(pipeline, "_resolve_ytdlp", return_value=(True, None)),
+        patch.object(podcasts, "_run_results_search", return_value=([], "search timed out", False)) as search,
+        patch.object(podcasts, "_inspect_channels_two_stage", return_value=[episode]),
+        patch.object(podcasts, "_fetch_vtts_parallel", return_value=({}, 0, 0)),
+        pipeline.fetch_memo.run_scope(),
+    ):
+        items, artifact = pipeline._retrieve_stream_impl(**kwargs)
+        assert len(items) == 1
+        assert artifact["_source_outcome"]["state"] == schema.PARTIAL
+        assert "timed out" in artifact["_source_outcome"]["detail"]
+        search.reset_mock()
+        pipeline._retrieve_stream_impl(**kwargs)
+        assert search.called
+
+
 class TestSpFilterSelection:
     def test_recent_windows_use_long_plus_date(self):
         today = _dt.date(2026, 12, 6)
