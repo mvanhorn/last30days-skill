@@ -49,6 +49,24 @@ def test_distill_short_title_passes_through():
     assert topic_shape.distill_topic_name("Agent swarms economics") == "Agent swarms economics"
 
 
+def test_distill_keeps_language_suffixes_in_short_titles():
+    for language in ("C", "C++", "C#"):
+        title = f"{language} compiler update"
+        assert topic_shape.distill_topic_name(title) == title
+
+
+def test_distill_keeps_language_with_version_number():
+    assert topic_shape.distill_topic_name("C++ 26 features") == "C++ 26 features"
+    assert topic_shape.distill_topic_name("C# 14 features") == "C# 14 features"
+
+
+def test_distill_keeps_language_suffixes_inside_prose_punctuation():
+    assert topic_shape.distill_topic_name("(C++), [C#]!") == "C++ C#"
+    assert "C++" in topic_shape.distill_topic_name("Show HN: A new C++ compiler").split()
+    assert topic_shape.distill_topic_name("c# 14 features") == "c# 14 features"
+    assert topic_shape.distill_topic_name("#compiler update++") == "compiler update"
+
+
 def test_distill_show_hn_launch_title():
     name = topic_shape.distill_topic_name("Show HN: I built an open-source agent memory layer")
     assert name == "open-source agent memory layer"
