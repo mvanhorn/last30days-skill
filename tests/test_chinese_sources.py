@@ -1,4 +1,6 @@
 import datetime
+import threading
+import time
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -12,12 +14,56 @@ STAMP = 1704067200
 VIDEO = "https://www.douyin.com/video/123"
 
 
-def _retrieve(source, window=WINDOW):
+def _retrieve(source, window=WINDOW, config=None):
     query = schema.SubQuery("primary", "cats", "cats", [source])
-    return pipeline._retrieve_stream_impl(
-        topic="cats", subquery=query, source=source, config={}, depth="default",
+    return pipeline._retrieve_stream(
+        topic="cats", subquery=query, source=source, config=config or {}, depth="default",
         date_range=window, runtime=None, mock=False,
     )
+
+
+@pytest.mark.parametrize("source", ["weibo", "bilibili", "zhihu", "douyin"])
+def test_shared_deadline_and_cancellation(monkeypatch, source):
+    cancel = threading.Event()
+    deadline = time.monotonic() + 0.5
+    calls = []
+
+    def fetch(*args, **kwargs):
+        calls.append((kwargs.get("deadline_monotonic"), kwargs.get("cancel")))
+        cancel.set()
+        if source == "douyin":
+            return [], {"keyless_rungs": {"ddg": "empty"}}
+        if source == "weibo":
+            return {"ok": 1, "cards": [{"mblog": {"text": "cats", "created": STAMP, "mid": 7}}]}
+        if source == "zhihu":
+            return {"data": [{}], "paging": {"is_end": False}}
+        return {"code": 0, "data": {"result": [{}], "has_more": True}}
+
+    monkeypatch.setattr(juejin.http, "request", fetch)
+    monkeypatch.setattr(web_search_keyless, "keyless_search", fetch)
+    rows, artifact = _retrieve(source, config={"_research_deadline": deadline, "_enrich_cancel": cancel})
+    assert calls == [(deadline, cancel)]
+    if source == "weibo":
+        assert rows[0]["id"] == "7"
+        assert artifact["_source_outcome"]["state"] == schema.PARTIAL
+    for config in ({"_enrich_cancel": cancel}, {"_research_deadline": 0.0}):
+        assert _retrieve(source, config=config)[1]["_source_outcome"]["state"] == "timeout"
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("state, expected", [
+    ("blocked", "unreachable"), ("error", "unreachable"), ("skipped", "unreachable"),
+    ("throttled", "rate-limited"), ("empty", None),
+])
+def test_douyin_keyless_outcome(monkeypatch, state, expected):
+    monkeypatch.setattr(web_search_keyless, "RUNG_HEALTH", web_search_keyless.RungHealth())
+    if state == "skipped":
+        web_search_keyless.seed_rung_health({"ddg": "blocked", "startpage": "blocked"})
+    for rung in ("_ddg_rung", "_startpage_rung"):
+        monkeypatch.setattr(web_search_keyless, rung, lambda *args, **kwargs: ([], state))
+    rows, artifact = _retrieve("douyin")
+    assert not rows
+    assert artifact.get("_source_outcome", {}).get("state") == expected
 
 
 def test_opt_in_and_exclude():

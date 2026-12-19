@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeout
 from typing import Any
 
-from . import dates, http, log, signals
+from . import dates, health, http, log, signals
 from .relevance import token_overlap_relevance
 
 # aid=2608 is the Juejin web client's app id; the API rejects calls without it.
@@ -288,11 +288,11 @@ def _fetch_comments(article_id: str, author_id: str, deadline: float | None = No
     return comments[:MAX_COMMENTS]
 
 
-def _get(url: str, params: dict, deadline: float | None) -> dict:
+def _get(url: str, params: dict, deadline: float | None, cancel=None) -> dict:
     response = http.request(
         "GET", url + "?" + urllib.parse.urlencode(params), timeout=15, retries=2,
-        deadline_monotonic=min(time.monotonic() + REQUEST_DEADLINE_SECONDS, deadline or float("inf")),
-        owned_get=True,
+        deadline_monotonic=min(time.monotonic() + REQUEST_DEADLINE_SECONDS, deadline if deadline is not None else float("inf")),
+        cancel=cancel, owned_get=True,
     )
     if not isinstance(response, dict):
         raise ValueError("expected a JSON object")
@@ -309,10 +309,10 @@ def _rows(value: Any) -> list[dict]:
     return [row for row in value if isinstance(row, dict)]
 
 
-def _weibo_page(query, page, deadline):
+def _weibo_page(query, page, deadline, cancel):
     data = _get("https://m.weibo.cn/api/container/getIndex", {
         "containerid": "100103type=2&q=" + query, "page": page,
-    }, deadline)
+    }, deadline, cancel)
     cards = _rows(_obj(data.get("data", data)).get("cards"))
     rows = []
     for card in cards:
@@ -323,19 +323,19 @@ def _weibo_page(query, page, deadline):
     return rows, bool(cards and data.get("ok"))
 
 
-def _zhihu_page(query, page, deadline):
+def _zhihu_page(query, page, deadline, cancel):
     data = _get("https://www.zhihu.com/api/v4/search_v3", {
         "q": query, "limit": 20, "offset": (page - 1) * 20, "t": "general",
-    }, deadline)
+    }, deadline, cancel)
     rows = [_obj(entry.get("object", entry)) for entry in _rows(data.get("data"))]
     return rows, bool(rows and _obj(data.get("paging")).get("is_end") is False)
 
 
-def _bilibili_page(query, page, deadline, start, end):
+def _bilibili_page(query, page, deadline, start, end, cancel):
     data = _get("https://api.bilibili.com/x/web-interface/search/type", {
         "keyword": query, "page": page, "page_size": 20, "search_type": "video",
         "order": "totalrank", "pubdate_begin": _epoch(start), "pubdate_end": _epoch(end, end_of_day=True),
-    }, deadline)
+    }, deadline, cancel)
     if data.get("code") != 0:
         raise ValueError(f"Bilibili search failed ({data.get('code')})")
     payload = _obj(data.get("data"))
@@ -360,16 +360,25 @@ def _douyin_eligible(row: dict, start: str, end: str) -> bool:
     return start <= datetime.datetime.now(datetime.timezone.utc).date().isoformat() <= end
 
 
-def _douyin_page(query, start, end, deadline):
-    from .web_search_keyless import keyless_search
+def _douyin_page(query, start, end, deadline, cancel):
+    from .web_search_keyless import EMPTY, OK, SKIPPED, THROTTLED, keyless_search
 
     rows, artifact = keyless_search(
         f"site:douyin.com {query}", (start, end), {}, 20, deadline_monotonic=deadline,
-        accept_result=lambda row: _douyin_eligible(row, start, end),
+        cancel=cancel, accept_result=lambda row: _douyin_eligible(row, start, end),
     )
-    if not rows and artifact.get("_source_outcome"):
-        raise ValueError(artifact["_source_outcome"]["detail"])
-    return [row for row in rows if _douyin_eligible(row, start, end)], False
+    if not rows:
+        if outcome := artifact.get("_source_outcome"):
+            return [], outcome
+        rungs = artifact.get("keyless_rungs", {})
+        tried = set(rungs.values()) - {SKIPPED}
+        if not tried or not tried <= {EMPTY, OK}:
+            return [], {
+                "state": health.RATE_LIMITED if THROTTLED in tried else health.UNREACHABLE,
+                "detail": f"Douyin web search unavailable ({rungs})",
+                "attempted": bool(tried),
+            }
+    return [row for row in rows if _douyin_eligible(row, start, end)], None
 
 
 def _weibo_day(value):
@@ -460,25 +469,32 @@ def _regional_item(source, row, topic, start, end):
     }
 
 
-def search_regional(source: str, topic: str, start: str, end: str, *, depth: str, search_query: str) -> dict:
+def search_regional(
+    source: str, topic: str, start: str, end: str, *, depth: str, search_query: str,
+    deadline: float | None = None, cancel=None,
+) -> dict:
     query = " ".join((search_query or topic).replace('"', " ").split())
     if not query:
         return {"items": []}
-    deadline = time.monotonic() + SEARCH_BUDGET_SECONDS
+    source_deadline = time.monotonic() + SEARCH_BUDGET_SECONDS
+    deadline = min(deadline, source_deadline) if deadline is not None else source_deadline
     items = {}
     result = {}
     for page in range(1, SEARCH_PAGES.get(depth, SEARCH_PAGES["default"]) + 1):
         try:
-            if time.monotonic() >= deadline:
-                raise TimeoutError("search deadline reached")
+            if time.monotonic() >= deadline or (cancel is not None and cancel.is_set()):
+                raise TimeoutError("search cancelled or timed out")
             if source == "douyin":
-                rows, more = _douyin_page(query, start, end, deadline)
+                rows, outcome = _douyin_page(query, start, end, deadline, cancel)
+                if outcome:
+                    return {"items": [], "_source_outcome": outcome}
+                more = False
             elif source == "bilibili":
-                rows, more = _bilibili_page(query, page, deadline, start, end)
+                rows, more = _bilibili_page(query, page, deadline, start, end, cancel)
             elif source == "weibo":
-                rows, more = _weibo_page(query, page, deadline)
+                rows, more = _weibo_page(query, page, deadline, cancel)
             elif source == "zhihu":
-                rows, more = _zhihu_page(query, page, deadline)
+                rows, more = _zhihu_page(query, page, deadline, cancel)
             else:
                 raise ValueError(f"unknown source {source}")
         except Exception as exc:

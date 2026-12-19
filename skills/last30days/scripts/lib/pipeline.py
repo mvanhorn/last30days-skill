@@ -8852,7 +8852,10 @@ def _retrieve_stream_impl(
         result = juejin.search_regional(
             source, raw_topic or topic or subquery.search_query, from_date, to_date,
             depth=depth, search_query=subquery.search_query,
+            deadline=config.get("_research_deadline"), cancel=config.get("_enrich_cancel"),
         )
+        if outcome := result.get("_source_outcome"):
+            return result["items"], {"_source_outcome": outcome}
         if detail := result.get("partial_error"):
             return result["items"], _outcome_artifact(schema.PARTIAL, detail)
         return result["items"], _result_outcome_artifact(source, result)
