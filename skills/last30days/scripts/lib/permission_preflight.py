@@ -36,6 +36,7 @@ PROVIDER_CREDENTIALS = {
     "openrouter": "OpenRouter API key",
     "perplexity": "Perplexity API key",
     "scrapecreators": "ScrapeCreators API key",
+    "datafortok": "DataForTok API key",
     "github": "GitHub token or gh auth",
     "x_bearer": "X API bearer token",
     "x_cookies": "X browser cookies (AUTH_TOKEN/CT0)",
@@ -50,6 +51,7 @@ PROVIDER_CREDENTIALS = {
     "brightdata": "Bright Data API key",
     "groq": "Groq API key",
     "deepline": "Deepline API key",
+    "threads_api": "Threads API access/app token",
     "treg": "treg API key",
     "hosted_api": "last30days hosted/proxy API key",
     "publish_password": "HTML publish password",
@@ -246,6 +248,10 @@ def build(
 
     providers = dict(diagnose.get("providers") or {})
     credentials = {
+        "datafortok": {
+            "present": _has_secret(config.get("DATAFORTOK_API_KEY")),
+            "label": PROVIDER_CREDENTIALS["datafortok"],
+        },
         "google": {
             "present": bool(
                 providers.get("google")
@@ -305,6 +311,11 @@ def build(
         "deepline": {
             "present": _has_secret(config.get("DEEPLINE_API_KEY")),
             "label": PROVIDER_CREDENTIALS["deepline"],
+        },
+        "threads_api": {
+            "present": _has_secret(config.get("THREADS_ACCESS_TOKEN"))
+            or _has_secret(config.get("THREADS_APP_TOKEN")),
+            "label": PROVIDER_CREDENTIALS["threads_api"],
         },
         "treg": {
             "present": _has_secret(config.get("TREG_API_KEY")),
@@ -368,6 +379,14 @@ def build(
 
     secret_stores = _active_secret_stores(config_source)
     available_sources = ["hosted"] if hosted_mode else list(diagnose.get("available_sources") or [])
+    tiktok_reader = None
+    if (
+        credentials["datafortok"]["present"]
+        and "tiktok" in available_sources
+        and (not requested_sources or "tiktok" in requested_sources)
+        and "tiktok" not in env.exclude_sources(config)
+    ):
+        tiktok_reader = "TikTok fallback sends public video URLs to api.datafortok.com (metered) before yt-dlp."
 
     return {
         "status": "action_needed" if action_items else "ready",
@@ -395,6 +414,7 @@ def build(
         "credentials": credentials,
         "network": {
             "available_sources": available_sources,
+            "tiktok_reader": tiktok_reader,
             "hosted_mode": hosted_mode,
             "native_search": bool(diagnose.get("native_search")),
             "endpoint_overrides": active_endpoint_overrides,
@@ -509,6 +529,8 @@ def render_text(preflight: dict[str, Any]) -> str:
     if network.get("hosted_mode"):
         lines.append("- Hosted mode: active (LAST30DAYS_API_BASE)")
     lines.append("- Available sources: " + _format_names(list(network.get("available_sources") or [])))
+    if network.get("tiktok_reader"):
+        lines.append("- " + network["tiktok_reader"])
     if endpoint_overrides:
         lines.append("- Endpoint overrides active: " + _format_names(endpoint_overrides))
     if ignored_endpoint_overrides:

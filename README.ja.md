@@ -309,6 +309,7 @@ Reddit(コメント込み)、Hacker News、Polymarket、GitHub はすぐに使�
 | YouTube | `brew install yt-dlp` | 無料 |
 | Bluesky | bsky.app のアプリパスワード | 無料 |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + YouTube のコメント | ScrapeCreators のキー | 1万リクエストまで無料、以降は従量課金 |
+| Threads | ScrapeCreators キーなし · [Chrome / Chromium + (Playwright / `uv`)](CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn (投稿と人物) + Amazon レビュー (amazon.com) | treg のキー: 初回セットアップで `treg login --github --source last30days` を提案 | treg のチーム残高から呼び出しごとに請求: LinkedIn の検索 1 回約 $0.001-0.004、Amazon の検索 1 回 $0.0135、レビュー取得 1 回 $0.00015 |
 | キーなしの TikTok（Instagram は限定的） | `yt-dlp`。ScrapeCreators のキーがないときに使われます。取得件数は少なめで、コメントは取得しません | 無料 |
 | Xiaohongshu(RED) | ログイン済みの x-mcp ブラウザプラグインか `xiaohongshu-mcp` サービスを動かしたうえで、実行ごとに `--search xhs` を付けるか `.env` に `INCLUDE_SOURCES=xiaohongshu` を設定して有効化します。last30days は `http://localhost:18060`、次に `http://host.docker.internal:18060` の順に自動で接続を試し、独自のURLを使う場合は `XIAOHONGSHU_API_BASE` を指定します | last30days 側のAPIキーは不要。ローカルのブラウザセッションのサービス次第です |

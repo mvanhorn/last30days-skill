@@ -305,6 +305,7 @@ ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 | YouTube | `brew install yt-dlp` | رایگان |
 | Bluesky | گذرواژه برنامه (App password) از bsky.app | رایگان |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + نظرات YouTube | کلید ScrapeCreators | ۱۰,۰۰۰ درخواست رایگان، سپس پرداخت به میزان مصرف (PAYG) |
+| Threads | بدون کلید ScrapeCreators · [Chrome / Chromium + (Playwright / `uv`)](CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn (پست‌ها و افراد) + نظرات Amazon (amazon.com) | کلید treg: راه‌اندازی اولیه `treg login --github --source last30days` را پیشنهاد می‌کند | هر فراخوانی از موجودی تیم شما در treg: حدود ۰.۰۰۱ تا ۰.۰۰۴ دلار برای هر جست‌وجوی LinkedIn، ۰.۰۱۳۵ دلار برای هر جست‌وجوی Amazon، ۰.۰۰۰۱۵ دلار برای هر دریافت نظرات |
 | TikTok (و Instagram با پوشش محدود) بدون کلید | `yt-dlp`، وقتی کلید ScrapeCreators تنظیم نشده باشد استفاده می‌شود؛ نتایج کمتر و بدون نظرات | رایگان |
 | Xiaohongshu (RED) | اجرای افزونه ورود به سیستم مرورگر x-mcp یا سرویس `xiaohongshu-mcp` و فعال‌سازی با پرچم `--search xhs` در هر اجرا یا `INCLUDE_SOURCES=xiaohongshu` در `.env`؛ ابزار last30days ابتدا به صورت خودکار `http://localhost:18060` و سپس `http://host.docker.internal:18060` را بررسی می‌کند، یا استفاده از `XIAOHONGSHU_API_BASE` برای آدرس سفارشی | بدون نیاز به کلید API ابزار last30days؛ وابسته به سرویس نشست مرورگر محلی شما |

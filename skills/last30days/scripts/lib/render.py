@@ -247,6 +247,7 @@ SOURCE_LABELS = {
     "grounding": "Web",
     "hackernews": "Hacker News",
     "devto": "dev.to",
+    "fxmacrodata": "FXMacroData",
     "v2ex": "V2EX",
     "juejin": "Juejin",
     "bilibili": "Bilibili",
@@ -995,6 +996,10 @@ def render_compact(
     # and MCP tool description, outside the returned evidence (#1082).
     lines.append("<!-- EVIDENCE FOR SYNTHESIS: ranked source data. -->")
     lines.append("")
+    trend = (report.artifacts or {}).get("threads_trend")
+    if isinstance(trend, dict) and trend.get("title"):
+        title = " ".join(str(trend["title"]).split())
+        lines.extend([f"## Threads trending ({trend.get('country', '')})", f"- {title}", ""])
     visible_clusters = evidence_report.clusters[:cluster_limit]
     solid_clusters = _clusters_clearing_relevance_floor(
         evidence_report,
@@ -4111,6 +4116,7 @@ _FOOTER_SOURCES: list[tuple[str, str, str, str, list[tuple[str, str]]]] = [
     ),
     ("arxiv", "📄", "arXiv", "paper", []),
     ("techmeme", "📰", "Techmeme", "headline", []),
+    ("fxmacrodata", "🏦", "FXMacroData", "release", []),
     ("news_rss", "🗞️", "News RSS", "story", []),
     ("trustpilot", "⭐", "Trustpilot", "review", [("reviews", "reviews")]),
     ("jobs", "💼", "Jobs", "role", []),

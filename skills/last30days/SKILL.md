@@ -56,6 +56,7 @@ metadata:
       - douyin
       - weibo
       - zhihu
+      - fxmacrodata
       - polymarket
       - digg
       - bluesky
@@ -240,6 +241,7 @@ After the response and required citations, stop and wait unless governing instru
 - Free keyless search: Algolia HN (`hn.algolia.com`), Polymarket Gamma (`gamma-api.polymarket.com`), public `reddit.com` threads, and local `yt-dlp` for YouTube
 - dev.to API only on `--devto-tags`/`INCLUDE_SOURCES=devto`; V2EX (`www.sov2ex.com`, `www.v2ex.com`) only on `v2ex`; Juejin (`api.juejin.cn`) only on `juejin`
 - Opt-in searches send queries to Bilibili (`api.bilibili.com`), Weibo (`m.weibo.cn`), Zhihu (`www.zhihu.com`), or for Douyin to DuckDuckGo and Startpage (`site:douyin.com`)
+- FXMacroData (`api.fxmacrodata.com`), currency codes and dates only on `fxmacrodata` opt-in.
 - Person runs (`--employer`, `--linkedin[-candidate]`, `--email`, `--person`) fetch employer public pages; with `DEEPLINE_API_KEY` they send name, employer, and supplied LinkedIn URL or email to Deepline (`code.deepline.com`), spending credits; with `TREG_API_KEY` (LinkedIn on, or `--linkedin` given), the name, employer or handle goes to treg, spending credits
 - With `TREG_API_KEY`, LinkedIn and amazon.com searches send the query to treg (`treg.to`), spending credits
 - Sends the topic text to Wikidata (`www.wikidata.org`, no key) when it looks like a company or person's name; when installed, `yahoo-finance-pp-cli` sends Yahoo Finance a ticker and, to confirm it, the company name; company runs send USPTO patent search (`ppubs.uspto.gov`, no key) the company name

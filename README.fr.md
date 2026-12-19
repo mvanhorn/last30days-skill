@@ -310,6 +310,7 @@ Ces plateformes n'ont aucune relation entre elles. X ignore ce que pense Reddit.
 | YouTube | `brew install yt-dlp` | Gratuit |
 | Bluesky | Un mot de passe d'application depuis bsky.app | Gratuit |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + commentaires YouTube | Une clé ScrapeCreators | 10 000 appels gratuits, puis paiement à l'usage |
+| Threads | Sans clé ScrapeCreators · [Chrome / Chromium + (Playwright / `uv`)](CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn (posts et personnes) + avis Amazon (amazon.com) | Une clé treg : la configuration initiale propose `treg login --github --source last30days` | Facturé à l'appel sur le solde de votre équipe treg : environ 0,001-0,004 $ par recherche LinkedIn, 0,0135 $ par recherche Amazon, 0,00015 $ par lecture d'avis |
 | TikTok (et Instagram, couverture limitée) sans clé | `yt-dlp`, utilisé quand aucune clé ScrapeCreators n'est définie ; moins de résultats, sans commentaires | Gratuit |
 | Xiaohongshu (RED) | Faites tourner un plugin de navigateur x-mcp connecté ou un service `xiaohongshu-mcp`, puis activez la source avec `--search xhs` pour une exécution ou `INCLUDE_SOURCES=xiaohongshu` dans `.env` ; last30days teste automatiquement `http://localhost:18060` puis `http://host.docker.internal:18060`, ou utilisez `XIAOHONGSHU_API_BASE` pour une URL personnalisée | Aucune clé API last30days ; dépend de votre service local de session de navigateur |

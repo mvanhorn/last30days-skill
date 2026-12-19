@@ -98,6 +98,7 @@ def test_annotate_stream_differential_parity(monkeypatch):
     sources = [
         "reddit", "x", "youtube", "tiktok", "instagram", "hackernews",
         "github", "digg", "polymarket", "amazon", "jobs", "grounding",
+        "fxmacrodata",
     ]
     base_items: list[schema.SourceItem] = []
     for i, src in enumerate(sources * 3):

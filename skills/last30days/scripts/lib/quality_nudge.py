@@ -316,6 +316,10 @@ def compute_quality_score(config: dict, research_results: dict) -> dict:
         has_ytdlp=has_ytdlp,
         core_total=scored_source_count,
         x_fix=x_fix,
+        suggest_threads=(
+            not has_sc and "threads" not in env.exclude_sources(config)
+            and env.is_threads_available(config)
+        ),
         suggest_youtube_comments=(
             not env.is_youtube_comments_available(
                 config, ytdlp_installed=has_ytdlp
@@ -347,6 +351,7 @@ def _build_nudge_text(
     core_total: int | None = None,
     x_fix: Optional[prescriptions.Prescription] = None,
     suggest_youtube_comments: bool = False,
+    suggest_threads: bool = False,
 ) -> str:
     """Build human-readable nudge text describing what was missed or degraded.
 
@@ -476,6 +481,8 @@ def _build_nudge_text(
             "the most distinctive noun in your query."
         )
 
+    if suggest_threads and "threads" not in (active_sources or []):
+        free_suggestions.append("Add threads to INCLUDE_SOURCES to enable Threads search.")
     if has_sc:
         bonus_hints = []
         if "threads" not in (active_sources or []):
