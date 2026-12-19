@@ -179,7 +179,9 @@ Two person flags are for the host, not the user. `--person` marks a bare name as
 
 **`BRIGHTDATA_API_KEY`** - optional, for the `amazon` source. The Bright Data CLI normally owns its own auth via `brightdata login`, so this is only needed if you would rather keep an explicit key in `.env` or the keychain. It is resolved through the standard config layering and passed to the CLI through the child process environment, never on the command line (where it would be readable from `/proc/<pid>/cmdline` by other local users on a shared host).
 
-**`DATAFORTOK_API_KEY`** - optional, for TikTok in the keyless lane (below). When it is set, each TikTok video URL the lane finds is read through DataForTok's video endpoint (`POST https://api.datafortok.com/v1/tiktok/video`) before `yt-dlp`, which helps when TikTok blocks `yt-dlp`'s extractor. URLs DataForTok does not answer for (still running, deleted or private, or any error) go to `yt-dlp` as before; HTTP 401 or 402 (no credits, or the key's own spending cap reached) stops DataForTok calls for the rest of the run. Each call sends an `Idempotency-Key` built from the video id, so the same video read again within 24 hours is not charged twice. It does not change discovery, ScrapeCreators, or Instagram. Metered: DataForTok charges per video read; a free `sk_test_` key returns sample data. Keys and docs: https://datafortok.com/docs
+**`DATAFORTOK_API_KEY`** - Optional metered TikTok reader. Set this only if you want the engine to send discovered public video URLs to `https://api.datafortok.com/v1/tiktok/video` before trying `yt-dlp`. This can recover posts when TikTok blocks local extraction. It also applies when ScrapeCreators runs out of credits. Each URL can incur a charge even if the engine times out waiting for the result. Check [DataForTok pricing](https://datafortok.com/pricing) before enabling it. Remove the key to disable the reader.
+
+The engine sends a per-video idempotency key and reserves half the remaining extraction time for `yt-dlp`. Missing, malformed, mismatched, and undated replies fall back to `yt-dlp`. HTTP 401, 402, or 403 stops new DataForTok requests for the run. Requests already in progress can finish. You still need `yt-dlp` and a discovery source. Instagram and ScrapeCreators search are unchanged.
 
 **`LAST30DAYS_AMAZON_DOMAIN`** - optional, default `https://www.amazon.com`. The marketplace the `amazon` source searches; set it to `https://www.amazon.co.uk`, `https://www.amazon.de`, and so on. Product URLs are validated against this host, so records from other marketplaces are rejected. The treg backend (`TREG_API_KEY`, which serves amazon.com even when the Bright Data CLI is ready) reads amazon.com only, so another marketplace needs the Bright Data CLI; with only a treg key the source stays off and `doctor` says why.
 
@@ -235,7 +237,7 @@ The source table covers the engine's research sources and optional comment or tr
 | Trustpilot | `trustpilot-pp-cli` on PATH (NOT auto-installed; install on demand via `npx -y @mvanhorn/printing-press-library@0.1.27 install trustpilot --cli-only`) + (`INCLUDE_SOURCES` contains `trustpilot`, `--search` includes `trustpilot`, **or** an explicit `--trustpilot-domain` / plan-level `trustpilot_domain`) | **opt-in, off by default**; company TrustScore, review count, and an AI summary, rather than individual reviews restricted to the research window. `--trustpilot-domain=<domain>` (and per-entity `trustpilot_domain` in `--competitors-plan`) auto-activates the source for that run and bypasses the brand-shape gate. `EXCLUDE_SOURCES=trustpilot` still wins. Bare company names resolve to the review-page domain through the CLI only when the source is active. A research run never opens a browser: with no fresh session (it lasts about four minutes) the engine reads the CLI's cached record for the domain (`info <domain> --local`), when one exists and is at most 30 days old, and labels the item with its cache age (`cached 3 days ago`). With no cached record the source is skipped quietly (not a failed source) and Source Coverage names the fix, `trustpilot-pp-cli auth login`, which opens Chrome once to refresh it. `--diagnose` reports `trustpilot_can_run` (a fresh session, or at least one cached company record) and `doctor` says the same in the Trustpilot note, so a host resolves `--trustpilot-domain` only when the lane can return something. `LAST30DAYS_TRUSTPILOT_NO_BROWSER=1` skips the entire source, even with a warm session | yes (no API key; cookie-replay after the one-time harvest) |
 | Amazon | `brightdata` CLI on PATH (NOT auto-installed: `npm i -g @brightdata/cli`) with `BRIGHTDATA_API_KEY` or credentials from `brightdata login`, or `TREG_API_KEY` (amazon.com only, and only with `TREG_DISCLOSURE=accepted` or `amazon` in `INCLUDE_SOURCES`; treg then wins on amazon.com when both are ready, Bright Data serves other storefronts) + (`INCLUDE_SOURCES` contains `amazon` **or** `--search` includes `amazon`) | **opt-in, off by default**; with `TREG_API_KEY` and `TREG_DISCLOSURE=accepted`, the host passes `--search amazon` for product and shopping questions with no `INCLUDE_SOURCES` entry, never for unrelated topics, and on a person topic only for a product the person makes or sells; product ratings, rating counts, and prices, plus a capped sample of written reviews. `--amazon-query=<keyword>` changes the product keyword but does not activate the source. `LAST30DAYS_AMAZON_DOMAIN` selects the marketplace. `EXCLUDE_SOURCES=amazon` wins | metered Bright Data usage; each product search and review request uses your account's allowance. Check your account for current quota and pricing. On treg, about $0.0135 per search and $0.00015 per review pull |
 | X / Twitter | one of: `X_BEARER_TOKEN` (official X API v2; opt-in outside Grok Bot: `LAST30DAYS_X_BACKEND=xapi`; covers recent posts, about the last week, unless your X developer project has full-archive access), a signed-in `grok` CLI (opt-in: `LAST30DAYS_X_BACKEND=grok`), `AUTH_TOKEN` + `CT0` (browser cookies, Bird CLI), `XAI_API_KEY`, `XQUIK_API_KEY`, or `FROM_BROWSER` (cookie-jar auth). On a Grok Bot host the bot's built-in X tools (then the X connector) serve X first; see [Grok Bot](#grok-bot) | X items in results | X API bearer = your X developer project's credits; grok = Grok plan, opt-in only; cookie-jar / Bird = free; Xquik / xAI = key-based |
-| TikTok | `SCRAPECREATORS_API_KEY`; without it, the keyless lane (`yt-dlp` plus a discovery source; see Keyless TikTok and Instagram below the table). No `INCLUDE_SOURCES` entry required | available whenever the key is set or the keyless lane is armed; suppress with `EXCLUDE_SOURCES=tiktok` | 10K free calls; the keyless lane is free |
+| TikTok | `SCRAPECREATORS_API_KEY`; without it, the keyless lane (`yt-dlp` plus a discovery source; see Keyless TikTok and Instagram below the table). No `INCLUDE_SOURCES` entry required | available whenever the key is set or the keyless lane is armed; suppress with `EXCLUDE_SOURCES=tiktok` | 10K free calls; local extraction is free, optional DataForTok reads are metered |
 | Instagram | `SCRAPECREATORS_API_KEY`; without it, the keyless lane, best effort with low recall (see Keyless TikTok and Instagram below the table). No `INCLUDE_SOURCES` entry required | Instagram Reels; available whenever the key is set or the keyless lane is armed; suppress with `EXCLUDE_SOURCES=instagram` | 10K free calls; raise `LAST30DAYS_TRANSCRIPT_TIMEOUT` (default 30s) if SC is slow on your network |
 | Threads | `SCRAPECREATORS_API_KEY` + `INCLUDE_SOURCES` contains `threads` | Threads items | 10K free calls |
 | Pinterest | `SCRAPECREATORS_API_KEY` + `INCLUDE_SOURCES` contains `pinterest` | Pinterest items | 10K free calls |
@@ -991,16 +993,16 @@ Two-step flow (the watchlist holds the topic; an external scheduler invokes the 
 ```bash
 # 1. Add the topic to the watchlist
 #    Default schedule daily 8am; --weekly switches to Mondays 8am
-python3 scripts/watchlist.py add "british airways middle east" --weekly
+python3 skills/last30days/scripts/watchlist.py add "british airways middle east" --weekly
 
 # 2. Configure delivery and budget (optional)
-python3 scripts/watchlist.py config delivery "https://hooks.slack.com/services/..."
-python3 scripts/watchlist.py config budget 5.00
+python3 skills/last30days/scripts/watchlist.py config delivery "https://hooks.slack.com/services/..."
+python3 skills/last30days/scripts/watchlist.py config budget 5.00
 
 # 3. Trigger via cron / Task Scheduler / GitHub Actions
-python3 scripts/watchlist.py run-one "british airways middle east"
+python3 skills/last30days/scripts/watchlist.py run-one "british airways middle east"
 # or run every enabled topic, gated by daily_budget
-python3 scripts/watchlist.py run-all
+python3 skills/last30days/scripts/watchlist.py run-all
 ```
 
 The schedule field stored on each topic is metadata - the actual cron / Task Scheduler invocation is your responsibility. A cron job that calls `last30days.py` directly should export `LAST30DAYS_SCHEDULED_RUN=1` so it is treated as unattended (no logged-in Reddit session without `LAST30DAYS_REDDIT_SESSION_SCHEDULED=1`); `watchlist.py` and `briefing.py` set it for you. Watchlist runs hardcode `--quick` and `--lookback-days 90` when spawning the underlying engine.
@@ -1024,8 +1026,8 @@ If a paid backend does not report a supported USD amount, its cost is **unknown*
 | Step | Cadence | Command |
 |---|---|---|
 | Baseline | one-time per topic | `/last30days "<topic>" --days=30 --store` |
-| Add to watchlist | one-time per topic | `python3 scripts/watchlist.py add "<topic>" --weekly` |
-| Recurring run | daily or weekly (external scheduler) | `python3 scripts/watchlist.py run-all` |
+| Add to watchlist | one-time per topic | `python3 skills/last30days/scripts/watchlist.py add "<topic>" --weekly` |
+| Recurring run | daily or weekly (external scheduler) | `python3 skills/last30days/scripts/watchlist.py run-all` |
 | Digest | weekly | `python3 scripts/briefing.py generate --weekly` |
 
 ---
