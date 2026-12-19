@@ -857,8 +857,14 @@ def _search_jobs(
             return jsonld_items, _artifact("jobs", company, attempted, jsonld_items,
                                            explicit, tier="careers-jsonld")
 
+    sitemap_first = [_host(careers_url or "")] if page_via == "site" else []
+    if f"robots-disallowed:{provider}:{slug}" in attempted:
+        return _fall_through(
+            company, date_range, config, {"name": company, "site": site, "provider": provider},
+            ROBOTS_REASON, hosts=_sitemap_hosts(sitemap_first, site),
+            attempted=attempted, web_backend=web_backend, explicit=explicit, budget=budget,
+        )
     if site and _host(site):
-        sitemap_first = [_host(careers_url or "")] if page_via == "site" else []
         roster = _sitemap_tier(
             company, date_range, _sitemap_hosts(sitemap_first, site),
             attempted=attempted, explicit=explicit, budget=budget,
@@ -1106,6 +1112,8 @@ def _read_board(
     site of its tenant: those its host's robots.txt lists and those of
     ``named_boards`` (the boards the careers page names) on the same tenant.
     """
+    if full:
+        budget.limit_discovery(None)
     listing = _listing_url(provider, company_board or {"board": slug})
     if listing and board_robots.disallowed(
         listing, deadline_monotonic=time.monotonic() + max(0.0, budget.remaining()),
@@ -1116,8 +1124,6 @@ def _read_board(
             f"({board_robots.RESPECT_ROBOTS_VAR} is set)", tty_only=False,
         )
         return None
-    if full:
-        budget.limit_discovery(None)
     board: dict[str, Any] = dict(probed_board or {})
     deadline = budget.deadline if full else min(budget.deadline, budget.step_deadline)
     list_deadline = deadline
