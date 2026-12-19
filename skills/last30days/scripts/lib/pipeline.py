@@ -9104,7 +9104,7 @@ def _retrieve_stream_impl(
             depth=depth,
             config=config,
         )
-        artifact = _result_outcome_artifact(source, result)
+        artifact = _result_outcome_artifact(source, {"error": result.get("error") or result.get("partial_error")})
         if result.get("trend"):
             artifact["threads_trend"] = result["trend"]
         return threads.parse_threads_response(result), artifact

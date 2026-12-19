@@ -139,6 +139,7 @@ class TestMatchingTrend(unittest.TestCase):
         self.assertEqual(out["trend"]["title"], "Claude Code launch")
         self.assertEqual(out["posts"], [])
         self.assertNotIn("error", out)
+        self.assertIn("HTTP 403", out["partial_error"])
 
     def test_non_numeric_trend_id_is_ignored(self):
         trends = {"trends": [{"title": "Claude Code", "trend_id": "../me?x=1"}]}
@@ -160,6 +161,22 @@ class TestMatchingTrend(unittest.TestCase):
 
 @mock.patch("lib.threads.browser_installed", new=lambda: True)
 class TestSearchThreadsWithApi(unittest.TestCase):
+    def test_browser_timeout_keeps_recent_posts_and_reports_failed_mode(self):
+        api = mock.MagicMock()
+        browser = mock.MagicMock()
+        page = browser.new_context.return_value.new_page.return_value
+        page.goto.side_effect = [None, TimeoutError("navigation timed out")]
+        post = threads._to_web_shape(_api_post("A1"))
+        with mock.patch.dict(sys.modules, {"playwright.sync_api": api}), \
+                mock.patch.object(threads, "_launch", return_value=browser), \
+                mock.patch.object(threads, "posts_from_html", return_value=[post]):
+            result = threads.search(["claude"], ["recent", "top"], 60, 0, True)
+        with mock.patch.object(threads, "_run_helper", return_value=result):
+            out = threads.search_threads("claude", "2026-10-29", "2026-11-28",
+                                         config={threads.PYTHON_ENV: sys.executable})
+        self.assertEqual(len(out["items"]), 1)
+        self.assertIn("top: navigation timed out", out["partial_error"])
+
     def _browser(self, posts):
         result = subproc.SubprocResult(returncode=0, stdout=__import__("json").dumps({"posts": posts}), stderr="")
         return mock.patch.object(subproc, "run_with_timeout", return_value=result)
@@ -196,6 +213,36 @@ class TestSearchThreadsWithApi(unittest.TestCase):
             out = threads.search_threads("claude code", "2026-10-29", "2026-11-28", config=cfg)
         self.assertNotIn("error", out)
         self.assertEqual(len(out["items"]), 1)
+        self.assertIn("HTTP 400", out["partial_error"])
+
+    def test_incomplete_keyword_search_keeps_posts_and_reports_partial_coverage(self):
+        from lib import pipeline, schema
+
+        def get(url, **kwargs):
+            if kwargs["params"]["search_type"] == "TOP":
+                raise http.HTTPError("HTTP 429", 429)
+            return {"data": [_api_post("A1")]}
+
+        cfg = {threads.BROWSER_ENV: "off", threads.USER_TOKEN_ENV: USER_TOKEN}
+        with mock.patch.object(http, "get", side_effect=get):
+            report = pipeline.run(
+                topic="claude code", config=cfg, depth="quick", requested_sources=["threads"],
+                as_of_date="2026-11-28", web_backend="none",
+            )
+        self.assertEqual(len(report.items_by_source["threads"]), 1)
+        status = report.source_status["threads"]
+        self.assertEqual(status.state, schema.PARTIAL)
+        self.assertIn("TOP", status.detail)
+        self.assertIn("HTTP 429", status.detail)
+
+    def test_recent_failure_keeps_top_posts_and_redacts_graph_error(self):
+        cfg = {threads.BROWSER_ENV: "off", threads.USER_TOKEN_ENV: USER_TOKEN}
+        responses = [{"error": {"message": f"bad token {USER_TOKEN}"}}, {"data": [_api_post("B2")]}]
+        with mock.patch.object(http, "get", side_effect=responses):
+            out = threads.search_threads("claude code", "2026-10-29", "2026-11-28", config=cfg)
+        self.assertEqual(len(out["items"]), 1)
+        self.assertIn("RECENT", out["partial_error"])
+        self.assertNotIn(USER_TOKEN, out["partial_error"])
 
     @mock.patch.object(threads.dates, "_local_now", new=lambda: datetime(2026, 11, 28, 12, tzinfo=timezone.utc))
     def test_historical_search_skips_current_trends(self):
