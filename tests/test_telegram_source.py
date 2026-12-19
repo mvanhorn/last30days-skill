@@ -11,6 +11,11 @@ import pytest
 from lib import pipeline, telegram
 
 
+@pytest.fixture(autouse=True)
+def clear_telegram_page_cap(monkeypatch):
+    monkeypatch.delenv("TELEGRAM_MAX_PAGES", raising=False)
+
+
 # ---- handle parsing ----
 
 @pytest.mark.parametrize("raw,expected", [
@@ -438,7 +443,25 @@ def test_depth_page_caps():
     assert telegram.DEPTH_PAGE_CAPS["deep"] == 6
 
 
-def test_telegram_max_pages_override(monkeypatch):
+@pytest.mark.parametrize("depth,env_cap,config_cap,expected", [
+    ("quick", None, "5", 5),
+    ("default", "8", None, 8),
+    ("deep", "1", None, 1),
+    ("deep", "8", "2", 2),
+    ("deep", None, "1", 1),
+    ("default", "0", None, 1),
+    ("deep", "8", 0, 1),
+    ("deep", None, -2, 1),
+    ("default", "invalid", None, 3),
+    ("deep", None, None, 6),
+])
+def test_telegram_max_pages_override(monkeypatch, depth, env_cap, config_cap, expected):
+    if env_cap is not None:
+        monkeypatch.setenv("TELEGRAM_MAX_PAGES", env_cap)
+    config = {"TELEGRAM_SOURCES": "testchannel"}
+    if config_cap is not None:
+        config["TELEGRAM_MAX_PAGES"] = config_cap
+
     pages_fetched = []
 
     def mock_get(url, **kwargs):
@@ -454,19 +477,16 @@ def test_telegram_max_pages_override(monkeypatch):
 
     monkeypatch.setattr(telegram.http, "get", mock_get)
 
-    result = telegram.search_telegram(
+    telegram.search_telegram(
         "AI agents",
         "2026-08-01",
         "2026-08-21",
-        depth="quick",
+        depth=depth,
         token="test-key",
-        config={
-            "TELEGRAM_SOURCES": "testchannel",
-            "TELEGRAM_MAX_PAGES": "5",
-        },
+        config=config,
     )
 
-    assert len(pages_fetched) == 5
+    assert len(pages_fetched) == expected
 
 
 def test_http_error_gracefully_handled(monkeypatch):
