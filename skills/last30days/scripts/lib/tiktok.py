@@ -319,7 +319,7 @@ def search_tiktok(
         if out_of_range:
             _log(f"Filtered {out_of_range} videos outside date range")
     else:
-        _log(f"No videos within date range, keeping all {len(items)}")
+        items = _filter_by_window(items, from_date, to_date, "keyword search")
 
     items.sort(key=lambda x: x.get("engagement", {}).get("views") or 0, reverse=True)
 
