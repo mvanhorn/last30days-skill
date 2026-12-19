@@ -408,8 +408,9 @@ def keyless_search(
     ``deadline_monotonic`` bounds every page fetch, and no further rung starts
     once it passes or ``cancel`` is set.
     ``accept_result`` filters each rung before deciding whether it served.
-    Grounding uses ``select_searxng`` to check dates before the cap. URL
-    discovery dates the destination itself.
+    Grounding uses ``select_searxng`` to check dates before the cap and
+    before accepting historical HTML hits ahead of the SearXNG fallback.
+    URL discovery dates the destination itself.
 
     ``freshness`` (``day``/``week``/``month``/``year``) asks each HTML rung for
     results from that recent period only. The artifact's ``keyless_rungs``
@@ -468,6 +469,10 @@ def keyless_search(
             items, state = search(query, count, freshness, **bound)
             if accept_result is not None and items:
                 items = [item for item in items if accept_result(item)]
+                if not items and state == OK:
+                    state = EMPTY
+            if items and not current and searxng_url and not searxng_attempted and select_searxng is not None:
+                items = select_searxng(items, count)
                 if not items and state == OK:
                     state = EMPTY
             tried[rung] = state
