@@ -128,16 +128,8 @@ jobs:
           fi
 
           has_fragment=0
-          for path in "${CHANGED[@]}"; do
-            case "${path}" in
-              changelog.d/*.md)
-                base="$(basename "${path}")"
-                if [ "${base}" != "README.md" ]; then
-                  has_fragment=1
-                fi
-                ;;
-            esac
-          done
+          has_fragment="$(git diff --raw -z --no-renames --diff-filter=d "${BASE_SHA}...${HEAD_SHA}" -- changelog.d/ |
+            python3 .github/scripts/check_fragments.py)"
 
           touches_engine=0
           for path in "${CHANGED[@]}"; do
