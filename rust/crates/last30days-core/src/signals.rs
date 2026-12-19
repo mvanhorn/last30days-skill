@@ -127,7 +127,7 @@ pub fn source_quality(source: &str) -> f64 {
         "devto" | "trustpilot" => 0.78,
         "corpus" | "juejin" => 0.75,
         "meta_ads" | "jobs" | "v2ex" => 0.72,
-        "xiaohongshu" => 0.7,
+        "xiaohongshu" | "trendshift" => 0.7,
         "x" => 0.68,
         "bluesky" => 0.66,
         "instagram" | "tiktok" => 0.58,
@@ -159,6 +159,7 @@ fn is_no_engagement_score_source(source: &str) -> bool {
             | "techmeme"
             | "news_rss"
             | "dripstack"
+            | "trendshift"
             | "corpus"
     )
 }
@@ -257,6 +258,7 @@ fn generic_engagement(engagement: &BTreeMap<String, f64>) -> Option<f64> {
 pub fn engagement_raw(item: &SignalItem) -> Option<f64> {
     let top_comment = log1p_safe(item.top_comment_score);
     match item.source.as_str() {
+        "trendshift" => None,
         "reddit" => {
             let score = log1p_safe(item.engagement.get("score").copied());
             let comments = log1p_safe(item.engagement.get("num_comments").copied());

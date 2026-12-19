@@ -394,6 +394,14 @@ fn make_signal_item(source: &str, title: &str, body: &str) -> SignalItem {
 }
 
 #[test]
+fn trendshift_rank_is_not_engagement() {
+    let mut item = make_signal_item("trendshift", "example/rocket", "Rocket");
+    item.engagement.insert("rank".to_owned(), 50.0);
+    assert_eq!(engagement_raw(&item), None);
+    assert_eq!(engagement_score(&item), None);
+}
+
+#[test]
 fn signals_engagement_formulas() {
     let mut reddit = make_signal_item("reddit", "Title", "Body");
     reddit.engagement.insert("score".to_owned(), 99.0);

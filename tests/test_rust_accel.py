@@ -655,6 +655,30 @@ def test_library_sync_rust_preserves_distinct_topics_sharing_slug(tmp_path: Path
 
 
 @requires_rust
+def test_trendshift_signal_parity(monkeypatch):
+    items = [
+        schema.SourceItem(
+            item_id=f"ts-{rank}", source="trendshift", title="example/rocket",
+            body="Rocket", url=f"https://trendshift.io/repositories/{rank}",
+            published_at="2026-11-25", engagement={"rank": rank},
+        )
+        for rank in (1, 50)
+    ]
+    monkeypatch.setenv("LAST30DAYS_ENGINE", "python")
+    expected = signals.annotate_stream(items, "rocket", "balanced_recent", reference_date="2026-11-26")
+    monkeypatch.setenv("LAST30DAYS_ENGINE", "rust")
+    actual = rust_accel.annotate_stream(
+        [signals._item_to_rust_signal(item) for item in items],
+        "rocket", "balanced_recent", "2026-11-26", 30,
+    )
+    assert actual is not None
+    for result, item in zip(actual, expected, strict=True):
+        assert result["source_quality"] == item.source_quality == 0.7
+        assert result["engagement_score"] is item.engagement_score is None
+        assert result["local_rank_score"] == pytest.approx(item.local_rank_score, abs=1e-9)
+
+
+@requires_rust
 def test_v2ex_signal_parity(monkeypatch):
     items_py = [
         schema.SourceItem(
