@@ -24,7 +24,6 @@ LAUNCHER_NAME = "run-python.sh"
 ANTIGRAVITY_HOOK_NAME = "last30days-brief-capture"
 GEMINI_HOOK_NAME = "last30days-brief-capture"
 GROK_HOOK_FILENAME = "last30days-brief-capture.json"
-_custom_commands: dict[Path, str] = {}
 
 _HOST_DIRS: dict[str, str] = {
     "claude": ".claude",
@@ -112,15 +111,28 @@ def _write_json_atomic(path: Path, data: dict[str, Any]) -> None:
         Path(staged.name).unlink(missing_ok=True)
 
 
+def _custom_hook_path(path: Path) -> Path:
+    # Keep injected script paths outside the host's settings schema.
+    return path.parent.parent / ".config" / "last30days" / f"{path.parent.name}-brief-hook.json"
+
+
 def _handler_has_marker(handler: object, path: Path) -> bool:
     if not isinstance(handler, dict):
         return False
     if path.parent.name == ".gemini" and handler.get("name") == GEMINI_HOOK_NAME:
         return True
     command = handler.get("command")
-    if command and command == _custom_commands.get(path):
-        return True
-    if not isinstance(command, str) or not command.endswith(f'{HOOK_MARKER}"'):
+    if not isinstance(command, str) or not command:
+        return False
+    try:
+        custom = _read_json_object(_custom_hook_path(path)).get("script")
+    except (OSError, ValueError):
+        custom = None
+    if isinstance(custom, str) and Path(custom).is_absolute():
+        harness = path.parent.name.removeprefix(".")
+        if command == _command_string(Path(custom), harness):
+            return True
+    if not command.endswith(f'{HOOK_MARKER}"'):
         return False
     script = Path(command.rsplit('"', 2)[-2])
     if script != hook_script_path() and not (
@@ -353,12 +365,12 @@ def install_hooks(
     targets = _resolve_targets(target, base)
     script = (script_path or hook_script_path()).resolve()
     results = {name: _install_one(name, base, script) for name in targets}
-    for name in targets:
-        path = _config_path(name, base)
-        if script_path is not None:
-            _custom_commands[path] = _command_string(script, name)
+    for name in set(targets) & {"claude", "codex", "cursor"}:
+        path = _custom_hook_path(_config_path(name, base))
+        if script_path is not None and script != hook_script_path():
+            _write_json_atomic(path, {"script": str(script)})
         else:
-            _custom_commands.pop(path, None)
+            path.unlink(missing_ok=True)
     return {"ok": True, "script": str(script), "results": results}
 
 
@@ -380,8 +392,8 @@ def uninstall_hooks(
     base = _home_dir(home)
     targets = _resolve_targets(target, base)
     results = {name: _uninstall_one(name, base) for name in targets}
-    for name in targets:
-        _custom_commands.pop(_config_path(name, base), None)
+    for name in set(targets) & {"claude", "codex", "cursor"}:
+        _custom_hook_path(_config_path(name, base)).unlink(missing_ok=True)
     return {"ok": True, "results": results}
 
 

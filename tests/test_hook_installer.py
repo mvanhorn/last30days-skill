@@ -202,6 +202,15 @@ def test_similarly_named_commands_are_not_owned(tmp_path, command):
     assert json.loads(cfg.read_text()) == existing
 
 
+def test_custom_script_survives_a_new_process(tmp_path):
+    (tmp_path / ".codex").mkdir()
+    script = tmp_path / "custom install" / "capture_brief_hook.py"
+    hook_installer.install_hooks("codex", home=tmp_path, script_path=script)
+    result = _run_cli("setup", "--uninstall-hooks", "codex", home=tmp_path)
+    assert result.returncode == 0
+    assert json.loads((tmp_path / ".codex" / "hooks.json").read_text())["hooks"]["Stop"] == []
+
+
 def test_cli_setup_install_and_uninstall_hooks_all_and_validation(tmp_path):
     (tmp_path / ".claude").mkdir()
     (tmp_path / ".cursor").mkdir()
