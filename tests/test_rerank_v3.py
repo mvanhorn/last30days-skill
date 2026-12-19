@@ -324,6 +324,8 @@ class EntityGroundingTests(unittest.TestCase):
         self.assertTrue(rerank._entity_grounded("Stripe支付", "Stripe payments"))
         self.assertTrue(rerank._entity_grounded("使用Stripe支付", "Stripe payments"))
         self.assertTrue(rerank._entity_grounded("Stripeの決済", "Stripe payments"))
+        self.assertTrue(rerank._entity_grounded("Stripe×Shopify integration", "Stripe payments"))
+        self.assertTrue(rerank._entity_grounded("Stripe÷2 split billing", "Stripe payments"))
 
     def test_non_ascii_head_token_keeps_substring_matching(self):
         self.assertTrue(rerank._entity_grounded("支付宝平台发布新功能", "支付宝平台"))

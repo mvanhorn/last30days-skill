@@ -925,9 +925,10 @@ def _entity_grounded(haystack: str, primary_entity: str) -> bool:
 
 
 # Letters and digits that continue an ASCII word: ASCII and Latin-script
-# letters. CJK and other scripts written without spaces are a boundary, so
-# "Stripe支付" still names Stripe while "striped" does not.
-_LATIN_WORD_CHAR = r"0-9a-z_\u00c0-\u024f\u1e00-\u1eff"
+# letters (excluding × U+00D7 and ÷ U+00F7). CJK and other scripts written
+# without spaces are a boundary, so "Stripe支付" still names Stripe while
+# "striped" does not.
+_LATIN_WORD_CHAR = r"0-9a-z_\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u1e00-\u1eff"
 
 
 def _contains_ascii_word(haystack: str, word: str) -> bool:
