@@ -1,0 +1,192 @@
+{
+  "format": "person-fixture/v1",
+  "treg": {
+    "people_company": [],
+    "people_name": [
+      {
+        "profile_url": "https://www.linkedin.com/in/teodor-lindqvist-ski",
+        "name": "Teodor Lindqvist",
+        "headline": "Ski instructor at Alpenrose Resort"
+      },
+      {
+        "profile_url": "https://www.linkedin.com/in/teodor-lindqvist-studio",
+        "name": "Teodor Lindqvist",
+        "headline": "Founder at Lumen Fold Studio"
+      }
+    ],
+    "profiles": {
+      "teodor-lindqvist-ski": {
+        "publicIdentifier": "teodor-lindqvist-ski",
+        "linkedinUrl": "https://www.linkedin.com/in/teodor-lindqvist-ski",
+        "firstName": "Teodor",
+        "lastName": "Lindqvist",
+        "headline": "Ski instructor at Alpenrose Resort",
+        "currentPosition": [
+          {
+            "position": "Ski Instructor",
+            "companyName": "Alpenrose Resort",
+            "startDate": {
+              "text": "Dec 2019"
+            },
+            "endDate": {
+              "text": "Present"
+            }
+          }
+        ],
+        "experience": [
+          {
+            "position": "Ski Instructor",
+            "companyName": "Alpenrose Resort",
+            "startDate": {
+              "text": "Dec 2019"
+            },
+            "endDate": {
+              "text": "Present"
+            }
+          }
+        ],
+        "education": [],
+        "websites": [],
+        "location": {
+          "linkedinText": "Innsbruck, Tyrol, Austria"
+        }
+      },
+      "teodor-lindqvist-studio": {
+        "publicIdentifier": "teodor-lindqvist-studio",
+        "linkedinUrl": "https://www.linkedin.com/in/teodor-lindqvist-studio",
+        "firstName": "Teodor",
+        "lastName": "Lindqvist",
+        "headline": "Founder at Lumen Fold Studio",
+        "currentPosition": [
+          {
+            "position": "Founder",
+            "companyName": "Lumen Fold Studio",
+            "startDate": {
+              "text": "Nov 2025"
+            },
+            "endDate": {
+              "text": "Present"
+            },
+            "description": "A small studio designing folding lighting."
+          }
+        ],
+        "experience": [
+          {
+            "position": "Founder",
+            "companyName": "Lumen Fold Studio",
+            "startDate": {
+              "text": "Nov 2025"
+            },
+            "endDate": {
+              "text": "Present"
+            }
+          },
+          {
+            "position": "Advisor",
+            "companyName": "Kestrel Hardware Fund",
+            "startDate": {
+              "text": "Mar 2024"
+            },
+            "endDate": {
+              "text": "Present"
+            }
+          },
+          {
+            "position": "Board Member",
+            "companyName": "Open Harbor Foundation",
+            "startDate": {
+              "text": "Jan 2023"
+            },
+            "endDate": {
+              "text": "Present"
+            }
+          },
+          {
+            "position": "Senior Director, Engineering",
+            "companyName": "Brightline Kinetics",
+            "startDate": {
+              "text": "Jan 2017"
+            },
+            "endDate": {
+              "text": "Oct 2025"
+            },
+            "description": "Led the hardware engineering group that shipped three consumer devices."
+          },
+          {
+            "position": "Engineering Manager",
+            "companyName": "Pellucid Devices",
+            "startDate": {
+              "text": "Jun 2012"
+            },
+            "endDate": {
+              "text": "Dec 2016"
+            }
+          }
+        ],
+        "education": [
+          {
+            "schoolName": "Northfield Institute of Technology",
+            "degree": "BS",
+            "fieldOfStudy": "Mechanical Engineering",
+            "startDate": {
+              "year": 2006,
+              "text": "2006"
+            },
+            "endDate": {
+              "year": 2010,
+              "text": "2010"
+            }
+          }
+        ],
+        "websites": [
+          "https://lumenfold.example"
+        ],
+        "location": {
+          "linkedinText": "Portland, Oregon, United States"
+        }
+      }
+    },
+    "posts": {
+      "teodor-lindqvist-studio": [
+        {
+          "id": "7410000000000000011",
+          "linkedinUrl": "https://www.linkedin.com/posts/teodor-lindqvist-studio_fixture-activity-7410000000000000011",
+          "content": "Prototype three of the folding lamp is on the bench.",
+          "author": {
+            "name": "Teodor Lindqvist",
+            "publicIdentifier": "teodor-lindqvist-studio"
+          },
+          "postedAt": {
+            "date": "2026-03-09T09:00:00.000Z"
+          },
+          "engagement": {
+            "likes": 12,
+            "comments": 2,
+            "shares": 0
+          }
+        },
+        {
+          "id": "7410000000000000012",
+          "linkedinUrl": "https://www.linkedin.com/posts/teodor-lindqvist-studio_fixture-activity-7410000000000000012",
+          "content": "Lumen Fold Studio is open for its first commissions.",
+          "author": {
+            "name": "Teodor Lindqvist",
+            "publicIdentifier": "teodor-lindqvist-studio"
+          },
+          "postedAt": {
+            "date": "2025-12-01T09:00:00.000Z"
+          },
+          "engagement": {
+            "likes": 12,
+            "comments": 2,
+            "shares": 0
+          }
+        }
+      ]
+    }
+  },
+  "pages": {
+    "https://lumenfold.example": "<html><head><title>Lumen Fold Studio</title><link rel=\"alternate\" type=\"application/rss+xml\" href=\"https://lumenfold.example/feed.xml\"></head><body><main><section><h1>About</h1><p>Teodor Lindqvist designs folding lights at Lumen Fold Studio after a decade building consumer hardware. Hand-written fixture content.</p></section></main></body></html>",
+    "https://lumenfold.example/feed.xml": "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><title>Lumen Fold notes</title><item><title>Why the hinge matters</title><link>https://lumenfold.example/notes/hinge</link><pubDate>Mon, 17 Nov 2025 09:00:00 GMT</pubDate></item><item><title>Leaving big hardware</title><link>https://lumenfold.example/notes/leaving</link><pubDate>Fri, 31 Oct 2025 09:00:00 GMT</pubDate></item></channel></rss>"
+  }
+}

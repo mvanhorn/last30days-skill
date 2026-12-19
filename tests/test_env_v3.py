@@ -148,6 +148,7 @@ class XurlSafePathGatingTests(unittest.TestCase):
         self.assertEqual(["xurl"], chain)
 
 
+@mock.patch("lib.threads.browser_installed", new=lambda: True)
 class ThreadsAvailabilityTests(unittest.TestCase):
     """Threads is keyless: availability means a Playwright browser can run.
 
@@ -166,10 +167,10 @@ class ThreadsAvailabilityTests(unittest.TestCase):
             **self.BROWSER, "LAST30DAYS_THREADS_BROWSER": "off",
         }))
 
-    def test_sc_key_does_not_make_threads_available(self):
+    def test_sc_key_makes_threads_available_without_browser(self):
         from lib import threads
         with mock.patch.object(threads, "browser_command", return_value=None):
-            self.assertFalse(env.is_threads_available({"SCRAPECREATORS_API_KEY": "k"}))
+            self.assertTrue(env.is_threads_available({"SCRAPECREATORS_API_KEY": "k"}))
 
     def test_threads_availability_predicate_ignores_include_sources(self):
         self.assertTrue(env.is_threads_available({**self.BROWSER, "INCLUDE_SOURCES": ""}))
@@ -196,7 +197,6 @@ class TikTokApifyTokenTests(unittest.TestCase):
         from lib import youtube_yt
         with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=False):
             self.assertFalse(env.is_tiktok_available({"APIFY_API_TOKEN": "legacy"}))
-            self.assertFalse(env.is_apify_available({"APIFY_API_TOKEN": "legacy"}))
         self.assertTrue(env.is_tiktok_available({"SCRAPECREATORS_API_KEY": "sc"}))
 
     def test_instagram_token_never_falls_back_to_apify(self):

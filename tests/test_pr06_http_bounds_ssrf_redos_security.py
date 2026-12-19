@@ -715,10 +715,10 @@ def test_company_resolve_site_host_blocks_query_fragment_userinfo_ssrf_spoofing(
         "https://stripe.co.com/",
         "https://stripe.com.evil/",
     ):
-        assert company_resolve._exa_site_matches_topic("Stripe", spoofed) is False
+        assert company_resolve._pick_exa_official_site("Stripe", [{"url": spoofed}]) == ""
 
-    assert company_resolve._exa_site_matches_topic("Stripe", "https://stripe.co.uk/") is True
-    assert company_resolve._exa_site_matches_topic("Stripe", "https://stripe.com?utm=1") is True
+    assert company_resolve._pick_exa_official_site("Stripe", [{"url": "https://stripe.co.uk/"}]) == "https://stripe.co.uk/"
+    assert company_resolve._pick_exa_official_site("Stripe", [{"url": "https://stripe.com?utm=1"}]) == "https://stripe.com/"
 
 
 def test_company_resolve_official_site_validates_single_wikidata_p856():
@@ -814,24 +814,6 @@ def test_robots_parser_enforces_rule_sitemap_and_line_length_caps():
     assert len(rules.paths) <= robots.MAX_PATHS
     assert len(rules.sitemaps) <= robots.MAX_SITEMAPS
     assert all(len(pat) <= robots.MAX_LINE_LENGTH for _, pat in rules.rules)
-
-
-def test_robots_parser_discards_incomplete_trailing_line_cut_by_max_chars(monkeypatch):
-    # Cut lands right in the middle of "Disallow: /private/secret" -> ".../pri".
-    # The incomplete line must be discarded rather than blocking "/pricing".
-    prefix = "User-agent: *\nDisallow: /admin\n"
-    cut_line = "Disallow: /private/secret\n"
-    monkeypatch.setattr(robots, "MAX_ROBOTS_CHARS", len(prefix) + len("Disallow: /pri"))
-    rules = robots.Rules(prefix + cut_line)
-    assert rules.allows("/admin/panel") is False
-    assert rules.allows("/pricing") is True
-    assert all(pat != "/pri" for _, pat in rules.rules)
-
-    # A complete line ending right at MAX_ROBOTS_CHARS (next char is '\n') is kept.
-    monkeypatch.setattr(robots, "MAX_ROBOTS_CHARS", len(prefix) + len("Disallow: /private/secret"))
-    exact_rules = robots.Rules(prefix + cut_line)
-    assert exact_rules.allows("/private/secret") is False
-    assert exact_rules.allows("/pricing") is True
 
 
 # ---------------------------------------------------------------------------

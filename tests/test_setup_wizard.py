@@ -11,7 +11,7 @@ from unittest.mock import patch, MagicMock
 
 import pytest
 
-from lib import setup_wizard
+from lib import env, setup_wizard
 import last30days as cli
 
 
@@ -36,33 +36,24 @@ class _PosixOs:
         return getattr(os, attr)
 
 
-class TestIsFirstRun:
-    """Tests for is_first_run()."""
+class TestIsSetupComplete:
+    """Tests for env.is_setup_complete()."""
 
-    def test_first_run_when_setup_complete_not_set(self):
-        """SETUP_COMPLETE not in config -> first run."""
-        config = {"AUTH_TOKEN": "abc", "CT0": "xyz"}
-        assert setup_wizard.is_first_run(config) is True
+    def test_incomplete_when_setup_complete_not_set(self):
+        assert env.is_setup_complete({"AUTH_TOKEN": "abc", "CT0": "xyz"}) is False
 
-    def test_first_run_when_setup_complete_is_none(self):
-        """SETUP_COMPLETE=None -> first run."""
-        config = {"SETUP_COMPLETE": None}
-        assert setup_wizard.is_first_run(config) is True
+    def test_incomplete_when_setup_complete_is_none(self):
+        assert env.is_setup_complete({"SETUP_COMPLETE": None}) is False
 
-    def test_first_run_when_setup_complete_is_empty(self):
-        """SETUP_COMPLETE="" -> first run."""
-        config = {"SETUP_COMPLETE": ""}
-        assert setup_wizard.is_first_run(config) is True
+    def test_incomplete_when_setup_complete_is_empty(self):
+        assert env.is_setup_complete({"SETUP_COMPLETE": ""}) is False
 
-    def test_not_first_run_when_setup_complete_true(self):
-        """SETUP_COMPLETE=true -> not first run."""
-        config = {"SETUP_COMPLETE": "true"}
-        assert setup_wizard.is_first_run(config) is False
+    def test_incomplete_when_setup_complete_is_false(self):
+        assert env.is_setup_complete({"SETUP_COMPLETE": "false"}) is False
 
-    def test_not_first_run_when_setup_complete_any_value(self):
-        """SETUP_COMPLETE set to any truthy value -> not first run."""
-        config = {"SETUP_COMPLETE": "yes"}
-        assert setup_wizard.is_first_run(config) is False
+    def test_complete_when_setup_complete_truthy(self):
+        assert env.is_setup_complete({"SETUP_COMPLETE": "true"}) is True
+        assert env.is_setup_complete({"SETUP_COMPLETE": "yes"}) is True
 
 
 class TestRunAutoSetup:
@@ -187,6 +178,8 @@ class TestRunAutoSetup:
 
         assert "dia" in tried
         assert tried.index("dia") < tried.index("safari")
+        assert "ardia" in tried
+        assert tried.index("ardia") < tried.index("safari")
 
 
     @patch("lib.cookie_extract.extract_cookies_with_source")
@@ -874,28 +867,6 @@ class TestMaskApiKey:
         assert setup_wizard.mask_api_key("") == "sc_…"
 
 
-class TestCookieExtractionBrowsers:
-    """Tests for env.cookie_extraction_browsers() — the shared browser policy."""
-
-    def test_default_disables_extraction(self):
-        """FROM_BROWSER unset -> no browser-cookie reads."""
-        from lib import env
-        browsers = env.cookie_extraction_browsers({})
-        assert browsers == []
-
-    def test_off_disables_extraction(self):
-        from lib import env
-        assert env.cookie_extraction_browsers({"FROM_BROWSER": "off"}) == []
-
-    def test_auto_opts_into_chrome(self):
-        from lib import env
-        assert "chrome" in env.cookie_extraction_browsers({"FROM_BROWSER": "auto"})
-
-    def test_specific_browser(self):
-        from lib import env
-        assert env.cookie_extraction_browsers({"FROM_BROWSER": "chrome"}) == ["chrome"]
-
-
 class TestWizardDoesNotProbeChromeByDefault:
     """Regression: first-run setup must not silently read Chrome cookies."""
 
@@ -1090,11 +1061,12 @@ class TestGetSetupStatusText:
                    "env_written": False}
         text = setup_wizard.get_setup_status_text(results)
         assert "not on PATH" in text
-        assert "$HOME/.local/bin" in text
+        expected = str(home / ".local" / "bin") if os.name == "nt" else "$HOME/.local/bin"
+        assert f"add {expected} to PATH" in text
         assert "now active" not in text.lower()
 
     def test_status_text_digg_installed_off_path_legacy_go_bin(self):
-        """PATH hint names the actual install dir as $HOME-relative, not ~/.local/bin."""
+        """The PATH hint names the Go installation directory."""
         home = Path.home()
         digg_path = str(home / "go" / "bin" / "digg-pp-cli")
         results = {"cookies_found": {}, "ytdlp_action": "already_installed",
@@ -1102,7 +1074,8 @@ class TestGetSetupStatusText:
                    "digg_path": digg_path,
                    "env_written": False}
         text = setup_wizard.get_setup_status_text(results)
-        assert "$HOME/go/bin" in text
+        expected = str(home / "go" / "bin") if os.name == "nt" else "$HOME/go/bin"
+        assert f"add {expected} to PATH" in text
         assert ".local/bin" not in text
 
     def test_status_text_digg_installed_off_path_missing_path(self):
@@ -1431,3 +1404,30 @@ class TestDeviceIntervalClamp:
 
         assert setup_wizard.poll_device_auth("dc", raw, timeout=30) == "tok"
         mock_sleep.assert_called_once_with(expected)
+
+
+class TestTregWelcomeAndDisclosureWrite:
+    """The engine welcome names the treg step that follows ScrapeCreators, and
+    the disclosure answer lands through the same 0o600 writer as a key."""
+
+    def test_welcome_names_the_treg_step_after_scrapecreators(self):
+        text = setup_wizard.render_welcome()
+        sc = text.index("ScrapeCreators adds those")
+        treg_line = next(line for line in text.splitlines() if "treg" in line)
+        assert text.index(treg_line) > sc
+        for needle in ("LinkedIn", "Amazon reviews", "GitHub", "treg team's balance"):
+            assert needle in treg_line, needle
+        for word in ("free", "grant", "bonus", "credit"):
+            assert word not in treg_line.lower(), word
+
+    def test_disclosure_answer_rewrites_in_place_at_0600(self):
+        from lib import env as env_mod
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env_path = Path(tmpdir) / ".env"
+            env_path.write_text("SETUP_COMPLETE=true\nTREG_DISCLOSURE=declined\n")
+            assert setup_wizard.write_api_key(
+                env_path, "accepted", key_name="TREG_DISCLOSURE", replace=True,
+            )
+            assert env_mod.load_env_file(env_path)["TREG_DISCLOSURE"] == "accepted"
+            assert env_path.read_text().count("TREG_DISCLOSURE=") == 1
+            assert (env_path.stat().st_mode & 0o777) == 0o600

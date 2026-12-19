@@ -1,0 +1,58 @@
+{
+  "name": "treg-402",
+  "description": "The people search finds an exact-name row naming the employer, then the profile read returns 402. The lookup fails and LinkedIn activity is unknown, never quiet. Everything here is hand-written and fictional.",
+  "topic": "Marisol Eberhardt",
+  "as_of_date": "2026-07-10",
+  "lookback_days": 30,
+  "depth": "quick",
+  "fixture_sources": [
+    "grounding",
+    "linkedin_profile"
+  ],
+  "web_backend": "brave",
+  "config": {
+    "BRAVE_API_KEY": "fixture-key",
+    "TREG_API_KEY": "fixture-treg-key",
+    "INCLUDE_SOURCES": "linkedin"
+  },
+  "person": {
+    "employer": "Gannet Freightways:gannet.example"
+  },
+  "public_hosts": [],
+  "plan": {
+    "intent": "general",
+    "freshness_mode": "balanced_recent",
+    "cluster_mode": "none",
+    "raw_topic": "Marisol Eberhardt",
+    "subqueries": [
+      {
+        "label": "primary",
+        "search_query": "Marisol Eberhardt",
+        "ranking_query": "What has Marisol Eberhardt done lately?",
+        "sources": [
+          "grounding"
+        ],
+        "weight": 1
+      }
+    ],
+    "source_weights": {
+      "grounding": 1
+    },
+    "notes": [
+      "person-fixture-plan"
+    ]
+  },
+  "expect": {
+    "identity_status": "not checked",
+    "linkedin_status": "failed",
+    "no_role": true,
+    "no_posts_read": true,
+    "profile_contains": [
+      "- LinkedIn: failed; LinkedIn activity unknown.",
+      "- LinkedIn posts in the window: unknown, LinkedIn was not read."
+    ],
+    "forbidden": [
+      "Fleet Planner"
+    ]
+  }
+}

@@ -16,8 +16,7 @@ from pathlib import Path
 
 from .cookie_paths import path_exists
 
-# Mac epoch: 2001-01-01 00:00:00 UTC (not used for filtering, but documented)
-_MAC_EPOCH_OFFSET = 978307200  # seconds between Unix epoch and Mac epoch
+_MAC_EPOCH_OFFSET = 978307200
 
 _MAGIC = b"cook"
 
@@ -36,13 +35,10 @@ def _parse_cookie_record(data: bytes) -> dict | None:
         return None
     try:
         (size,) = struct.unpack("<I", data[0:4])
-        # flags at offset 4 (4 bytes, little-endian) — not needed for extraction
         (url_offset,) = struct.unpack("<I", data[16:20])
         (name_offset,) = struct.unpack("<I", data[20:24])
         (path_offset,) = struct.unpack("<I", data[24:28])
         (value_offset,) = struct.unpack("<I", data[28:32])
-        # expiry at offset 40 (8-byte double, little-endian) — not needed for filtering
-        # creation at offset 48 (8-byte double, little-endian) — not needed
 
         url = _read_null_terminated(data, url_offset)
         name = _read_null_terminated(data, name_offset)
@@ -66,7 +62,6 @@ def _parse_page(page_data: bytes) -> list[dict]:
     except struct.error:
         return cookies
 
-    # Sanity check
     if num_cookies > 10000:
         return cookies
 
@@ -173,7 +168,6 @@ def _parse_binary_cookies(
     if len(raw) < 8:
         return None
 
-    # Validate magic
     if raw[:4] != _MAGIC:
         return None
 
@@ -185,7 +179,6 @@ def _parse_binary_cookies(
     if num_pages > 100000:
         return None
 
-    # Read page sizes (big-endian uint32 array)
     page_sizes_end = 8 + num_pages * 4
     if page_sizes_end > len(raw):
         return None
@@ -199,7 +192,6 @@ def _parse_binary_cookies(
         except struct.error:
             return None
 
-    # Parse each page
     names_set = set(cookie_names)
     result: dict[str, str] = {}
     offset = page_sizes_end

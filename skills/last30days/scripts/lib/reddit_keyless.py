@@ -54,25 +54,12 @@ from typing import Any, Dict, List, Mapping, Optional
 from . import health, http
 from . import reddit_search, reddit_shreddit, reddit_listing, reddit_arctic
 from . import reddit_discover, reddit_envelope, reddit_health, reddit_hydrate, reddit_refs, reddit_session, web_search_keyless
-# High-upvote posts from targeted-sub listings can bury on-topic search hits
-# under an engagement-first final sort. A relevance floor + relevance-first
-# final ranking keeps the section on-topic. Thresholds are shared with the
-# keyed path (reddit.py) via relevance.py.
 from .relevance import RELEVANCE_FLOOR, MIN_ON_TOPIC
 
 ENRICH_LIMITS = reddit_shreddit.ENRICH_LIMITS
-ENRICH_BUDGET = 45  # seconds total across all enrichment threads
+ENRICH_BUDGET = 45
 MAX_ENRICH_WORKERS = 4
-# Dedicated subreddits (the entity's home, e.g. r/Kanye for "Kanye West") are
-# wholly on-topic, so pull top+hot+new — the top-of-month listing alone misses
-# fresh threads — and keep every item (floor-exempt).
 DEDICATED_SORTS = ["top", "hot", "new"]
-# The lane's stages each carry their own budget (listing archive 45s twice,
-# site search, enrichment 45s plus the shared bucket's queue), and on a busy
-# run their sum passes the pipeline's wait for the source, which then reports
-# a timeout and keeps none of the threads already found. The caller's
-# deadline bounds the whole lane: a stage that no longer fits is skipped and
-# the lane returns what it has.
 MIN_STAGE_SECONDS = 2.0
 _lane_deadline: contextvars.ContextVar[Optional[float]] = contextvars.ContextVar(
     "last30days_reddit_lane_deadline", default=None,
@@ -89,9 +76,6 @@ def lane_deadline(deadline: Optional[float]):
         _lane_deadline.reset(token)
 
 
-# Notes the lane wants on the Reddit source's detail line (such as how many
-# web-floor threads the topic bar dropped). The caller opens a sink with
-# lane_notes(); with none open, a note is only logged.
 _lane_notes: contextvars.ContextVar[Optional[List[str]]] = contextvars.ContextVar(
     "last30days_reddit_lane_notes", default=None,
 )
@@ -108,9 +92,6 @@ def lane_notes():
         _lane_notes.reset(token)
 
 
-# Each Reddit path's state for one lane call (``search``, the web rungs,
-# ``listing``, ``arctic``), in reddit_health's vocabulary. The caller opens a
-# sink with lane_paths() and turns it into the served-path detail.
 _lane_paths: contextvars.ContextVar[Optional[Dict[str, str]]] = contextvars.ContextVar(
     "last30days_reddit_lane_paths", default=None,
 )
@@ -146,10 +127,6 @@ def _out_of_time(deadline: Optional[float]) -> bool:
     return deadline is not None and deadline - time.monotonic() < MIN_STAGE_SECONDS
 
 
-# A stage is told to finish this long before the lane stops waiting for it,
-# so it has time to assemble and hand back what it fetched. With one shared
-# deadline the stage reached it mid-request, and the wait gave up at the same
-# moment and put an empty result in place of the threads already fetched.
 STAGE_RETURN_MARGIN_SECONDS = 3.0
 
 
@@ -328,7 +305,7 @@ def _scored_listings_with_state(
                 timeframe=timeframe,
                 **_stage_deadline(deadline),
             )
-        except Exception as exc:  # defensive: listings must never break the pipeline
+        except Exception as exc:
             _log(f"shreddit listing fetch failed: {exc}")
             failed = True
         else:
@@ -339,10 +316,6 @@ def _scored_listings_with_state(
 
         arctic_posts: List[Dict[str, Any]] = []
 
-        # Supplement with arctic for all requested subreddits. Shreddit's per-sort
-        # success/failure is opaque, so arctic provides coverage for any failed
-        # sort lanes (e.g., hot/new failing while top succeeded). Deduplication
-        # ensures no redundant posts when shreddit fully succeeded.
         if subreddits and _out_of_time(deadline):
             _log("arctic-shift supplement skipped: lane budget spent")
         elif subreddits:
@@ -354,7 +327,7 @@ def _scored_listings_with_state(
                     from_date=from_date, to_date=to_date,
                     **_stage_deadline(deadline, "lane_deadline"),
                 )
-            except Exception as exc:  # the fallback must never break the pipeline
+            except Exception as exc:
                 _log(f"arctic-shift listing supplement failed: {exc}")
                 failed = True
             else:
@@ -363,11 +336,9 @@ def _scored_listings_with_state(
                 elif arctic_res:
                     arctic_posts = list(arctic_res)
             if arctic_posts:
-                # An archive count on a fresh post is not a settled score yet.
                 now = time.time()
                 for p in arctic_posts:
                     reddit_hydrate.label_archive_post(p, now)
-                # Merge and dedupe by thread key (fallback URL) — shreddit posts take priority.
                 seen_urls = {p["url"] for p in posts}
                 seen_keys = {
                     k for p in posts if (k := reddit_refs.thread_key(p.get("url", "")))
@@ -389,26 +360,6 @@ def _scored_listings_with_state(
     return posts, state
 
 
-def _scored_listings(
-    subreddits: List[str],
-    depth: str = "default",
-    query: str = "",
-    sorts: Optional[List[str]] = None,
-    from_date: Optional[str] = None,
-    to_date: Optional[str] = None,
-    deadline: Optional[float] = None,
-) -> List[Dict[str, Any]]:
-    """Scored subreddit listings: shreddit partials, arctic-shift supplement. Never raises."""
-    posts, _state = _scored_listings_with_state(
-        subreddits, depth=depth, query=query, sorts=sorts,
-        from_date=from_date, to_date=to_date, deadline=deadline,
-    )
-    return posts
-
-
-# Reserve up to 8s (capped at 40% of remaining budget) before the lane deadline
-# so a slow second web query leaves room to hydrate query one's refs without
-# starving the first query when only a few seconds remain.
 _WEB_HYDRATION_RESERVE_SECONDS = 8.0
 _WEB_HYDRATION_MIN_SECONDS = 0.5
 
@@ -447,8 +398,6 @@ def _web_floor(
     """Web-search thread refs, hydrated and held to the topic bar. Never raises."""
     reddit_health.seed_web_rungs()
     try:
-        # Filled in place, so a floor still running at its cutoff hands back
-        # the threads its earlier queries found with time left to hydrate them.
         partial = reddit_discover.WebFloor()
         discover_cutoff = _web_discover_deadline(deadline)
         discover_kw = {"deadline": discover_cutoff} if discover_cutoff is not None else {}
@@ -492,7 +441,7 @@ def _web_floor(
             floor.refs, topic=topic, depth=depth, from_date=from_date, to_date=to_date,
             **extra, **hydrate_kw,
         )
-    except Exception as exc:  # the floor must never break the lane
+    except Exception as exc:
         _log(f"web floor failed: {type(exc).__name__}: {exc}")
         return []
     if hydrated is None:
@@ -508,10 +457,6 @@ def _web_floor(
     return bar.kept
 
 
-# What the optional SearXNG fallback answered when it failed. This is a note on the
-# fallback itself. Its refusals say nothing about reddit.com, so they never become
-# a Reddit path state or touch the shared rung health. The wording avoids every phrase
-# that http.classify_failure reads, so a note can never change how a detail is classified.
 _SEARXNG_NOTES = {
     web_search_keyless.BLOCKED: "refused (403)",
     web_search_keyless.THROTTLED: "throttled (429)",
@@ -601,7 +546,7 @@ def _host_layer(
             subreddits=subreddits, dedicated=dedicated_subreddits,
             session_hydrator=session_hydrator, deadline=deadline,
         )
-    except Exception as exc:  # the host lane must never break the Reddit lane
+    except Exception as exc:
         _log(f"host threads failed: {type(exc).__name__}")
         return []
     if served.arctic_state:
@@ -651,7 +596,7 @@ def _session_layer(
             session_hydrator=reddit_session.hydrator(session, found, depth=depth, deadline=deadline),
             **_stage_deadline(deadline),
         )
-    except Exception as exc:  # the session must never break the lane
+    except Exception as exc:
         _log(f"session layer failed: {type(exc).__name__}")
         _mark("session", reddit_health.ERROR)
         return []
@@ -727,17 +672,12 @@ def _discover(
     deadline: Optional[float] = None,
     config: Optional[Mapping[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
-    # The host's own thread refs come first (best-first, KTD12): they cost
-    # only hydration, and every other layer merges into them by thread id.
     host_posts = (
         [] if _out_of_time(deadline)
         else _host_layer(
             topic, depth, subreddits, dedicated_subreddits, from_date, to_date, deadline,
         )
     )
-    # The consented logged-in session runs next (best-first, KTD12): it
-    # searches the same site search logged in, so the keyless site search is
-    # skipped once it served.
     session_posts = (
         [] if _out_of_time(deadline)
         else _session_layer(topic, depth, from_date, to_date, deadline)
@@ -746,9 +686,6 @@ def _discover(
     session_floor = session.sc_floor if session is not None else 0
     session_on_topic = reddit_hydrate.on_topic_count(session_posts, topic)
 
-    # search.json is permanently 403/429 keyless (no Tier 0). Discovery is
-    # Reddit's site search: global, plus per-sub for targeted subreddits. The
-    # dedicated subs keep their full-listing lane below and are not searched.
     if session_posts:
         _log("site search skipped: the session served")
         search_posts = []
@@ -758,9 +695,6 @@ def _discover(
     else:
         search_posts = _site_search(topic, depth, subreddits, from_date, to_date, deadline)
 
-    # Web floor: recent threads from keyless web search, hydrated and held to
-    # the topic bar. Runs before the listings, which stay the last rung. With
-    # a session that already found enough on-topic threads it is not needed.
     if session_posts and session_on_topic >= max(session_floor, 1):
         _log(f"web floor skipped: the session found {session_on_topic} on-topic threads")
         web_posts: List[Dict[str, Any]] = []
@@ -773,9 +707,6 @@ def _discover(
             **({"config": config} if config is not None else {}),
         )
 
-    # Dedicated lane: the entity's home subs are wholly on-topic. Pull
-    # top+hot+new (real scores from the listing) and mark them floor-exempt so
-    # an on-topic post whose title lacks the entity name is never dropped.
     listing_states: List[str] = []
     dedicated_posts: List[Dict[str, Any]] = []
     if dedicated_subreddits:
@@ -789,9 +720,6 @@ def _discover(
             p.setdefault("provenance", ["listing"])
         _log(f"Dedicated lane: {len(dedicated_posts)} posts from {dedicated_subreddits}")
 
-    # Targeted run: the caller chose these subreddits, so their listing cards
-    # are on-topic; include them as scored discovery. A bare run fetches no
-    # listings, so high-upvote off-topic posts cannot flood the results.
     listing_posts: List[Dict[str, Any]] = []
     if subreddits and not _out_of_time(deadline):
         listing_posts, targeted_state = _scored_listings_with_state(
@@ -812,9 +740,6 @@ def _discover(
         f"{'listing discovery ' + str(len(listing_posts)) if subreddits else 'no listings'}"
     )
 
-    # Score lookup by post id, from the scored listing cards, carrying
-    # engagement_source so live scores are never overwritten by archive snapshots
-    # and unmeasured listing placeholders never enter the score map.
     score_map: Dict[str, Dict[str, Any]] = {}
     for p in listing_posts:
         pid = p.get("metadata", {}).get("post_id", "")
@@ -833,10 +758,6 @@ def _discover(
             "engagement_source": src,
         }
 
-    # Merge: dedicated-sub posts first (floor-exempt), then scored listing posts
-    # (targeted only), then search results, merging copies of the same thread by
-    # canonical thread id so slugless search URLs and full listing URLs collapse
-    # into one item while preserving live scores over archive snapshots.
     merged: List[Dict[str, Any]] = []
     seen: set = set()
     merged_by_thread: Dict[str, Dict[str, Any]] = {}
@@ -851,8 +772,6 @@ def _discover(
         if key:
             merged_by_thread[key] = p
         merged.append(p)
-    # Session threads merge by thread id, so a listing copy gains the
-    # session's comments and a thread found both ways stays one item.
     for p in session_posts:
         key = reddit_refs.thread_key(p.get("url", ""))
         if key and key in merged_by_thread:
@@ -877,9 +796,6 @@ def _discover(
         if key:
             merged_by_thread[key] = p
         merged.append(p)
-    # Host and web-floor threads merge by thread id: a copy another rung
-    # already holds keeps that copy's live score and gains their comments,
-    # and the provenance of every path that found it.
     by_thread = {}
     for p in merged:
         key = reddit_refs.thread_key(p.get("url", ""))
@@ -895,11 +811,6 @@ def _discover(
             by_thread[key] = p
         merged.append(p)
 
-    # Backfill posts still at score 0 from the free arctic-shift archive. Posts
-    # already scored by search or a listing keep that live score; arctic only
-    # fills the gap, and is best-effort (never raises).
-    # Hydrated web-floor threads carry their own labeled score (a pending
-    # archive score stays pending) and are not looked up again.
     need = [pid for p in merged
             if _needs_score_backfill(p)
             for pid in [reddit_listing._post_id(p["url"])] if pid]
@@ -992,8 +903,6 @@ def _enrich(
         _log("comment enrichment skipped: lane budget spent")
         return posts
 
-    # Leaving the executor joins running workers, so the archive fallback
-    # must stop by the same budget the wait below enforces.
     budget = ENRICH_BUDGET
     wait_timeout = ENRICH_BUDGET + http.reddit_keyless_wait_allowance(len(to_enrich))
     if lane_deadline is not None:
@@ -1007,16 +916,12 @@ def _enrich(
             for i, post in enumerate(to_enrich):
                 if post.get("top_comments"):
                     continue
-                # Snapshot immutable values before submitting so an abandoned
-                # worker never reads or mutates the returned post dict.
                 url = str(post.get("url") or "")
                 author = post.get("author")
                 futures[http.submit_with_context(
                     executor, _fetch_enrichment, url, deadline, author,
                 )] = i
             if futures:
-                # The budget covers the fetches; the allowance covers the shared
-                # bucket's queue (other lanes, other entities in compare mode).
                 done, not_done = concurrent.futures.wait(futures, timeout=max(0.0, wait_timeout))
                 for future in done:
                     idx = futures[future]
@@ -1127,22 +1032,13 @@ def search_and_enrich(
     if not posts:
         return []
 
-    # Date filter: keep posts in range or with unknown dates (mirrors reddit_public).
     posts = [
         p for p in posts
         if p.get("date") is None or (from_date <= p["date"] <= to_date)
         or from_date <= ((p.get("matched_comment") or {}).get("date") or "") <= to_date
     ]
 
-    # Relevance floor: strip zero-overlap posts (relevance exactly 0 = no
-    # title/body token match at all) when anything relevant remains, so
-    # high-upvote listing posts can't bury on-topic search
-    # hits. Keep all only when nothing scored above zero.
     before = len(posts)
-    # Dedicated-sub posts are floor-exempt: their whole subreddit is the topic,
-    # so an on-topic post whose title lacks the entity name must not be dropped.
-    # Web-floor threads already passed the topic bar, which is the stricter
-    # judge of whether a thread names the topic.
     on_topic = [p for p in posts if p.get("dedicated") or p.get("topic_bar")
                 or (p.get("relevance") or 0) >= RELEVANCE_FLOOR]
     if len(on_topic) >= MIN_ON_TOPIC:
@@ -1155,9 +1051,6 @@ def search_and_enrich(
     if len(posts) < before:
         _log(f"Relevance floor dropped {before - len(posts)} off-topic posts")
 
-    # Provisional score-first order so enrichment-slot selection has a stable
-    # within-tier tiebreak order to preserve: within each entity tier, slots go
-    # to the most-commented threads first, and equal counts keep score order.
     posts.sort(
         key=lambda p: (
             p.get("engagement", {}).get("score", 0) or 0,
@@ -1167,18 +1060,11 @@ def search_and_enrich(
         reverse=True,
     )
 
-    # Enrichment slot selection is comment-aware within entity tiers:
-    # entity-matching posts claim the scarce comment slots first, and within
-    # each tier the most-commented threads get slots first (score order is the
-    # stable tiebreak for equal counts).
     posts = _enrich(
         _slot_priority(topic, posts), depth,
         **({"lane_deadline": deadline} if deadline is not None else {}),
     )
 
-    # Final display order ranks relevance-first with a bounded engagement bonus,
-    # so an off-topic high-upvote post can't outrank an on-topic one in what the
-    # user sees. Enrichment above may have backfilled real comment counts.
     posts.sort(key=_relevance_rank_key, reverse=True)
 
     for i, post in enumerate(posts):
@@ -1187,15 +1073,8 @@ def search_and_enrich(
     return posts
 
 
-# Comments for the threads the report keeps. Lane-time enrichment above picks
-# its slots before the pipeline's own relevance prune and ranking, so most of
-# the threads that survive arrived without comments (3 to 5 of 12 in the
-# 2026-11-10 runs), and a thread's top comment is usually its best quote.
-# This pass runs from ``_finalize_items_by_source`` on the survivors, highest
-# ranked first. Threads the lane already enriched cost nothing, and repeat
-# URLs are served from the run memo.
 FINAL_ENRICH_LIMITS = {"quick": 6, "default": 12, "deep": 16}
-FINAL_ENRICH_BUDGET = 30  # seconds, at the shared 1 req/s pacing
+FINAL_ENRICH_BUDGET = 30
 
 
 def enrich_source_items(

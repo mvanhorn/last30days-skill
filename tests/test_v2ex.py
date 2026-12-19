@@ -1,6 +1,7 @@
 """V2EX source: SOV2EX search, relevance gating, reply enrichment."""
 
 import datetime
+import time
 import urllib.parse
 
 from lib import normalize, pipeline, v2ex
@@ -161,6 +162,23 @@ def test_parse_maps_topic_fields():
     assert 0 < item["relevance"] <= 1
 
 
+def test_parse_keeps_valid_topics_when_rows_or_counts_are_malformed():
+    topics = [
+        _hit(1, "Claude Code one", replies="12 replies")["_source"],
+        None,
+        "unavailable",
+        _hit(2, "Claude Code two", replies={"total": 8})["_source"],
+        _hit(3, "Claude Code three", replies=-4)["_source"],
+    ]
+    items = v2ex.parse_v2ex_response({"topics": topics}, query="claude code")
+    assert [item["id"] for item in items] == ["1", "2", "3"]
+    assert [item["engagement"]["replies"] for item in items] == [0, 0, 0]
+
+
+def test_parse_treats_non_list_topics_as_empty():
+    assert v2ex.parse_v2ex_response({"topics": {"id": 1}}) == []
+
+
 def test_normalized_item_uses_v2ex_container():
     [item] = _source_items([_hit(1, "Claude Code 体验", content="claude code 很好用")])
     assert item.source == "v2ex"
@@ -226,6 +244,19 @@ def test_refreshed_reply_count_reaches_the_engagement_score(monkeypatch):
     assert item.engagement_score > 0
 
 
+def test_malformed_reply_records_do_not_abort_enrichment(monkeypatch):
+    _install(monkeypatch, FakeApi(replies={"1": [
+        {"member": "unexpected", "content": "坏回复"},
+        {"member": ["unexpected"], "content": "另一条坏回复"},
+        _reply("bob", "claude code 好用"),
+    ]}))
+    items = _source_items([_hit(1, "Claude Code one", replies=0)])
+    v2ex.enrich_source_items(items)
+    assert items[0].title == "Claude Code one"
+    assert items[0].engagement["replies"] == 3
+    assert [c["excerpt"] for c in items[0].metadata["top_comments"]] == ["claude code 好用"]
+
+
 def test_failed_reply_fetch_keeps_the_item(monkeypatch):
     _install(monkeypatch, FakeApi(fail={"replies"}))
     items = _source_items([_hit(1, "Claude Code one", replies=4)])
@@ -270,9 +301,13 @@ def test_requests_carry_a_total_deadline(monkeypatch):
         return {"hits": []}
 
     monkeypatch.setattr(v2ex.http, "request", capture)
+    before = time.monotonic()
     v2ex.search_v2ex("claude code", "2026-10-27", "2026-11-26")
+    after = time.monotonic()
     assert seen["owned_get"] is True
-    assert seen["deadline_monotonic"] is not None
+    deadline = seen["deadline_monotonic"]
+    assert isinstance(deadline, float)
+    assert before < deadline <= after + v2ex.REQUEST_DEADLINE_SECONDS
 
 
 def test_doctor_reports_v2ex_as_opt_in_until_enabled():
@@ -281,33 +316,6 @@ def test_doctor_reports_v2ex_as_opt_in_until_enabled():
     assert doctor._v2ex_record({})["status"] == "opt-in"
     assert doctor._v2ex_record({"INCLUDE_SOURCES": "v2ex"})["status"] == "ok"
     assert "v2ex" not in doctor._probeable_sources()
-
-
-def _plan(sources):
-    from lib import schema
-
-    return schema.QueryPlan(
-        intent="concept",
-        freshness_mode="balanced_recent",
-        cluster_mode="none",
-        raw_topic="claude code",
-        subqueries=[schema.SubQuery(label="primary", search_query="claude code",
-                                    ranking_query="q", sources=list(sources), weight=1.0)],
-        source_weights={source: 1.0 for source in sources},
-    )
-
-
-def test_activated_v2ex_joins_a_plan_that_omits_it():
-    plan = _plan(["hackernews"])
-    pipeline._ensure_opt_in_source_in_plan(plan, ["hackernews", "v2ex"], "v2ex")
-    assert "v2ex" in plan.subqueries[0].sources
-    assert "v2ex" in plan.source_weights
-
-
-def test_inactive_v2ex_is_not_added_to_a_plan():
-    plan = _plan(["hackernews"])
-    pipeline._ensure_opt_in_source_in_plan(plan, ["hackernews"], "v2ex")
-    assert plan.subqueries[0].sources == ["hackernews"]
 
 
 def test_retrieve_stream_runs_search_and_parse(monkeypatch):

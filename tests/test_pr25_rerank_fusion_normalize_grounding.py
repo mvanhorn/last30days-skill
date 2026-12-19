@@ -548,6 +548,26 @@ class TestHigh105FusionMultiItemIntegrity:
         assert cand.source_items[0].item_id == "hn1"
         assert schema.candidate_primary_item(cand).item_id == "hn1"
 
+    @pytest.mark.parametrize("primary_first", [True, False])
+    @pytest.mark.parametrize("spoken", [True, False])
+    def test_cross_source_evidence_stays_with_its_primary_submission(self, primary_first, spoken):
+        url = "https://www.instagram.com/reel/abc123/"
+        primary = self._item(
+            "web", "grounding", url, "Article title", rel=0.95, fresh=80, qual=0.8,
+            snippet="The article's evidence.",
+        )
+        reel = self._item(
+            "ig", "instagram", url, "Reel title", rel=0.3, fresh=60, qual=0.58,
+            snippet="A different and much longer caption from the Instagram submission.",
+            metadata={"spoken_caption": spoken},
+        )
+        items = [primary, reel] if primary_first else [reel, primary]
+        streams = {("primary", item.source): [item] for item in items}
+        [candidate] = fusion.weighted_rrf(streams, _plan("topic", ["grounding", "instagram"]), pool_limit=10)
+        assert candidate.source == "grounding"
+        assert candidate.snippet == primary.snippet
+        assert len(candidate.source_items) == 2
+
     def test_higher_scoring_hn_sibling_syncs_url_source_items_and_snippet(self):
         hn1 = self._item(
             "100", "hackernews", "https://sqlite.org/release.html?utm_source=first", "Weak HN title",

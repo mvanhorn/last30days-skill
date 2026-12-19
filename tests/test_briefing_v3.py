@@ -10,6 +10,23 @@ import store
 
 
 class BriefingV3Tests(unittest.TestCase):
+    def test_show_briefing_skips_unreadable_daily_archive(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            directory = Path(tmpdir)
+            saved_date = "2026-12-01"
+            daily = directory / f"{saved_date}.json"
+            weekly = directory / f"{saved_date}-weekly.json"
+            expected = {"status": "ok", "type": "weekly", "topics": []}
+            weekly.write_text(json.dumps(expected), encoding="utf-8")
+            with mock.patch.object(briefing, "BRIEFS_DIR", directory):
+                for invalid in (b'{"unfinished":', b"\xff", b"[]"):
+                    with self.subTest(invalid=invalid):
+                        daily.write_bytes(invalid)
+                        self.assertEqual(briefing.show_briefing(saved_date), expected)
+
+                daily.write_text('{"status": "ok", "topics": []}', encoding="utf-8")
+                self.assertEqual(briefing.show_briefing(saved_date), {"status": "ok", "topics": []})
+
     def test_generate_daily_uses_utc_for_last_run(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "research.db"

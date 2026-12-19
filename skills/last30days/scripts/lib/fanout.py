@@ -18,8 +18,6 @@ from typing import Callable
 
 from . import fetch_memo, http, log, schema, youtube_yt
 
-# Sub-runs hit the same upstream APIs as the main topic. Cap parallelism so a
-# 6-way fan-out does not stampede a single backend's rate limit.
 MAX_PARALLEL_SUBRUNS = 6
 
 
@@ -57,9 +55,6 @@ def run_competitor_fanout(
         report = main_runner()
         return [(main_topic, report)]
 
-    # One isolated fetch_memo scope for the whole comparison so entity sub-runs
-    # share in-run hits without inheriting a prior run's results or wiping a
-    # concurrent run's active fetches in this process.
     youtube_yt.reset_search_cache()
 
     workers = min(len(competitors) + 1, MAX_PARALLEL_SUBRUNS)
@@ -90,6 +85,4 @@ def run_competitor_fanout(
             assert report is not None
             results[label] = report
 
-    # Preserve the original submission order rather than completion order so
-    # the comparison render is deterministic across runs.
     return [(label, results[label]) for label, _ in submissions if label in results]

@@ -16,7 +16,6 @@ from __future__ import annotations
 import os
 import re
 import shutil
-import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,30 +23,25 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 from . import subproc
 
-# Health states, best to worst.
 OK = "ok"
-DEGRADED = "degraded"        # ran, but returned less than expected
-MISSING = "missing"          # tool/binary/credential absent
-BROKEN = "broken"            # present but won't execute (stale shim, bad perms)
-TIMEOUT = "timeout"          # exceeded the probe deadline
-ERROR = "error"              # ran and failed for another reason
+DEGRADED = "degraded"
+MISSING = "missing"
+BROKEN = "broken"
+TIMEOUT = "timeout"
+ERROR = "error"
 
-# Per-run outcomes. Doctor does not emit these: it predicts source readiness
-# before retrieval, while Report.source_status records what happened in one run.
 NO_RESULTS = "no-results"
 PARTIAL = "partial"
 RATE_LIMITED = "rate-limited"
 AUTH_FAILED = "auth-failed"
-PAYMENT_REQUIRED = "payment-required"  # HTTP 402 / credits exhausted: top up, not re-login
+PAYMENT_REQUIRED = "payment-required"
 UNREACHABLE = "unreachable"
 SCHEMA_DRIFT = "schema-drift"
 SKIPPED_UNCONFIGURED = "skipped-unconfigured"
 
-# The exit code alone also means clarification in hosted mode.
 STRICT_EXIT_CODE = 3
 STRICT_EXIT_PREFIX = "[last30days] strict-exit: degraded sources: "
 
-# Prefer the failure whose remediation matters most when several requests fail.
 FAILURE_SPECIFICITY = {
     AUTH_FAILED: 0,
     PAYMENT_REQUIRED: 1,
@@ -91,77 +85,9 @@ class SourceHealth:
         return self.state in (OK, DEGRADED)
 
 
-def probe_command(
-    command: list[str],
-    timeout: float = 5.0,
-) -> SourceHealth:
-    """Probe an external command, distinguishing missing/broken/timeout/ok.
-
-    Separating these is what lets the caller emit a correct repair prescription
-    instead of a generic "failed":
-      - ``missing``: the executable is not on PATH.
-      - ``broken``: on PATH but won't run — FileNotFoundError/OSError on exec, or
-        shell exit 126/127 (not-executable / not-found-after-resolution), the
-        signature of a stale interpreter shim after an upgrade.
-      - ``timeout``: exceeded ``timeout`` seconds.
-      - ``ok``: exited 0.
-      - ``error``: ran but exited non-zero for another reason.
-
-    The command should be side-effect-free (e.g. ``["gh", "auth", "status"]``);
-    callers pass a status/version subcommand, not a mutating one.
-    """
-    name = command[0] if command else ""
-    resolved = shutil.which(name) if name else None
-    if resolved is None:
-        return SourceHealth(name=name, state=MISSING, reason=f"{name or 'command'} not found on PATH")
-
-    try:
-        proc = subprocess.run(
-            [resolved, *command[1:]],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
-    except (FileNotFoundError, OSError) as exc:
-        return SourceHealth(name=name, state=BROKEN, reason=f"{name} present but won't execute: {exc}")
-    except subprocess.TimeoutExpired:
-        return SourceHealth(name=name, state=TIMEOUT, reason=f"{name} timed out after {timeout:g}s")
-
-    if proc.returncode == 0:
-        return SourceHealth(name=name, state=OK)
-    if proc.returncode in (126, 127):
-        return SourceHealth(name=name, state=BROKEN, reason=f"{name} not executable (exit {proc.returncode})")
-    detail = (proc.stderr or proc.stdout or "").strip().splitlines()
-    first = detail[0] if detail else f"exit {proc.returncode}"
-    return SourceHealth(name=name, state=ERROR, reason=f"{name}: {first}")
-
-
-# ---------------------------------------------------------------------------
-# Dependency probes (doctor command, issue #692).
-#
-# ``probe_dependency`` generalizes ``probe_command`` for the skill's external
-# binaries (yt-dlp, Printing Press CLIs, node for the vendored bird client,
-# ffmpeg). It answers three questions the bare shutil.which gate cannot:
-#   - Is the binary genuinely runnable (a stale shim that resolves on PATH but
-#     cannot exec is BROKEN, not available)?
-#   - If not, WHICH fix applies (install vs reinstall vs a PATH edit), keyed to
-#     the package manager that owns the binary on this machine?
-#   - Is an on-disk binary merely off the agent-subprocess PATH (the Digg
-#     ~/.local/bin case) — MISSING with a PATH-fix, never "installed"?
-#
-# Semantics follow the engine gate: availability means PATH-resolvable in THIS
-# process, not present-on-disk. Probes are one short-timeout version exec each
-# and memoized per process, so doctor and setup can consult them freely.
-# ---------------------------------------------------------------------------
-
-# Per-probe budget in seconds: a healthy --version exec is near-instant, so a
-# slow probe is itself a diagnostic (network-mounted shim, hung interpreter).
 PROBE_TIMEOUT = 5.0
 
 _PP_CLI_SUFFIX = "-pp-cli"
-# The pinned Printing Press catalog installer. The only copy of this string:
-# setup_wizard imports it, so setup installs and doctor prescribes the same
-# release (default install dir $HOME/.local/bin on macOS/Linux).
 PRINTING_PRESS_NPM = "@mvanhorn/printing-press-library@0.1.27"
 
 # Oldest helper version the engine can call, per binary. Versions compare as
@@ -182,29 +108,20 @@ MIN_HELPER_VERSIONS: Dict[str, Tuple[int, ...]] = {
     "techmeme-pp-cli": (2026, 11, 1),
 }
 
-# Why an older helper falls short, for doctor's detail line, when it still runs
-# in a reduced form. A helper absent here cannot be called below its minimum.
 MIN_HELPER_SHORTFALL: Dict[str, str] = {
     "techmeme-pp-cli": "it still runs but reads only Techmeme's first 10 results; upgrade to read more pages",
 }
 
 _VERSION_RE = re.compile(r"\d+(?:\.\d+)+")
 
-# Dependencies the doctor probes by default.
 KNOWN_DEPENDENCIES: Tuple[str, ...] = (
     "yt-dlp", "digg-pp-cli", "yahoo-finance-pp-cli", "node", "ffmpeg", "grok",
 )
 
-# Cheap side-effect-free version invocation per dependency (default --version).
 _VERSION_ARGS: Dict[str, List[str]] = {
     "ffmpeg": ["-version"],
 }
 
-# Package managers each dependency may be owned by, in preference order, and
-# the (install, reinstall) prescription for each. "reinstall" wording matters:
-# a BROKEN binary is present, so telling the user to "install" it reads as a
-# no-op ("it's already installed") — the stale-shim trap this module exists
-# to name.
 _MANAGER_PRESCRIPTIONS: Dict[str, Dict[str, Tuple[str, str]]] = {
     "yt-dlp": {
         "brew": ("brew install yt-dlp", "brew reinstall yt-dlp"),
@@ -218,9 +135,6 @@ _MANAGER_PRESCRIPTIONS: Dict[str, Dict[str, Tuple[str, str]]] = {
         "brew": ("brew install ffmpeg", "brew reinstall ffmpeg"),
         "apt": ("sudo apt-get install -y ffmpeg", "sudo apt-get install -y --reinstall ffmpeg"),
     },
-    # The official installer is the primary path; npm is a real alternative
-    # (the package is published as @xai-official/grok) and fits the existing
-    # manager-preference machinery.
     "grok": {
         "npm": (
             "npm install -g @xai-official/grok",
@@ -229,7 +143,6 @@ _MANAGER_PRESCRIPTIONS: Dict[str, Dict[str, Tuple[str, str]]] = {
     },
 }
 
-# Last-resort prescriptions when no known package manager is detected.
 _FALLBACK_PRESCRIPTIONS: Dict[str, Tuple[str, str]] = {
     "yt-dlp": (
         "install yt-dlp (https://github.com/yt-dlp/yt-dlp#installation) and ensure it is on PATH",
@@ -244,8 +157,8 @@ _FALLBACK_PRESCRIPTIONS: Dict[str, Tuple[str, str]] = {
         "reinstall ffmpeg (https://ffmpeg.org/download.html); the current binary won't run",
     ),
     "grok": (
-        "install the Grok CLI: npm install -g @xai-official/grok (or the installer at https://x.ai/cli/install.sh), then run `grok login`",
-        "reinstall the Grok CLI: npm install -g @xai-official/grok@latest (or the installer at https://x.ai/cli/install.sh); the current binary won't run",
+        "install the Grok CLI: npm install -g @xai-official/grok (see https://docs.grok.com/ for other install options), then run `grok login`",
+        "reinstall the Grok CLI: npm install -g @xai-official/grok@latest (see https://docs.grok.com/ for other install options); the current binary won't run",
     ),
 }
 
@@ -266,12 +179,7 @@ class DependencyProbe:
     detail: str = ""
     prescription: str = ""
     owner_pkg_manager: str = ""
-    # True for the on-disk-but-off-PATH case: MISSING (the engine gate would
-    # not pass) but the fix is a PATH edit, not an install.
     off_path: bool = False
-    # For an OK helper with a minimum in MIN_HELPER_VERSIONS: True when below
-    # it (``prescription`` then carries the upgrade), False when at or above
-    # it, None when the helper has no minimum or its version is unreadable.
     outdated: Optional[bool] = None
 
     @property
@@ -279,8 +187,6 @@ class DependencyProbe:
         return self.status == OK
 
 
-# Safe under the GIL (dict get/set are atomic) and each dependency name is
-# probed from a single builder today; worst case is one redundant probe.
 _dependency_probe_cache: Dict[str, DependencyProbe] = {}
 
 
@@ -469,13 +375,10 @@ def path_edit_prescription(directory: str, name: str) -> str:
 
 
 def installer_bin_dirs() -> List[Path]:
-    """Installer-managed bin dirs shared with setup_wizard's Digg candidates.
+    """Printing Press install directories shared by setup and doctor.
 
-    Single source of truth for where installers drop binaries: the Printing
-    Press library default (~/.local/bin), Go bins, and — on Windows — the
-    managed %LOCALAPPDATA%/Programs/PrintingPress/bin dir.
-    ``setup_wizard._digg_bin_candidate_paths`` derives its Digg-specific
-    paths from this list; keep the two in lockstep by editing only here.
+    Includes the library default (~/.local/bin), Go bins and the managed
+    %LOCALAPPDATA%/Programs/PrintingPress/bin directory on Windows.
     """
     home = Path.home()
     dirs = [home / ".local" / "bin"]
@@ -501,15 +404,40 @@ def _off_path_candidate_dirs() -> List[Path]:
     return dirs
 
 
-def _off_path_binary(name: str) -> Optional[Path]:
-    """Return an executable for ``name`` in a known dir that PATH misses."""
-    names = [name, f"{name}.exe"] if os.name == "nt" else [name]
-    for directory in _off_path_candidate_dirs():
-        for candidate_name in names:
-            candidate = directory / candidate_name
-            if candidate.is_file() and os.access(candidate, os.X_OK):
+def find_installed_binary(name: str, directories: Iterable[Path]) -> Optional[Path]:
+    """Look for a native helper in the supplied installation directories."""
+    filenames = (f"{name}.exe", name) if os.name == "nt" else (name,)
+    for directory in directories:
+        for filename in filenames:
+            candidate = directory / filename
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
                 return candidate
     return None
+
+
+def windows_npm_launcher(name: str) -> Optional[Path]:
+    """Find npm's .cmd shim in a Windows global prefix without running npm."""
+    if os.name != "nt":
+        return None
+    prefix = os.environ.get("NPM_CONFIG_PREFIX")
+    appdata = os.environ.get("APPDATA")
+    directories = [Path(prefix)] if prefix else []
+    if appdata:
+        directories.append(Path(appdata) / "npm")
+    for directory in directories:
+        candidate = directory / f"{name}.cmd"
+        if directory.is_absolute() and os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def _off_path_binary(name: str) -> Optional[Path]:
+    """Return an executable for ``name`` in a known dir that PATH misses."""
+    if name == "grok":
+        launcher = windows_npm_launcher(name)
+        if launcher is not None:
+            return launcher
+    return find_installed_binary(name, _off_path_candidate_dirs())
 
 
 def _path_hint(directory: Path) -> str:
@@ -613,7 +541,6 @@ def _probe_dependency_uncached(name: str, timeout: float) -> DependencyProbe:
         if not outdated:
             return DependencyProbe(name=name, status=OK, detail=version, outdated=False)
         minimum = _format_version(MIN_HELPER_VERSIONS[name])
-        # A Printing Press install replaces the older binary in place.
         prescription, manager = _prescription(name, "install")
         return DependencyProbe(
             name=name,

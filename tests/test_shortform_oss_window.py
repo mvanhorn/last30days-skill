@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -244,6 +245,148 @@ class TestFreshness:
             shortform_oss.search("tiktok", "topic", FROM, TO, "default", {**cfg, **NATIVE})
         exa = [kw for _m, url, kw in net.requests if "exa.ai" in url]
         assert exa and exa[0]["json_data"]["startPublishedDate"].startswith(FROM)
+
+    @pytest.mark.parametrize(
+        ("backend", "key"),
+        [("serper", "SERPER_API_KEY"), ("exa", "EXA_API_KEY"), ("brave", "BRAVE_API_KEY")],
+    )
+    @pytest.mark.parametrize("freshness", ["on", "off"])
+    def test_pinned_paid_discovery_preserves_budget_freshness_and_count(
+        self, monkeypatch, backend, key, freshness,
+    ):
+        today = datetime.now(timezone.utc).date()
+        from_date = (today - timedelta(days=7)).isoformat()
+        to_date = today.isoformat()
+        deadline = time.monotonic() + 10
+        cancel = threading.Event()
+        calls = []
+        post_url = tt_url("topic", to_date)
+
+        def fake_request(method, url, **kwargs):
+            calls.append((method, url, kwargs))
+            return {
+                "organic": [{"link": post_url}],
+                "results": [{"url": post_url}],
+                "web": {"results": [{"url": post_url}]},
+            }
+
+        monkeypatch.setattr(shortform_oss.http, "request", fake_request)
+        monkeypatch.delenv("LAST30DAYS_SHORTFORM_FRESHNESS", raising=False)
+        result = shortform_oss.discover_urls(
+            "tiktok", "topic",
+            {"LAST30DAYS_WEB_BACKEND": backend, "LAST30DAYS_SHORTFORM_FRESHNESS": freshness,
+             key: "dummy", **NATIVE},
+            13, deadline=deadline, cancel=cancel, from_date=from_date, to_date=to_date,
+        )
+
+        assert result == ([post_url], backend)
+        assert len(calls) == 1
+        _method, url, kwargs = calls[0]
+        assert kwargs["deadline_monotonic"] == deadline
+        assert kwargs["cancel"] is cancel
+        if backend == "serper":
+            assert kwargs["json_data"]["num"] == 13
+            assert kwargs["json_data"].get("tbs") == ("qdr:m" if freshness == "on" else None)
+            assert 1 <= kwargs["timeout"] <= 10
+        elif backend == "exa":
+            assert kwargs["json_data"]["numResults"] == 13
+            if freshness == "on":
+                assert kwargs["json_data"]["startPublishedDate"].startswith(from_date)
+            else:
+                assert "startPublishedDate" not in kwargs["json_data"]
+            assert kwargs["json_data"]["includeDomains"] == ["tiktok.com"]
+            assert 1 <= kwargs["timeout"] <= 10
+        else:
+            params = parse_qs(urlparse(url).query)
+            assert params["count"] == ["13"]
+            assert params["freshness"] == (["pm"] if freshness == "on" else ["1970-01-01to2099-12-31"])
+
+    @pytest.mark.parametrize("freshness", ["on", "off"])
+    def test_pinned_parallel_discovery_preserves_budget_window_and_count(self, monkeypatch, freshness):
+        today = datetime.now(timezone.utc).date()
+        from_date = (today - timedelta(days=7)).isoformat()
+        to_date = today.isoformat()
+        deadline = time.monotonic() + 30
+        cancel = threading.Event()
+        calls = []
+
+        def fake_request(method, url, **kwargs):
+            calls.append((method, url, kwargs))
+            return {"results": []}
+
+        monkeypatch.setattr(shortform_oss.http, "request", fake_request)
+        shortform_oss.discover_urls(
+            "tiktok", "topic",
+            {"LAST30DAYS_WEB_BACKEND": "parallel", "PARALLEL_API_KEY": "dummy",
+             "LAST30DAYS_SHORTFORM_FRESHNESS": freshness, **NATIVE},
+            13, deadline=deadline, cancel=cancel, from_date=from_date, to_date=to_date,
+        )
+
+        assert len(calls) == 1
+        _method, url, kwargs = calls[0]
+        assert url == "https://api.parallel.ai/v1/search"
+        assert kwargs["deadline_monotonic"] == deadline
+        assert kwargs["cancel"] is cancel
+        settings = kwargs["json_data"]["advanced_settings"]
+        assert settings["max_results"] == 13
+        assert settings["source_policy"]["after_date"] == (
+            from_date if freshness == "on" else "1970-01-01"
+        )
+
+    @pytest.mark.parametrize("freshness", ["on", "off"])
+    def test_pinned_parallel_mcp_discovery_preserves_budget_window_and_count(
+        self, monkeypatch, freshness,
+    ):
+        from lib import parallel_mcp
+
+        today = datetime.now(timezone.utc).date()
+        from_date = (today - timedelta(days=7)).isoformat()
+        to_date = today.isoformat()
+        deadline = time.monotonic() + 30
+        cancel = threading.Event()
+        calls = []
+
+        def fake_search(*args, **kwargs):
+            calls.append((args, kwargs))
+            return [], {}
+
+        monkeypatch.setattr(parallel_mcp, "search", fake_search)
+        shortform_oss.discover_urls(
+            "tiktok", "topic",
+            {"LAST30DAYS_WEB_BACKEND": "parallel-mcp", "PARALLEL_API_KEY": "dummy",
+             "LAST30DAYS_SHORTFORM_FRESHNESS": freshness, **NATIVE},
+            13, deadline=deadline, cancel=cancel, from_date=from_date, to_date=to_date,
+        )
+
+        assert len(calls) == 1
+        args, kwargs = calls[0]
+        assert args[1] == (
+            (from_date, to_date) if freshness == "on" else ("1970-01-01", "2099-12-31")
+        )
+        assert kwargs["count"] == 13
+        assert kwargs["deadline_monotonic"] == deadline
+        assert kwargs["cancel"] is cancel
+
+    def test_pinned_keyless_discovery_preserves_budget_and_count(self, monkeypatch):
+        deadline = time.monotonic() + 30
+        cancel = threading.Event()
+        calls = []
+
+        def fake_search(*args, **kwargs):
+            calls.append((args, kwargs))
+            return [], {}
+
+        monkeypatch.setattr(shortform_oss.web_search_keyless, "keyless_search", fake_search)
+        shortform_oss.discover_urls(
+            "tiktok", "topic", {"LAST30DAYS_WEB_BACKEND": "keyless", **NATIVE},
+            13, deadline=deadline, cancel=cancel,
+        )
+
+        assert len(calls) == 1
+        args, kwargs = calls[0]
+        assert args[3] == 13
+        assert kwargs["deadline_monotonic"] == deadline
+        assert kwargs["cancel"] is cancel
 
 
 class TestCreatorExpansion:

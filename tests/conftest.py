@@ -83,14 +83,6 @@ def pytest_configure(config):
 
 
 @pytest.fixture(autouse=True)
-def _threads_browser_installed():
-    """Threads' browser gate looks for Chromium/Chrome on disk; CI has none.
-    Tests that exercise the gate patch ``lib.threads._find_browser``."""
-    with mock.patch("lib.threads.browser_installed", return_value=True):
-        yield
-
-
-@pytest.fixture(autouse=True)
 def _isolated_config(tmp_path_factory, monkeypatch):
     """Start each test with empty config, stores, and project discovery inputs.
 
@@ -133,6 +125,18 @@ def _no_arctic_network():
     with mock.patch("lib.reddit_arctic.fetch_scores", return_value={}), \
          mock.patch("lib.reddit_arctic.fetch_listings", return_value=[]), \
          mock.patch("lib.reddit_arctic.fetch_post_comments", return_value=[]):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _no_podcasts_network():
+    """Prevent offline pipeline tests from launching live yt-dlp/VTT fetches
+    when a host plan backfills ``podcasts`` on machines with yt-dlp on PATH.
+    Adapter tests override this fixture."""
+    with mock.patch(
+        "lib.podcasts.search_podcasts",
+        return_value={"items": [], "error": None, "meta": {}},
+    ):
         yield
 
 
@@ -200,6 +204,17 @@ def _no_reddit_kept_thread_comments():
         "lib.reddit_keyless.enrich_source_items", side_effect=lambda items, **_kwargs: items,
     ):
         yield
+
+
+@pytest.fixture(autouse=True)
+def _treg_calls_are_paid(monkeypatch):
+    """treg tries ``<route>:free`` before the paid call on its free routes,
+    which would add a request to every recorded treg exchange. Default to the
+    paid call alone; the free calls' own tests in ``test_treg.py`` open the
+    routes again."""
+    from lib import treg
+
+    monkeypatch.setattr(treg, "FREE_ROUTES", frozenset())
 
 
 @pytest.fixture(autouse=True)

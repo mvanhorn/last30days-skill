@@ -230,6 +230,61 @@ def test_as_of_window_anchors_recency_and_drops_later_papers(monkeypatch):
     assert [item["title"] for item in items] == ["Window paper", "End day paper"]
 
 
+def test_as_of_excludes_revisions_after_the_utc_end_date(monkeypatch):
+    from lib import pipeline, schema
+
+    published = "2025-05-20T12:00:00Z"
+    first = dict(_entry("Original", published, summary="Original abstract."), updated=published)
+    revised = dict(
+        _entry(
+            "Revised",
+            published,
+            summary="Changed abstract.",
+            abs_url="https://arxiv.org/abs/2606.00001v2",
+        ),
+        id="http://arxiv.org/abs/2606.00001v2",
+        updated="2025-06-02T00:00:00Z",
+    )
+    entries = [
+        first,
+        revised,
+        dict(_entry("End day", published), updated="2025-06-01T23:59:59Z"),
+        _entry("Missing update", published),
+        dict(_entry("Invalid update", published), updated="not a date"),
+    ]
+    monkeypatch.setattr(
+        arxiv, "search_arxiv", lambda *_args, **_kwargs: {"results": entries}
+    )
+    items, _ = pipeline._retrieve_stream_impl(
+        topic="paper",
+        subquery=schema.SubQuery(
+            label="primary", search_query="paper", ranking_query="paper", sources=["arxiv"]
+        ),
+        source="arxiv",
+        config={},
+        depth="quick",
+        date_range=("2025-05-02", "2025-06-01"),
+        runtime=schema.ProviderRuntime(
+            reasoning_provider="none", planner_model="none", rerank_model="none"
+        ),
+        mock=False,
+    )
+
+    assert [item["title"] for item in items] == [
+        "Original", "End day", "Missing update", "Invalid update"
+    ]
+    assert items[0]["summary"] == "Original abstract."
+
+    latest = arxiv.parse_arxiv_response(
+        {"results": [revised]},
+        today=datetime(2025, 6, 2, tzinfo=timezone.utc),
+        to_date="2025-06-02",
+    )
+    assert [(item["summary"], item["date"]) for item in latest] == [
+        ("Changed abstract.", "2025-05-20")
+    ]
+
+
 def test_arxiv_retrieval_filters_before_relevance_limit(monkeypatch):
     from lib import pipeline, schema
 

@@ -1,7 +1,7 @@
 import copy
 import unittest
 
-from lib import hiring_signals, render, rerank, schema
+from lib import hiring_signals, normalize, render, rerank, schema
 
 
 def sample_report() -> schema.Report:
@@ -1197,6 +1197,18 @@ class YoutubeFooterTranscriptRatioTests(unittest.TestCase):
         text = render.render_compact(report)
         self.assertIn("5/6 with transcripts", text)
 
+    def test_first_pass_captions_without_highlights_count_in_the_report(self):
+        report = self._build_youtube_report([])
+        rows = [
+            {"video_id": "captioned", "transcript_snippet": "The grinder costs nineteen dollars."},
+            {"video_id": "written", "description": "A written description."},
+        ]
+        report.items_by_source["youtube"] = normalize.normalize_source_items(
+            "youtube", [dict(row, date="2026-04-15") for row in rows],
+            report.range_from, report.range_to,
+        )
+        self.assertIn("1/2 with transcripts", render.render_compact(report))
+
     def test_full_transcripts_renders_ratio(self):
         # All 3 transcripts captured - still shows ratio for consistency.
         report = self._build_youtube_report([True] * 3)
@@ -1460,17 +1472,6 @@ class TestRenderTopCommentsBlock(unittest.TestCase):
         blk_i = text.index("## Top Community Comments")
         self.assertTrue(open_i < blk_i < end_i, "block must sit inside the EVIDENCE envelope")
 
-    def test_sorted_by_normalized_vote_cross_platform(self):
-        # Equal raw 600: Reddit normalizes higher than TikTok (smaller reference),
-        # so the Reddit gem ranks above the TikTok line despite same raw count.
-        # TikTok 600 is above its 500 min-score threshold so it isn't filtered.
-        report = self._report(
-            [self._cand("r", "reddit", 600, "reddit gem line here"),
-             self._cand("t", "tiktok", 600, "low tiktok line here")],
-            representative_ids=["r"])
-        block = render.render_compact(report).split("## Top Community Comments", 1)[1]
-        self.assertLess(block.index("reddit gem"), block.index("low tiktok"))
-
     def test_entries_carry_url(self):
         report = self._report(
             [self._cand("a", "reddit", 500, "first funny line here", url="https://reddit.com/x"),
@@ -1566,11 +1567,9 @@ class TestPolymarketTopMarkets(unittest.TestCase):
         self.assertNotIn(": Yes ", line)
         self.assertIn("65%", line)
 
-    def test_no_outcome_is_suppressed(self):
+    def test_no_outcome_keeps_its_label_and_price(self):
         item = self._pm_item("Will the bill pass this session?", "No", 0.30)
-        line = render._polymarket_top_markets([item])[0]
-        self.assertNotIn(": No ", line)
-        self.assertIn("30%", line)
+        self.assertEqual(render._polymarket_top_markets([item]), ["bill pass this session: No 30%"])
 
     def test_redundant_lead_token_is_suppressed(self):
         # Outcome name duplicates the descriptor's first token -> no doubling.

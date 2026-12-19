@@ -10,6 +10,7 @@ Competitor mode uses the local engine only. Follow the research runbook's backen
 
 **With host web search, use the four-step protocol:**
 1. **Discover peers** via WebSearch, inside the pre-engine isolated web search dispatch from the research runbook: `"{topic} competitors"` / `"{topic} alternatives"`. Pick N=2 by default (match the flag's default), N=argument value if the user passed `--competitors=N`.
+   Count each product once. If two discovered names might be a former name and a current name, use the product's official announcement or documentation to verify the relationship before choosing peers. Use the name in effect for the requested period. A shared vendor, a similar name, or the same website can describe distinct products. Use a clearly repeated long name to resolve a shorthand within that article.
 2. **Run Step 0.55 for the main topic AND each peer** — same protocol you use for a single-entity topic, just N times. X handle, subreddits, GitHub, news context, per entity.
 3. **Build the vs-topic string**: `"{main} vs {peer1} vs {peer2}"`.
 4. **Invoke the engine** with the vs-topic and a JSON-encoded `--competitors-plan` file covering both peers, plus outer `--x-handle`/`--subreddits`/`--github-*` values captured and passed as quoted shell data for the main topic. Main-topic plan entries do not override those outer targeting flags. A per-entity `x_posts` envelope entry is the explicit exception, including for the main entity. A peer's entry may carry its own `polymarket_hints` (research runbook Step 0.75); the main topic's hints stay in `--plan`, and neither its hints nor `--polymarket-keywords` reach a peer.
@@ -27,6 +28,12 @@ Competitor mode uses the local engine only. Follow the research runbook's backen
 **Why --competitors-plan over --competitors-list on web-search hosts:** without per-entity handles/subs, peer sub-runs can produce visibly thinner evidence than the main topic. The Resolved Entities block in stdout makes the gap visible. Dashes on a host with web search mean Step 0.55 needs another pass; dashes on a host without it may mean no resolver was configured.
 
 **Engine-internal auto-resolve:** if the engine detects BRAVE_API_KEY / EXA_API_KEY / SERPER_API_KEY / PARALLEL_API_KEY, it runs its own per-entity `resolve.auto_resolve()` before each sub-run. A hosting model with web search does not need those keys for its own Step 0.55; hosts without web search and headless cron/CI runs use this engine fallback. When `EXA_API_KEY` is set and the topic resolved as a company, competitor discovery queries Exa's `company` category first (even if Brave is the general web backend) and fills any remaining slots from keyword SERPs. Person, artist, programming-language, and operating-system topics skip that index even if Exa filled their official site. A product company named after its app (or a food/occupation homonym) does not.
+
+The keyword fallback prioritizes names in comparison headlines when another host also compares a participant or names two of them together. For a named topic it follows comparisons linked by shared participants. Excerpts can supply additional choices when independent hosts suggest them. The engine can return fewer peers than requested. With sparse results it keeps its frequency ranking and breaks ties in query order.
+
+Automatic discovery can count two established names as one when a returned title or excerpt explicitly identifies a rename. It uses the existing search responses and keeps separate labels when the evidence is missing or contradictory.
+
+Past `--as-of` searches use the requested keyword window. They skip today's Exa company index and undated HTML fallback results. A historical rename needs a dated result in the window.
 
 OpenRouter and Perplexity credentials do not enable engine auto-resolve or peer discovery. Their paid Perplexity source remains a separate opt-in. Without a supported search API key, use host web search or supply named peers; the engine's keyless general-web floor does not enable automatic peer discovery.
 

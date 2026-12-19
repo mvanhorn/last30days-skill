@@ -51,13 +51,10 @@ KEYLESS_BACKEND = "keyless"
 
 _DDG_HTML_URL = "https://html.duckduckgo.com/html/"
 
-# Floor-tier relevance: below the paid backends' 0.8 so fusion prefers paid/native
-# results when both are present.
 _KEYLESS_RELEVANCE = 0.6
 
 _MAX_SERP_BYTES = 2 * 1024 * 1024
 _MAX_SEARXNG_BYTES = 2 * 1024 * 1024
-# With a result filter, how many rows are looked at before giving up.
 _MAX_SEARXNG_SCANNED = 100
 
 _BLOCKED_SEARXNG_HOSTS = frozenset({
@@ -98,7 +95,6 @@ _RELATIVE_AGE_RE = re.compile(
 _UNIT_DAYS = {"minute": 0, "hour": 0, "day": 1, "week": 7, "month": 30, "year": 365}
 _ABSOLUTE_DATE_FORMATS = ("%b %d, %Y", "%B %d, %Y")
 
-# Freshness filters per rung: Brave ``tf``, DuckDuckGo ``df``, Startpage ``with_date``.
 _FRESHNESS = {
     "day": ("pd", "d", "d"),
     "week": ("pw", "w", "w"),
@@ -120,7 +116,6 @@ ERROR = "error"
 THROTTLED = "throttled"
 BLOCKED = "blocked"
 SKIPPED = "skipped"
-# States that take a rung out of the run.
 _DOWN = frozenset({THROTTLED, BLOCKED})
 
 
@@ -138,7 +133,6 @@ class RungHealth:
 
     def record(self, rung: str, state: str) -> None:
         with self._lock:
-            # A rung already down stays down for the run.
             if self._states.get(rung) not in _DOWN:
                 self._states[rung] = state
 
@@ -183,8 +177,6 @@ def reset_rung_health() -> None:
 
 
 def _domain(url: str) -> str:
-    # Normalize identically to grounding._domain (strip + lowercase) so keyless
-    # and paid results dedupe/group consistently by source_domain.
     try:
         return urlparse(url).netloc.strip().lower()
     except (ValueError, AttributeError):
@@ -447,8 +439,6 @@ def keyless_search(
             if not RUNG_HEALTH.usable(rung):
                 tried[rung] = SKIPPED
                 continue
-            # A DuckDuckGo anomaly block (202 challenge page on a datacenter IP)
-            # falls through to Startpage, which still serves organic results there.
             items, state = search(query, count, freshness, **bound)
             if accept_result is not None and items:
                 items = [item for item in items if accept_result(item)]
@@ -468,13 +458,8 @@ def keyless_search(
                     query, count, searxng_url, accept_result=accept_result,
                     outcome=searxng_outcome, **bound,
                 )
-                # Reported on its own key so that ``keyless_rungs`` and the shared rung
-                # health stay the HTML rungs only.
                 searxng_state = searxng_outcome.get("state")
                 used = "searxng"
-    # These backends never return a publish date, so normalize's grounding
-    # require_date would drop every result. Keep undated links only when the
-    # window reaches today; a historical window can't vouch for them.
     if date_range[1] >= datetime.now(timezone.utc).date().isoformat():
         for item in items:
             item["metadata"] = {"date_window_basis": "keyless_current"}
@@ -742,10 +727,6 @@ def parse_ddg(text: str, count: int) -> list[dict]:
         title = _strip_html(raw_title)
         items.append(_to_item(len(items), title, target, snippet))
     return items
-
-
-def _search_startpage(query: str, count: int, freshness: Optional[str] = None) -> list[dict]:
-    return _startpage_rung(query, count, freshness)[0]
 
 
 def _startpage_rung(

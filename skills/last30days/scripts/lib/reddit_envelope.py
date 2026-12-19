@@ -43,7 +43,7 @@ import sys
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Iterable, Optional
+from typing import Any, BinaryIO, Callable, Iterable, Optional
 from urllib.parse import urlsplit
 
 try:
@@ -57,15 +57,12 @@ from .reddit_refs import UNKNOWN, ThreadRef, canonical_thread
 SCHEMA = "last30days-reddit-threads/1"
 STDIN = "-"
 
-# Input bounds. Named so the runbook and the receipts can quote them.
 MAX_BYTES = 1024 * 1024
 MAX_ENTRIES = 1000
 MAX_THREADS = 50
 MAX_FIELD_CHARS = 2048
 
 ENTRY_FIELDS = frozenset({"url", "id"})
-# Counters, in receipt order. The first group is judged when the file is
-# read; the last three after the engine hydrated the threads.
 COUNTERS = (
     "non-reddit",
     "redirect",
@@ -85,9 +82,6 @@ _REMEDY = (
     "without --reddit-threads."
 )
 
-# Directories the envelope must never be read from: the engine's own config
-# dir (which holds .env) and the usual credential stores. Checked after
-# realpath so a symlink cannot reach in.
 _CREDENTIAL_STORES = (
     "~/.config/last30days",
     "~/.config/gh",
@@ -208,8 +202,6 @@ class Envelope:
             line += "; notes: " + "; ".join(self.notes)
         return line
 
-    # -- internals --------------------------------------------------------
-
     def _hydrate(
         self,
         *,
@@ -227,14 +219,11 @@ class Envelope:
         try:
             hydrator = session_hydrator()
             extra = {"session_hydrator": hydrator} if hydrator is not None else {}
-            # No window and no comments yet: the window is judged here so the
-            # out-of-window count is honest, and comment slots go only to
-            # threads that stay.
             hydrated = reddit_hydrate.hydrate(
                 self.refs, topic=self.topic, depth=depth, comments=False,
                 deadline=deadline, **extra,
             )
-        except Exception as exc:  # the host lane must never break the Reddit stream
+        except Exception as exc:
             _log(f"host thread hydration failed: {type(exc).__name__}")
             return "", ""
         in_window: list[dict] = []
@@ -254,7 +243,7 @@ class Envelope:
         if kept and arctic_state not in ("down", "throttled"):
             try:
                 reddit_hydrate.attach_comments(kept, depth, deadline)
-            except Exception as exc:  # comments are a bonus, never a failure
+            except Exception as exc:
                 _log(f"host thread comments failed: {type(exc).__name__}")
         for item in kept:
             item["topic_bar"] = True
@@ -293,10 +282,6 @@ class Envelope:
             self._routes.setdefault(self._subqueries[best][0], []).append(item)
 
 
-# ---------------------------------------------------------------------------
-# Lane context: the pipeline opens it around one Reddit stream call
-# ---------------------------------------------------------------------------
-
 _current: contextvars.ContextVar[Optional[tuple[Envelope, str]]] = contextvars.ContextVar(
     "last30days_reddit_envelope", default=None,
 )
@@ -314,11 +299,6 @@ def lane(envelope: Optional[Envelope], label: str = ""):
 
 def current() -> Optional[tuple[Envelope, str]]:
     return _current.get()
-
-
-# ---------------------------------------------------------------------------
-# Reader
-# ---------------------------------------------------------------------------
 
 
 def _log(msg: str) -> None:
@@ -485,10 +465,12 @@ def _entry_ref(entry: Any, counters: dict[str, int]) -> Optional[ThreadRef]:
     return ref
 
 
-def _read_bytes(raw_path: str, fail: Callable[[str], EnvelopeContractError]) -> bytes:
+def _read_bytes(
+    raw_path: str, fail: Callable[[str], EnvelopeContractError], stdin: BinaryIO | None = None,
+) -> bytes:
     if raw_path == STDIN:
         try:
-            stream = sys.stdin.buffer
+            stream = sys.stdin.buffer if stdin is None else stdin
             data = stream.read(MAX_BYTES + 1)
         except (OSError, AttributeError, ValueError) as exc:
             raise fail(f"cannot be read ({type(exc).__name__})") from None
@@ -507,7 +489,7 @@ def _read_bytes(raw_path: str, fail: Callable[[str], EnvelopeContractError]) -> 
         raise fail("is inside a configuration or credential directory")
     try:
         info = _stat(real)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         raise fail(f"cannot be read ({type(exc).__name__})") from None
     if not stat.S_ISREG(info.st_mode):
         raise fail("is not a regular file")
@@ -523,8 +505,6 @@ def _read_bytes(raw_path: str, fail: Callable[[str], EnvelopeContractError]) -> 
         | getattr(os, "O_CLOEXEC", 0)
     )
     try:
-        # Open without following a raced symlink or blocking on a raced FIFO,
-        # then confirm the opened descriptor is the same regular file.
         fd = os.open(real, open_flags)
         handle = None
         try:
@@ -557,7 +537,7 @@ def _read_bytes(raw_path: str, fail: Callable[[str], EnvelopeContractError]) -> 
     return data
 
 
-def read(path: str | os.PathLike[str], topic: str) -> Envelope:
+def read(path: str | os.PathLike[str], topic: str, *, stdin: BinaryIO | None = None) -> Envelope:
     """Validate a ``--reddit-threads`` file (or ``-`` for stdin) for this run.
 
     ``topic`` is the run topic. Raises ``EnvelopeContractError`` (exit 2) for
@@ -569,7 +549,7 @@ def read(path: str | os.PathLike[str], topic: str) -> Envelope:
         where = "on stdin" if raw_path == STDIN else raw_path
         return EnvelopeContractError(f"--reddit-threads file {where} {what}. {_REMEDY}")
 
-    data = _read_bytes(raw_path, fail)
+    data = _read_bytes(raw_path, fail, stdin)
     digest = hashlib.sha256(data).hexdigest()
     try:
         payload = json.loads(data.decode("utf-8"))

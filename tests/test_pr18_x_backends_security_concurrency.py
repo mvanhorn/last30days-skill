@@ -15,6 +15,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -242,6 +243,19 @@ class TestHigh136GrokAuditOidcAuthMode:
                 recorded_auths = {r["authorization"] for r in fixture.requests}
             assert recorded_auths == {f"Bearer oidc-jwt-{i}" for i in range(worker_count)}
 
+    def test_fixture_servers_backlog_fits_concurrent_probes(self, monkeypatch):
+        listen = socket.socket.listen
+        backlogs = {}
+
+        def record_listen(server_socket, backlog):
+            listen(server_socket, backlog)
+            backlogs[server_socket] = backlog
+
+        monkeypatch.setattr(socket.socket, "listen", record_listen)
+        with grok_audit._Fixture([]) as fixture:
+            assert backlogs[fixture._api.socket] >= 12
+            assert backlogs[fixture._proxy.socket] >= 12
+
 
 # ---------------------------------------------------------------------------
 # HIGH-137: grok_x raw CLI stderr/stdout secret leakage & auth detection
@@ -426,9 +440,6 @@ class TestHigh137GrokXCliErrorHandling:
 
 
 class TestHigh138GrokXThreadSafety:
-    def test_no_module_global_last_rejection_state(self):
-        assert not hasattr(grok_x, "_LAST_REJECTION")
-
     def test_early_returns_never_retain_stale_rejection_reason(self):
         items, reason = grok_x._parse_x_response_with_reason(
             {"text": _grok_block(OUT_WINDOW_ID, created="Fri, 15 Aug 2025 00:59:58 GMT")},

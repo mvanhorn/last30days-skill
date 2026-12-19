@@ -305,6 +305,26 @@ pub(crate) fn round_2(value: f64) -> f64 {
     (value * 100.0).round_ties_even() / 100.0
 }
 
+fn hashtag_boundaries(tag: &str) -> BTreeSet<usize> {
+    let mut boundaries = BTreeSet::new();
+    let mut offset = 0;
+    let mut previous_lower = false;
+    let mut chars = tag.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '_' {
+            boundaries.extend([offset, offset + 1]);
+        } else if offset > 0
+            && ch.is_uppercase()
+            && (previous_lower || chars.peek().is_some_and(|next| next.is_lowercase()))
+        {
+            boundaries.insert(offset);
+        }
+        previous_lower = ch.is_lowercase();
+        offset += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
+    }
+    boundaries
+}
+
 /// Computes a query-centric relevance score in `[0.0, 1.0]` (`0.5` for empty queries).
 pub fn token_overlap_relevance(query: &PreparedQuery, text: &str, hashtags: &[String]) -> f64 {
     let combined_owned;
@@ -326,11 +346,33 @@ pub fn token_overlap_relevance(query: &PreparedQuery, text: &str, hashtags: &[St
     let mut t_tokens = tokenize(combined);
 
     if !hashtags.is_empty() {
-        for tag in hashtags {
-            let tag_lower = tag.to_lowercase();
+        let tags: Vec<_> = hashtags.iter().map(|tag| tag.to_lowercase()).collect();
+        for (raw, tag) in hashtags.iter().zip(&tags) {
+            let boundaries = if raw.contains('_') || raw != tag {
+                hashtag_boundaries(raw)
+            } else {
+                BTreeSet::new()
+            };
             for qt in &query.q_tokens {
-                if tag_lower.contains(qt.as_str()) && qt.as_str() != tag_lower.as_str() {
+                if qt != tag
+                    && (tag.starts_with(qt)
+                        || tag.ends_with(qt)
+                        || boundaries.iter().any(|&start| {
+                            let end = start + qt.len();
+                            boundaries.contains(&end) && tag.get(start..end) == Some(qt.as_str())
+                        }))
+                {
                     t_tokens.insert(qt.clone());
+                }
+            }
+        }
+        let words = query.normalized_phrase.split_whitespace();
+        for (left, right) in words.clone().zip(words.skip(1)) {
+            if query.q_tokens.contains(left) && query.q_tokens.contains(right) {
+                let joined = format!("{left}{right}");
+                if tags.iter().any(|tag| tag.contains(&joined)) {
+                    t_tokens.insert(left.to_owned());
+                    t_tokens.insert(right.to_owned());
                 }
             }
         }

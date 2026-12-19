@@ -3,24 +3,11 @@
 from __future__ import annotations
 
 import math
-from datetime import date, datetime, timezone
+import re
 from typing import Any
 from urllib.parse import urlparse
 
-from . import dates, schema, x_envelope
-
-
-def _parse_iso_day(value: str | None) -> str | None:
-    text = str(value or "").strip()
-    if not text:
-        return None
-    try:
-        if len(text) == 10:
-            return date.fromisoformat(text).isoformat()
-        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
-        return (dt.astimezone(timezone.utc) if dt.tzinfo else dt).date().isoformat()
-    except ValueError:
-        return None
+from . import dates, reddit_enrich, schema, x_envelope
 
 
 def _matched_date_in_window(
@@ -33,11 +20,11 @@ def _matched_date_in_window(
         return False
     if not from_date and not to_date:
         return True
-    iso = _parse_iso_day(text)
+    iso = dates.iso_day(text)
     if not iso:
         return False
-    start = _parse_iso_day(from_date) if from_date else None
-    end = _parse_iso_day(to_date) if to_date else None
+    start = dates.iso_day(from_date) if from_date else None
+    end = dates.iso_day(to_date) if to_date else None
     if start and iso < start:
         return False
     if end and iso > end:
@@ -64,11 +51,10 @@ def filter_by_date_range(
             ):
                 filtered.append(item)
             continue
-        if item.published_at < from_date or item.published_at > to_date:
-            # A Reddit comment-search hit stays when the comment it matched is
-            # in the window, even on an older thread (the thread date is kept).
+        published_day = dates.iso_day(item.published_at)
+        if published_day is None or not from_date <= published_day <= to_date:
             matched = str((item.metadata or {}).get("matched_comment_date") or "")
-            if not (matched and from_date <= matched <= to_date):
+            if not _matched_date_in_window(matched, from_date, to_date):
                 continue
         filtered.append(item)
     return filtered
@@ -87,6 +73,7 @@ def normalize_source_items(
         "reddit": _normalize_reddit,
         "x": _normalize_x,
         "youtube": _normalize_youtube,
+        "podcasts": _normalize_podcasts,
         "tiktok": lambda s, i, idx, fd, td: _normalize_shortform_video(
             s, i, idx, fd, td, "TK", "TikTok post"
         ),
@@ -117,6 +104,7 @@ def normalize_source_items(
         "digg": _normalize_digg,
         "arxiv": _normalize_arxiv,
         "techmeme": _normalize_techmeme,
+        "news_rss": _normalize_news_rss,
         "trustpilot": _normalize_trustpilot,
         "amazon": _normalize_amazon,
         "meta_ads": _normalize_meta_ads,
@@ -136,15 +124,8 @@ def normalize_source_items(
         for index, item in enumerate(items)
     ]
     if source == "arxiv":
-        # The adapter owns arXiv's 365-day recency contract. Applying the
-        # report window again here drops relevant papers the adapter accepted.
         return normalized
     if source == "jobs":
-        # A careers board is a snapshot of CURRENTLY OPEN roles. An open posting
-        # is current evidence regardless of when it was posted, so date-windowing
-        # it drops still-open roles (the "Founding Research Scientist, Human
-        # Simulation" miss: 26 open roles filtered to 3 by a 30-day window).
-        # Keep the full board; recency is annotated, not used to drop.
         return normalized
     require_date = source == "grounding"
     filtered = filter_by_date_range(
@@ -152,27 +133,71 @@ def normalize_source_items(
     )
     if filtered:
         return filtered
-    # For evergreen_ok, YouTube search keeps out-of-window videos when fewer
-    # than 3 are recent, then pays for transcripts. A second hard date filter
-    # here dropped those transcribed items to zero (#1043). Keep
-    # transcript-backed retrieved items instead of paying for transcripts that
-    # never appear in the brief. Metadata-only / caption-failed videos are not
-    # that rescue. Recent modes (strict_recent / balanced_recent) get no
-    # rescue: years-old videos on a recent topic are noise, not evidence.
-    if freshness_mode == "evergreen_ok" and source == "youtube" and normalized:
+    if freshness_mode == "evergreen_ok" and source in ("youtube", "podcasts") and normalized:
+        pool = (
+            [item for item in normalized if not item.published_at or item.published_at <= to_date]
+            if source == "podcasts"
+            else normalized
+        )
         transcribed = [
-            item for item in normalized if str(item.snippet or "").strip()
+            item for item in pool if str(item.snippet or "").strip()
         ]
         if transcribed:
             if require_date:
                 dated = [item for item in transcribed if item.published_at]
                 return dated or transcribed
             return transcribed
-    if freshness_mode == "evergreen_ok" and source == "youtube":
+    if freshness_mode == "evergreen_ok" and source in ("youtube", "podcasts"):
+        pool = (
+            [item for item in normalized if not item.published_at or item.published_at <= to_date]
+            if source == "podcasts"
+            else normalized
+        )
         if require_date:
-            return [item for item in normalized if item.published_at]
-        return normalized
+            return [item for item in pool if item.published_at]
+        return pool
+    if source == "podcasts" and normalized:
+        fallback = [
+            item for item in normalized
+            if (item.metadata or {}).get("evergreen_fallback") is True
+            and (not item.published_at or item.published_at <= to_date)
+        ]
+        if fallback:
+            return fallback
     return filtered
+
+
+def _comment_score(value: Any) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def select_text_comments(
+    rows: object,
+    limit: int,
+    *,
+    like_key: str | None = None,
+    text_keys: tuple[str, ...] = ("text",),
+) -> list[tuple[dict[str, Any], str]]:
+    """Select nonblank replies in provider order, or by descending likes with stable ties."""
+    if not isinstance(rows, list) or limit <= 0:
+        return []
+    selected = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        for key in text_keys:
+            text = row.get(key)
+            if isinstance(text, str) and (text := text.strip()):
+                selected.append((row, text))
+                break
+        if like_key is None and len(selected) == limit:
+            return selected
+    if like_key is not None:
+        selected.sort(key=lambda entry: _comment_score(entry[0].get(like_key)), reverse=True)
+    return selected[:limit]
 
 
 def _remap_comments(
@@ -205,10 +230,7 @@ def _remap_comments(
         if score is None and preserve_absent_score:
             normalized_score = None
         else:
-            try:
-                normalized_score = int(score or 0)
-            except (TypeError, ValueError):
-                normalized_score = 0
+            normalized_score = _comment_score(score)
         entry: dict[str, Any] = {
             "score": normalized_score,
             "excerpt": str(excerpt or "")[:400],
@@ -217,8 +239,6 @@ def _remap_comments(
         }
         if raw_c.get("url"):
             entry["url"] = str(raw_c["url"])
-        # Whether the item's own author wrote the comment, where the source
-        # said so. A comment stored without the key is unknown.
         if isinstance(raw_c.get("is_uploader"), bool):
             entry["is_uploader"] = raw_c["is_uploader"]
         out.append(entry)
@@ -320,7 +340,7 @@ def _normalize_stocktwits(
         relevance_hint=item.get("relevance", 0.7),
         why_relevant=str(item.get("why_relevant") or ""),
         snippet=str(item.get("snippet") or "")[:400],
-        metadata=meta,  # carries sentiment + symbol-level bull/bear aggregate
+        metadata=meta,
     )
 
 
@@ -369,6 +389,7 @@ def _normalize_reddit(
     from_date: str,
     to_date: str,
 ) -> schema.SourceItem:
+    item = reddit_enrich.comments_through(item, to_date)
     top_comments = item.get("top_comments") or []
     comment_text = _join_comment_excerpts(top_comments, "excerpt")
     post_author = str(item.get("author") or "").strip()
@@ -400,20 +421,12 @@ def _normalize_reddit(
         metadata={
             "top_comments": top_comments,
             "comment_insights": item.get("comment_insights") or [],
-            # Preserve the OP username for post-normalization comment enrichment
-            # while keeping SourceItem.author = None on Reddit items.
             **({"post_author": post_author} if post_author else {}),
-            # Where the score and the comments came from (reddit_refs labels),
-            # so a merge keeps the live score and render can say "score pending".
             **{
                 key: item[key]
                 for key in ("engagement_source", "comments_source")
                 if item.get(key)
             },
-            # The comment a logged-in comment search matched: its date keeps
-            # an older thread in the window, and render labels it. Never attach
-            # a reply outside the requested [from_date, to_date] window (e.g.,
-            # post-cutoff replies in an --as-of run).
             **(
                 {
                     "matched_comment_date": str(item["matched_comment"]["date"]).strip(),
@@ -436,10 +449,6 @@ def _normalize_x(
     from_date: str,
     to_date: str,
 ) -> schema.SourceItem:
-    # X returns post text HTML-escaped ("Tom &amp; Jerry"). Use x_envelope's
-    # guarded unescape + control-char stripping + markup defanging so oversized
-    # numeric entities cannot crash normalization and encoded tokens cannot
-    # bypass sanitization.
     text = x_envelope._clean_text(str(item.get("text") or "")).strip()
     mentioned = item.get("mentioned_handles") or []
     return _source_item(
@@ -469,9 +478,6 @@ def _normalize_jobs(
     title = str(item.get("title") or "").strip()
     department = str(item.get("department") or "").strip()
     location = str(item.get("location") or "").strip()
-    # The body keeps the reader's paragraph breaks (``description_blocks``) so
-    # Hiring Signals can split company text from role text even when an HTML
-    # paragraph has no ending punctuation; the snippet stays the flat text.
     blocks = str(item.get("description_blocks") or "").strip()
     body = "\n".join(
         part for part in [title, department, location, blocks or description] if part
@@ -514,17 +520,17 @@ def _normalize_youtube(
     from_date: str,
     to_date: str,
 ) -> schema.SourceItem:
-    transcript = str(item.get("transcript_snippet") or "").strip()
+    raw_transcript = item.get("transcript_snippet")
+    transcript = raw_transcript.strip() if isinstance(raw_transcript, str) else ""
     description = str(item.get("description") or "").strip()
     title = str(item.get("title") or "").strip()
     highlights = item.get("transcript_highlights") or []
     metadata: dict[str, Any] = {}
+    if transcript:
+        metadata["transcript_snippet"] = transcript
     if highlights:
         metadata["transcript_highlights"] = highlights
     if item.get("captions_disabled"):
-        # Surfaced for quality_nudge: uploader disabled captions, so this
-        # video should be subtracted from the degraded-transcript-ratio
-        # denominator (it was never going to produce a transcript).
         metadata["captions_disabled"] = True
     metadata["top_comments"] = _remap_comments(
         item.get("top_comments") or [],
@@ -548,6 +554,95 @@ def _normalize_youtube(
     )
 
 
+def _normalize_podcasts(
+    source: str,
+    item: dict[str, Any],
+    index: int,
+    from_date: str,
+    to_date: str,
+) -> schema.SourceItem:
+    transcript = str(item.get("transcript_snippet") or "").strip()
+    description = str(item.get("description") or "").strip()
+    title = str(item.get("title") or "").strip()
+    video_id = str(item.get("video_id") or item.get("id") or "").strip()
+    canonical_url = (
+        f"https://www.youtube.com/watch?v={video_id}"
+        if video_id and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", video_id)
+        else str(item.get("url") or "")
+    )
+    chapters = [ch for ch in (item.get("chapters") or []) if isinstance(ch, dict)]
+    chapter_titles = " ".join(str(ch.get("title") or "").strip() for ch in chapters if ch.get("title"))
+    ts_highlights = [h for h in (item.get("timestamped_highlights") or []) if isinstance(h, dict)]
+    plain_highlights = [
+        str(h) for h in (item.get("transcript_highlights") or []) if isinstance(h, str) and h.strip()
+    ]
+    if not plain_highlights and ts_highlights:
+        plain_highlights = [
+            str(h.get("text") or "").strip()
+            for h in ts_highlights
+            if h.get("text") and not h.get("chapter_only")
+        ]
+
+    snippet_text = str(item.get("snippet") or "").strip()
+    if not snippet_text and ts_highlights:
+        top = ts_highlights[0]
+        ts_lbl = str(top.get("timestamp") or "").strip()
+        ch_lbl = str(top.get("chapter") or "").strip()
+        prefix = f"[{ts_lbl}{f' - {ch_lbl}' if ch_lbl else ''}] " if ts_lbl else ""
+        snippet_text = f"{prefix}{top.get('text') or ''}".strip()
+    if not snippet_text:
+        snippet_text = transcript[:400] or description[:400]
+
+    raw_eng = item.get("engagement") or {}
+    engagement = {
+        k: v for k, v in raw_eng.items()
+        if k in ("views", "likes", "comments") and isinstance(v, (int, float)) and not isinstance(v, bool)
+    }
+
+    metadata: dict[str, Any] = {}
+    if video_id:
+        metadata["video_id"] = video_id
+    duration = item.get("duration") or item.get("duration_seconds")
+    if isinstance(duration, (int, float)) and duration > 0:
+        metadata["duration_seconds"] = int(duration)
+    if chapters:
+        metadata["chapters"] = chapters
+    if plain_highlights:
+        metadata["transcript_highlights"] = plain_highlights
+    if ts_highlights:
+        metadata["timestamped_highlights"] = ts_highlights
+    if transcript:
+        metadata["transcript_snippet"] = transcript
+    if item.get("has_transcript"):
+        metadata["has_transcript"] = True
+    if item.get("evergreen_fallback"):
+        metadata["evergreen_fallback"] = True
+    metadata["top_comments"] = _remap_comments(
+        item.get("top_comments") or [],
+        score_keys=("score", "likes"),
+        excerpt_keys=("excerpt", "text"),
+    )
+
+    body = "\n".join(
+        part for part in [title, chapter_titles, snippet_text, description, transcript] if part
+    )
+    return _source_item(
+        item_id=video_id or f"POD{index + 1}",
+        source=source,
+        title=title,
+        body=body,
+        url=canonical_url,
+        author=str(item.get("channel_name") or ""),
+        published_at=item.get("date"),
+        date_confidence=_date_confidence(item, from_date, to_date, default="high"),
+        engagement=engagement,
+        relevance_hint=item.get("relevance", 0.5),
+        why_relevant=str(item.get("why_relevant") or ""),
+        snippet=snippet_text,
+        metadata=metadata,
+    )
+
+
 def _normalize_shortform_video(
     source: str,
     item: dict[str, Any],
@@ -560,6 +655,13 @@ def _normalize_shortform_video(
     """Shared normalizer for TikTok and Instagram (identical structure)."""
     caption = str(item.get("caption_snippet") or "").strip()
     text = str(item.get("text") or "").strip()
+    media = {}
+    kind = item.get("instagram_media_type")
+    if source == "instagram" and kind in ("photo", "carousel", "video", "reel"):
+        default_title = f"Instagram {kind}"
+        media["instagram_media_type"] = kind
+        if kind == "carousel" and item.get("carousel_media_count"):
+            media["carousel_media_count"] = item["carousel_media_count"]
     return _source_item(
         item_id=str(item.get("id") or f"{id_prefix}{index + 1}"),
         source=source,
@@ -574,18 +676,12 @@ def _normalize_shortform_video(
         why_relevant=str(item.get("why_relevant") or ""),
         snippet=caption,
         metadata={
+            **media,
             "hashtags": item.get("hashtags") or [],
-            # True only when the snippet is a spoken-word transcript, not the
-            # written description fetch_captions starts from.
             "spoken_caption": bool(item.get("caption_is_transcript")),
-            # Found by the host's own web search (--shortform-urls); the
-            # footer names that lane.
             "host_search": bool(item.get("_host_found")),
             "top_comments": _remap_comments(
                 item.get("top_comments") or [],
-                # Instagram comments use comment_like_count as the vote field
-                # (ScrapeCreators /v2/instagram/post/comments); digg_count/likes
-                # kept for shape compatibility.
                 score_keys=("score", "comment_like_count", "digg_count", "likes"),
                 excerpt_keys=("excerpt", "text"),
             ),
@@ -733,10 +829,6 @@ def _normalize_hackernews(
     from_date: str,
     to_date: str,
 ) -> schema.SourceItem:
-    # HN comments arrive as {author, text, points}; downstream code keys on
-    # score/excerpt, so remap here exactly as the YouTube and TikTok normalisers
-    # do. Without this the per-source floor in render._top_comments_list reads a
-    # `score` that is never present and rejects every HN comment.
     top_comments = _remap_comments(
         item.get("top_comments") or [],
         score_keys=("points", "score"),
@@ -840,7 +932,7 @@ def _normalize_digg(
         source=source,
         title=title or f"Digg cluster {index + 1}",
         body=body,
-        url=str(item.get("url") or f"https://di.gg/ai/{cluster_url_id}"),
+        url=str(item.get("url") or f"https://digg.com/ai/{cluster_url_id}"),
         author="",
         container="Digg",
         published_at=item.get("date"),
@@ -929,6 +1021,56 @@ def _normalize_techmeme(
     )
 
 
+def _normalize_news_rss(
+    source: str,
+    item: dict[str, Any],
+    index: int,
+    from_date: str,
+    to_date: str,
+) -> schema.SourceItem:
+    """Normalizer for mainstream news & OPML RSS stories (news-rss-pp-cli).
+
+    Uses the headline as title and the article summary (or truncated newsletter
+    body) as body/snippet. Publisher sits in author/container, and multi-outlet
+    corroboration count + outlets travel in metadata.
+    """
+    title = str(item.get("title") or "").strip()
+    summary = str(item.get("summary") or "").strip()
+    publisher = str(item.get("publisher") or "").strip()
+    domain = str(item.get("publisher_domain") or "").strip()
+    body = summary if summary and summary != title else title
+    raw_cluster = item.get("cluster_count")
+    try:
+        cluster_count = max(1, int(raw_cluster)) if raw_cluster is not None else 1
+    except (TypeError, ValueError):
+        cluster_count = 1
+    metadata: dict[str, Any] = {
+        "publication": publisher,
+        "publisher_domain": domain,
+        "cluster_count": cluster_count,
+        "rss_source": str(item.get("rss_source") or ""),
+    }
+    outlets = item.get("cluster_outlets")
+    if isinstance(outlets, list) and outlets:
+        metadata["cluster_outlets"] = [str(o) for o in outlets if str(o).strip()]
+    return _source_item(
+        item_id=str(item.get("id") or f"NR{index + 1}"),
+        source=source,
+        title=title or f"News RSS story {index + 1}",
+        body=body,
+        url=str(item.get("url") or ""),
+        author=publisher or domain or None,
+        container=publisher or domain or "News RSS",
+        published_at=item.get("date"),
+        date_confidence=_date_confidence(item, from_date, to_date, default="low"),
+        engagement={},
+        relevance_hint=item.get("relevance", 0.5),
+        why_relevant=str(item.get("why_relevant") or ""),
+        snippet=(summary or title)[:400],
+        metadata=metadata,
+    )
+
+
 def _normalize_meta_ads(
     source: str,
     item: dict[str, Any],
@@ -957,13 +1099,7 @@ def _normalize_meta_ads(
     placements = [str(p) for p in (item.get("placements") or [])]
     promo = str(item.get("promo_code") or "").strip()
 
-    # The spoken script is usually the sharper version of the pitch, so it
-    # leads the evidence snippet when present.
     snippet_parts = [part for part in [body, transcript] if part]
-    # The adapter deliberately keeps creatives that launched inside the window
-    # and have since ended -- a one-week promo push is exactly the signal this
-    # source exists for -- so the wording has to follow the stored state rather
-    # than calling every creative active.
     running = bool(item.get("is_active"))
     ended_on = str(item.get("ended_on") or "").strip()
     if running:
@@ -1087,9 +1223,6 @@ def _normalize_amazon(
             f"({ratings_total:,} ratings)" if ratings_total else "",
         ] if part
     )
-    # The brand rides in its own field and is usually absent from the name,
-    # so prepend it -- unless the name already leads with it, which would
-    # otherwise read "Weber Weber Spirit E-325".
     if brand and not name.lower().startswith(brand.lower()):
         product_label = f"{brand} {name}".strip()
     else:
@@ -1103,7 +1236,7 @@ def _normalize_amazon(
         title=title or f"Amazon product {index + 1}",
         body=body,
         url=str(item.get("url") or ""),
-        author=brand or None,
+        author=None,
         container="Amazon",
         published_at=item.get("date"),
         date_confidence=_date_confidence(item, from_date, to_date, default="low"),
@@ -1121,20 +1254,14 @@ def _normalize_amazon(
             "price": item.get("price"),
             "currency": item.get("currency") or "",
             "badge": item.get("badge") or "",
-            # Recorded, never used as a filter: the flag's distribution
-            # swings with keyword phrasing, so filtering can blank the lane.
             "sponsored": bool(item.get("sponsored")),
             "top_comments": top_comments,
-            # The review lane already fired for this product set (search
-            # time), so finalize must not pull again.
             "reviews_attempted": bool(item.get("reviews_attempted")),
             "product_rating": item.get("product_rating"),
             "product_rating_count": item.get("product_rating_count") or 0,
             "star_distribution": item.get("star_distribution") or {},
-            # Relevant by construction: the adapter already gated products
-            # against the model-supplied keyword, and review text rarely
-            # names the product (KTD8).
             "grounding_exempt": True,
+            "amazon_keyword_explicit": bool(item.get("keyword_explicit")),
         },
     )
 
@@ -1184,13 +1311,14 @@ def _normalize_polymarket(
                 if item.get("outcome_market_ids")
                 else {}
             ),
+            **(
+                {"lead_market_id": item["lead_market_id"]}
+                if item.get("lead_market_id")
+                else {}
+            ),
             "outcomes_remaining": item.get("outcomes_remaining"),
-            # The market and price that stand for the event in the footer.
             **({"headline": item["headline"]} if item.get("headline") else {}),
-            # What the compact output's one-line odds summary is built from.
             **({"odds": item["odds"]} if item.get("odds") else {}),
-            # The subject's own market and the selection rule's verdict on it;
-            # render orders the Markets block and footer by them.
             **(
                 {
                     "matched_market": matched,
@@ -1236,6 +1364,10 @@ def _normalize_github(
             "state": metadata.get("state", ""),
             "is_pr": metadata.get("is_pr", False),
             "date_is_snapshot": bool(metadata.get("date_is_snapshot")),
+            **{key: metadata[key] for key in ("repo_counts_observed_at", "repo_counts_observed_on") if metadata.get(key)},
+            **{key: metadata[key] for key in ("repo_description", "github_search_outcome", "github_review", "github_merge_actor")
+               if key in metadata},
+            **({"github_search_body": snippet_text[:400]} if "github_search_outcome" in metadata else {}),
         },
     )
 

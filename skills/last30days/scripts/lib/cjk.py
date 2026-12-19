@@ -22,18 +22,16 @@ it to the hard dependency set, preserving the install-anywhere property.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from typing import List
 
-# CJK ideographs + Japanese kana + Korean hangul. The Chinese ideograph block
-# (一-鿿) and its extension-A (㐀-䶿) cover the cases we care
-# about; kana/hangul are included so mixed-language text degrades gracefully.
 _CJK_CHARS = r"㐀-䶿一-鿿豈-﫿぀-ヿ가-힯"
 _CJK_RE = re.compile(f"[{_CJK_CHARS}]")
 _CJK_RUN_RE = re.compile(f"[{_CJK_CHARS}]+")
 _LATIN_RE = re.compile(r"\w+")
+_CAPTION_UNITS = re.compile(rf"[{_CJK_CHARS}]{{1,2}}|[^{_CJK_CHARS}\W_]+")
+_SPACE_WORDS = re.compile(r"\S+")
 
-# High-frequency Chinese function words that dilute overlap signal, mirroring
-# the role of the English STOPWORDS sets in relevance.py / dedupe.py.
 CHINESE_STOPWORDS = frozenset(
     {
         "的", "了", "和", "是", "在", "我", "有", "也", "就", "不", "人", "都",
@@ -46,18 +44,6 @@ CHINESE_STOPWORDS = frozenset(
     }
 )
 
-# Optional jieba, resolved once at import time. Binding it here (rather than
-# lazily on first use) avoids a race: the pipeline scores relevance inside a
-# ThreadPoolExecutor, so a lazy initializer with mutable globals could have two
-# threads import concurrently and observe a half-initialized state. Doing it at
-# module load means the binding is settled before any worker thread runs.
-#
-# The BROAD `except Exception` is intentional: jieba is an optional enhancement,
-# so ANY failure to load it — package absent, corrupted install, missing data
-# files, or a setLogLevel signature change across versions — must degrade to the
-# bigram fallback, never crash the skill. jieba guards its own first-call
-# dictionary build with an internal lock, so concurrent `cut()` is safe once the
-# module object is bound.
 try:
     import jieba as _jieba  # type: ignore
 
@@ -71,13 +57,15 @@ def has_cjk(text: str) -> bool:
     return bool(text) and _CJK_RE.search(text) is not None
 
 
+def caption_word_spans(text: str) -> Iterator[tuple[int, int]]:
+    """Size verbatim excerpts by words or nonoverlapping pairs of unspaced characters."""
+    pattern = _CAPTION_UNITS if has_cjk(text) else _SPACE_WORDS
+    return (match.span() for match in pattern.finditer(text))
+
+
 def _cjk_tokens(run: str) -> List[str]:
-    # Reads the module-global _jieba at call time, so tests can force the bigram
-    # path deterministically by setting cjk._jieba = None regardless of whether
-    # jieba is installed in the environment.
     if _jieba is not None:
         return [w for w in _jieba.cut(run) if w.strip() and _CJK_RE.search(w)]
-    # Dictionary-free fallback: character bigrams (single char if run length 1).
     if len(run) <= 1:
         return [run] if run else []
     return [run[i:i + 2] for i in range(len(run) - 1)]

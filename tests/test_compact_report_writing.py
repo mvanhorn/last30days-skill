@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 import last30days as cli
-from lib import html_render, render, report_checklist, schema
+from lib import html_render, planner, render, report_checklist, schema
 
 
 def _item(source, item_id, *, title="A post about Kanye West", body="", url=None,
@@ -654,14 +654,23 @@ def test_quote_pool_keeps_hacker_news_comments_with_no_or_zero_points():
 # --- round 2: recommendation runs, copy wording, quote text, story floor ------
 
 
+@pytest.mark.parametrize("intent", ["general", "product"])
 @pytest.mark.parametrize("topic", [
     "best noise cancelling headphones", "Top AI coding agents", "what are the best CRMs for startups",
     "what vector database should I use", "recommended standing desks",
+    "laptop recommendations", "recommendations for headphones",
+    "work laptop recommendations", "easy to use laptop recommendations",
+    "laptop recommendations under $1000", "headphone recommendations please",
+    "recommendations with long battery life", "headphone recommendations, please",
+    "laptop recommendations with long battery life",
+    "wireless headphone recommendations with long battery life",
+    "headphone recommendations without noise cancellation",
 ])
-def test_recommendation_run_checklist_leaves_out_story_quote_and_headline_lines(monkeypatch, topic):
+def test_recommendation_run_checklist_leaves_out_story_quote_and_headline_lines(monkeypatch, topic, intent):
     report = _mixed_pool_report()
     report.topic = topic
     report.query_plan.raw_topic = topic
+    report.query_plan.intent = intent
     block = _checklist(_stdout(report, monkeypatch, claude_code=True))
     assert '> "quote"' not in block
     assert "bold headline phrase" not in block
@@ -673,6 +682,16 @@ def test_recommendation_run_checklist_leaves_out_story_quote_and_headline_lines(
 @pytest.mark.parametrize(("topic", "intent"), [
     ("Kanye West", "general"),
     ("Sundar Pichai best moments", "opinion"),
+    ("TikTok recommendation algorithm", "concept"),
+    ("YouTube recommendation system", "concept"),
+    ("Recommendations without user history", "concept"),
+    ("Tutorial on recommendations without user history", "how_to"),
+    ("How TikTok generates recommendations without user history", "concept"),
+    ("How TikTok generates recommendations without user history", "general"),
+    ("TikTok generates recommendations without user history", "concept"),
+    ("Why apps make recommendations with sparse data", "concept"),
+    ("Why apps make recommendations with sparse data", "general"),
+    ("How platforms make recommendations under privacy limits", "concept"),
     # A name that opens "Top" or "Best", under a plan that says it is news.
     ("Top Gun Maverick sequel news", "breaking_news"),
     ("Best Buy earnings", "factual"),
@@ -683,6 +702,139 @@ def test_ordinary_topics_keep_the_story_quote_line(monkeypatch, topic, intent):
     report.query_plan.raw_topic = topic
     report.query_plan.intent = intent
     assert '> "quote"' in _checklist(_stdout(report, monkeypatch, claude_code=False))
+
+
+@pytest.mark.parametrize(("topic", "intent", "recommendation"), [
+    ("recommendations with long battery life", "concept", True),
+    ("laptop recommendations with long battery life", "concept", True),
+    ("wireless headphone recommendations with long battery life", "concept", True),
+    ("premium over ear wireless headphone recommendations with long battery life", "concept", True),
+    ("headphone recommendations without noise cancellation", "concept", True),
+    ("work laptop recommendations", "concept", True),
+    ("easy to use laptop recommendations", "concept", True),
+    ("make me laptop recommendations", "concept", True),
+    ("generate laptop recommendations", "concept", True),
+    ("please generate laptop recommendations", "concept", True),
+    ("Can you make laptop recommendations", "concept", True),
+    ("Could you generate wireless headphone recommendations", "concept", True),
+    ("please make me laptop recommendations", "concept", True),
+    ("Please make a list of laptop recommendations", "concept", True),
+    ("Give me a list of laptop recommendations", "concept", True),
+    ("Can you make a list of laptop recommendations with long battery life", "concept", True),
+    ("I want a list of laptop recommendations", "concept", True),
+    ("travel guide recommendations", "how_to", True),
+    ("study guide recommendations", "how_to", True),
+    ("research paper recommendations", "concept", True),
+    ("analysis tool recommendations", "concept", True),
+    ("tutorial video recommendations", "how_to", True),
+    ("user research tool recommendations", "concept", True),
+    ("Can you give me study guide recommendations", "how_to", True),
+    ("Please make a list of tutorial video recommendations", "how_to", True),
+    ("travel guides for Japan recommendations", "concept", True),
+    ("research papers on AI recommendations", "concept", True),
+    ("laptop recommendations under $1000", "concept", True),
+    ("Recommendations without user history", "concept", False),
+    ("Tutorial on recommendations without user history", "how_to", False),
+    ("Tutorial on recommendations for cold start", "how_to", False),
+    ("An explanation of recommendations with sparse data", "concept", False),
+    ("How TikTok generates recommendations without user history", "concept", False),
+    ("Why apps make recommendations with sparse data", "concept", False),
+    ("AI systems make recommendations with creative ideas", "concept", False),
+    ("TikTok generates personalized recommendations", "concept", False),
+    ("AI systems make highly personalized recommendations", "concept", False),
+    ("AI systems generate very highly personalized laptop recommendations", "concept", False),
+    ("TikTok generates extremely useful personalized product recommendations", "concept", False),
+    ("AI systems are generating personalized recommendations", "concept", False),
+    ("TikTok is making personalized recommendations for users", "concept", False),
+    ("Please explain recommendations for cold start", "concept", False),
+    ("Can you explain recommendations for cold start", "concept", False),
+    ("Can you make an explanation of recommendations", "concept", False),
+    ("Please generate a tutorial about recommendations", "how_to", False),
+    ("A practical guide to recommendations", "how_to", False),
+    ("A beginner guide to recommendations", "how_to", False),
+    ("An illustrated tutorial for recommendations", "how_to", False),
+    ("Guides to recommendations for new users", "concept", False),
+    ("A guide for recommendations", "how_to", False),
+    ("An explanation for recommendations", "concept", False),
+    ("The algorithm behind recommendations for users", "concept", False),
+    ("The science behind recommendations for users", "concept", False),
+    ("Please give me a breakdown of recommendations", "concept", False),
+    ("Can you generate an article explaining recommendations for users", "concept", False),
+    ("A guide to modern recommendations", "how_to", False),
+    ("The algorithm behind personalized recommendations", "concept", False),
+    ("Please give me a breakdown of personalized recommendations", "concept", False),
+    ("An analysis of TikTok recommendations for users", "concept", False),
+    ("A tutorial on algorithmic recommendations", "how_to", False),
+    ("A practical guide to AI recommendations", "how_to", False),
+    ("A guide to highly personalized real-time social recommendations", "how_to", False),
+    ("The algorithm behind highly personalized real-time social recommendations", "concept", False),
+    ("Please give me a breakdown of highly personalized real-time social recommendations", "concept", False),
+    ("A very detailed practical beginner guide to recommendations", "how_to", False),
+    ("An article explaining AI recommendations", "concept", False),
+    ("A guide to extremely highly personalized real-time social product recommendations", "how_to", False),
+    ("A very detailed practical beginner illustrated travel guide to recommendations", "how_to", False),
+    ("Overview: TikTok recommendations", "concept", False),
+    ("Analysis: TikTok recommendations", "concept", False),
+    ("Guide: TikTok recommendations", "how_to", False),
+    ("Tutorial: TikTok recommendations", "how_to", False),
+    ("How: TikTok recommendations", "concept", False),
+    ("Why: TikTok recommendations", "concept", False),
+    ("Product: laptop recommendations with long battery life", "concept", True),
+    ("New product: laptop recommendations", "concept", True),
+    ("Premium laptop: recommendations with long battery life", "concept", True),
+    ("Travel guide products: laptop recommendations", "how_to", True),
+    ("Technical analysis software: laptop recommendations", "concept", True),
+    ("Product guide: laptop recommendations", "how_to", True),
+    ("Buyer guide: laptop recommendations", "how_to", True),
+    ("A buyer guide: laptop recommendations", "how_to", True),
+    ("Laptop buying guide: recommendations under $1000", "how_to", True),
+    ("Shopping guide: laptop recommendations", "how_to", True),
+    ("Laptop guide: recommendations under $1000", "how_to", True),
+    ("Laptop guide: recommendations under 1000 dollars", "how_to", True),
+    ("Laptop guide: recommendations below 500 GBP", "how_to", True),
+    ("Laptop guide: recommendations under USD 1000", "how_to", True),
+    ("Laptop guide: recommendations under € 1,000.50", "how_to", True),
+    ("Laptop guide: recommendations under 1k USD", "how_to", True),
+    ("Laptop guide: recommendations under $1k", "how_to", True),
+    ("Laptop guide: recommendations below 1.5k GBP", "how_to", True),
+    ("laptop recommendations under USD 1000", "concept", True),
+    ("laptop recommendations under € 1,000.50", "concept", True),
+    ("Can you recommend a laptop under $1000?", "concept", True),
+    ("Please recommend a laptop under $1000", "concept", True),
+    ("Recommend me a laptop under $1000", "concept", True),
+    ("Recommend headphones for travel", "concept", True),
+    ("Please recommend headphones for travel", "concept", True),
+    ("Recommend me a laptop", "concept", True),
+    ("Could you recommend wireless headphones for travel?", "concept", True),
+    ("Would you recommend a laptop with long battery life?", "concept", True),
+    ("Product guide: recommendations under $1000", "how_to", True),
+    ("TikTok guide: TikTok recommendations", "how_to", False),
+    ("Algorithm guide: algorithm recommendations", "how_to", False),
+    ("Social media guide: social media recommendations", "how_to", False),
+    ("AI guide: AI recommendations", "how_to", False),
+    ("Algorithm guide: recommendations under 100 milliseconds", "how_to", False),
+    ("Algorithm guide: recommendations below 200 ms", "how_to", False),
+    ("Algorithm guide: recommendations under 1k ms", "how_to", False),
+    ("How TikTok recommends videos", "concept", False),
+    ("Why apps recommend products", "concept", False),
+    ("How do platforms recommend laptops", "concept", False),
+    ("How does TikTok recommend videos?", "concept", False),
+    ("Explain how YouTube recommends creators", "concept", False),
+    ("A guide to systems that recommend products", "how_to", False),
+    ("Practical guide: TikTok recommendations", "how_to", False),
+    ("A practical guide: TikTok recommendations", "how_to", False),
+    ("Technical analysis: TikTok recommendations", "concept", False),
+    ("A deeply practical step by step guide: TikTok recommendations", "how_to", False),
+    ("TikTok recommendation algorithm", "concept", False),
+    ("what are the best CRMs for startups", "factual", True),
+])
+def test_modifier_recommendations_follow_fallback_plan(monkeypatch, topic, intent, recommendation):
+    report = _mixed_pool_report()
+    report.topic = topic
+    report.query_plan = planner._fallback_plan(topic, [], None, "quick")
+    assert report.query_plan.intent == intent
+    block = _checklist(_stdout(report, monkeypatch, claude_code=False))
+    assert ('> "quote"' not in block) is recommendation
 
 
 def test_checklist_says_copy_through_the_count_and_that_six_is_a_ceiling(monkeypatch):

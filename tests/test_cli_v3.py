@@ -213,6 +213,7 @@ class CliV3Tests(unittest.TestCase):
         self.assertIn("last30days.py doctor", stderr.getvalue())
         self.assertNotIn("Traceback", stderr.getvalue())
 
+    @mock.patch("lib.threads.browser_installed", new=lambda: True)
     def test_explicit_threads_search_runs_keyless_without_include_sources(self):
         available = cli.pipeline.available_sources(
             {"LAST30DAYS_THREADS_PYTHON": sys.executable, "INCLUDE_SOURCES": ""},
@@ -721,6 +722,9 @@ class CliV3Tests(unittest.TestCase):
     def test_ensure_supported_python_allows_supported_interpreter(self):
         cli.ensure_supported_python((3, 12, 0))
 
+    def test_import_disables_bytecode_writing(self):
+        self.assertIs(True, cli.sys.dont_write_bytecode)
+
     def test_missing_sources_for_promo_treats_x_as_optional(self):
         self.assertEqual(
             "reddit",
@@ -1025,7 +1029,6 @@ class CliV3Tests(unittest.TestCase):
         with mock.patch.object(cli.env, "get_config", return_value={}), \
              mock.patch.object(cli.pipeline, "diagnose", return_value=diag), \
              mock.patch.object(cli.pipeline, "run", return_value=report), \
-             mock.patch.object(cli.ui, "show_diagnostic_banner") as banner, \
              mock.patch.object(cli.ui, "ProgressDisplay", return_value=fake_progress) as progress_cls, \
              mock.patch.object(cli, "emit_output", return_value="# rendered"), \
              mock.patch.object(sys, "argv", ["last30days.py", "test", "topic"]):
@@ -1034,7 +1037,6 @@ class CliV3Tests(unittest.TestCase):
             with redirect_stdout(stdout), redirect_stderr(stderr):
                 rc = cli.main()
         self.assertEqual(0, rc)
-        banner.assert_not_called()  # Banner moved to post-research
         progress_cls.assert_called_once_with("test topic", show_banner=True)
         fake_progress.start_processing.assert_called_once()
         fake_progress.end_processing.assert_called_once()

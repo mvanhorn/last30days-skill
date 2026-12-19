@@ -110,3 +110,59 @@ def test_scrapecreators_copy_uses_canonical_free_call_count():
     assert "10,000 free calls" in text
     assert "100 free credits" not in text
     assert "1,000 free" not in text
+
+
+def test_security_policy_documents_lifecycle_hooks_and_harvest():
+    security = (ROOT / "SECURITY.md").read_text(encoding="utf-8")
+    skill = SKILL_MD.read_text(encoding="utf-8")
+    for token in (
+        "hook_installer.py",
+        "capture_brief_hook.py",
+        ".claude-plugin/hooks.json",
+        "setup --install-hooks",
+        "setup --uninstall-hooks",
+        "LAST30DAYS_AUTO_CAPTURE=off",
+        "library harvest",
+        "<save_dir>/finished/*.md",
+    ):
+        assert token in security, f"missing {token!r} in SECURITY.md"
+    security_section = skill[skill.index("## Security & Permissions"):]
+    assert "capture_brief_hook.py" in security_section
+    assert "setup --install-hooks" in security_section
+    assert "LAST30DAYS_AUTO_CAPTURE=off" in security_section
+
+
+def test_skill_tree_avoids_digg_shortlinks_and_remote_shell_installer_urls():
+    skill_dir = ROOT / "skills" / "last30days"
+    for path in sorted(skill_dir.rglob("*")):
+        if not path.is_file() or path.suffix in {".png", ".jpg", ".jpeg", ".gif", ".mp3", ".pyc"}:
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        assert "di.gg/" not in text, f"shortlink di.gg/ found in {path.relative_to(ROOT)}"
+        assert "x.ai/cli/install.sh" not in text, (
+            f"remote installer script URL found in {path.relative_to(ROOT)}"
+        )
+
+
+def test_skill_md_avoids_failure_suppression_wording_and_states_setup_credential_boundary():
+    skill = SKILL_MD.read_text(encoding="utf-8")
+    assert "internal failures in the deliverable" not in skill
+    assert "Never add debug/data-quality warnings" not in skill
+    assert "never load raw key, token, or cookie values into model context" in skill
+
+
+def test_chatgpt_work_compatibility_is_documented():
+    config = CONFIGURATION.read_text(encoding="utf-8")
+    section = config.split("### ChatGPT Work\n", 1)[1].split("\n##", 1)[0]
+    readme = README.read_text(encoding="utf-8")
+    note = next(line for line in readme.splitlines() if "ChatGPT Work" in line)
+
+    for text in (note, section):
+        assert "no verified installation method" in text
+        assert "modified copy of v3.31.0" in text
+        assert "HTTP 422" in text
+        assert "The cause is unknown" in text
+    assert "host from the table above" in note
+    assert "https://github.com/mvanhorn/last30days-skill/issues/1351" in section
+    assert "invalid push content: skill did not pass the safety scan" in section
+    assert "README.md#install" in section

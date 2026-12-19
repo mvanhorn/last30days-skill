@@ -126,7 +126,7 @@ def _run(
     monkeypatch.setattr(cli.pipeline, "diagnose", lambda *_a, **_k: {"available_sources": ["reddit"]})
     monkeypatch.setattr(cli.pipeline, "run", research)
     monkeypatch.setattr(resolve, "_has_backend", lambda _config: False)
-    monkeypatch.setattr(resolve, "auto_resolve", lambda _topic, _config: {})
+    monkeypatch.setattr(resolve, "auto_resolve", lambda _topic, _config, **_kwargs: {})
     monkeypatch.setattr(
         resolve, "official_site_socials", lambda _site: {"x_handle": "", "github_user": ""},
     )

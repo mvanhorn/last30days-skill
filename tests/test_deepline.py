@@ -11,6 +11,7 @@ import json
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import pytest
 
@@ -209,6 +210,9 @@ def test_profile_read_sends_execute_request_and_parses_roles(transport):
         "company_universal_name": "northwind-freight",
         "start_date": "Mar 2024",
         "end_date": "Present",
+        "description": "",
+        "location": None,
+        "duration": None,
     }
     assert profile["current_roles"][1]["company"] == "Lakeside Food Bank"
     assert profile["current_roles"][1]["start_date"] == "2022"
@@ -238,6 +242,96 @@ def test_profile_parse_tolerates_missing_fields_and_legacy_envelope():
 
     parsed_only = {"result": {"data": {"element": {"location": {"parsed": {"city": "Columbus", "country": "United States"}}, "websites": None}}}}
     assert deepline.parse_profile(parsed_only)["location"] == "Columbus, United States"
+
+
+FIXTURES = Path(__file__).parent / "fixtures" / "treg"
+
+
+def _fixture_profile() -> dict:
+    """The synthetic routed profile, wrapped as treg hands it to the parser."""
+    body = json.loads((FIXTURES / "profile_dana_okafor.json").read_text(encoding="utf-8"))
+    return deepline.parse_profile({"result": {"data": body["raw"]}})
+
+
+def test_profile_parse_keeps_about_role_details_and_education():
+    profile = _fixture_profile()
+
+    assert profile["about"].startswith("Running freight operations")
+    assert profile["city"] == "Columbus"
+    assert [(r["title"], r["company"], r["start_date"], r["end_date"]) for r in profile["history"]] == [
+        ("VP Operations", "Northwind Freight", "Mar 2024", "Present"),
+        ("Director of Dispatch", "Contoso Logistics", "Jan 2019", "Feb 2024"),
+        ("Dispatcher", "Fabrikam Kitchens", "Jun 2014", "Dec 2018"),
+    ]
+    assert [r["description"] for r in profile["history"]] == [
+        "Cold-chain lanes and the Rotterdam cross-dock.",
+        "Ran dispatch for 140 drivers across three states. Desk line 937-555-0110.",
+        "Scheduled kitchen deliveries.",
+    ]
+    assert profile["history"][1]["location"] == "Dayton, Ohio, United States"
+    assert profile["history"][1]["duration"] == "5 yrs 2 mos"
+    assert profile["history"][2]["location"] is None
+    assert profile["current_roles"][0]["description"] == "Cold-chain lanes and the Rotterdam cross-dock."
+    assert profile["education"] == [
+        {
+            "school": "Ohio State University",
+            "degree": "MBA",
+            "field": "Supply Chain Management",
+            "start_year": 2016,
+            "end_year": 2018,
+        },
+        {
+            "school": "Wright State University",
+            "degree": "BS",
+            "field": "Industrial Engineering",
+            "start_year": 2010,
+            "end_year": 2014,
+        },
+    ]
+    assert "emails" not in profile
+    assert "dana.okafor@personal.example" not in json.dumps(
+        {k: v for k, v in profile.items() if k != "about"}
+    )
+
+
+def test_profile_without_education_parses_an_empty_list():
+    profile = deepline.parse_profile(_envelope(PROFILE_DATA))
+    assert profile["education"] == []
+
+
+def test_education_years_come_from_text_when_no_year_field():
+    data = {"element": {"education": [
+        {"schoolName": "Wright State University", "startDate": {"text": "Sep 2010"}, "endDate": {"text": "2014"}},
+        {"schoolName": ""},
+        "not a row",
+    ]}}
+    assert deepline.parse_profile(_envelope(data))["education"] == [
+        {"school": "Wright State University", "degree": "", "field": "", "start_year": 2010, "end_year": 2014},
+    ]
+
+
+def test_profile_links_are_tagged_by_provenance():
+    data = {"element": {
+        "websites": [{"url": "https://danaokafor.example"}, "https://northwind.example/"],
+        "currentPosition": [
+            {"position": "VP Operations", "companyName": "Northwind Freight",
+             "companyWebsite": "https://northwind.example/", "endDate": {"text": "Present"}},
+        ],
+        "experience": [
+            {"position": "VP Operations", "companyName": "Northwind Freight",
+             "companyWebsite": "https://northwind.example/", "endDate": {"text": "Present"}},
+            {"position": "Director of Dispatch", "companyName": "Contoso Logistics",
+             "companyWebsiteUrl": "https://contoso.example/", "endDate": {"text": "Feb 2024"}},
+        ],
+    }}
+    profile = deepline.parse_profile(_envelope(data))
+    assert profile["links"] == [
+        {"url": "https://danaokafor.example", "provenance": "personal"},
+        {"url": "https://northwind.example/", "provenance": "current-employer"},
+        {"url": "https://contoso.example/", "provenance": "previous-employer"},
+    ]
+    # Only the person's own sites count as their websites.
+    assert profile["websites"] == ["https://danaokafor.example"]
 
 
 def test_posts_read_parses_date_url_text_and_reshare_flag(transport):
@@ -461,3 +555,45 @@ def test_doctor_reports_deepline_unconfigured_without_key():
     record = doctor._SOURCE_BUILDERS["deepline"](config)
     assert record["status"] == "unconfigured"
     assert "DEEPLINE_API_KEY" in record["fix"]
+    assert "TREG_API_KEY" in record["fix"]
+
+
+def test_doctor_reports_person_runs_covered_by_a_treg_key_alone():
+    record = doctor._SOURCE_BUILDERS["deepline"]({"TREG_API_KEY": "treg-test-token"})
+    assert record["status"] == "ok"
+    assert "TREG_API_KEY" in record["requires"]
+    assert "treg" in record["note"]
+
+
+def test_doctor_names_both_person_run_providers_when_both_keys_are_set():
+    record = doctor._SOURCE_BUILDERS["deepline"](
+        {"TREG_API_KEY": "treg-test-token", "DEEPLINE_API_KEY": "dl-test-key"}
+    )
+    assert record["status"] == "ok"
+    assert "treg" in record["note"] and "Deepline" in record["note"]
+
+
+def test_doctor_names_treg_as_the_person_backend_when_accepted():
+    record = doctor._SOURCE_BUILDERS["deepline"](
+        {"TREG_API_KEY": "treg-test-token", "TREG_DISCLOSURE": "accepted"}
+    )
+    assert record["status"] == "ok"
+    assert record["active_backend"] == "treg"
+    assert "no LinkedIn opt-in" in record["note"]
+
+
+def test_doctor_keeps_deepline_as_the_lookup_backend_with_an_accepted_treg_key():
+    record = doctor._SOURCE_BUILDERS["deepline"](
+        {"TREG_API_KEY": "treg-test-token", "TREG_DISCLOSURE": "accepted", "DEEPLINE_API_KEY": "dl"}
+    )
+    assert record["status"] == "ok"
+    assert record["active_backend"] == "deepline"
+    assert "Deepline keeps the name lookup" in record["note"]
+
+
+def test_doctor_person_lane_is_excluded_with_linkedin():
+    record = doctor._SOURCE_BUILDERS["deepline"](
+        {"DEEPLINE_API_KEY": "dl", "EXCLUDE_SOURCES": "linkedin"}
+    )
+    assert record["status"] == "excluded"
+    assert "remove linkedin from EXCLUDE_SOURCES" in record["fix"]

@@ -257,7 +257,6 @@ def read_board(
             max_bytes=detect.MAX_HTML_BYTES,
         )
     if html is None and failures:
-        # A timeout or HTTP error is reported as one, not as a bad page.
         raise failures[-1]
     items, total = parse_listing(html or "", entry)
     return items, {"board_total": total}

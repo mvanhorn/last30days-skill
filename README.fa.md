@@ -1,14 +1,17 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | فارسی | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md)
+[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | فارسی | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
 
 <p align="center">
-  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - یک موتور جستجو با هدایت ایجنت هوش مصنوعی که بر اساس مردم جستجو می‌کند، نه ویراستاران" />
+  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - برترین موتور جستجوی اجتماعی ایجنتی که بر اساس مردم جستجو می‌کند، نه ویراستاران" />
 </p>
 
 <p align="center">
   <a href="https://github.com/mvanhorn/last30days-skill">
     <img src="https://img.shields.io/badge/%231-Repository%20Of%20The%20Day-6f42c1?style=for-the-badge&logo=github&label=GITHUB%20TRENDING" alt="GitHub Trending #1 Repository Of The Day" />
+  </a>
+  <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
+    <img src="https://img.shields.io/github/stars/mvanhorn/last30days-skill?style=for-the-badge&logo=github&label=STARS&color=f59e0b" alt="GitHub Stars" />
   </a>
   <br/>
   <a href="https://trendshift.io/repositories/21997" target="_blank">
@@ -20,9 +23,9 @@
   </a>
 </p>
 
-**یک موتور جستجو با هدایت ایجنت هوش مصنوعی، رتبه‌بندی‌شده بر اساس رأی‌های مثبت (Upvotes)، لایک‌ها و پول واقعی — نه نظر ویراستاران.**
+**برترین موتور جستجوی اجتماعی ایجنتی — رتبه‌بندی‌شده بر اساس رأی‌های مثبت (Upvotes)، لایک‌ها، بازدیدها و پول واقعی، نه نظر ویراستاران.**
 
-این README روند کاری نسخه ۴ (v4) فعلی را دنبال می‌کند. مشخصات اجرایی اسکیل در [skills/last30days/SKILL.md](skills/last30days/SKILL.md) قرار دارد که مرجع اصلی آخرین رفتار دستورات و راه‌اندازی است.
+این README روند کاری نسخه ۵ (v5) فعلی را دنبال می‌کند. مشخصات اجرایی اسکیل در [skills/last30days/SKILL.md](skills/last30days/SKILL.md) قرار دارد که مرجع اصلی آخرین رفتار دستورات و راه‌اندازی است.
 
 **Claude Code (توصیه‌شده — به‌روزرسانی خودکار از طریق بازارچه):**
 ```
@@ -80,7 +83,7 @@ npx skills add mvanhorn/last30days-skill -g
 | **arXiv** | مقالات علمی در پس سر و صداهای رسانه‌ای. تحقیقات جدید در بازه زمانی، رایگان، بدون کلید API. در صورت قرار داشتن `arxiv-pp-cli` در PATH به صورت خودکار فعال می‌شود (نصب توسط راه‌اندازی اولیه). |
 | **Techmeme** | لایه تحریریه اخبار فناوری، محدود به بازه زمانی ۳۰ روزه شما. رایگان، بدون کلید API. در صورت قرار داشتن `techmeme-pp-cli` در PATH به صورت خودکار فعال می‌شود (نصب توسط راه‌اندازی اولیه). |
 | **Yahoo Finance** | برداشت بازار از یک شرکت. جابه‌جایی قیمت سهام در طول ۳۰ روز شما، در کنار شاخص S&P 500 برای شرکت‌های پذیرفته‌شده در بورس آمریکا. رایگان، بدون کلید API. زمانی که موضوع شما یک شرکت سهامی عام یا فرد هدایت‌کننده آن باشد و `yahoo-finance-pp-cli` در PATH قرار داشته باشد نمایش داده می‌شود (نصب توسط راه‌اندازی اولیه). |
-| **LinkedIn** | سیگنال حرفه‌ای و تجاری. پست‌ها و مقالات، که مقالات وزن سیگنال بالاتری دریافت می‌کنند. |
+| **LinkedIn** | سیگنال حرفه‌ای و تجاری. پست‌ها و مقالات، که مقالات وزن سیگنال بالاتری دریافت می‌کنند. با کلید treg به طور پیش‌فرض فعال است. |
 | **Meta Ads** | آنچه یک برند برای گفتنش پول می‌دهد. طرح‌های تبلیغاتی فعال در متای راه‌اندازی‌شده در این ماه، همراه با متن، کدهای تخفیف و رونوشت‌های صوتی. |
 | **StockTwits** | احساسات معامله‌گران. زمانی که موضوع شما یک نماد بورسی یا رمزارز باشد به طور خودکار فعال می‌شود. |
 | **Threads** | لایه متنی پس از توییتر. گفتگوهای میان تولیدکنندگان محتوا و برندها. |
@@ -94,7 +97,7 @@ npx skills add mvanhorn/last30days-skill -g
 | **Truth Social** | جستجوی پست‌ها با `TRUTHSOCIAL_TOKEN`؛ در صورت احراز هویت در دسترس است. |
 | **Telegram** | پست‌های عمومی از کانال‌های نام‌برده‌شده. نیازمند فعال‌سازی دستی؛ نیازمند `SCRAPECREATORS_API_KEY` و یک لیست کانال است. بدون کشف از طریق کلمات کلیدی. |
 | **Trustpilot** | امتیاز TrustScore شرکت، تعداد نظرات و خلاصه هوش مصنوعی از بازخورد مشتریان. نیازمند فعال‌سازی؛ نیازمند قرار داشتن `trustpilot-pp-cli` در PATH و یک نشست معتبر است. |
-| **Amazon** | رتبه‌بندی محصولات، قیمت‌ها و نظرات خریداران. نیازمند فعال‌سازی؛ نیازمند CLI احراز هویت شده `brightdata` است و از اعتبارات Bright Data شما استفاده می‌کند. |
+| **Amazon** | رتبه‌بندی محصولات، قیمت‌ها و نظرات خریداران. با کلید treg، amazon.com برای پرسش‌های محصول و خرید اجرا می‌شود؛ فروشگاه‌های دیگر به CLI احراز هویت شده `brightdata` نیاز دارند و از اعتبار Bright Data شما استفاده می‌کنند. |
 | **DripStack** | خبرنامه‌های مالی و تحلیل‌های تحلیلی از طریق یک API عمومی و بدون کلید. فعال‌سازی اختیاری با `--search dripstack` یا `INCLUDE_SOURCES=dripstack`. |
 | **Jobs / careers pages** | آنچه یک شرکت برای آن در حال استخدام است، خوانده‌شده از صفحه مشاغل خود شرکت (Workday، Apple، Amazon، Google، Microsoft، Netflix، Oracle و غیره). اجرای یک بررسی شرکتی به طور خودکار آن را می‌خواند، و نقش‌هایی که به موضوعی معرفی‌نشده اشاره دارند به سیگنال‌های محرمانه صفحه استخدام (Jobs Page Secret Signals) تبدیل می‌شوند. همچنین با `--hiring-signals`، `--search jobs` یا پلن پژوهشی قابل انتخاب است. |
 | **Patents** | درخواست‌های ثبت اختراع جدید آمریکا برای یک شرکت، به عنوان مدرکی از آنچه قبل از عرضه در حال ساخت آن است. رایگان، بدون کلید API. زمانی که موضوع شما یک شرکت باشد نمایش داده می‌شود. یک درخواست ثبت اختراع تنها زمانی به سیگنال محرمانه پتنت تبدیل می‌شود که برای شرکت غیرمعمول باشد یا چیزی را توصیف کند که هنوز عرضه یا اعلام نشده است. |
@@ -127,6 +130,15 @@ npx skills add mvanhorn/last30days-skill -g
 
 ## قابلیت‌های جدید
 
+نسخه ۵ (v5) برای دو کار ساخته شده است: بررسی یک محصول پیش از خرید، و شناختن یک فرد و شرکتش پیش از جلسه. شواهد تازه از نظرات Amazon و LinkedIn می‌آیند که از طریق treg خوانده می‌شوند:
+
+- پیش از خرید: درباره یک محصول بپرسید تا گزارش، امتیازها، قیمت‌ها و نظرات نوشتاری Amazon (amazon.com) را کنار حرف‌های Reddit، YouTube و TikTok بیاورد.
+- پیش از جلسه: جست‌وجوی فرد (`--employer`، `--linkedin` یا `--email`) پروفایل LinkedIn، سابقه شغلی و پست‌های اخیر او را در کنار کارهای شرکتش می‌خواند.
+- یک بار ورود: راه‌اندازی اولیه درست بعد از مرحله ScrapeCreators، `treg login --github --source last30days` (ورود با GitHub) را پیشنهاد می‌کند. با این کلید، LinkedIn به طور پیش‌فرض فعال است و Amazon فقط برای پرسش‌های مربوط به محصول و خرید اجرا می‌شود.
+- هزینه: فراخوانی‌ها از موجودی تیم شما در treg کسر می‌شوند. با قیمت‌های کاتالوگ تقریبا: ۰.۰۰۱ تا ۰.۰۰۴ دلار برای هر جست‌وجوی فرد در LinkedIn، ۰.۰۰۲ تا ۰.۰۰۴ دلار برای هر جست‌وجوی پست LinkedIn، ۰.۰۱۳۵ دلار برای هر جست‌وجوی محصول در Amazon و ۰.۰۰۰۱۵ دلار برای هر دریافت نظرات. ۱۰ دلار برای حدود ۲٬۵۰۰ جست‌وجوی فرد، یا ۶۵۰ تا ۷۰۰ بررسی Amazon با عمق پیش‌فرض (یک جست‌وجو و سه دریافت نظرات) کافی است.
+- اگر از قبل کلید treg دارید: نخستین اجرای v5 یک بار می‌پرسد. پاسخ به صورت `TREG_DISCLOSURE` (`accepted` یا `declined`) در `~/.config/last30days/.env` ذخیره می‌شود؛ برای تغییرش همان خط را ویرایش کنید. رد کردن، رفتار نسخه v4 را حفظ می‌کند.
+- پیش از ارتقا: `EXCLUDE_SOURCES=linkedin` اکنون هر خواندن LinkedIn درباره افراد را متوقف می‌کند، از جمله جست‌وجوهای Deepline.
+
 نسخه ۴ (v4) آنچه یک شرکت قبل از اعلام رسمی انجام می‌دهد را می‌خواند و نقل‌قول از هر گزارش را آسان‌تر می‌کند:
 
 - سیگنال‌های محرمانه پتنت (Patent Secret Signals): اجرای مربوط به یک شرکت، درخواست‌های ثبت اختراع ماه جاری آمریکا را بدون نیاز به کلید می‌خواند و تنها مواردی را پرچم‌گذاری می‌کند که برای شرکت غیرمعمول باشند یا چیزی اعلام‌نشده را توصیف کنند.
@@ -153,6 +165,8 @@ npx skills add mvanhorn/last30days-skill -g
 | **claude.ai** (نسخه وب) | [دانلود `last30days.skill`](https://github.com/mvanhorn/last30days-skill/releases/latest/download/last30days.skill) و آپلود از طریق claude.ai > Customize > Skills > + > Create skill > Upload a skill | دانلود مجدد و آپلود دوباره |
 | **Claude Desktop** | [دانلود فایل `.mcpb` متناسب با پلتفرم شما](https://github.com/mvanhorn/last30days-skill/releases/latest) و کشیدن آن به Settings > Extensions | دانلود مجدد و کشیدن باندل جدید |
 | **OpenClaw** | `clawhub install last30days-official` | `clawhub update last30days-official` |
+
+تیم پروژه هنوز روشی برای نصب در [**ChatGPT Work**](CONFIGURATION.md#chatgpt-work) تأیید نکرده است. یکی از کاربران هنگام بارگذاری نسخه‌ای تغییریافته از v3.31.0 خطای HTTP 422 (`skill did not pass the safety scan`) را گزارش کرد. علت خطا مشخص نیست. یکی از پلتفرم‌های جدول بالا را انتخاب کنید.
 
 ### Claude Code (توصیه‌شده)
 
@@ -271,7 +285,7 @@ git clone https://github.com/mvanhorn/last30days-skill.git
 ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 ```
 
-پیوند نمادین (Symlink) نسخه نصب‌شده را هنگام ویرایش با درخت کاری شما همگام نگه می‌دارد — بدون نیاز به کپی مجدد. برای `claude.ai`، فایل `.skill` را از سورس بسازید: اجرای `bash skills/last30days/scripts/build-skill.sh` فایل `dist/last30days.skill` را تولید می‌کند.
+پیوند نمادین (Symlink) نسخه نصب‌شده را هنگام ویرایش با درخت کاری شما همگام نگه می‌دارد — بدون نیاز به کپی مجدد. برای `claude.ai`، فایل `.skill` را از سورس بسازید: اجرای `bash skills/last30days/scripts/build-skill.sh` فایل `dist/last30days.skill` را تولید می‌کند. در ویندوز، `py -3 -I scripts/build_skill.py` را در PowerShell اجرا کنید.
 
 ردیت (با کامنت‌ها)، Hacker News، Polymarket و GitHub بلافاصله کار می‌کنند، به همراه ثبت اختراعات و صفحات استخدام برای موضوع شرکتی. بدون نیاز به پیکربندی. یک بار `/last30days` را اجرا کنید تا ویزارد راه‌اندازی در ۳۰ ثانیه منابع بیشتری از جمله ابزارهای رایگان CLI آرکایو (arXiv) و Techmeme را فعال کند.
 
@@ -286,8 +300,9 @@ ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 | X / Twitter | تنظیم `X_BEARER_TOKEN` برای API رسمی X (پست‌های اخیر، حدود هفته گذشته، مگر اینکه پروژه توسعه‌دهنده X شما دسترسی آرشیو کامل داشته باشد؛ پشتیبان در Grok Bot بعد از ابزارهای داخلی X ربات، اختیاری در جاهای دیگر با `LAST30DAYS_X_BACKEND=xapi`)، یا ورود به حساب x.com در هر مرورگری، یا تنظیم `XQUIK_API_KEY` / `XAI_API_KEY` | اعتبارات API X از پروژه توسعه‌دهنده X شما کسر می‌شود؛ کوکی‌های مرورگر رایگان هستند؛ سایر کلیدها مربوط به سرویس‌دهنده مربوطه‌اند |
 | YouTube | `brew install yt-dlp` | رایگان |
 | Bluesky | گذرواژه برنامه (App password) از bsky.app | رایگان |
-| TikTok + Instagram + Pinterest + LinkedIn + نظرات YouTube | کلید ScrapeCreators | ۱۰,۰۰۰ درخواست رایگان، سپس پرداخت به میزان مصرف (PAYG) |
-| Threads | Python با `playwright` یا `uv` در PATH، سپس `--search threads` یا `INCLUDE_SOURCES=threads`؛ در threads.com بدون ورود و با مرورگر بی‌واسط (headless) جستجو می‌کند | رایگان، بدون کلید |
+| TikTok + Instagram + Threads + Pinterest + LinkedIn + نظرات YouTube | کلید ScrapeCreators | ۱۰,۰۰۰ درخواست رایگان، سپس پرداخت به میزان مصرف (PAYG) |
+| Threads | بدون کلید ScrapeCreators · [Chrome / Chromium + (Playwright / `uv`)](CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
+| LinkedIn (پست‌ها و افراد) + نظرات Amazon (amazon.com) | کلید treg: راه‌اندازی اولیه `treg login --github --source last30days` را پیشنهاد می‌کند | هر فراخوانی از موجودی تیم شما در treg: حدود ۰.۰۰۱ تا ۰.۰۰۴ دلار برای هر جست‌وجوی LinkedIn، ۰.۰۱۳۵ دلار برای هر جست‌وجوی Amazon، ۰.۰۰۰۱۵ دلار برای هر دریافت نظرات |
 | TikTok (و Instagram با پوشش محدود) بدون کلید | `yt-dlp`، وقتی کلید ScrapeCreators تنظیم نشده باشد استفاده می‌شود؛ نتایج کمتر و بدون نظرات | رایگان |
 | Xiaohongshu (RED) | اجرای افزونه ورود به سیستم مرورگر x-mcp یا سرویس `xiaohongshu-mcp` و فعال‌سازی با پرچم `--search xhs` در هر اجرا یا `INCLUDE_SOURCES=xiaohongshu` در `.env`؛ ابزار last30days ابتدا به صورت خودکار `http://localhost:18060` و سپس `http://host.docker.internal:18060` را بررسی می‌کند، یا استفاده از `XIAOHONGSHU_API_BASE` برای آدرس سفارشی | بدون نیاز به کلید API ابزار last30days؛ وابسته به سرویس نشست مرورگر محلی شما |
 | DripStack (خبرنامه‌های مالی ویژه) | اختیاری: `--search dripstack` در هر اجرا، یا `INCLUDE_SOURCES=dripstack` در `.env` | بدون کلید؛ API جستجوی عمومی رایگان |
@@ -321,6 +336,8 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 دو موردی که احتمالاً در روز اول می‌خواهید بدانید:
 
 **محل ذخیره فایل‌های پژوهش.** مقدار `LAST30DAYS_MEMORY_DIR` به طور پیش‌فرض مسیر `~/Documents/Last30Days/` است (ویندوز: `C:\Users\<you>\Documents\Last30Days\`). با تنظیم این متغیر محیطی در شل خود روی هر مسیری، یا با پرچم `--save-dir <path>` در هر اجرا آن را بازنویسی کنید. زمانی که نتیجه رندرشده را در یک مسیر دقیق نیاز دارید، با استفاده از قالبی که با `--emit` مشخص شده از `--output <file>` استفاده کنید. از `--save-suffix=<name>` برای تفکیک نسخه‌های متعدد از یک موضوع استفاده کنید (مثلاً برای هر کلاینت). هر اجرای `--save-dir` فایلی با نام `<slug>-raw[-suffix].md` تولید می‌کند. به صورت اختیاری `python3 skills/last30days/scripts/last30days.py --preflight` را اجرا کنید تا عملیات نوشتن برنامه‌ریزی‌شده را بدون شروع پژوهش بررسی کنید.
+
+**ذخیره خلاصه بعد از هر نوبت.** افزونه Claude Code یک هوک `Stop` (`.claude-plugin/hooks.json`) ثبت می‌کند که بعد از هر نوبت `scripts/capture_brief_hook.py` را اجرا می‌کند. این هوک فقط روی دستگاه شما کار می‌کند: وقتی نوبتی با یک خلاصه کامل last30days تمام شود، یک نسخه از آن را در `LAST30DAYS_MEMORY_DIR` ذخیره می‌کند و در نوبت‌های دیگر چیزی نمی‌نویسد. برای خاموش کردن آن `LAST30DAYS_AUTO_CAPTURE=off` را تنظیم کنید. میزبان‌های دیگر فقط با اجرای `setup --install-hooks` این هوک را می‌گیرند.
 
 **خروجی ساختاریافته برای ایجنت‌ها و جریان‌های کاری.** از `/last30days` درخواست JSON با قابلیت خوانش ماشینی کنید تا پروفایل پایدار و نسخه‌دار ایجنت را دریافت نمایید. برای استفاده مستقیم از موتور در اسکریپت‌ها یا محیط توسعه، دستور `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json` را اجرا کنید؛ پرچم `--json-profile=raw` را تنها زمانی اضافه کنید که به خروجی داخلی بدون نسخه `Report` نیاز دارید. به [مرجع فیلدهای خروجی JSON و سیاست نسخه‌بندی](docs/reference/json-export.md) مراجعه کنید.
 
@@ -370,11 +387,17 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 به طور پیش‌فرض، این اسکیل کاملاً روی دستگاه شما اجرا می‌شود — هیچ داده‌ای به خارج ارسال نمی‌شود مگر به APIهای جستجویی که فراخوانی می‌کنید (Reddit، ScrapeCreators و غیره).
 
+**treg.** با کلید treg، سرویس treg (`treg.to`) پرس‌وجوهای جست‌وجوی شما را دریافت می‌کند و در جست‌وجوی افراد، نام‌ها، کارفرمایان و شناسه‌های LinkedIn را هم می‌گیرد. فراخوانی‌ها از موجودی تیم شما در treg کسر می‌شوند. `TREG_DISCLOSURE=declined` در `~/.config/last30days/.env` اجرای LinkedIn و Amazon را فقط به فعال‌سازی صریح محدود می‌کند و `EXCLUDE_SOURCES=linkedin,amazon` هر دو را خاموش می‌کند.
+
 **رتبه‌بندی مجدد (Reranking).** در حالت پیش‌فرض `auto`، موتور از اعتبارنامه‌های موجود برای انتخاب یک سرویس‌دهنده استدلال استفاده می‌کند. این شامل کلیدهایی است که از شل شما به ارث رسیده‌اند (`OPENAI_API_KEY`، `XAI_API_KEY`، `OPENROUTER_API_KEY`، `GOOGLE_API_KEY`، `GEMINI_API_KEY` یا `GOOGLE_GENAI_API_KEY`)، حتی کلیدهایی که برای ابزار دیگری تنظیم کرده‌اید. اگر سرویس‌دهنده‌ای انتخاب شود، موتور موضوع پژوهش شما و تکه‌های گلچین‌شده را برای امتیازدهی ارتباط به آن ارسال می‌کند. وقتی هیچ سرویس‌دهنده استدلالی در دسترس نباشد، امتیازدهی محلی می‌ماند. برای ترتیب انتخاب و روش محلی نگه داشتن رتبه‌بندی مجدد به [اولویت سرویس‌دهندگان استدلال](CONFIGURATION.md#reasoning-provider-priority) مراجعه کنید.
 
 **ذخیره‌سازی محلی.** زمانی که `LAST30DAYS_STORE=1` تنظیم شده باشد، یافته‌ها در یک پایگاه داده محلی SQLite به نام `research.db` در داخل دایرکتوری ذخیره‌سازی مؤثر پایدار می‌شوند (پرچم `--save-dir` بر `LAST30DAYS_MEMORY_DIR` اولویت دارد). اگر هیچ دایرکتوری ذخیره‌ای فعال نباشد، پایگاه داده در مسیر `~/.local/share/last30days/research.db` خواهد بود. فعال کردن ذخیره‌سازی پایگاه داده را در یک سرویس راه دور آپلود نمی‌کند. برای جزئیات نگهداری و دستورالعمل‌های پاک‌سازی، از جمله توقف کاربران پایگاه داده قبل از حذف، به [CONFIGURATION.md](CONFIGURATION.md#--store-flag) مراجعه کنید.
 
+**بررسی ستاره GitHub.** اجراهای تعاملی واجد شرایط از اولین اجرا شمارنده محلی را در `~/.config/last30days/star-prompt.json` ثبت می‌کنند. در پنجمین اجرا یا بیشتر طی 2+ روز، اگر `gh` به حساب شخصی `github.com` وارد شده باشد، موتور یک بررسی فقط‌خواندنی `GET /user/starred/mvanhorn/last30days-skill` انجام می‌دهد (هیچ موضوع یا داده پژوهشی ارسال نمی‌شود) تا حساب‌هایی که قبلاً ستاره داده‌اند رد شوند؛ در غیر این صورت فقط یک بار لینک مخزن را نمایش می‌دهد. `--star-repo` فقط پس از تأیید صریح اجرا می‌شود. با `LAST30DAYS_NO_STAR_PROMPT=1`، `DO_NOT_TRACK=1` یا `--dismiss-star-prompt` غیرفعال می‌شود.
+
 ## تاریخچه ستاره‌های گیت‌هاب
+
+اگر `/last30days` در زمان تحقیق شما صرفه‌جویی کرد، <a href="https://github.com/mvanhorn/last30days-skill/stargazers">به مخزن در GitHub ستاره بدهید</a> تا توسعه‌دهندگان دیگر آن را پیدا کنند.
 
 <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
   <picture>

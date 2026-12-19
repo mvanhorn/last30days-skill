@@ -23,15 +23,10 @@ from typing import Any, Dict, List, Optional, Set
 from urllib.parse import quote, urlencode
 
 from . import http, reddit_refs
-from .relevance import token_overlap_relevance, tokenize
+from .relevance import DISCOVERY_GENERIC_DOMAIN_TERMS, token_overlap_relevance, tokenize
 
-# Generic domain terms that are excluded from the keyword gate — matches
-# pipeline._DISCOVERY_GENERIC_DOMAIN_TERMS (duplicated to avoid circular import).
-_DISCOVERY_GENERIC_DOMAIN_TERMS: Set[str] = {
-    "ai", "artificial", "intelligence", "tech", "technology", "trending", "trend",
-}
+_DISCOVERY_GENERIC_DOMAIN_TERMS = DISCOVERY_GENERIC_DOMAIN_TERMS
 
-# Listing sorts pulled per subreddit, by depth.
 LISTING_SORTS = {
     "quick": ["top"],
     "default": ["top", "hot"],
@@ -273,9 +268,6 @@ def _fetch_one_with_status(
     timeframe: str = TIMEFRAME,
 ) -> tuple[List[Dict[str, Any]], Optional[str]]:
     try:
-        # retry_429 records a terminal miss into the pipeline sink (issue #899)
-        # and retries a 429 once through the limiter (issue #985). Empty
-        # dedicated-subreddit fragments can be valid; r/all cannot be empty.
         with http.tee_failures() as local_failures:
             text, error = http.reddit_keyless_get_text_retry_429(
                 _listing_url(subreddit, sort, timeframe),
@@ -327,8 +319,6 @@ def fetch_listings(
     all_posts: List[Dict[str, Any]] = []
     executor = ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(jobs)) or 1)
     try:
-        # submit_with_context, not executor.submit — see the note in
-        # fetch_discovery_listings below (issue #899).
         futures = {http.submit_with_context(executor, _fetch_one, sub, sort, query, timeframe): (sub, sort)
                    for sub, sort in jobs}
         for future in futures:
@@ -344,7 +334,6 @@ def fetch_listings(
                 http._record_failure(e if isinstance(e, http.HTTPError) else http.HTTPError(str(e)))
                 _log(f"listing future failed: {e or 'still running at the deadline'}")
     finally:
-        # Under a deadline a feed still queued or running is not waited for.
         executor.shutdown(wait=deadline is None, cancel_futures=deadline is not None)
 
     seen: set = set()
@@ -375,15 +364,8 @@ def fetch_discovery_listings(
     jobs = [(subreddit, sort) for subreddit in valid_subs for sort in ("rising", "top")]
     items: List[Dict[str, Any]] = []
     errors: List[str] = []
-    # Track which (sub, sort) pairs shreddit successfully delivered posts for.
-    # Used to decide which errors to clear — Arctic can supplement but cannot
-    # "recover" a failed hot/top/new/rising lane (it's recency-only).
     shreddit_successes: Set[tuple[str, str]] = set()
     with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(jobs)) or 1) as executor:
-        # submit_with_context, not executor.submit: a plain submit starts the
-        # worker with an empty context, dropping the pipeline's
-        # capture_failures() sink so a listing's 429/403 is silently discarded
-        # and the source reports a clean no-results (issue #899).
         futures = {
             http.submit_with_context(
                 executor, _fetch_one_with_status, subreddit, sort, query, "week"
@@ -400,7 +382,6 @@ def fetch_discovery_listings(
             if error:
                 errors.append(f"r/{subreddit} {sort}: {error}")
             elif fetched:
-                # Shreddit succeeded for this (sub, sort) lane.
                 shreddit_successes.add((subreddit.lower(), sort.lower()))
 
     seen: set[str] = set()
@@ -411,19 +392,12 @@ def fetch_discovery_listings(
         seen.add(item["url"])
         unique.append(item)
 
-    # Supplement with arctic-shift for all requested subreddits. Shreddit's
-    # per-sort success/failure is opaque (individual rising/top lanes can fail
-    # while others succeed), so arctic provides coverage for any failed lanes.
-    # Deduplication ensures no redundant posts when shreddit fully succeeded.
     from . import reddit_arctic
     arctic_items = reddit_arctic.fetch_listings(
         valid_subs, depth=depth, query=query, sorts=("rising", "top")
     )
     if arctic_items:
         _log(f"discovery arctic supplement: {len(arctic_items)} posts")
-        # Apply the same keyword gate that pipeline._fetch_discovery_source
-        # uses downstream. When query is empty (global --discover), skip the
-        # gate — there's no keyword to match, and the river feed IS the signal.
         if query:
             arctic_items = [
                 item for item in arctic_items
@@ -432,7 +406,6 @@ def fetch_discovery_listings(
                     f"{item.get('title') or ''} {item.get('selftext') or ''}",
                 )
             ]
-        # Merge arctic items into unique list, deduping by URL.
         added = 0
         for item in arctic_items:
             if item["url"] not in seen:
@@ -442,27 +415,9 @@ def fetch_discovery_listings(
         if added:
             _log(f"discovery arctic supplement added {added} new posts")
 
-    # Clear errors only for (sub, sort) pairs where shreddit succeeded.
-    # Arctic supplements recency posts but cannot "recover" a failed hot/top/
-    # rising lane — it has no sort lanes. Errors for failed shreddit lanes are
-    # preserved even when another sort for the same subreddit succeeded.
     if errors and shreddit_successes:
         errors = [
             e for e in errors
             if not _shreddit_error_recovered(e, shreddit_successes)
         ]
     return {"items": unique, "errors": errors}
-
-
-def score_index(subreddits: List[str], depth: str = "default") -> Dict[str, Dict[str, int]]:
-    """Build a {post_id: {score, num_comments}} map from subreddit listings.
-
-    Used to backfill real scores onto posts discovered by a lane that carries
-    no engagement numbers.
-    """
-    index: Dict[str, Dict[str, int]] = {}
-    for p in fetch_listings(subreddits, depth=depth):
-        pid = p.get("metadata", {}).get("post_id") or _post_id(p["url"])
-        if pid:
-            index[pid] = {"score": p["score"], "num_comments": p["num_comments"]}
-    return index

@@ -89,3 +89,15 @@ def test_invalid_weight_normalizes_like_an_omitted_weight(invalid_weight):
     assert [query.weight for query in actual.subqueries] == [
         query.weight for query in expected.subqueries
     ] == [0.25, 0.75]
+
+
+def test_repeated_provider_labels_do_not_share_a_retrieval_stream():
+    plan = _plan({
+        "intent": "comparison",
+        "subqueries": [
+            _query("SQLite in applications", label="research"),
+            _query("Postgres in applications", label="research"),
+            _query("migration tradeoffs", label="research-2"),
+        ],
+    }, depth="deep")
+    assert [query.label for query in plan.subqueries] == ["research", "research-3", "research-2"]

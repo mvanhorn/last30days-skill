@@ -179,6 +179,22 @@ def test_never_logs_cookie_values():
     assert "test-ct0" not in joined
 
 
+def test_nonzero_exit_never_logs_stderr_contents():
+    logged = []
+    with (
+        mock.patch("shutil.which", return_value="/usr/bin/agentcookie"),
+        mock.patch(
+            "subprocess.run",
+            return_value=mock.Mock(returncode=2, stdout="", stderr="error: test-secret-cookie-token"),
+        ),
+        mock.patch("lib.agentcookie.log.source_log", lambda src, msg, **k: logged.append(msg)),
+    ):
+        assert agentcookie.read_x_cookies({"AGENTCOOKIE": "on"}) is None
+    joined = "\n".join(logged)
+    assert "test-secret-cookie-token" not in joined
+    assert "error:" not in joined
+
+
 # --- role detection (subprocess-free config read) --------------------------
 
 

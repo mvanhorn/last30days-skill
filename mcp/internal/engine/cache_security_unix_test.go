@@ -26,7 +26,6 @@ func TestEnsureRebuildsWhenCachedFileReplacedWithFIFO(t *testing.T) {
 		t.Fatalf("mkfifo: %v", err)
 	}
 
-	resetOnce(cacheDir)
 	done := make(chan error, 1)
 	go func() {
 		_, err := Ensure(src, base, "v1")

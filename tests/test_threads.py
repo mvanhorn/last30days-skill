@@ -7,7 +7,6 @@ import os
 import unittest
 from unittest import mock
 
-from lib import threads_browser
 from lib import env, subproc, threads
 
 
@@ -72,36 +71,36 @@ class TestQueryLadder(unittest.TestCase):
 class TestHelperExtraction(unittest.TestCase):
     def test_posts_from_server_rendered_html(self):
         html = _ssr_html([_post("A1", 1795851801), _post("B2", 1795851900)])
-        posts = threads_browser.posts_from_html(html)
+        posts = threads.posts_from_html(html)
         self.assertEqual({p["code"] for p in posts}, {"A1", "B2"})
 
     def test_ignores_blobs_without_search_results(self):
         html = '<script type="application/json" data-sjs>{"x": {"taken_at": 1, "user": {}, "code": "Z"}}</script>'
-        self.assertEqual(threads_browser.posts_from_html(html), [])
+        self.assertEqual(threads.posts_from_html(html), [])
 
     def test_posts_from_graphql_body_with_prefix(self):
         body = "for (;;);" + json.dumps({"data": {"searchResults": {"edges": [
             {"node": {"thread": {"thread_items": [{"post": _post("C3", 1795851801)}]}}}
         ]}}})
-        self.assertEqual([p["code"] for p in threads_browser.posts_from_json_text(body)], ["C3"])
+        self.assertEqual([p["code"] for p in threads.posts_from_json_text(body)], ["C3"])
 
     def test_slim_drops_media_and_keeps_counts(self):
-        slim = threads_browser._slim(_post("D4", 1795851801, likes=7, replies=3))
+        slim = threads._slim(_post("D4", 1795851801, likes=7, replies=3))
         self.assertNotIn("image_versions2", slim)
         self.assertEqual(slim["like_count"], 7)
         self.assertEqual(slim["text_post_app_info"]["direct_reply_count"], 3)
 
     def test_main_reports_missing_playwright_as_json(self):
-        with mock.patch.object(threads_browser, "search", side_effect=ImportError("no playwright")), \
-                mock.patch.object(threads_browser.sys, "stdout") as out:
-            self.assertEqual(threads_browser.main(["claude"]), 0)
+        with mock.patch.object(threads, "search", side_effect=ImportError("no playwright")), \
+                mock.patch.object(threads.sys, "stdout") as out:
+            self.assertEqual(threads.main(["claude"]), 0)
         written = "".join(c.args[0] for c in out.write.call_args_list)
         self.assertIn("playwright_missing", json.loads(written)["error"])
 
     def test_main_passes_query_ladder_after_separator(self):
-        with mock.patch.object(threads_browser, "search", return_value={"posts": []}) as search, \
-                mock.patch.object(threads_browser.sys, "stdout"):
-            threads_browser.main(["--modes", "recent", "--", "ai video tools", "ai video"])
+        with mock.patch.object(threads, "search", return_value={"posts": []}) as search, \
+                mock.patch.object(threads.sys, "stdout"):
+            threads.main(["--modes", "recent", "--", "ai video tools", "ai video"])
         self.assertEqual(search.call_args.args[0], ["ai video tools", "ai video"])
         self.assertEqual(search.call_args.args[1], ["recent"])
 
@@ -126,6 +125,7 @@ class TestParseItems(unittest.TestCase):
         self.assertEqual(threads._parse_items([raw], "x")[0]["engagement"]["likes"], 0)
 
 
+@mock.patch("lib.threads.browser_installed", new=lambda: True)
 class TestBrowserCommand(unittest.TestCase):
     def setUp(self):
         patcher = mock.patch.dict(os.environ, {})
@@ -153,7 +153,7 @@ class TestBrowserCommand(unittest.TestCase):
 
     def test_missing_helper_is_unavailable(self):
         from pathlib import Path
-        with mock.patch.object(threads, "HELPER", Path("/nonexistent/threads_browser.py")):
+        with mock.patch.object(threads, "HELPER", Path("/nonexistent/threads.py")):
             self.assertIsNone(threads.browser_command({threads.PYTHON_ENV: sys.executable}))
 
     def test_helper_ships_inside_lib(self):
@@ -226,11 +226,15 @@ class TestBrowserCommand(unittest.TestCase):
         from pathlib import Path
         with tempfile.TemporaryDirectory() as tmp:
             os.environ["PLAYWRIGHT_BROWSERS_PATH"] = tmp
-            with mock.patch.object(threads.Path, "is_file", return_value=False), \
-                    mock.patch.object(threads.shutil, "which", return_value=None):
+            with mock.patch.object(threads.shutil, "which", return_value=None):
                 self.assertFalse(threads._find_browser())
-                (Path(tmp) / "chromium_headless_shell-1200").mkdir()
-                self.assertTrue(threads._find_browser())
+                folder = Path(tmp) / "chromium_headless_shell-1200" / "chrome-linux"
+                folder.mkdir(parents=True)
+                self.assertFalse(threads._find_browser())
+                binary = folder / "headless_shell"
+                binary.touch(mode=0o755)
+                self.assertEqual(threads._find_browser(), str(binary))
+                self.assertEqual(threads._child_env()["LAST30DAYS_THREADS_EXECUTABLE"], str(binary))
 
 
 class TestHelperOutput(unittest.TestCase):
@@ -239,9 +243,9 @@ class TestHelperOutput(unittest.TestCase):
                 "caption": {"text": "a\u2028b\x85c \U0001F600 claude code"},
                 "user": {"username": "bob"}}
         buf = io.StringIO()
-        with mock.patch.object(threads_browser, "search", return_value={"posts": [post]}), \
+        with mock.patch.object(threads, "search", return_value={"posts": [post]}), \
                 mock.patch.object(sys, "stdout", buf):
-            threads_browser.main(["--", "claude code"])
+            threads.main(["--", "claude code"])
         line = buf.getvalue()
         self.assertTrue(line.isascii())
         result = subproc.SubprocResult(returncode=0, stdout=line, stderr="")
@@ -257,9 +261,9 @@ class TestHelperOutput(unittest.TestCase):
             seen["budget"] = timeout_s
             return {"posts": []}
 
-        with mock.patch.object(threads_browser, "search", side_effect=fake_search), \
+        with mock.patch.object(threads, "search", side_effect=fake_search), \
                 mock.patch.object(sys, "stdout", io.StringIO()):
-            threads_browser.main(["--timeout", "60", "--stop-epoch", str(_time.time() + 12), "--", "q"])
+            threads.main(["--timeout", "60", "--stop-epoch", str(_time.time() + 12), "--", "q"])
         self.assertLess(seen["budget"], 11)
 
     def test_run_helper_passes_stop_epoch_before_research_deadline(self):
@@ -273,6 +277,7 @@ class TestHelperOutput(unittest.TestCase):
         self.assertLess(stop, _time.time() + 26)
 
 
+@mock.patch("lib.threads.browser_installed", new=lambda: True)
 class TestSearchThreads(unittest.TestCase):
     CFG = {threads.PYTHON_ENV: sys.executable}
 
@@ -336,6 +341,59 @@ class TestSearchThreads(unittest.TestCase):
         cmd = run.call_args.args[0]
         self.assertLessEqual(int(cmd[cmd.index("--timeout") + 1]), 15)
         self.assertEqual(run.call_args.kwargs["deadline_monotonic"], cfg["_research_deadline"])
+
+
+class TestScrapeCreatorsSubject(unittest.TestCase):
+    """Test Threads query preprocessing."""
+
+    def test_caps_verbose_planner_query_to_two_words(self):
+        self.assertEqual(
+            threads._scrapecreators_subject("AI video tools OR tutorials"),
+            "ai video",
+        )
+
+    def test_caps_all_noise_fallback_to_two_words(self):
+        self.assertEqual(
+            threads._scrapecreators_subject("best practices and recommendations"),
+            "best practices",
+        )
+
+
+class TestThreadsEngagement(unittest.TestCase):
+    def test_nested_counts_feed_repost_boost(self):
+        row = {"text": "rain", "like_count": 1}
+        baseline = threads._parse_items([row], "umbrellas")[0]
+        row["text_post_app_info"] = {
+            "direct_reply_count": 75, "repost_count": 200,
+            "quote_count": 59, "reshare_count": 260,
+        }
+        item = threads._parse_items([row], "umbrellas")[0]
+        self.assertEqual(item["engagement"], {
+            "likes": 1, "replies": 75, "reposts": 200, "quotes": 59,
+        })
+        self.assertGreater(item["relevance"], baseline["relevance"])
+
+    def test_top_level_zero_and_aliases_take_precedence(self):
+        row = {
+            "like_count": 0, "likes": 70, "reply_count": None, "replies": 0,
+            "repost_count": 0, "reposts": 55, "quote_count": 3,
+            "text_post_app_info": {
+                "direct_reply_count": 20, "repost_count": 99, "quote_count": 80,
+            },
+        }
+        self.assertEqual(threads._parse_items([row], "rain")[0]["engagement"], {
+            "likes": 0, "replies": 0, "reposts": 0, "quotes": 3,
+        })
+
+    def test_invalid_nested_fields_do_not_break_ranking(self):
+        rows = [
+            {"likes": 1, "text_post_app_info": ["bad"]},
+            {"repost_count": None, "text_post_app_info": {"repost_count": "4"}},
+            {"text_post_app_info": {"repost_count": {}}},
+            {"reposts": 1.5, "text_post_app_info": {"repost_count": 10**400}},
+        ]
+        items = threads._parse_items(rows, "rain")
+        self.assertEqual([i["engagement"]["reposts"] for i in items], [0, 4, 0, 0])
 
 
 if __name__ == "__main__":

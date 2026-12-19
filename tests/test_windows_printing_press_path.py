@@ -12,6 +12,8 @@ from __future__ import annotations
 import os
 from unittest import mock
 
+import pytest
+
 from lib import health, setup_wizard
 
 
@@ -150,3 +152,55 @@ def test_grok_off_path_finding_tells_windows_users_to_restart(tmp_path):
          mock.patch.object(health, "_off_path_binary", return_value=off):
         finding = backends._probe_grok({})
     assert "restart your agent host" in finding.prescription
+
+
+@pytest.mark.parametrize("use_custom_prefix", [False, True])
+def test_doctor_and_setup_find_off_path_npm_launchers(tmp_path, monkeypatch, use_custom_prefix):
+    from lib import backends
+
+    appdata = tmp_path / "Roaming"
+    default = appdata / "npm"
+    default.mkdir(parents=True)
+    monkeypatch.setenv("APPDATA", str(appdata))
+    monkeypatch.delenv("NPM_CONFIG_PREFIX", raising=False)
+    for name in ("grok", "brightdata"):
+        (default / f"{name}.cmd").touch()
+    prefix = default
+    if use_custom_prefix:
+        prefix = tmp_path / "custom prefix"
+        prefix.mkdir()
+        monkeypatch.setenv("NPM_CONFIG_PREFIX", str(prefix))
+        for name in ("grok", "brightdata"):
+            (prefix / f"{name}.cmd").touch()
+    monkeypatch.setattr(health.shutil, "which", lambda name: None)
+    monkeypatch.setattr(backends, "which", lambda name: None)
+    monkeypatch.setattr(setup_wizard.brightdata, "has_credentials", lambda config: True)
+    with _nt():
+        grok = health._probe_dependency_uncached("grok", 1)
+        backend = backends._probe_grok({})
+        brightdata = setup_wizard.brightdata_status({})
+    assert grok.off_path and grok.status == health.MISSING
+    assert str(prefix / "grok.cmd") in grok.detail
+    assert str(prefix / "grok.cmd") in backend.detail
+    assert "restart your agent host" in backend.prescription
+    assert brightdata["action"] == "installed_off_path"
+    assert brightdata["path"] == str(prefix / "brightdata.cmd")
+    assert not brightdata["engine_active"]
+
+
+def test_windows_npm_discovery_ignores_non_launchers_and_relative_prefixes(tmp_path, monkeypatch):
+    default = tmp_path / "npm"
+    default.mkdir()
+    (default / "grok").touch()
+    (default / "grok.ps1").touch()
+    relative = tmp_path / "relative"
+    relative.mkdir()
+    (relative / "grok.cmd").touch()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setenv("NPM_CONFIG_PREFIX", "relative")
+    with _nt():
+        assert health.windows_npm_launcher("grok") is None
+    (default / "grok.cmd").touch()
+    with _posix():
+        assert health.windows_npm_launcher("grok") is None

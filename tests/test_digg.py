@@ -6,7 +6,7 @@ import json
 import os
 import shutil
 from datetime import datetime, timedelta, timezone
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -100,6 +100,24 @@ def test_parse_first_post_age_invalid():
     assert digg._parse_first_post_age("d") is None
     assert digg._parse_first_post_age("-3d") is None
 
+
+def test_parse_first_post_age_huge_counts_do_not_overflow():
+    today = datetime(2026, 5, 9, tzinfo=timezone.utc)
+    for age in ("999999999999d", "99999999999999999999w", "9" * 30 + "m", "999999999999h"):
+        assert digg._parse_first_post_age(age, today=today) is None
+
+
+def test_parse_first_post_age_keeps_window_boundaries():
+    today = datetime(2026, 5, 9, tzinfo=timezone.utc)
+    assert digg._parse_first_post_age("720h", today=today) == (
+        today - timedelta(days=30)
+    ).date().isoformat()
+    assert digg._parse_first_post_age("4w", today=today) == (
+        today - timedelta(weeks=4)
+    ).date().isoformat()
+    assert digg._parse_first_post_age("721h", today=today) is None
+    assert digg._parse_first_post_age("5w", today=today) is None
+
 # === parse_digg_response ===
 
 
@@ -116,7 +134,7 @@ def test_parse_response_happy_path():
     ids = [i["id"] for i in items]
     assert ids == ["aaa", "bbb", "ccc"]
     for item in items:
-        assert item["url"].startswith("https://di.gg/ai/")
+        assert item["url"].startswith("https://digg.com/ai/")
         assert item["engagement"]["postCount"] == 5
         assert item["engagement"]["uniqueAuthors"] == 3
         assert item["engagement"]["rank"] in (1, 4, 12)
@@ -479,37 +497,15 @@ def test_search_digg_live_empty_is_still_no_results(monkeypatch):
     assert out["results"] == []
     assert "error" not in out
 
-# === enrich_with_top_posts ===
+# === enrich_source_items (post-dedupe path) ===
 
 
-def test_enrich_with_top_posts_attaches_posts(monkeypatch):
-    monkeypatch.setattr(digg.shutil, "which", lambda _: "/fake/path")
-
-    def fake_run(cmd, *, timeout, env=None, on_pid=None):
-        # cmd = ['digg-pp-cli', 'posts', '--agent', '--by', 'rank', '--limit', '3', '--', '<urlId>']
-        cluster_url_id = cmd[-1]
-        return _stdout_for(
-            {
-                "results": [
-                    _post(username=f"u_{cluster_url_id}", body=f"body for {cluster_url_id}"),
-                    _post(username=f"v_{cluster_url_id}", body=f"second for {cluster_url_id}"),
-                ]
-            }
-        )
-
-    monkeypatch.setattr(digg.subproc, "run_with_timeout", fake_run)
-
-    items = [
-        {"id": "aaa", "engagement": {"postCount": 5}, "posts": []},
-        {"id": "bbb", "engagement": {"postCount": 3}, "posts": []},
-        {"id": "ccc", "engagement": {"postCount": 9}, "posts": []},
-        {"id": "ddd", "engagement": {"postCount": 1}, "posts": []},
-    ]
-    digg.enrich_with_top_posts(items, top_k=2, posts_per=3)
-    assert len(items[0]["posts"]) == 2
-    assert items[0]["posts"][0]["username"] == "u_aaa"
-    assert len(items[1]["posts"]) == 2
-    assert items[2]["posts"] == []  # not enriched (top_k=2)
+class _FakeSourceItem:
+    def __init__(self, source, item_id, engagement, metadata):
+        self.source = source
+        self.item_id = item_id
+        self.engagement = engagement
+        self.metadata = metadata
 
 
 def test_enrich_skips_zero_postcount(monkeypatch):
@@ -518,12 +514,12 @@ def test_enrich_skips_zero_postcount(monkeypatch):
     monkeypatch.setattr(digg.subproc, "run_with_timeout", fake)
 
     items = [
-        {"id": "no-posts", "engagement": {"postCount": 0}, "posts": []},
-        {"id": "ok", "engagement": {"postCount": 7}, "posts": []},
+        _FakeSourceItem("digg", "no-posts", {"postCount": 0}, {"clusterUrlId": "no-posts", "posts": []}),
+        _FakeSourceItem("digg", "ok", {"postCount": 7}, {"clusterUrlId": "ok", "posts": []}),
     ]
-    digg.enrich_with_top_posts(items, top_k=2, posts_per=3)
-    assert items[0]["posts"] == []
-    assert len(items[1]["posts"]) == 1
+    digg.enrich_source_items(items, top_k=2, posts_per=3)
+    assert items[0].metadata["posts"] == []
+    assert len(items[1].metadata["posts"]) == 1
 
 
 def test_enrich_partial_timeout_does_not_break_others(monkeypatch):
@@ -539,32 +535,22 @@ def test_enrich_partial_timeout_does_not_break_others(monkeypatch):
     monkeypatch.setattr(digg.subproc, "run_with_timeout", fake_run)
 
     items = [
-        {"id": "a", "engagement": {"postCount": 3}, "posts": []},
-        {"id": "b", "engagement": {"postCount": 3}, "posts": []},
-        {"id": "c", "engagement": {"postCount": 3}, "posts": []},
+        _FakeSourceItem("digg", "a", {"postCount": 3}, {"clusterUrlId": "a", "posts": []}),
+        _FakeSourceItem("digg", "b", {"postCount": 3}, {"clusterUrlId": "b", "posts": []}),
+        _FakeSourceItem("digg", "c", {"postCount": 3}, {"clusterUrlId": "c", "posts": []}),
     ]
-    digg.enrich_with_top_posts(items, top_k=3, posts_per=3)
-    assert len(items[0]["posts"]) == 1
-    assert items[1]["posts"] == []  # timed out
-    assert len(items[2]["posts"]) == 1
+    digg.enrich_source_items(items, top_k=3, posts_per=3)
+    assert len(items[0].metadata["posts"]) == 1
+    assert items[1].metadata["posts"] == []  # timed out
+    assert len(items[2].metadata["posts"]) == 1
 
 
 def test_enrich_top_k_zero_skips_all(monkeypatch):
     fake = MagicMock()
     monkeypatch.setattr(digg.subproc, "run_with_timeout", fake)
-    items = [{"id": "a", "engagement": {"postCount": 5}, "posts": []}]
-    digg.enrich_with_top_posts(items, top_k=0)
+    items = [_FakeSourceItem("digg", "a", {"postCount": 5}, {"clusterUrlId": "a", "posts": []})]
+    digg.enrich_source_items(items, top_k=0)
     fake.assert_not_called()
-
-# === enrich_source_items (post-dedupe path) ===
-
-
-class _FakeSourceItem:
-    def __init__(self, source, item_id, engagement, metadata):
-        self.source = source
-        self.item_id = item_id
-        self.engagement = engagement
-        self.metadata = metadata
 
 
 def test_enrich_source_items_attaches_to_survivors(monkeypatch):
@@ -632,10 +618,16 @@ class TestLiveDigg:
         raw = digg.search_digg("claude code", "2026-04-09", "2026-05-09", depth="quick")
         items = digg.parse_digg_response(raw, query="claude code")
         assert items, "expected at least one parsed cluster"
-        digg.enrich_with_top_posts(items, top_k=1, posts_per=2)
+        source_item = _FakeSourceItem(
+            "digg",
+            items[0]["id"],
+            items[0]["engagement"],
+            {"clusterUrlId": items[0]["id"], "posts": []},
+        )
+        digg.enrich_source_items([source_item], top_k=1, posts_per=2)
         # Either the top cluster was successfully enriched, or it was a 0-post
         # cluster and posts stayed empty. Both are valid; we just want no crash.
-        assert isinstance(items[0]["posts"], list)
+        assert isinstance(source_item.metadata["posts"], list)
 
     def test_off_topic_returns_list(self):
         # Digg's live search uses fuzzy/popularity fallback so an impossible
@@ -816,7 +808,7 @@ def test_cli_2026_10_1_answer_parses_to_the_same_items(monkeypatch):
         {
             "id": "ljvbajl5",
             "title": "OpenAI announces claimed AI proofs in math, computer science and physics",
-            "url": "https://di.gg/ai/ljvbajl5",
+            "url": "https://digg.com/ai/ljvbajl5",
             "tldr": "OpenAI says its claimed refutation of the Exponential Time Hypothesis was formalized in Lean and made public.",
             "author": "",
             "date": "2026-10-26",
@@ -829,7 +821,7 @@ def test_cli_2026_10_1_answer_parses_to_the_same_items(monkeypatch):
         {
             "id": "g7fcfxf4",
             "title": "Hidden recording device found in OpenAI office; employee fired and charged",
-            "url": "https://di.gg/ai/g7fcfxf4",
+            "url": "https://digg.com/ai/g7fcfxf4",
             "tldr": "OpenAI says its models helped identify the employee who planted the device; the FBI made an arrest.",
             "author": "",
             "date": "2026-10-13",
@@ -842,7 +834,7 @@ def test_cli_2026_10_1_answer_parses_to_the_same_items(monkeypatch):
         {
             "id": "x7hzsqzf",
             "title": "OpenAI red-team agents reportedly exchanged synthetic secrets through processor-cache timing",
-            "url": "https://di.gg/ai/x7hzsqzf",
+            "url": "https://digg.com/ai/x7hzsqzf",
             "tldr": "OpenAI reported hardware side channels; AndrewCurran_ quoted its account of agents passing synthetic secrets between virtual machines.",
             "author": "",
             "date": "2026-10-23",
@@ -862,7 +854,7 @@ def test_cli_2026_10_1_answer_normalizes_to_the_same_source_item(monkeypatch):
     item = digg.parse_digg_response(_CLI_2026_10_1_ANSWER, query="openai")[0]
     source_item = normalize._normalize_digg("digg", item, 0, "2026-10-12", "2026-11-11")
     assert source_item.item_id == "ljvbajl5"
-    assert source_item.url == "https://di.gg/ai/ljvbajl5"
+    assert source_item.url == "https://digg.com/ai/ljvbajl5"
     assert source_item.published_at == "2026-10-26"
     assert source_item.engagement == {
         "postCount": 127,
@@ -1124,9 +1116,9 @@ def test_old_cli_answer_yields_the_same_items_plus_the_upgrade_note(monkeypatch)
     items = digg.parse_digg_response(out, query="openai", from_date="2026-10-12")
     assert items == digg.parse_digg_response(_CLI_2026_10_1_ANSWER, query="openai")
     assert [i["url"] for i in items] == [
-        "https://di.gg/ai/ljvbajl5",
-        "https://di.gg/ai/g7fcfxf4",
-        "https://di.gg/ai/x7hzsqzf",
+        "https://digg.com/ai/ljvbajl5",
+        "https://digg.com/ai/g7fcfxf4",
+        "https://digg.com/ai/x7hzsqzf",
     ]
     note = digg.upgrade_note(out)
     assert note is not None
@@ -2254,6 +2246,12 @@ def test_score_pass_note_is_absent_for_a_plain_answer():
     assert digg.score_pass_note(None) is None
 
 
+def test_score_pass_note_truncates_long_reason_within_140_chars():
+    note = digg.score_pass_note({"score_pass_error": "x" * 200})
+    assert note is not None
+    assert len(note) <= 140
+
+
 def test_failed_score_call_is_a_detail_on_an_ok_digg_outcome(monkeypatch):
     from lib import health, pipeline, schema
 
@@ -2466,3 +2464,34 @@ def test_score_call_is_skipped_when_too_little_time_is_left(monkeypatch):
     assert len(_search_calls(calls)) == 1
     assert len(out["results"]) == 1
     assert digg.score_pass_note(out) is None
+
+
+def test_score_search_cleanup_grace_fits_twice_inside_margin():
+    assert 2 * digg.SCORE_SEARCH_CLEANUP_GRACE < digg.SCORE_SEARCH_MARGIN
+
+
+@pytest.mark.parametrize("good_id", [
+    "abc123xy",
+    "6043f14d-1717-4b75-8fb2-3a596fe44df5",
+    "a_b-c0",
+    "Z",
+])
+def test_is_valid_cluster_id_accepts_slugs_and_uuids(good_id):
+    assert digg._is_valid_cluster_id(good_id) is True
+
+
+@pytest.mark.parametrize("bad_id", [
+    "",
+    "-x",
+    "--flag",
+    "_leading",
+    "a/b",
+    "../secret",
+    "a?b=1",
+    "a#b",
+    "a b",
+    "a" * 129,
+    None,
+])
+def test_is_valid_cluster_id_rejects_options_and_path_or_query_injection(bad_id):
+    assert digg._is_valid_cluster_id(bad_id) is False

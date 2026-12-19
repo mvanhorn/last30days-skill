@@ -1,14 +1,17 @@
 # /last30days
 
-English | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md)
+English | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
 
 <p align="center">
-  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - an AI agent-led search engine that searches people, not editors" />
+  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - the #1 agentic social search engine that searches people, not editors" />
 </p>
 
 <p align="center">
   <a href="https://github.com/mvanhorn/last30days-skill">
     <img src="https://img.shields.io/badge/%231-Repository%20Of%20The%20Day-6f42c1?style=for-the-badge&logo=github&label=GITHUB%20TRENDING" alt="GitHub Trending #1 Repository Of The Day" />
+  </a>
+  <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
+    <img src="https://img.shields.io/github/stars/mvanhorn/last30days-skill?style=for-the-badge&logo=github&label=STARS&color=f59e0b" alt="GitHub Stars" />
   </a>
   <br/>
   <a href="https://trendshift.io/repositories/21997" target="_blank">
@@ -20,9 +23,9 @@ English | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](READM
   </a>
 </p>
 
-**An AI agent-led search engine scored by upvotes, likes, and real money - not editors.**
+**The #1 agentic social search engine — scored by upvotes, likes, views, and real money, not editors.**
 
-This README tracks the current v4 pipeline. The runtime skill spec lives in [skills/last30days/SKILL.md](skills/last30days/SKILL.md), which is the source of truth for the latest command and setup behavior.
+This README tracks the current v5 pipeline. The runtime skill spec lives in [skills/last30days/SKILL.md](skills/last30days/SKILL.md), which is the source of truth for the latest command and setup behavior.
 
 **Claude Code (recommended — auto-updates via marketplace):**
 ```
@@ -80,7 +83,7 @@ If you're meeting with a CEO, have you read all their tweets and YouTube transcr
 | **arXiv** | The papers behind the hype. New research in the window, free, no API key. Auto-enabled when `arxiv-pp-cli` is on PATH (first-run setup installs it). |
 | **Techmeme** | The tech-news editorial layer, date-windowed to your 30 days. Free, no API key. Auto-enabled when `techmeme-pp-cli` is on PATH (first-run setup installs it). |
 | **Yahoo Finance** | The market's read on a company. The share-price move over your 30 days, next to the S&P 500 for US listings. Free, no API key. Shows when your topic is a listed company or the person who leads one and `yahoo-finance-pp-cli` is on PATH (first-run setup installs it). |
-| **LinkedIn** | The professional signal. Posts and articles, with articles weighted as high signal. |
+| **LinkedIn** | The professional signal. Posts and articles, with articles weighted as high signal. On by default with a treg key. |
 | **Meta Ads** | What a brand is paying to say. Live Meta ad creatives launched this month, with copy, promo codes, and spoken transcripts. |
 | **StockTwits** | Trader sentiment. Auto-activates when your topic is a ticker or crypto. |
 | **Threads** | The post-Twitter text layer. Conversations from creators and brands. |
@@ -94,7 +97,7 @@ If you're meeting with a CEO, have you read all their tweets and YouTube transcr
 | **Truth Social** | Posts searched with `TRUTHSOCIAL_TOKEN`; available when authenticated. |
 | **Telegram** | Public posts from named channels. Opt-in; requires `SCRAPECREATORS_API_KEY` and a channel list. No keyword discovery. |
 | **Trustpilot** | Company TrustScore, review count, and an AI summary of customer feedback. Opt-in; requires `trustpilot-pp-cli` on PATH and a usable session. |
-| **Amazon** | Product ratings, prices, and customer reviews. Opt-in; requires an authenticated `brightdata` CLI and uses your Bright Data credits. |
+| **Amazon** | Product ratings, prices, and customer reviews. With a treg key, amazon.com runs for product and shopping questions; other storefronts need an authenticated `brightdata` CLI and use your Bright Data credits. |
 | **DripStack** | Financial newsletters and analyst writeups through a public, keyless API. Opt in with `--search dripstack` or `INCLUDE_SOURCES=dripstack`. |
 | **Jobs / careers pages** | What a company is hiring for, read from its own careers page (Workday, Apple, Amazon, Google, Microsoft, Netflix, Oracle, and more). A company run reads it automatically, and roles that hint at something unannounced become Jobs Page Secret Signals. Also selected with `--hiring-signals`, `--search jobs`, or the research plan. |
 | **Patents** | A company's new US patent filings, as evidence of what it is building before it ships. Free, no API key. Shows when your topic is a company. A filing becomes a Patent Secret Signal only when it is out of character for the company or describes something it has not shipped or announced. |
@@ -127,6 +130,15 @@ The synthesis ranks by what real people actually engaged with. Social relevancy,
 
 ## What's new
 
+v5 is built for two jobs: checking a product before you buy it, and looking up a person and their company before a meeting. The new evidence is Amazon reviews and LinkedIn, read through treg:
+
+- Before you buy: ask about a product and the report adds Amazon (amazon.com) ratings, prices, and written reviews to what Reddit, YouTube, and TikTok say.
+- Before a meeting: a person run (`--employer`, `--linkedin`, or `--email`) reads their LinkedIn profile, role history, and recent posts, next to what their company is doing.
+- One sign-in: first-run setup offers `treg login --github --source last30days` (a GitHub sign-in) right after the ScrapeCreators step. With that key, LinkedIn is on by default, and Amazon runs only for product and shopping questions.
+- Cost: calls are billed to your treg team balance. At catalog prices, approximately $0.001-0.004 per LinkedIn people lookup, $0.002-0.004 per LinkedIn post search, $0.0135 per Amazon product search, and $0.00015 per review pull. $10 covers about 2,500 people lookups, or 650-700 default Amazon lookups (one search plus three review pulls).
+- Already have a treg key: your first v5 run asks once. The answer is saved as `TREG_DISCLOSURE` (`accepted` or `declined`) in `~/.config/last30days/.env`; edit that line to change it. Declining keeps v4 behavior.
+- Before you upgrade: `EXCLUDE_SOURCES=linkedin` now stops every LinkedIn person read, including Deepline lookups.
+
 v4 reads what a company is doing before it announces it, and makes every report easier to quote:
 
 - Patent Secret Signals: a company run reads that month's US patent filings, with no key, and flags only the ones that are out of character or describe something unannounced.
@@ -153,6 +165,8 @@ This README describes the current source tree; your installed version may differ
 | **claude.ai** (web) | [Download `last30days.skill`](https://github.com/mvanhorn/last30days-skill/releases/latest/download/last30days.skill) and upload via claude.ai > Customize > Skills > + > Create skill > Upload a skill | Re-download and re-upload |
 | **Claude Desktop** | [Download the `.mcpb` for your platform](https://github.com/mvanhorn/last30days-skill/releases/latest) and drag into Settings > Extensions | Re-download and drag the new bundle in |
 | **OpenClaw** | `clawhub install last30days-official` | `clawhub update last30days-official` |
+
+The project has no verified installation method for [**ChatGPT Work**](CONFIGURATION.md#chatgpt-work). A user reported HTTP 422 (`skill did not pass the safety scan`) when uploading a modified copy of v3.31.0. The cause is unknown. Choose a host from the table above.
 
 ### Claude Code (recommended)
 
@@ -275,7 +289,7 @@ git clone https://github.com/mvanhorn/last30days-skill.git
 ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 ```
 
-The symlink keeps the install in sync with your working tree as you edit — no re-copy needed. For `claude.ai`, build the `.skill` file from source: `bash skills/last30days/scripts/build-skill.sh` produces `dist/last30days.skill`.
+The symlink keeps the install in sync with your working tree as you edit — no re-copy needed. For `claude.ai`, build the `.skill` file from source: `bash skills/last30days/scripts/build-skill.sh` produces `dist/last30days.skill`. On Windows, run `py -3 -I scripts/build_skill.py` in PowerShell.
 
 Reddit (with comments), Hacker News, Polymarket, and GitHub work immediately, plus patent filings and careers pages for a company topic. Zero configuration. Run `/last30days` once and the setup wizard unlocks more sources in 30 seconds, including the free arXiv and Techmeme CLIs.
 
@@ -290,8 +304,9 @@ These platforms don't have relationships with each other. X doesn't know what Re
 | X / Twitter | Set `X_BEARER_TOKEN` for the official X API (recent posts, about the last week, unless your X developer project has full-archive access; a backup on Grok Bot after the bot's built-in X tools, opt-in elsewhere with `LAST30DAYS_X_BACKEND=xapi`), or log into x.com in any browser, or set `XQUIK_API_KEY` / `XAI_API_KEY` | X API credits come from your X developer project; browser cookies are free; other keys are provider-specific |
 | YouTube | `brew install yt-dlp` | Free |
 | Bluesky | App password from bsky.app | Free |
-| TikTok + Instagram + Pinterest + LinkedIn + YouTube comments | ScrapeCreators key | 10,000 free calls, then PAYG |
-| Threads | Python `playwright` or `uv` on PATH, then `--search threads` or `INCLUDE_SOURCES=threads`; searches threads.com logged out in a headless browser | Free, no key |
+| TikTok + Instagram + Threads + Pinterest + LinkedIn + YouTube comments | ScrapeCreators key | 10,000 free calls, then PAYG |
+| Threads | Without a ScrapeCreators key · [Chrome / Chromium + (Playwright / `uv`)](CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
+| LinkedIn (posts and people) + Amazon reviews (amazon.com) | A treg key: first-run setup offers `treg login --github --source last30days` | Billed per call to your treg team balance: about $0.001-0.004 per LinkedIn lookup or search, $0.0135 per Amazon search, $0.00015 per review pull |
 | TikTok (and Instagram, best effort) without a key | `yt-dlp`, used when no ScrapeCreators key is set; fewer results, no comments | Free |
 | Xiaohongshu (RED) | Run a logged-in x-mcp browser plugin or `xiaohongshu-mcp` service and opt in with `--search xhs` per run or `INCLUDE_SOURCES=xiaohongshu` in `.env`; last30days auto-probes `http://localhost:18060` then `http://host.docker.internal:18060`, or use `XIAOHONGSHU_API_BASE` for a custom URL | No last30days API key; depends on your local browser-session service |
 | DripStack (premium financial newsletters) | Opt-in: `--search dripstack` per run, or `INCLUDE_SOURCES=dripstack` in `.env` | No key; free public search API |
@@ -325,6 +340,8 @@ See [CONFIGURATION.md](CONFIGURATION.md) for the full per-source key matrix, rea
 Two things you'll likely want to know on day one:
 
 **Where research files are saved.** `LAST30DAYS_MEMORY_DIR` defaults to `~/Documents/Last30Days/` (Windows: `C:\Users\<you>\Documents\Last30Days\`). Override by setting that env var to any path in your shell, or `--save-dir <path>` per run. Use `--output <file>` when you need the rendered result at an exact path, using the format selected by `--emit`. Use `--save-suffix=<name>` to keep multiple variations of the same topic separate (e.g. per client). Each `--save-dir` run produces `<slug>-raw[-suffix].md`. Optionally run `python3 skills/last30days/scripts/last30days.py --preflight` to review planned writes without starting research.
+
+**Post-turn brief capture.** The Claude Code plugin registers a `Stop` hook (`.claude-plugin/hooks.json`) that runs `scripts/capture_brief_hook.py` after each turn. It stays on your machine: when a turn ends with a finished last30days brief, it saves a copy to `LAST30DAYS_MEMORY_DIR`, and it writes nothing on other turns. Set `LAST30DAYS_AUTO_CAPTURE=off` to turn it off. Other hosts only get the hook if you run `setup --install-hooks`.
 
 **Structured output for agents and workflows.** Ask `/last30days` for machine-readable JSON to receive the stable, versioned agent profile. For direct engine use in scripts or development, run `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json`; add `--json-profile=raw` only when you need the unversioned internal `Report` dump. See the [JSON export field reference and versioning policy](docs/reference/json-export.md).
 
@@ -374,11 +391,17 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) to open a PR, [CONTRIBUTORS.md](CONTRIBUT
 
 By default the skill runs entirely on your machine — no data leaves except to the search APIs you call (Reddit, ScrapeCreators, etc.).
 
+**treg.** With a treg key, treg (`treg.to`) receives your search queries and, on person runs, person names, employers, and LinkedIn handles. Calls are billed to your treg team balance. `TREG_DISCLOSURE=declined` in `~/.config/last30days/.env` keeps LinkedIn and Amazon opt-in only, and `EXCLUDE_SOURCES=linkedin,amazon` turns both off.
+
 **Reranking.** In the default `auto` mode, the engine uses available credentials to select a reasoning provider. This includes keys inherited from your shell (`OPENAI_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`, `GOOGLE_API_KEY`, `GEMINI_API_KEY`, or `GOOGLE_GENAI_API_KEY`), including keys you set for another tool. If a provider is selected, the engine sends your research topic and shortlisted snippets to it for relevance scoring. When no reasoning provider is available, scoring stays local. See [reasoning provider priority](CONFIGURATION.md#reasoning-provider-priority) for the selection order and how to keep reranking local.
 
 **Local store.** When `LAST30DAYS_STORE=1` is set, findings are persisted to a local SQLite database named `research.db` inside the effective save directory (`--save-dir` takes precedence over `LAST30DAYS_MEMORY_DIR`). If no save directory is in effect, the database is `~/.local/share/last30days/research.db`. Enabling the store does not upload its database to a remote service. See [CONFIGURATION.md](CONFIGURATION.md#--store-flag) for retention details and purge instructions, including stopping database users before deletion.
 
+**GitHub star check.** Qualifying interactive runs track a local counter in `~/.config/last30days/star-prompt.json` from the first run. On the 5th+ run across 2+ days, if `gh` is signed into a personal `github.com` account, the engine runs one read-only `GET /user/starred/mvanhorn/last30days-skill` check (no topic or research data is sent) to skip accounts that already starred; otherwise it falls back to a one-time repo link. Starring via `--star-repo` runs only after explicit confirmation. Set `LAST30DAYS_NO_STAR_PROMPT=1`, `DO_NOT_TRACK=1`, or run `--dismiss-star-prompt` to disable.
+
 ## Star History
+
+If `/last30days` saved you research time, <a href="https://github.com/mvanhorn/last30days-skill/stargazers">star the repo on GitHub</a> to help other builders find it.
 
 <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
   <picture>

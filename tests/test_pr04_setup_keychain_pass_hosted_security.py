@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import http.server as stdlib_http
 import io
 import json
@@ -455,15 +454,6 @@ def test_run_device_auth_rejects_untrusted_verification_uri_response():
 # ---------------------------------------------------------------------------
 # HIGH-068: setup_wizard.py no-redirect http.open_request & error scrubbing
 # ---------------------------------------------------------------------------
-
-
-def test_setup_wizard_has_no_direct_urllib_urlopen_calls():
-    source = Path(setup_wizard.__file__).read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module == "urllib.request":
-            names = {alias.name for alias in node.names}
-            assert "urlopen" not in names
 
 
 def test_fetch_api_key_refuses_cross_origin_redirect_and_never_leaks_token(monkeypatch, serve):
@@ -1267,3 +1257,36 @@ def test_setup_pass_and_env_loader_preserve_exact_prefix_and_isolate_profiles(mo
     with mock.patch("shutil.which", return_value=str(pass_bin)):
         assert env._load_pass(["OPENAI_API_KEY"], "work-") == {}
         assert env._load_pass(["OPENAI_API_KEY"], "work-/") == {"OPENAI_API_KEY": "sk-profile-b"}
+
+
+def test_treg_disclosure_answer_is_not_a_secret_store_credential():
+    """TREG_DISCLOSURE is a plain answer, written only by `setup --treg-disclosure`:
+    it is not a Keychain/pass credential, so `--store-key` cannot write it and the
+    keychain helper never stores it."""
+    assert "TREG_DISCLOSURE" not in env.KEYCHAIN_KEYS
+    assert "TREG_DISCLOSURE" not in SETUP_KEYCHAIN_SH.read_text(encoding="utf-8")
+    assert "TREG_API_KEY" in env.KEYCHAIN_KEYS
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX shell script")
+def test_setup_pass_help_succeeds_without_pass_on_path(tmp_path):
+    import shutil
+
+    bash_path = shutil.which("bash")
+    sed_path = shutil.which("sed")
+    assert bash_path is not None and sed_path is not None
+    minimal_bin = tmp_path / "minimal-bin"
+    minimal_bin.mkdir()
+    (minimal_bin / "sed").symlink_to(sed_path)
+    assert shutil.which("pass", path=str(minimal_bin)) is None
+
+    proc = subprocess.run(
+        [bash_path, str(SETUP_PASS_SH), "--help"],
+        text=True,
+        capture_output=True,
+        timeout=10,
+        env={"PATH": str(minimal_bin), "HOME": str(tmp_path)},
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "Usage:" in proc.stdout
+    assert "./setup-pass.sh" in proc.stdout

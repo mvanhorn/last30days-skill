@@ -28,25 +28,16 @@ from . import reddit_enrich
 from . import reddit_refs
 from . import snippet
 
-# Up to N posts enriched per subquery, by depth. Raised from 3/5/8 once the
-# per-command memo (http.reddit_keyless_get_text) collapsed repeat shreddit
-# fetches across subqueries and the 1 req/s bucket stopped the 429s: eight
-# fetches fit inside ENRICH_BUDGET at four workers, and the comments are the
-# lane's headline value.
 ENRICH_LIMITS = {
     "quick": 4,
     "default": 8,
     "deep": 12,
 }
 
-# Max comments returned per post (independent of how many posts get enriched).
-# Twelve so a thousand-comment thread feeds more than ten candidates into the
-# cross-platform Top Community Comments block.
 MAX_COMMENTS = 12
 
 SVC_TIMEOUT = 12
 
-# Known bots whose comments carry no community signal.
 BOT_AUTHORS = frozenset({
     "automoderator",
     "remindmebot",
@@ -66,11 +57,8 @@ BOT_AUTHORS = frozenset({
 
 _BOT_SUFFIXES = ("-bot", "_bot")
 
-# CamelCase catches WikiTextBot without swallowing names such as Talbot.
 _CAMEL_BOT = re.compile(r"[a-z0-9]Bot\d*$")
 
-# Match the exact <shreddit-comment> element start tag, not <shreddit-comment-tree>
-# or <shreddit-comment-tree-stats> (lookahead requires whitespace or '>').
 _TAG_BODY = r'(?:"[^"]*"|\'[^\']*\'|[^>"\'])*'
 _COMMENT_START = re.compile(rf"<shreddit-comment(?=[\s>]){_TAG_BODY}>", re.IGNORECASE)
 _TOTAL_COMMENTS = re.compile(r'(?<![A-Za-z0-9_.:-])total-comments="(\d+)"', re.IGNORECASE)
@@ -425,19 +413,15 @@ def fetch_comments(
     else:
         comments = []
         total = None
-    # Skip Arctic Shift when shreddit returned a recognized 0-comment thread page.
     skip_arctic = html_text is not None and total == 0
     if not comments and not skip_arctic:
         if deadline is not None and time.monotonic() >= deadline:
             return {"top_comments": [], "comment_insights": [], "num_comments": total}
-        # The shreddit comment partials 403 on some hosts (datacenter egress).
-        # Fall back to the arctic-shift archive, which serves scored comments
-        # from any IP keyless (ranked by score client-side).
         try:
             comments = reddit_arctic.fetch_post_comments(
                 post_id, limit=MAX_COMMENTS, skip_author=_is_bot_author,
                 deadline=deadline)
-        except Exception as exc:  # the fallback must never break enrichment
+        except Exception as exc:
             _log(f"arctic comment fallback failed: {exc}")
             comments = []
     if not comments:

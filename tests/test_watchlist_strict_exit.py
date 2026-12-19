@@ -204,3 +204,35 @@ def test_degraded_comparison_survives_invalid_webhook_and_batch_continues(
     assert output.err.splitlines() == ["Delivery failed: ValueError"] * 2
     assert invalid_channel not in output.out
     post.assert_not_called()
+
+
+def test_watchlist_reads_utf8_child_output_on_any_locale(tmp_path, monkeypatch, watchlist_report):
+    # On Windows the engine forces UTF-8 on stdout/stderr, so the watchlist must
+    # decode as UTF-8 too: the locale codec (cp1252, cp1254, ...) turns "é" into
+    # "Ã©" and drops the whole report when a byte such as 0x9d has no mapping.
+    topic, item, raw_report, _ = watchlist_report
+    title = "Café “launch” — 東京 🚀"
+    report = json.loads(raw_report)
+    report["items_by_source"]["reddit"][0]["title"] = title
+    (tmp_path / "last30days.py").write_text(
+        "import sys\n"
+        f"sys.stdout.buffer.write({json.dumps(report, ensure_ascii=False)!r}.encode('utf-8'))\n"
+        f"sys.stderr.buffer.write({'[x] note — ok'!r}.encode('utf-8'))\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(watchlist, "SCRIPT_DIR", tmp_path)
+    real_run = watchlist.subprocess.run
+    calls = []
+
+    def recording_run(*args, **kwargs):
+        calls.append(kwargs)
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(watchlist.subprocess, "run", recording_run)
+
+    result = watchlist._run_topic(topic)
+
+    assert calls and calls[0].get("encoding") == "utf-8"
+    assert calls[0]["env"].get("PYTHONIOENCODING") == "utf-8:replace"
+    assert result["status"] == "completed", result
+    assert [finding["source_title"] for finding in store.get_new_findings(topic["id"])] == [title]

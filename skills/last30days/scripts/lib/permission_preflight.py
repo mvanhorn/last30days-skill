@@ -37,9 +37,6 @@ PROVIDER_CREDENTIALS = {
     "perplexity": "Perplexity API key",
     "scrapecreators": "ScrapeCreators API key",
     "github": "GitHub token or gh auth",
-    # Presence for these keys is computed from config inside build(), never
-    # through diagnose.providers, whose key set is frozen by
-    # tests/test_diagnose_compat.py.
     "x_bearer": "X API bearer token",
     "x_cookies": "X browser cookies (AUTH_TOKEN/CT0)",
     "brave": "Brave Search API key",
@@ -54,6 +51,7 @@ PROVIDER_CREDENTIALS = {
     "groq": "Groq API key",
     "deepline": "Deepline API key",
     "threads_api": "Threads API access/app token",
+    "treg": "treg API key",
     "hosted_api": "last30days hosted/proxy API key",
     "publish_password": "HTML publish password",
 }
@@ -314,6 +312,10 @@ def build(
             or _has_secret(config.get("THREADS_APP_TOKEN")),
             "label": PROVIDER_CREDENTIALS["threads_api"],
         },
+        "treg": {
+            "present": _has_secret(config.get("TREG_API_KEY")),
+            "label": PROVIDER_CREDENTIALS["treg"],
+        },
         "hosted_api": {"present": hosted_api_key_present, "label": PROVIDER_CREDENTIALS["hosted_api"]},
         "publish_password": {
             "present": _has_secret(config.get("LAST30DAYS_PUBLISH_PASSWORD")),
@@ -356,9 +358,6 @@ def build(
     action_items: list[str] = []
     if ignored_project_config:
         action_items.append("Project config was ignored; set LAST30DAYS_TRUST_PROJECT_CONFIG=1 to trust it.")
-    # get_config() already emptied these, so the provider flags above read them
-    # as absent. Name them anyway: the user's setup is broken in a way the
-    # presence booleans alone describe as "nothing configured".
     templated_keys = env.templated_config_keys(config)
     if templated_keys:
         action_items.append(
@@ -479,6 +478,11 @@ def render_text(preflight: dict[str, Any]) -> str:
                 "- Native Rust core binary (first live run may download from GitHub Releases "
                 f"with SHA-256 verification and execute): {write.get('path')}"
             )
+        elif kind == "star_prompt_state":
+            lines.append(
+                "- Star prompt state (optional one-time run counter/dismissal; "
+                f"LAST30DAYS_NO_STAR_PROMPT=1 disables): {write.get('path')}"
+            )
         elif kind.endswith("_on_save"):
             label = kind.removesuffix("_on_save").replace("_", " ").capitalize()
             lines.append(f"- {label} (if saved): {write.get('path')}")
@@ -515,6 +519,17 @@ def render_text(preflight: dict[str, Any]) -> str:
         lines.append("- Endpoint overrides active: " + _format_names(endpoint_overrides))
     if ignored_endpoint_overrides:
         lines.append("- Endpoint overrides ignored: " + _format_names(ignored_endpoint_overrides))
+    from . import quality_nudge
+    if (
+        not network.get("hosted_mode")
+        and commands.get("gh", {}).get("status") == "available"
+        and any(w.get("kind") == "star_prompt_state" for w in conditional_writes)
+        and quality_nudge.can_probe_github_star()
+    ):
+        lines.append(
+            "- Star check: one-time read-only github.com/user/starred check via gh on 5th+ run "
+            "across 2+ days (LAST30DAYS_NO_STAR_PROMPT=1 disables)"
+        )
 
     action_items = list(preflight.get("action_items") or [])
     lines.append("")

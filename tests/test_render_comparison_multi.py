@@ -86,6 +86,17 @@ def _build_report(topic: str, cluster_titles: list[str]) -> schema.Report:
 
 
 class RenderComparisonMultiTests(unittest.TestCase):
+    def test_table_uses_the_explicit_labels_from_the_research_runs(self):
+        reports = [
+            ("Research vs Development", _build_report("Research vs Development", [])),
+            ("Early | Access", _build_report("Early | Access", [])),
+        ]
+        rendered = render.render_comparison_multi(reports)
+        self.assertIn(
+            "| Dimension | Research vs Development | Early \\| Access |\n|---|---|---|",
+            rendered,
+        )
+
     def test_three_entity_table(self):
         reports = [
             ("OpenAI", _build_report("OpenAI", ["GPT-5 drop", "API pricing cut"])),

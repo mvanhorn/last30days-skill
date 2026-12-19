@@ -23,7 +23,7 @@ jobs:
         run: bash skills/last30days/scripts/build-skill.sh
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Set up Python
         run: uv python install 3.12
@@ -42,15 +42,24 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Set up Python
         run: uv python install 3.12
+
+      - name: Test native skill packaging on Windows
+        run: uv run pytest tests/test_skill_progressive_disclosure.py -k "skill_archive or packaged_runtime"
 
       - name: Run Windows subprocess tests
         env:
           PYTHONPATH: ${{ github.workspace }}/skills/last30days/scripts
         run: uv run python -m unittest tests.test_subproc -v
+
+      - name: Check installed CLI discovery on Windows
+        run: uv run pytest tests/test_health_probe_taxonomy.py tests/test_windows_printing_press_path.py
+
+      - name: Check report replacement and Windows access permissions
+        run: uv run pytest tests/test_atomic_rendered_output.py tests/test_star_prompt.py
 
   eval:
     runs-on: ubuntu-latest
@@ -63,7 +72,7 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Set up Python
         run: uv python install 3.12
@@ -82,7 +91,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.25.5"
           cache-dependency-path: mcp/go.sum
@@ -114,7 +123,7 @@ jobs:
           cargo build --release
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Set up Python
         run: uv python install 3.12
