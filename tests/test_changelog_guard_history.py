@@ -50,6 +50,9 @@ def history(tmp_path, workflow_bash):
     def commit(changes, *parents):
         git("read-tree", parents[0] if parents else "--empty")
         for path, content in changes.items():
+            if content is None:
+                git("update-index", "--force-remove", "--", path)
+                continue
             blob = git("hash-object", "-w", "--stdin", input=content)
             git("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}")
         tree = git("write-tree")
@@ -73,6 +76,8 @@ def history(tmp_path, workflow_bash):
     parser = tmp_path / ".github/scripts/read_manifest_version.py"
     parser.parent.mkdir(parents=True)
     shutil.copyfile(ROOT / ".github/scripts/read_manifest_version.py", parser)
+    for name in ("check_fragments.py", "prepare_release.py"):
+        shutil.copyfile(ROOT / ".github/scripts" / name, parser.parent / name)
     workflow = yaml.safe_load((ROOT / ".github/workflows/changelog-guard.yml").read_text())
     step = next(step for step in workflow["jobs"]["guard"]["steps"] if "run" in step)
     script = step["run"].replace("${{ github.repository }}", "example/repository")
@@ -137,6 +142,21 @@ def test_contributor_changelog_edit_is_rejected(history):
     result = run(head)
     assert result.returncode != 0
     assert "Do not edit CHANGELOG.md in feature PRs." in result.stdout
+
+
+@pytest.mark.parametrize("changes", [
+    {"changelog.d/base-only.fixed.md": None},
+    {"changelog.d/123.fix.md": "Typo"},
+    {"changelog.d/nested/123.fixed.md": "Nested"},
+    {"changelog.d/.hidden.fixed.md": "Hidden"},
+    {"changelog.d/123.fix.md": "Typo", "changelog.d/123.fixed.md": "Valid"},
+])
+def test_fragment_must_survive_and_be_releasable(history, changes):
+    _, release, _, commit, run = history
+    head = commit({"skills/last30days/scripts/engine.py": "feature\n", **changes}, release)
+    result = run(head)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "changelog.d" in result.stdout + result.stderr
 
 
 @pytest.mark.parametrize(
