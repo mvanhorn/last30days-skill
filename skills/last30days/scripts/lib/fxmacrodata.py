@@ -178,7 +178,20 @@ def _term_re(term: str) -> re.Pattern[str]:
     return re.compile(r"(?<![\w.])" + re.escape(term) + r"(?!\w)", re.IGNORECASE)
 
 
-_CURRENCY_PATTERNS = {ccy: [_term_re(t) for t in terms] for ccy, terms in _CURRENCY_TERMS.items()}
+_AMBIGUOUS_CODES = {"CAD", "PEN", "AUD", "TWD"}
+_AMBIGUOUS_TERMS = {"powell", "lagarde", "sterling", "euro", "yen", "yuan", "boe", "copom"}
+_CONTEXT_PATTERNS = [_term_re(t) for t in (
+    "currency", "currencies", "exchange", "forex", "fx", "outlook", "forecast",
+    "trading", "depreciation", "appreciation", "speech", "testimony",
+)]
+_CURRENCY_PATTERNS = {
+    ccy: [_term_re(t) for t in terms if t not in _AMBIGUOUS_TERMS]
+    for ccy, terms in _CURRENCY_TERMS.items()
+}
+_AMBIGUOUS_PATTERNS = {
+    ccy: [_term_re(t) for t in terms if t in _AMBIGUOUS_TERMS]
+    for ccy, terms in _CURRENCY_TERMS.items()
+}
 _COUNTRY_PATTERNS = {ccy: [_term_re(t) for t in terms] for ccy, terms in _COUNTRY_TERMS.items()}
 _MACRO_PATTERNS = [_term_re(t) for t in _MACRO_TERMS]
 _POLICY_PATTERNS = [_term_re(t) for t in _POLICY_TERMS]
@@ -197,9 +210,8 @@ def _exact_word(text: str, word: str) -> int | None:
 def resolve_currencies(topic: str) -> list[str]:
     """Currencies a topic is about, in order of appearance, capped at 3.
 
-    Codes ("USD"), pairs ("EUR/USD", "usdjpy"), central banks ("FOMC") and
-    currency names ("yen") count on their own. Country names count only next
-    to a macro term ("Japan inflation"). Returns ``[]`` for other topics.
+    Ambiguous names and codes need financial context unless standalone or
+    paired. Country names require a macro term ("Japan inflation").
     """
     text = topic or ""
     found: dict[str, int] = {}
@@ -215,13 +227,26 @@ def resolve_currencies(topic: str) -> list[str]:
         if base in SUPPORTED_CURRENCIES and quote in SUPPORTED_CURRENCIES and base != quote:
             add(base, match.start(1))
             add(quote, match.start(2))
+    macro = _first_match(text, _MACRO_PATTERNS) is not None
+    context = macro or _first_match(text, _CONTEXT_PATTERNS) is not None
+    if not context and _term_re("vs").search(text):
+        compared = {m[0] for m in _CODE_RE.finditer(text) if m[0] in SUPPORTED_CURRENCIES}
+        for ccy, terms in _CURRENCY_TERMS.items():
+            if any(_term_re(term).search(text) for term in terms):
+                compared.add(ccy)
+        context = len(compared) >= 2
+    standalone = len(text.split()) == 1
     for match in _CODE_RE.finditer(text):
+        if match.group(0) in _AMBIGUOUS_CODES and not (standalone or context):
+            continue
         add(match.group(0), match.start())
     for ccy, patterns in _CURRENCY_PATTERNS.items():
         add(ccy, _first_match(text, patterns))
+        if standalone or context:
+            add(ccy, _first_match(text, _AMBIGUOUS_PATTERNS[ccy]))
     for abbr, ccy in _STRONG_ABBREVIATIONS.items():
         add(ccy, _exact_word(text, abbr))
-    if _first_match(text, _MACRO_PATTERNS) is not None:
+    if macro:
         for ccy, patterns in _COUNTRY_PATTERNS.items():
             add(ccy, _first_match(text, patterns))
         for abbr, ccy in _COUNTRY_ABBREVIATIONS.items():

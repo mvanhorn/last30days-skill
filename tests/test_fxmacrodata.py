@@ -214,6 +214,16 @@ def test_doctor_reports_opt_in_until_included():
     "topic, expected",
     [
         ("Fed rate cut", ["USD"]),
+        ("CAD", ["CAD"]),
+        ("cad/jpy", ["CAD", "JPY"]),
+        ("CAD exchange rate", ["CAD"]),
+        ("CAD vs USD", ["CAD", "USD"]),
+        ("euro vs sterling", ["EUR", "GBP"]),
+        ("CAD vs Blender", []),
+        ("sterling", ["GBP"]),
+        ("Sterling outlook", ["GBP"]),
+        ("Euro inflation", ["EUR"]),
+        ("Powell speech", ["USD"]),
         ("FOMC October meeting", ["USD"]),
         ("EUR/USD outlook", ["EUR", "USD"]),
         ("usdjpy carry trade", ["USD", "JPY"]),
@@ -241,6 +251,48 @@ def test_resolves_currencies_from_the_topic(topic, expected):
 )
 def test_non_macro_topics_resolve_to_nothing(topic):
     assert fxmacrodata.resolve_currencies(topic) == []
+
+
+@pytest.mark.parametrize("topic", [
+    "3D CAD modeling software", "Sterling silver jewelry", "Euro 2028 soccer", "Glen Powell movies",
+])
+def test_persistent_opt_in_does_not_send_ambiguous_topics(monkeypatch, topic):
+    api = _install(monkeypatch, FakeApi())
+    items, artifact = _stream(topic, {"FXMACRODATA_API_KEY": "dummy-key"})
+    assert api.calls == []
+    assert not items and not artifact
+
+
+def _stream(topic, config=None):
+    return pipeline._retrieve_stream_impl(
+        topic=topic, subquery=_plan(["fxmacrodata"]).subqueries[0], source="fxmacrodata",
+        config={"INCLUDE_SOURCES": "fxmacrodata", **(config or {})},
+        depth="default", date_range=(FROM, TO), runtime=None, mock=False,
+    )
+
+
+def test_stream_reports_unconfigured_currency(monkeypatch):
+    api = _install(monkeypatch, FakeApi())
+    items, artifact = _stream("Japan inflation")
+    assert not items and not api.calls
+    outcome = artifact["_source_outcome"]
+    assert outcome["state"] == pipeline.schema.SKIPPED_UNCONFIGURED
+    assert outcome["attempted"] is False
+    assert "JPY" in outcome["detail"] and "FXMACRODATA_API_KEY" in outcome["detail"]
+
+
+@pytest.mark.parametrize("topic, fail, detail", [
+    ("US inflation", {"calendar"}, "USD calendar"),
+    ("EUR/USD outlook", set(), "EUR"),
+])
+def test_stream_preserves_partial_results(monkeypatch, topic, fail, detail):
+    _install(monkeypatch, FakeApi(fail=fail))
+    items, artifact = _stream(topic)
+    assert items
+    outcome = artifact["_source_outcome"]
+    assert outcome["attempted"] is True
+    assert outcome["state"] == pipeline.schema.PARTIAL
+    assert detail in outcome["detail"]
 
 
 def test_non_macro_topic_sends_no_request(monkeypatch):

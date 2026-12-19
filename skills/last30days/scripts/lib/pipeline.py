@@ -8851,10 +8851,19 @@ def _retrieve_stream_impl(
             relevance_topic, from_date, to_date, depth=depth,
             api_key=(config or {}).get("FXMACRODATA_API_KEY"),
         )
-        return (
-            fxmacrodata.parse_fxmacrodata_response(result, query=relevance_topic),
-            _result_outcome_artifact(source, result),
-        )
+        items = fxmacrodata.parse_fxmacrodata_response(result, query=relevance_topic)
+        problems = list(result["errors"])
+        if skipped := result["skipped"]:
+            problems.append(f"{', '.join(skipped)} requires FXMACRODATA_API_KEY")
+            if len(skipped) == len(result["currencies"]):
+                return items, _outcome_artifact(
+                    schema.SKIPPED_UNCONFIGURED, problems[-1], attempted=False,
+                )
+        if result.get("error"):
+            return items, _result_outcome_artifact(source, {"error": "; ".join(problems)})
+        if problems:
+            return items, _outcome_artifact(schema.PARTIAL, "; ".join(problems))
+        return items, {}
     if source == "stocktwits":
         result = stocktwits.search_stocktwits(
             raw_topic or topic or subquery.search_query, from_date, to_date, depth=depth)
