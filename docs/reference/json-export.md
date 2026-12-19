@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Agent JSON export"
+description: "Describe the versioned machine-readable research export."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:42Z" }
+---
+
 # Agent JSON export
 
 The agent JSON profile is the stable machine-readable research contract for downstream agents, scripts, dashboards, and workflow tools. Ask the slash command for machine-readable JSON:

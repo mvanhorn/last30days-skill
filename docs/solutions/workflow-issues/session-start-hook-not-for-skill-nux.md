@@ -1,4 +1,7 @@
 ---
+type: Explanation
+description: "Explain why skill onboarding belongs in the skill instructions."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:59Z" }
 title: Skill NUX belongs in SKILL.md Step 0, not a SessionStart hook
 date: 2026-09-17
 category: docs/solutions/workflow-issues

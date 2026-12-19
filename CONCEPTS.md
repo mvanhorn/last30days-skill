@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Concepts"
+description: "Define the project vocabulary used in documentation and development."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:42Z" }
+---
+
 # Concepts
 
 Shared vocabulary for `last30days-skill`. Terms here have a precise project-specific meaning — distinct enough from their general technical sense that a new contributor would need them defined to follow conversations, PR descriptions, or the SKILL.md contract.

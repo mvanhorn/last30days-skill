@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Research-quality eval harness"
+description: "Run and interpret the offline research-quality evaluation harness."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:42Z" }
+---
+
 # Research-quality eval harness
 
 The eval suite measures the quality properties that ordinary unit tests do not: whether ranked evidence is grounded in retrieved inputs, stays inside the requested window, forms coherent clusters, accounts for every usable fixture source, and remains deterministic.

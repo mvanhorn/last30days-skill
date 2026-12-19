@@ -1,4 +1,7 @@
 ---
+type: Explanation
+description: "Explain how executor threads outlive an apparent wall-clock budget."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:59Z" }
 title: "Wall-clock budget over ThreadPoolExecutor is illusory - non-daemon workers are joined at interpreter shutdown"
 category: logic-errors
 module: discover-enrichment

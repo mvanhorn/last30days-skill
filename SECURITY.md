@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Security policy"
+description: "Explain how to report vulnerabilities and use the project securely."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:42Z" }
+---
+
 # Security policy
 
 ## Report a vulnerability

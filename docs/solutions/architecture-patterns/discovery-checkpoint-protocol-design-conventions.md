@@ -1,4 +1,7 @@
 ---
+type: Explanation
+description: "Explain conventions for checkpointed discovery and host-side judgment."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:59Z" }
 title: "Checkpointed discovery protocol: five design conventions for host-side LLM judgment"
 date: 2026-07-21
 category: architecture-patterns

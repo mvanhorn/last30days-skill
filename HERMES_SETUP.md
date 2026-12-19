@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Hermes setup guide for last30days"
+description: "Install and configure last30days for the Hermes agent."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:42Z" }
+---
+
 # Hermes Setup Guide for last30days
 
 This guide covers installing last30days on Hermes AI Agent.

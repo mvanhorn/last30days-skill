@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Configuration"
+description: "Describe configuration flags, environment variables, and installation options."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:42Z" }
+---
+
 # Configuration
 
 Everything you can tune in `/last30days` without editing the engine source.

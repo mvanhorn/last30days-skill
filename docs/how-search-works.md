@@ -1,3 +1,10 @@
+---
+type: Explanation
+title: "How Reddit and X search work in last30days"
+description: "Explain the architecture of Reddit and X search in last30days."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:42Z" }
+---
+
 # How Reddit & X Search Work in last30days
 
 ## Architecture Overview

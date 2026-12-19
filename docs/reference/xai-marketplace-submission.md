@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Submitting to the xAI plugin marketplace"
+description: "Prepare a submission to the xAI plugin marketplace after merge."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:42Z" }
+---
+
 # Submitting to the xAI plugin marketplace
 
 Getting last30days into xAI's official catalog (`xai-org/plugin-marketplace`) is an outbound PR to *their* repo — an index that only points at our source, so nothing of last30days is vendored there. Do this **after** the change you want to ship has merged to `main`: the entry pins a commit that must already exist.

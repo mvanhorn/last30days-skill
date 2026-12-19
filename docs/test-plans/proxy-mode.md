@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Proxy mode live test plan"
+description: "Manually verify hosted proxy mode and its billing behavior."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:42Z" }
+---
+
 # Proxy mode: live test plan
 
 Manual end-to-end check for `LAST30DAYS_API_MODE=proxy` against the hosted service. It proves that one API key and no other provider keys produce a full local report, that free sources stay local and free, and that what the skill reports as charged matches what the service billed. Run it before merging any change to proxy mode.

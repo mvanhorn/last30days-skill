@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Search quality eval"
+description: "Run the optional local retrieval-quality evaluation."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:42Z" }
+---
+
 # Search Quality Eval
 
 `skills/last30days/scripts/evaluate_search_quality.py` is an optional local evaluation step for retrieval quality. It is not part of the user-facing runtime and does not need to run in CI by default.

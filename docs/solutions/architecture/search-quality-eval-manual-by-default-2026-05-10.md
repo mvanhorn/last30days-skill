@@ -1,4 +1,7 @@
 ---
+type: Explanation
+description: "Explain why search-quality evaluation runs manually by default."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:59Z" }
 title: Search-quality eval is manual by default, not a CI gate on every PR
 date: 2026-05-10
 category: docs/solutions/architecture

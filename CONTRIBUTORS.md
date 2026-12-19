@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Contributors"
+description: "Recognize contributors and the work that inspired the project."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:42Z" }
+---
+
 # Contributors
 
 last30days is built by [@mvanhorn](https://github.com/mvanhorn) with help from the community.

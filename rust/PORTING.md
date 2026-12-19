@@ -1,3 +1,10 @@
+---
+type: Explanation
+title: "Porting notes for last30days-core"
+description: "Describe the Rust port architecture and parity with the Python engine."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:42Z" }
+---
+
 # Porting Notes: `last30days-core`
 
 Follows the `rust-port` and `rust-best-practices` skills and lints from

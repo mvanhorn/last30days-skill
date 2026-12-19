@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Contributing"
+description: "Explain setup, contribution, testing, and release practices."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:42Z" }
+---
+
 # Contributing
 
 Thanks for helping with last30days. Most PRs here are opened by coding agents following [`AGENTS.md`](AGENTS.md); this file is the short path for humans and agents alike.

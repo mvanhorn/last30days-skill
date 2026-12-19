@@ -1,4 +1,7 @@
 ---
+type: Explanation
+description: "Explain Digg setup and agent subprocess PATH requirements."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:59Z" }
 title: Digg NUX must match printing-press-library install paths and agent subprocess PATH
 date: 2026-06-17
 category: docs/solutions/integration-issues

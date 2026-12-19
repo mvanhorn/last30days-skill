@@ -1,4 +1,7 @@
 ---
+type: Explanation
+description: "Explain towncrier fragments and automated lockstep releases."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:59Z" }
 title: Towncrier fragments + automated lockstep release PRs
 date: 2026-07-24
 category: docs/solutions/workflow-issues
