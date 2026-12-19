@@ -440,7 +440,6 @@ def _query_cookies_db(
 
 def _try_firefox_dir(
     profiles_dir: Path, domain: str, cookie_names: List[str], *, windows_wsl: bool = False,
-    any_cookie: bool = False,
 ) -> Optional[Dict[str, str]]:
     """Try to extract cookies from a Firefox profiles directory.
 
@@ -454,7 +453,7 @@ def _try_firefox_dir(
     read_errors: list[CookieDatabaseReadError] = []
 
     def complete(result):
-        if any_cookie:
+        if set(cookie_names) == {"token_v2", "reddit_session"}:
             return bool(result) and any(result.get(name) for name in cookie_names)
         return has_complete_pair(result, cookie_names)
 
@@ -664,7 +663,7 @@ def extract_safari_cookies(
 
 
 def extract_cookies(
-    browser: str, domain: str, cookie_names: list[str], *, any_cookie: bool = False
+    browser: str, domain: str, cookie_names: list[str]
 ) -> Optional[dict[str, str]]:
     """Extract cookies from the specified browser.
 
@@ -682,7 +681,7 @@ def extract_cookies(
     Returns:
         Dict of {cookie_name: cookie_value} or None if extraction fails.
     """
-    result = extract_cookies_with_source(browser, domain, cookie_names, **({"any_cookie": True} if any_cookie else {}))
+    result = extract_cookies_with_source(browser, domain, cookie_names)
     if result is None:
         return None
     cookies, _browser_name = result
@@ -690,7 +689,7 @@ def extract_cookies(
 
 
 def _extract_firefox_with_source(
-    domain: str, cookie_names: List[str], *, any_cookie: bool = False
+    domain: str, cookie_names: List[str]
 ) -> Optional[tuple[Dict[str, str], str]]:
     """Extract Firefox cookies and report whether they came from native or WSL.
 
@@ -705,7 +704,7 @@ def _extract_firefox_with_source(
         profiles_dir = None
     if profiles_dir is not None:
         try:
-            result = _try_firefox_dir(profiles_dir, domain, cookie_names, any_cookie=any_cookie)
+            result = _try_firefox_dir(profiles_dir, domain, cookie_names)
         except PermissionError as exc:
             denied = exc
             result = None
@@ -722,7 +721,7 @@ def _extract_firefox_with_source(
         if wsl_dir is not None:
             logger.debug("Trying Windows Firefox via WSL: %s", wsl_dir)
             try:
-                result = _try_firefox_dir(wsl_dir, domain, cookie_names, windows_wsl=True, any_cookie=any_cookie)
+                result = _try_firefox_dir(wsl_dir, domain, cookie_names, windows_wsl=True)
             except PermissionError as exc:
                 if denied is None:
                     denied = exc
@@ -742,7 +741,7 @@ def _extract_firefox_with_source(
 
 
 def extract_cookies_with_source(
-    browser: str, domain: str, cookie_names: list[str], *, any_cookie: bool = False
+    browser: str, domain: str, cookie_names: list[str]
 ) -> Optional[tuple[dict[str, str], str]]:
     """Extract cookies and report which browser they came from.
 
@@ -786,7 +785,7 @@ def extract_cookies_with_source(
 
     if browser != "auto":
         if browser == "firefox":
-            return _extract_firefox_with_source(domain, cookie_names, **({"any_cookie": True} if any_cookie else {}))
+            return _extract_firefox_with_source(domain, cookie_names)
         extractor = extractors.get(browser)
         if extractor is None:
             logger.warning("Unknown browser: %s", browser)
@@ -808,7 +807,7 @@ def extract_cookies_with_source(
     for name in order:
         try:
             if name == "firefox":
-                result = _extract_firefox_with_source(domain, cookie_names, **({"any_cookie": True} if any_cookie else {}))
+                result = _extract_firefox_with_source(domain, cookie_names)
             else:
                 cookies = extractors[name](domain, cookie_names)
                 result = (cookies, name) if cookies is not None else None
@@ -823,7 +822,8 @@ def extract_cookies_with_source(
 
         if result is not None:
             if has_complete_pair(result[0], cookie_names) or (
-                any_cookie and any(result[0].get(name) for name in cookie_names)
+                set(cookie_names) == {"token_v2", "reddit_session"}
+                and any(result[0].get(name) for name in cookie_names)
             ):
                 return result
             if fallback is None:

@@ -1317,7 +1317,7 @@ def read_reddit_session_cookie(
     try:
         from . import cookie_extract
         cookies = cookie_extract.extract_cookies(
-            name, REDDIT_COOKIE_DOMAIN, list(REDDIT_COOKIE_NAMES), any_cookie=True
+            name, REDDIT_COOKIE_DOMAIN, list(REDDIT_COOKIE_NAMES)
         ) or {}
     except PermissionError:
         return None, "permission-denied"
