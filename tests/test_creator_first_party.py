@@ -11,6 +11,7 @@ fails, and no drop was logged.
 """
 
 import contextlib
+from dataclasses import replace
 import io
 from datetime import datetime, timezone
 from unittest.mock import patch
@@ -18,6 +19,36 @@ from unittest.mock import patch
 import pytest
 
 from lib import pipeline, schema, signals
+
+
+def test_creator_ranking_keeps_handles_scoped_after_pruning():
+    raw = [_raw_ig("creator", "linkuptv", "fly.io deploy guide", 4000)]
+    raw[0]["date"] = "2026-03-15"
+    with patch.object(pipeline, "_retrieve_stream", return_value=(raw, {})), \
+         patch.object(pipeline, "weighted_rrf", wraps=pipeline.weighted_rrf) as fuse, \
+         patch.object(pipeline.rerank, "rerank_candidates", wraps=pipeline.rerank.rerank_candidates) as rank:
+        report = pipeline.run(
+            topic="fly.io deploy guide", config={}, requested_sources=["instagram"],
+            ig_creators=["@LinkUpTV"], depth="quick", mock=True,
+            web_backend="none", as_of_date="2026-03-31",
+        )
+    creator = report.ranked_candidates[0]
+    other = replace(creator, source="tiktok", source_items=[
+        replace(creator.source_items[0], source="tiktok")
+    ])
+    handles = rank.call_args_list[0].kwargs["resolved_handles"]
+    assert pipeline.rerank._is_first_party(creator, handles)
+    assert not pipeline.rerank._is_first_party(other, handles)
+    for candidate, expected in [(creator, True), (other, False)]:
+        prompt = pipeline.rerank._build_prompt(
+            "fly.io", fuse.call_args.args[1], [candidate], resolved_handles=handles,
+        )
+        assert ("  first_party: true" in prompt) is expected
+    kept = pipeline.fusion._apply_per_author_cap(
+        [creator, creator, other, other], max_per_author=1,
+        first_party_handles=fuse.call_args.kwargs["first_party_handles"],
+    )
+    assert kept == [creator, creator, other]
 
 
 def _shortform_item(item_id, source, author, relevance, engagement=None):

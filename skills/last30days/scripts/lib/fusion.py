@@ -745,14 +745,14 @@ _MAX_ITEMS_PER_AUTHOR = MAX_ITEMS_PER_AUTHOR
 _MAX_ITEMS_PER_FIRST_PARTY_AUTHOR = 8
 
 
-def _extract_author(candidate: schema.Candidate) -> str | None:
+def _extract_author(candidate: schema.Candidate) -> tuple[str, str] | None:
     """Return a normalized author key from a candidate's source items."""
     for item in candidate.source_items:
         # Jobs use the ATS provider as author, not an individual contributor;
         # FXMacroData uses the statistics office or central bank publishing
         # the release, which is one source of record, not a voice to cap.
         if item.source not in {"jobs", "fxmacrodata"} and item.author:
-            return item.author.strip().lower()
+            return item.source, item.author.strip().lstrip("@").lower()
     return None
 
 
@@ -771,12 +771,12 @@ def _apply_per_author_cap(
     Candidates are assumed to already be sorted by quality (rrf_score etc.),
     so the first N encountered per author are the best ones.
     """
-    first_party = {
+    first_party = first_party_handles if isinstance(first_party_handles, dict) else {
         h.strip().lstrip("@").lower()
         for h in (first_party_handles or ())
         if h and h.strip()
     }
-    author_counts: dict[str, int] = {}
+    author_counts: dict[tuple[str, str], int] = {}
     result: list[schema.Candidate] = []
     for c in candidates:
         author = _extract_author(c)
@@ -785,7 +785,7 @@ def _apply_per_author_cap(
             continue
         limit = (
             max_per_first_party_author
-            if author.strip().lstrip("@").lower() in first_party
+            if schema.first_party_on(first_party, *author)
             else max_per_author
         )
         count = author_counts.get(author, 0)
