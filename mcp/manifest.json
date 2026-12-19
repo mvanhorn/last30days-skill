@@ -55,7 +55,7 @@
     "openai_api_key": {
       "type": "string",
       "title": "OPENAI_API_KEY",
-      "description": "OpenAI API key. Powers Reddit research via OpenAI's web_search tool. Get one at https://platform.openai.com/api-keys.",
+      "description": "Optional OpenAI API key for research planning, ranking, and audio transcription. Get one at https://platform.openai.com/api-keys.",
       "sensitive": true,
       "required": false
     },

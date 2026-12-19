@@ -339,6 +339,22 @@ def _source_items(articles):
     return normalize.normalize_source_items("devto", parsed, "2026-09-11", "2026-10-11")
 
 
+def test_historical_comments_rank_by_replies_through_cutoff(monkeypatch):
+    _install(monkeypatch, FakeApi(comments={"1": [
+        {"body_html": "Future", "created_at": "2026-10-11"},
+        {"body_html": "Unknown"},
+        {"body_html": "Earlier", "created_at": "2026-10-06",
+         "children": [{"created_at": "2026-10-11"}, {}]},
+        {"body_html": "On cutoff", "created_at": "2026-10-11T00:30:00+01:00",
+         "children": [{"created_at": "2026-10-10T23:59:59Z"}]},
+    ]}))
+    items = _source_items([_article(1, "Rust one", comments=4)])
+    items = pipeline._finalize_items_by_source({"devto": items}, to_date="2026-10-10")["devto"]
+    assert [(c["excerpt"], c["score"], c["date"]) for c in items[0].metadata["top_comments"]] == [
+        ("On cutoff", 1, "2026-10-10"), ("Earlier", 0, "2026-10-06"),
+    ]
+
+
 def test_enrichment_targets_ranked_survivors_and_drops_spam(monkeypatch):
     api = _install(monkeypatch, FakeApi(comments={
         "1": [

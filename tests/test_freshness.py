@@ -329,9 +329,12 @@ def test_newer_in_report_status_disagreement_is_contradicted():
     ("Widget 2", "Widget 2", "unavailable"),
     ("Widget 12", "Widget", None),
     ("Widget X2", "Widget X3", None),
+    ("Model X", "Model Y", None),
+    ("Model Y", "Model Y", "unavailable"),
+    ("Widget UK", "Widget US", None),
     ("AI 2", "AI 2", None),
 ])
-def test_status_contradiction_requires_the_same_numbered_subject(
+def test_status_contradiction_requires_the_same_subject(
     subject, newer_subject, expected_status,
 ):
     report = _report(_item(

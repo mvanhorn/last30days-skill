@@ -144,7 +144,7 @@ MAX_SOURCE_FETCHES: dict[str, int] = {
     "bilibili": 1, "douyin": 1, "weibo": 1, "zhihu": 1,
 }
 
-THIN_RETRY_EXEMPT: frozenset[str] = frozenset({"trustpilot", "perplexity", "meta_ads", "podcasts", "threads", "fxmacrodata"})
+THIN_RETRY_EXEMPT: frozenset[str] = frozenset({"trustpilot", "perplexity", "meta_ads", "podcasts", "threads", "fxmacrodata", "amazon"})
 
 STREAM_ARTIFACT_LIFT_KEYS: tuple[str, ...] = ("meta_ads_page", "meta_ads_tally", "threads_trend")
 
@@ -3710,6 +3710,7 @@ def run(
         settings=settings,
         web_backend=web_backend,
         skip_sources=_github_skip_retry,
+        source_fetch_count=source_fetch_count,
         subreddits=subreddits,
         tiktok_hashtags=tiktok_hashtags,
         tiktok_creators=tiktok_creators,
@@ -4990,11 +4991,14 @@ def _finalize_items_by_source(
             for item in items:
                 item.metadata = reddit_enrich.comments_through(item.metadata, to_date)
         if source == "devto" and items and not mock:
+            cutoff = dates.historical_cutoff(to_date)
+            if cutoff:
+                enrichment_request["comment_cutoff"] = cutoff
             matched, replayed = http.fixture_source_replay(enrichment_request)
             if matched:
                 items = _merge_replayed_enrichment(items, replayed)
             elif time.monotonic() < finalization_deadline:
-                devto.enrich_source_items(items, deadline=finalization_deadline)
+                devto.enrich_source_items(items, deadline=finalization_deadline, cutoff=cutoff)
                 http.fixture_source_record(enrichment_request, schema.to_dict(items))
             else:
                 http.fixture_source_record(enrichment_request, [])
@@ -6640,7 +6644,7 @@ def _run_supplemental_searches(
         return
     from_date, to_date = date_range
 
-    if config.get("_x_lane_missing"):
+    if config.get("_x_lane_missing") or _source_fetch_cap("x", config) == 0:
         return
     envelope = config.get("_x_envelope")
     if envelope is not None:
@@ -7107,6 +7111,7 @@ def _retry_thin_sources(
     settings: dict[str, Any],
     web_backend: str = "auto",
     skip_sources: set[str] | None = None,
+    source_fetch_count: Mapping[str, int] | None = None,
     subreddits: list[str] | None = None,
     tiktok_hashtags: list[str] | None = None,
     tiktok_creators: list[str] | None = None,
@@ -7134,8 +7139,7 @@ def _retry_thin_sources(
             if source not in planned_sources:
                 planned_sources.append(source)
     _skip = (skip_sources or set()) | THIN_RETRY_EXEMPT
-    if amazon.run_backend(config) == amazon.TREG:
-        _skip = _skip | {"amazon"}
+    counts = source_fetch_count or {}
     if ig_creator_feed:
         _skip.add("instagram")
     thin_sources = [
@@ -7144,6 +7148,7 @@ def _retry_thin_sources(
         if len(bundle.items_by_source.get(source, [])) < 3
         and source not in bundle.errors_by_source
         and source not in _skip
+        and ((cap := _source_fetch_cap(source, config)) is None or counts.get(source, 0) < cap)
     ]
 
     if not thin_sources:

@@ -255,8 +255,18 @@ class TestChangelogWorkflow(unittest.TestCase):
             for changed, skip, expected in cases:
                 with self.subTest(changed=changed, skip=skip):
                     setup = "CHANGED=(" + " ".join(shlex.quote(path) for path in changed) + ")\n"
+                    setup += r"""
+BASE_SHA=base
+HEAD_SHA=head
+git() {
+    for path in "${CHANGED[@]}"; do
+        printf ':000000 100644 0000000 1111111 A\0%s\0' "$path"
+    done
+}
+"""
                     result = subprocess.run(
-                        ["bash", "-euc", setup + gate], text=True, capture_output=True,
+                        ["bash", "-eu", "-o", "pipefail", "-c", setup + gate], text=True, capture_output=True,
+                        cwd=ROOT,
                         env={**os.environ, "SKIP_CHANGELOG": skip},
                     )
                     self.assertEqual(expected, result.returncode, result.stdout + result.stderr)
