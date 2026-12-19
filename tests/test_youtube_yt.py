@@ -844,19 +844,19 @@ class TestYtdlpSSHRouting(unittest.TestCase):
         self.assertIsNone(youtube_yt._ytdlp_ssh_host())
 
     def test_wrap_cmd_passthrough_when_unset(self):
-        """_wrap_ytdlp_cmd injects player_client but does not SSH-wrap when unset."""
+        """wrap_ytdlp_cmd injects player_client but does not SSH-wrap when unset."""
         cmd = ["yt-dlp", "--ignore-config", "ytsearch5:test"]
-        wrapped = youtube_yt._wrap_ytdlp_cmd(cmd)
+        wrapped = youtube_yt.wrap_ytdlp_cmd(cmd)
         self.assertEqual(wrapped[0], "yt-dlp")
         self.assertIn("ytsearch5:test", wrapped)
         self.assertIn("--extractor-args", wrapped)
         self.assertIn("youtube:player_client=android", wrapped)
 
     def test_wrap_cmd_prepends_ssh_when_set(self):
-        """_wrap_ytdlp_cmd prepends ssh <host> when SSH routing is on."""
+        """wrap_ytdlp_cmd prepends ssh <host> when SSH routing is on."""
         os.environ["LAST30DAYS_YOUTUBE_SSH_HOST"] = "macmini"
         cmd = ["yt-dlp", "--ignore-config", "ytsearch5:test"]
-        wrapped = youtube_yt._wrap_ytdlp_cmd(cmd)
+        wrapped = youtube_yt.wrap_ytdlp_cmd(cmd)
         self.assertEqual(wrapped[0], "ssh")
         self.assertEqual(wrapped[1], "-o")
         self.assertEqual(wrapped[2], "BatchMode=yes")
@@ -872,7 +872,7 @@ class TestYtdlpSSHRouting(unittest.TestCase):
         """Args containing spaces or special chars are shell-quoted."""
         os.environ["LAST30DAYS_YOUTUBE_SSH_HOST"] = "macmini"
         cmd = ["yt-dlp", "ytsearch5:hello world", "--dump-json"]
-        wrapped = youtube_yt._wrap_ytdlp_cmd(cmd)
+        wrapped = youtube_yt.wrap_ytdlp_cmd(cmd)
         # shlex.quote wraps the whole arg in single quotes when it contains spaces
         self.assertIn("'ytsearch5:hello world'", wrapped[5])
 
@@ -880,7 +880,7 @@ class TestYtdlpSSHRouting(unittest.TestCase):
         """`--` is inserted before host as defense-in-depth even for valid hosts."""
         os.environ["LAST30DAYS_YOUTUBE_SSH_HOST"] = "macmini"
         cmd = ["yt-dlp", "--version"]
-        wrapped = youtube_yt._wrap_ytdlp_cmd(cmd)
+        wrapped = youtube_yt.wrap_ytdlp_cmd(cmd)
         dash_idx = wrapped.index("--")
         self.assertEqual(wrapped[dash_idx + 1], "macmini")
 
@@ -888,7 +888,7 @@ class TestYtdlpSSHRouting(unittest.TestCase):
         os.environ["LAST30DAYS_YOUTUBE_SSH_HOST"] = "-p22"
         self.assertIsNone(youtube_yt._ytdlp_ssh_host())
         cmd = ["yt-dlp", "--version"]
-        self.assertEqual(youtube_yt._wrap_ytdlp_cmd(cmd), cmd)
+        self.assertEqual(youtube_yt.wrap_ytdlp_cmd(cmd), cmd)
 
     def test_host_alias_with_option_payload_is_rejected(self):
         """Reject an SSH option payload independently of command option termination."""
@@ -896,7 +896,7 @@ class TestYtdlpSSHRouting(unittest.TestCase):
         self.assertIsNone(youtube_yt._ytdlp_ssh_host())
         # And the wrap function falls back to the local-execution path.
         cmd = ["yt-dlp", "--version"]
-        self.assertEqual(youtube_yt._wrap_ytdlp_cmd(cmd), cmd)
+        self.assertEqual(youtube_yt.wrap_ytdlp_cmd(cmd), cmd)
 
     def test_host_alias_with_shell_metacharacters_is_rejected(self):
         """Host values containing spaces, semicolons, $, etc. are rejected."""
@@ -1988,7 +1988,7 @@ class TestYtdlpPlayerClient(unittest.TestCase):
 
 
 class TestYoutubeProxy(unittest.TestCase):
-    """_ytdlp_proxy reads YOUTUBE_PROXY / YT_PROXY and _wrap_ytdlp_cmd injects it."""
+    """_ytdlp_proxy reads YOUTUBE_PROXY / YT_PROXY and wrap_ytdlp_cmd injects it."""
 
     def test_no_env_returns_none(self):
         with mock.patch.dict(os.environ, {}, clear=False):
@@ -2021,7 +2021,7 @@ class TestYoutubeProxy(unittest.TestCase):
             os.environ.pop("YT_PROXY", None)
             os.environ.pop("LAST30DAYS_YOUTUBE_SSH_HOST", None)
             cmd = ["yt-dlp", "--ignore-config", "ytsearch5:test", "--dump-json"]
-            result = youtube_yt._wrap_ytdlp_cmd(cmd)
+            result = youtube_yt.wrap_ytdlp_cmd(cmd)
         self.assertIn("--proxy", result)
         self.assertIn("socks5://127.0.0.1:1080", result)
 
@@ -2031,7 +2031,7 @@ class TestYoutubeProxy(unittest.TestCase):
             os.environ.pop("YT_PROXY", None)
             os.environ.pop("LAST30DAYS_YOUTUBE_SSH_HOST", None)
             cmd = ["yt-dlp", "--ignore-config", "ytsearch5:test", "--dump-json"]
-            result = youtube_yt._wrap_ytdlp_cmd(cmd)
+            result = youtube_yt.wrap_ytdlp_cmd(cmd)
         self.assertNotIn("--proxy", result)
 
 
@@ -2435,6 +2435,18 @@ class TestYtdlpMetadataOnlyFlags(unittest.TestCase):
                                return_value=self._result("{}")) as run_mock:
             youtube_yt._fetch_video_comments_ytdlp("abc123")
         self.assertIn("--ignore-no-formats-error", run_mock.call_args.args[0])
+
+
+class TestYouTubeBlockDetection(unittest.TestCase):
+    def test_timeouts_do_not_trip_youtube_block(self):
+        block = youtube_yt._YouTubeBlock()
+        for detail in ("timed out after 30s", "Search timed out after 45s", "Read timed out"):
+            self.assertFalse(youtube_yt._is_youtube_bot_or_rate_limit(detail), detail)
+            block.note(detail)
+        self.assertFalse(block.tripped)
+
+        block.note("HTTP Error 429: Too Many Requests")
+        self.assertTrue(block.tripped)
 
 
 if __name__ == "__main__":

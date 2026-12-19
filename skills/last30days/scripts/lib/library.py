@@ -322,7 +322,6 @@ def _rewrite_ranked_clusters_sections(markdown: str) -> str:
                 idx = end
                 continue
             out.append(line)
-            # Split clusters on non-fenced `### N. ` headings.
             sec_fence: tuple[str, int] | None = None
             cluster_heading: str | None = None
             cluster_body: list[str] = []
@@ -552,9 +551,6 @@ class LibraryEntry:
 
     @property
     def identity_hash(self) -> str:
-        # Include the source filename stem so per-suffix runs of the same
-        # topic on the same date (--save-suffix per-client workflow) stay
-        # distinct entries instead of collapsing to one.
         seed = f"{self.topic}\n{self.source_path.stem}"
         return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:8]
 
@@ -1091,8 +1087,6 @@ def scan_library(
 
 def _suppress_superseded_raw(entries: dict[str, LibraryEntry]) -> dict[str, LibraryEntry]:
     """Hide unsuffixed raw dumps when a public finished brief covers the same topic and date."""
-    # Require agreement on the parsed topic as well as the slug and date.
-    # Distinct topics such as C# and C++ can share a slug.
     finished_keys = {
         (entry.slug, entry.topic.casefold(), entry.published_date)
         for entry in entries.values()
@@ -1157,9 +1151,6 @@ def parse_markdown_file(
     if meta_topic_match:
         topic = _clean_inline(meta_topic_match.group(1))
     elif source_format == "finished-brief" and badge_topic:
-        # Preserve the badge topic so comparison display headings like
-        # "# Codex vs Cursor: What the Community Says (/Last30Days)" do not
-        # diverge from the raw report's topic and slug.
         topic = _clean_inline(badge_topic)
     elif report_title_match:
         topic = _clean_inline(report_title_match.group(1))

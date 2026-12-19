@@ -96,3 +96,12 @@ def test_one_role_posted_in_three_cities_is_one_role_not_a_team():
     result = jobs_teams.named_teams(rows, company="Example", window_start=WINDOW_START)
 
     assert "lonely team" not in [team["name"] for team in result["teams"]]
+
+
+def test_team_names_strips_company_joined_ampersands_and_preserves_unrelated_ones():
+    assert jobs_teams._team_names("Engineer, Cloud&AI", "AI", set()) == ["cloud"]
+    assert jobs_teams._team_names("Engineer, Cloud& AI&Data", "AI", set()) == ["cloud data"]
+    assert jobs_teams._team_names("Engineer, Cloud&AI Platform", "Cloud", set()) == ["ai platform"]
+    assert jobs_teams._team_names("Engineer, Cloud& AI&Data", "Cloud", set()) == ["ai&data"]
+    assert jobs_teams._team_names("Engineer, R&D Platforms", "Acme", set()) == ["r&d platforms"]
+    assert jobs_teams._team_names("Engineer, Acme & R&D", "Acme", set()) == ["r&d"]

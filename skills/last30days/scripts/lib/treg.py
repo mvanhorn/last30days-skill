@@ -48,14 +48,11 @@ from . import auth_safety, deepline, env, health, http, log, private_files
 
 API_BASE = "https://treg.to/call"
 KEY_VAR = "TREG_API_KEY"
-# The one-time treg disclosure answer (see ``disclosure``).
 DISCLOSURE_VAR = "TREG_DISCLOSURE"
 DISCLOSURE_ACCEPTED = "accepted"
 DISCLOSURE_DECLINED = "declined"
-# Written when treg answers 402, removed after the next call treg answers.
 BALANCE_FILENAME = "treg-balance.json"
 
-# Endpoints, all routed: treg picks the provider.
 AMAZON_SEARCH = "treg.amazon.search.products"
 AMAZON_REVIEWS = "treg.amazon.product.reviews"
 LINKEDIN_SEARCH = "treg.linkedin.search.posts"
@@ -69,28 +66,18 @@ GOOGLE_SEARCH = "treg.google.serp.organic"
 # provider are refused rather than parsed into an empty profile.
 PERSON_PROVIDER = "harvestapi"
 
-# Routes treg serves free to teams that signed up from last30days: 100 calls a
-# day per team across them, at most 30 through any one. The Amazon search is
-# not among them.
 FREE_ROUTES = frozenset({AMAZON_REVIEWS, LINKEDIN_SEARCH, POSTS, PROFILE, LOOKUP})
 FREE_SUFFIX = ":free"
-# A free call refused with a Retry-After up to this long is worth one more
-# free try; a longer one means today's free calls are used up.
 FREE_RETRY_MAX_WAIT_SECONDS = 10.0
-# ``_attempt``'s status for treg refusing a free call; ``data`` says why.
 _FREE_REFUSED = "free refused"
 FREE_USED_UP_NOTICE = (
     "Today's free treg calls for last30days are used up; later treg calls in this run use your "
     "treg balance."
 )
 
-# Route headers: every routed call is capped; only the person reads need one
-# provider's payload.
 _ROUTE_HEADERS = {"X-Treg-Route-Max-Cost": "0.02"}
 _PERSON_ROUTE_HEADERS = {**_ROUTE_HEADERS, "X-Treg-Route-Prefer": PERSON_PROVIDER}
 
-# Per-run paid-call caps. The topic-search caps scale with the number of
-# comparison entities, because those sources run once per comparison peer.
 DEFAULT_CAPS: Dict[str, int] = {
     AMAZON_SEARCH: 1,
     AMAZON_REVIEWS: 5,
@@ -102,8 +89,6 @@ DEFAULT_CAPS: Dict[str, int] = {
 }
 _PER_ENTITY = frozenset({AMAZON_SEARCH, AMAZON_REVIEWS, LINKEDIN_SEARCH, POSTS})
 
-# The reviews tool takes ``limit`` up to 100 at one fixed price; 50 answers in
-# about 3s live and matches what the Bright Data lane pulled per product.
 MAX_REVIEW_LIMIT = 50
 
 ATTEMPT_TIMEOUT_SECONDS = 30.0
@@ -157,9 +142,6 @@ def disclosure_pending(config: Dict[str, Any]) -> bool:
     return is_available(config) and not disclosure(config)
 
 
-# Printed to stderr by ``--diagnose`` (whose JSON shape is frozen) while the
-# disclosure is pending. The host asks once and records the answer; nothing
-# turns on until it is accepted.
 DISCLOSURE_PENDING_NOTICE = (
     "[last30days] treg-disclosure-pending: a TREG_API_KEY is set but the one-time "
     "treg question is unanswered, so LinkedIn and Amazon stay opt-in. Ask its "
@@ -304,8 +286,6 @@ class TregClient:
         self._lock = threading.Lock()
         self.stopped: Optional[str] = None
         self.events: List[Dict[str, Any]] = []
-        # Free calls: off for the run once treg says the team has none, and
-        # off per route once that route's are used up for today.
         self._free = True
         self._free_spent: set[str] = set()
         self.free_used_up = False
@@ -314,8 +294,6 @@ class TregClient:
     def calls_made(self, endpoint: str) -> int:
         with self._lock:
             return self._calls.get(endpoint, 0)
-
-    # -- Amazon ---------------------------------------------------------
 
     def amazon_search(self, keyword: str, *, deadline_monotonic: Optional[float]) -> Dict[str, Any]:
         """Search amazon.com products. ``data`` is the ``_products`` list."""
@@ -333,8 +311,6 @@ class TregClient:
             AMAZON_REVIEWS, body, deadline_monotonic=deadline_monotonic,
             headers=_ROUTE_HEADERS, extract=_output_rows("reviews"),
         )
-
-    # -- LinkedIn -------------------------------------------------------
 
     def linkedin_search(
         self, query: str, date_posted: str, *, deadline_monotonic: Optional[float],
@@ -392,8 +368,6 @@ class TregClient:
             headers=_ROUTE_HEADERS, sensitive=True, extract=_people,
         )
 
-    # -- Google ---------------------------------------------------------
-
     def google_search(self, query: str, *, deadline_monotonic: Optional[float]) -> Dict[str, Any]:
         """Google organic results. ``data`` is the routed row list
         (``url``, ``title``, ``snippet``). The query may hold a person's name,
@@ -402,8 +376,6 @@ class TregClient:
             GOOGLE_SEARCH, {"q": query}, deadline_monotonic=deadline_monotonic,
             headers=_ROUTE_HEADERS, sensitive=True, extract=_output_rows("results"),
         )
-
-    # -- transport ------------------------------------------------------
 
     def _claim(self, endpoint: str) -> Optional[Dict[str, Any]]:
         """Reserve one call, or the result that refuses it."""
@@ -461,7 +433,6 @@ class TregClient:
         if outcome["status"] != OK:
             return self._finish(endpoint, outcome, started)
         if paid:
-            # Only a paid answer says the balance is fine; a free one does not.
             self._balance_ok()
 
         response = outcome["data"]
@@ -504,8 +475,6 @@ class TregClient:
         for attempt in range(2):
             if attempt and self.stopped:
                 return _result(self.stopped, detail="treg stopped for this run")
-            # A refusal is expected, not a failure of the source: keep it out
-            # of the run's failure record.
             with http.tee_failures() as failures:
                 outcome, retry = self._attempt(url, body, headers, deadline_monotonic, sensitive)
                 if outcome["status"] == _FREE_REFUSED:
@@ -562,7 +531,6 @@ class TregClient:
 
     def _balance_ok(self) -> None:
         """A paid answer clears a saved 402 marker, once per client."""
-        # File writes stay under the lock so a sibling 402 cannot be erased.
         with self._lock:
             if self._balance_checked or self.stopped == OUT_OF_CREDITS:
                 return
@@ -621,9 +589,6 @@ def _time_for_attempt(deadline_monotonic: Optional[float]) -> bool:
     return deadline_monotonic - time.monotonic() >= MIN_ATTEMPT_SECONDS
 
 
-# -- response extraction ------------------------------------------------------
-
-
 def _output_rows(field: str):
     """Extract a routed search's rows at ``output.<field>``; no hit is ``[]``."""
     def extract(response: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
@@ -635,8 +600,6 @@ def _output_rows(field: str):
     return extract
 
 
-# Each Amazon search provider names its fields its own way; the skill reads the
-# first name. JustOneAPI marks no ads, so its rows carry no sponsored flag.
 _PRODUCT_FIELDS = {
     "asin": ("asin",),
     "title": ("title", "product_title"),
@@ -665,7 +628,6 @@ def _products(response: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
         }
         if not product["asin"] or not product["title"]:
             continue
-        # Some rows, mostly ads, come without a link.
         product["url"] = product["url"] or f"https://www.amazon.com/dp/{product['asin']}"
         products.append(product)
     return products or None
@@ -720,7 +682,6 @@ def _people(response: Dict[str, Any]) -> Optional[List[Dict[str, str]]]:
         return None
     people: List[Dict[str, str]] = []
     for row in rows:
-        # LinkedIn hides some members from search: no URL, nothing to read.
         if not row.get("profile_url"):
             continue
         entry = {

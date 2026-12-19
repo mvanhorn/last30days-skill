@@ -316,8 +316,6 @@ def _sync_library_rust(
     else:
         outcomes = []
 
-    # Merge scanned Markdown metadata + JSON entries using exact _keep_preferred semantics.
-    # Each value: (kind, mtime_ns, size, entry_id, slug, pub_date, stem, source_format, unbounded, fingerprint, payload)
     preferred: dict[str, dict[str, object]] = {}
 
     def _keep(record: dict[str, object]) -> None:
@@ -485,10 +483,6 @@ def _sync_library(
             )
         }
         current_ids: set[str] = set()
-        # If the FTS table was lost or recreated empty while library_documents
-        # survived, the fingerprint check alone would mark everything unchanged
-        # and searches would silently return nothing. Verify row counts agree
-        # before trusting fingerprints.
         fts_rows = conn.execute("SELECT count(*) FROM library_fts").fetchone()[0]
         fts_trustworthy = fts_rows >= len(existing) if existing else True
         for entry in entries:
@@ -767,7 +761,6 @@ def _ensure_private_directory(path: Path) -> Path:
             missing_names.append(current.name)
             current = current.parent
 
-    # Validate the deepest existing ancestor chain BEFORE creating anything.
     if os.name == "posix":
         verified = private_files._resolve_trusted_parent_dir(current)
     else:

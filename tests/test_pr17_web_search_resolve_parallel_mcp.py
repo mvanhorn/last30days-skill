@@ -1068,6 +1068,21 @@ def test_parallel_mcp_sse_long_line_in_small_chunks_is_linear():
     assert elapsed < 0.5, f"chunked long SSE line took {elapsed:.4f}s (possible O(N^2) rescan)"
 
 
+def test_parallel_mcp_no_redirect_blocks_all_3xx_including_https_downgrade():
+    handler = parallel_mcp._NoRedirect()
+    req = Request(
+        parallel_mcp.PARALLEL_MCP_URL,
+        headers={"Authorization": "Bearer secret", "Mcp-Session-Id": "sess-1"},
+    )
+    for code, target in (
+        (301, "https://search.parallel.ai/other"),
+        (302, "http://search.parallel.ai/mcp"),
+        (307, "https://evil.example/mcp"),
+        (308, "http://127.0.0.1/mcp"),
+    ):
+        assert handler.redirect_request(req, None, code, "Redirect", {}, target) is None
+
+
 def test_parallel_mcp_scrubs_bearer_key_from_http_error_reason(monkeypatch):
     secret = "pl_live_super_secret_token_987654"
 

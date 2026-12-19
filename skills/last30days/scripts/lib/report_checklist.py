@@ -27,14 +27,9 @@ _JOBS_DIGEST_HEADING = "## Jobs Digest"
 _PATENT_DIGEST_HEADING = "## Patent Digest"
 _POLYMARKET_HEADING = "## Polymarket Markets"
 _PERSON_PROFILE_HEADING = "## Person Profile"
-# Registers and shapes whose template has no story paragraphs or quote lines.
 _REGISTERS_WITHOUT_QUOTE_LINES = frozenset({"exec"})
 
 
-# The topics the research runbook classifies as QUERY_TYPE = RECOMMENDATIONS:
-# "best X", "top X", "what X should I use", "recommended X". The engine is
-# handed no query type, only the topic and the plan's intent, so the topic's
-# own words are the signal.
 _STRONG_RECOMMENDATION_TOPIC = re.compile(
     r"^\s*(?:what(?:'s| is| are)?\s+(?:the\s+)?)?(?:best|top|recommended)\b"
     r"|\bshould i (?:use|buy|get|pick|choose)\b",
@@ -123,8 +118,6 @@ _TECHNICAL_CONTEXT = re.compile(
     r"|\b(?:sparse|personal|user|training)\s+data\b|\bcold[- ]start\b",
     re.IGNORECASE,
 )
-# Plan intents under which a topic that opens "Top ..." or "Best ..." is a
-# name or a news story, not a request for picks.
 _NOT_RECOMMENDATION_INTENTS = frozenset(
     {"breaking_news", "prediction", "comparison", "factual"}
 )
@@ -169,7 +162,6 @@ def _has_heading(rendered: str, heading: str) -> bool:
     return f"\n{heading}\n" in rendered
 
 
-# A detailed patent entry: a linked title whose line carries its abstract or first claim.
 _PATENT_ENTRY_WITH_TEXT = re.compile(r"^- \[.*\| (?:abstract|first claim): ", re.MULTILINE)
 
 
@@ -190,23 +182,15 @@ def _person_profile_block(rendered: str) -> str:
     return rendered.split(marker, 1)[1].split("\n## ", 1)[0]
 
 
-# The block's own lines, as render.py prints them.
 _PERSON_CONFIRMED = re.compile(r"^- Identity basis: ", re.MULTILINE)
-# A confirmed block carries profile facts: LinkedIn career lines or a bio
-# from the employer's or the person's own site. An employer-anchored run with
-# neither has a basis line but none of these.
 _PERSON_PROFILE_FACTS = re.compile(
     r"^- (?:(?:Current role|LinkedIn headline|Earlier roles)\b|Bio: |Bio from the person's own site\b)",
     re.MULTILINE,
 )
-# Open-web pages about the person, printed by render._person_background_lines.
 _PERSON_BACKGROUND = re.compile(r"^- Older background, (?:dated|undated) ", re.MULTILINE)
 _PERSON_HEDGED = re.compile(r"^- Identity: not verified, matched on name only;", re.MULTILINE)
-# A basis naming a past role that ended recently (person_linkedin._verify).
 _PERSON_PAST_ROLE = re.compile(r"^- Identity basis: .*\brecent position matches\b", re.MULTILINE)
 _PERSON_POSTS_READ = re.compile(r"^- LinkedIn: checked, posts read\b", re.MULTILINE)
-# render.py appends this to the LinkedIn line when the person lookups ran out
-# of time; a posts read cut short supports no quiet claim.
 _PERSON_TIMED_OUT = re.compile(r"^- LinkedIn: .*\bThe person lookups timed out\b", re.MULTILINE)
 _PERSON_NONE_IN_WINDOW = re.compile(
     r"^- LinkedIn posts in the window: 0\. First-party items in the window \([^)]*\): 0\.$",
@@ -394,7 +378,6 @@ def build(
             "between items."
         )
     if not comparison:
-        # One line for both digests: the checklist stays a few lines long.
         if _has_heading(rendered, _JOBS_DIGEST_HEADING):
             jobs = (
                 f"This output has a `{_JOBS_DIGEST_HEADING}` block: `hiring-signals.md` "
@@ -411,8 +394,6 @@ def build(
                 "decides whether a Patent Secret Signals section is written."
             )
             if story_paragraphs and _patent_digest_has_text(rendered):
-                # The check is owed before the section is written or left out, so it is
-                # stated here, outside the evidence block, not only in the reference.
                 patents += (
                     " Before deciding, judge every detailed entry for something concrete a "
                     "reader can picture, from its abstract and first claim, then web-check the "

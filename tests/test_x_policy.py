@@ -406,6 +406,12 @@ def test_source_with_method_iterates_policy_chain():
         assert env.get_x_source_with_method(_grok_bot(**_COOKIES)) == (None, "none")
 
 
+def test_source_with_method_reports_bird_from_cookies_without_checking_install():
+    with mock.patch("lib.bird_x.is_bird_installed", return_value=False) as is_installed:
+        assert env.get_x_source_with_method({"AUTH_TOKEN": "a", "CT0": "b"}) == ("bird", "env")
+    is_installed.assert_not_called()
+
+
 # ---------------------------------------------------------------------------
 # Cookie discovery, browsers, and pending-auth on a Grok Bot host (R2)
 # ---------------------------------------------------------------------------

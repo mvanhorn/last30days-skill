@@ -65,6 +65,23 @@ class HiringSignalsTests(unittest.TestCase):
         self.assertEqual("startup", summary["company_size_tier"])
         self.assertTrue(summary["include"])
 
+    def test_mega_cap_brand_names_in_job_description_do_not_make_startup_mega_cap(self):
+        items = [
+            job(
+                "Founding Enterprise Solutions Engineer",
+                "Trusted by Microsoft and Google for SSO, SOC 2, and enterprise procurement.",
+                "Sales",
+            ),
+            job(
+                "Security Platform Engineer",
+                "Build enterprise security and audit workflows trusted by Microsoft and Google.",
+                "Engineering",
+            ),
+        ]
+        summary = hiring_signals.analyze(items, explicit=False, topic="Listen Labs")
+        self.assertEqual("startup", summary["company_size_tier"])
+        self.assertTrue(summary["include"])
+
     def test_explicit_mode_keeps_low_confidence_signal(self):
         items = [job("Customer Success Manager", "support enterprise customers", "Success")]
         summary = hiring_signals.analyze(items, explicit=True, topic="Acme")

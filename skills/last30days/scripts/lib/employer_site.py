@@ -33,21 +33,14 @@ from . import (
     public_host, rerank,
 )
 
-# Pages a company usually lists its people on, tried in this order.
 TEAM_PATHS = ("/team", "/about", "/about-us", "/leadership", "/people", "/company")
-# Sections under which a person may have a page of their own.
 PERSON_PATH_PREFIXES = ("/team", "/people")
-# Wall time for the whole lane when the caller gives no deadline.
 DEFAULT_BUDGET_SECONDS = 20.0
 PAGE_TIMEOUT_SECONDS = 8
-# Pages from the site-scoped search tried at most.
 SEARCH_RESULT_LIMIT = 2
-# Characters of bio text the host sees, before the untrusted fence.
 BIO_CHAR_LIMIT = 1500
 TITLE_CHAR_LIMIT = 100
-# Characters of page text kept on each side of the name when no block holds it.
 WINDOW_CHARS = 600
-# HTML read from one page.
 PAGE_CHAR_LIMIT = 500_000
 
 FOUND = "found"
@@ -59,15 +52,10 @@ _VOID_TAGS = frozenset({
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param",
     "source", "track", "wbr",
 })
-# Content never read: code, styling and the page's head.
 _SKIP_TAGS = frozenset({"script", "style", "noscript", "template", "svg", "head"})
-# Site-wide chrome: a name or link there is the company's, not the person's.
 _CHROME_TAGS = frozenset({"header", "footer", "nav", "aside"})
-# Elements that hold one person's card on a team page.
 _BLOCK_TAGS = frozenset({"article", "li", "section", "div", "figure", "tr", "td", "dd"})
-# Repeated siblings of these mean a list of people, not one person's card.
 _ENTRY_TAGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6", "li", "article", "figure", "tr"})
-# Past these, the name has no block of its own.
 _PAGE_TAGS = frozenset({"main", "body", "html", "root"})
 
 
@@ -275,8 +263,6 @@ def _read_page(html: str, page_url: str, name: list[str], site_host: str) -> dic
         return {"title": "", "bio": _fence(_window(_text(root), name)), "links": []}
     segments = list(_segments(block))
     if _shared_with_others(holder, block):
-        # Several people share the block: keep the text near the name and
-        # take no links, since any of them may be a colleague's.
         return {
             "title": _title_line(segments, name),
             "bio": _fence(_window(_text(block), name)),
@@ -450,10 +436,6 @@ def find_bio(
     return _result(NOT_FOUND, host)
 
 
-# -- the person's own site and feed ---------------------------------------------
-
-# Posts kept from one feed, newest first. No age cutoff: a quiet writer's
-# latest posts still say what they write about.
 FEED_POSTS_MAX = 6
 FEED_TITLE_CHAR_LIMIT = 200
 FEED_NAME_CHAR_LIMIT = 80
@@ -603,7 +585,6 @@ def _entry_date(node: ElementTree.Element) -> str:
             return parsedate_to_datetime(rfc).date().isoformat()
         except (TypeError, ValueError, IndexError):
             pass
-    # The publication date wins over an edit date wherever each sits.
     iso = _child_text(node, "published") or _child_text(node, "date") or _child_text(node, "updated")
     if iso:
         try:

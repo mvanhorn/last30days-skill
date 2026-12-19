@@ -51,7 +51,6 @@ def _validate_search_host(raw: Any) -> Optional[str]:
         return None
     if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in text):
         return None
-    # Strip a single pasted https:// origin (reject http:// and other schemes).
     if text.lower().startswith("https://"):
         text = text[len("https://"):]
     if text.endswith("/"):
@@ -147,8 +146,6 @@ def _resolve_search_url(config: Optional[Dict[str, Any]] = None) -> str:
     return f"https://{host}/xrpc/app.bsky.feed.searchPosts"
 
 
-# App-password format: xxxx-xxxx-xxxx-xxxx (19 chars, lowercase alphanumeric
-# with three hyphens at fixed positions).
 _APP_PASSWORD_RE = re.compile(r"^[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$")
 
 
@@ -187,9 +184,6 @@ class _InflightAuth:
     did_reauth: bool = False
 
 
-# Module-level session cache and unified singleflight auth slots keyed by
-# (handle, sha256(app_password)). _session_lock guards in-memory state only and
-# is never held across network I/O or event waits.
 _session_lock = threading.Lock()
 _session_cache: Dict[tuple[str, str], _SessionEntry] = {}
 _inflight_auth: Dict[tuple[str, str], _InflightAuth] = {}
@@ -581,7 +575,6 @@ def _exclusive_until_date(to_date: str) -> str:
         value = datetime.strptime(to_date, "%Y-%m-%d") + timedelta(days=1)
         return value.strftime("%Y-%m-%dT00:00:00Z")
     except ValueError:
-        # Keep the request usable for callers that pass a provider-specific date value.
         return to_date
 
 
@@ -590,7 +583,6 @@ def _inclusive_since_date(from_date: str) -> str:
     try:
         return datetime.strptime(from_date, "%Y-%m-%d").strftime("%Y-%m-%dT00:00:00Z")
     except ValueError:
-        # Keep the request usable for callers that pass a provider-specific date value.
         return from_date
 
 
@@ -620,12 +612,6 @@ def search_bluesky(
     if not handle or not app_password:
         return {"posts": [], "error": "Bluesky credentials not configured"}
 
-    # One-shot hygiene warning if BSKY_APP_PASSWORD is not in app-password
-    # form. createSession accepts main-account passwords too — but main
-    # passwords have no scope (full account access), can't be revoked
-    # individually, and rotating them breaks every service that holds them.
-    # We warn but do not gate, matching the project's detect-don't-block
-    # philosophy elsewhere.
     if not _validate_app_password_format(app_password):
         _log(
             "BSKY_APP_PASSWORD does not look like an app password "
@@ -690,7 +676,6 @@ def search_bluesky(
 
     used_token: Optional[str] = None
     if not trusted_host:
-        # Never exfiltrate a live bsky.social session JWT to an arbitrary third-party host.
         _log(f"Withholding bsky.social Bearer token from non-Bluesky search host {search_host!r}")
         response, error_msg = _search_with_token(None)
     else:
@@ -767,7 +752,6 @@ def parse_bluesky_response(response: Dict[str, Any]) -> List[Dict[str, Any]]:
         if not isinstance(display_name, str) or not display_name:
             display_name = handle
 
-        # Post URI -> URL
         # URI format: at://did:plc:xxx/app.bsky.feed.post/rkey
         uri = post.get("uri") or ""
         rkey = uri.rsplit("/", 1)[-1] if isinstance(uri, str) else ""

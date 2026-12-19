@@ -33,16 +33,12 @@ from .relevance import token_overlap_relevance
 
 CLI_BIN = "arxiv-pp-cli"
 
-# Per-depth result counts.
 DEPTH_CONFIG = {
     "quick": 5,
     "default": 10,
     "deep": 20,
 }
 
-# Recency window for arXiv specifically. Papers do not trend daily; a year keeps
-# the source current (the off-topic 2017 paper still drops) without discarding
-# the genuinely-relevant work from the last few months.
 RECENCY_DAYS = 365
 
 SEARCH_TIMEOUT = 30
@@ -91,8 +87,6 @@ def _submitted_date_clause(to_date: str) -> str:
     end_date = date.fromisoformat(to_date)
     end = _end_of_day(end_date)
     anchor = min(_today(), end)
-    # The parser floors age to whole days, so an age just under 366 days still
-    # qualifies. Round down to the start of the first eligible minute.
     lookback = timedelta(days=RECENCY_DAYS + 1) - datetime.resolution
     earliest = datetime.min.replace(tzinfo=timezone.utc)
     start = anchor - min(lookback, anchor - earliest)
@@ -214,8 +208,6 @@ def search_arxiv(
     """
     if not topic or not topic.strip():
         return {"results": []}
-    # A topic of only quote characters cleans to an empty phrase (all:""),
-    # which is a topic-blind query; bail rather than search for nothing.
     if not _clean_phrase(topic):
         return {"results": []}
     limit = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["default"])
@@ -224,8 +216,6 @@ def search_arxiv(
     _log(f"query '{topic}' (relevance, max={limit})")
     response = _run_cli(cmd, timeout=SEARCH_TIMEOUT)
     _log(f"found {len(response.get('results') or [])} entries")
-    # Retry a clean zero-result phrase match with individually quoted AND terms.
-    # CLI failures, malformed responses, and missing binaries skip the retry.
     if not response.get("error") and not response.get("results"):
         retry_cmd = _build_search_args(topic, limit, date_clause, quoted=False)
         _log(f"quoted phrase matched nothing; retrying unquoted for '{topic}'")
@@ -258,7 +248,6 @@ def _alternate_url(entry: Dict[str, Any]) -> str:
                 href = str(link.get("href") or "").strip()
                 if href:
                     return href
-    # Fall back to the abstract URL derived from the entry id.
     entry_id = str(entry.get("id") or "").strip()
     if entry_id.startswith("http"):
         return entry_id
@@ -310,7 +299,6 @@ def parse_arxiv_response(
             continue
         published = _parse_timestamp(entry.get("published") or entry.get("updated"))
         if published is None:
-            # No usable date -> cannot honor the recency contract; drop.
             continue
         if end_date is not None and published.date() > end_date:
             continue
@@ -319,9 +307,6 @@ def parse_arxiv_response(
             if updated is not None and updated > cutoff:
                 continue
         age_days = (now - published).days
-        # Allow a one-day grace on the future side: a paper announced later in
-        # the same UTC day yields age_days == -1 (timedelta.days floors toward
-        # negative); dropping it as "future" would discard the freshest work.
         if age_days > RECENCY_DAYS or age_days < -1:
             continue
 

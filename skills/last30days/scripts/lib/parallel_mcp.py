@@ -41,8 +41,6 @@ _REQUEST_BUDGET: ContextVar[tuple[float | None, threading.Event | None, float | 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        # The endpoint is fixed. Never forward credentials, session IDs, or
-        # search data to a redirect target, including an HTTPS downgrade.
         return None
 
 
@@ -219,8 +217,6 @@ def _make_abortable_handlers(abort_state: _AbortState) -> list[Any]:
                 self._create_connection = _create_tracked_connection
 
             def connect(self) -> None:
-                # Open TCP (and optional CONNECT tunnel) first via HTTPConnection.connect(),
-                # which already registers the raw TCP socket with abort_state.
                 http_client.HTTPConnection.connect(self)
                 server_hostname = self._tunnel_host if self._tunnel_host else self.host
                 raw_sock = self.sock
@@ -686,8 +682,6 @@ def search(
                     except urllib.error.HTTPError as error:
                         error.close()
                     except (OSError, RuntimeError, ValueError, http.HTTPError, http_client.HTTPException):
-                        # Cleanup is best-effort: unsupported DELETEs, malformed responses,
-                        # or a network failure must not hide search results or the original error.
                         pass
                     finally:
                         _REQUEST_BUDGET.reset(cleanup_token)
@@ -709,8 +703,6 @@ def search(
         if parsed_url.scheme not in ("http", "https") or not parsed_url.netloc:
             continue
         pub_date = dates.provider_publication_day(row.get("publish_date"))
-        # Match the paid grounding backends: only dated evidence inside the
-        # requested window qualifies, including when --as-of is historical.
         if not pub_date or not date_range[0] <= pub_date <= date_range[1]:
             continue
         excerpts = row.get("excerpts") or []

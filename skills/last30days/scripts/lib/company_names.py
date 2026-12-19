@@ -23,13 +23,8 @@ _DESIGNATORS = frozenset(
     "pbc plc gmbh ag sa nv bv ab kk oy sas pte the".split()
 )
 
-# Words a company adds to its own name for a holding, licensing or numbered
-# entity. Two-word phrases count only as a pair: "technology" or "property"
-# alone is a business line, not structure.
 _STRUCTURE_WORDS = frozenset("opco holdco holding holdings group ip".split())
 _STRUCTURE_PHRASES = (("technology", "licensing"), ("intellectual", "property"))
-# Bare numerals, and roman numerals up to 39, so ordinary words such as "mix"
-# or "civil" are not read as numbers.
 _NUMERAL = re.compile(r"\d+|(?=[ivx])x{0,3}(?:ix|iv|v?i{0,3})")
 
 

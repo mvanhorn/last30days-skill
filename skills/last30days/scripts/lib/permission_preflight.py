@@ -37,9 +37,6 @@ PROVIDER_CREDENTIALS = {
     "perplexity": "Perplexity API key",
     "scrapecreators": "ScrapeCreators API key",
     "github": "GitHub token or gh auth",
-    # Presence for these keys is computed from config inside build(), never
-    # through diagnose.providers, whose key set is frozen by
-    # tests/test_diagnose_compat.py.
     "x_bearer": "X API bearer token",
     "x_cookies": "X browser cookies (AUTH_TOKEN/CT0)",
     "brave": "Brave Search API key",
@@ -355,9 +352,6 @@ def build(
     action_items: list[str] = []
     if ignored_project_config:
         action_items.append("Project config was ignored; set LAST30DAYS_TRUST_PROJECT_CONFIG=1 to trust it.")
-    # get_config() already emptied these, so the provider flags above read them
-    # as absent. Name them anyway: the user's setup is broken in a way the
-    # presence booleans alone describe as "nothing configured".
     templated_keys = env.templated_config_keys(config)
     if templated_keys:
         action_items.append(

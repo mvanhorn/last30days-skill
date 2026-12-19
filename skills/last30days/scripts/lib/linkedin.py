@@ -73,7 +73,6 @@ def _is_no_posts_found_404(exc: http.HTTPError) -> bool:
             return True
     return False
 
-# Each cursor page returns ~10 posts; this bounds a runaway pagination loop.
 MAX_PAGES = 10
 
 # Consecutive all-duplicate pages tolerated before a bucket is abandoned. The
@@ -82,10 +81,6 @@ MAX_PAGES = 10
 # bucket exists to fetch.
 MAX_EMPTY_ADD_PAGES = 3
 
-# Whole-call wall-clock budget. Pagination bounds the request COUNT, not time:
-# 2 buckets x MAX_PAGES pages x (30s timeout + retry) is ~10 minutes against a
-# slow-but-alive endpoint, with no error to attribute the stall to. Each request
-# is additionally clamped to the remaining budget so the bound actually holds.
 SEARCH_BUDGET_SECONDS = 120.0
 PAGE_TIMEOUT = 30.0
 MIN_PAGE_TIMEOUT = 5.0
@@ -141,8 +136,6 @@ def _buckets_for_window(
         return [fallback]
 
     today = today or datetime.date.today()
-    # Age of the OLDEST requested post, which is what the bucket must reach
-    # back to. +1 because the window is inclusive of from_date.
     age_days = (today - start).days + 1
     if age_days < 0:
         _log(f"Window starts in the future ({from_date}), using {fallback}")
@@ -161,13 +154,11 @@ def _buckets_for_window(
         )
 
     buckets = [covering]
-    # Backfill the dense recent block that the wider bucket skips over.
     for _, bucket in DATE_POSTED_BUCKETS:
         if bucket == covering:
             break
         if bucket not in buckets:
             buckets.insert(-1, bucket)
-    # Only the immediately-narrower bucket is worth the extra calls.
     return buckets[-2:]
 
 
@@ -225,8 +216,6 @@ def search_linkedin(
         _log("Empty query — skipping")
         return {"posts": []}
 
-    # max_results bounds the RETURNED collection, not each retrieval lane, so
-    # split it across buckets rather than granting each the full budget.
     quota = max(1, -(-max_results // len(buckets)))
     deadline = time.monotonic() + SEARCH_BUDGET_SECONDS
 
@@ -258,11 +247,6 @@ def search_linkedin(
                 errors.append(f"{date_posted}: search budget of {SEARCH_BUDGET_SECONDS}s exceeded")
                 break
 
-            # Clamp the request to what is left of the budget, and drop the
-            # retry when there is not room for one. Checking the deadline only
-            # BETWEEN requests does not bound the call: a request starting a
-            # second before the deadline could still run its full
-            # timeout-times-retries budget past it.
             page_timeout = max(MIN_PAGE_TIMEOUT, min(PAGE_TIMEOUT, remaining))
             page_retries = 2 if remaining > (page_timeout * 2 + 2) else 1
 
@@ -281,9 +265,6 @@ def search_linkedin(
                     )
             except http.HTTPError as exc:
                 if _is_no_posts_found_404(exc):
-                    # "No posts found" — a legitimate empty result, not a
-                    # failure. Keep it out of the outer failure sink so an
-                    # empty search does not brand LinkedIn as ERROR.
                     stop = "no posts found"
                     break
                 for failure in (local_failures or [exc]):
@@ -293,8 +274,6 @@ def search_linkedin(
                 errors.append(f"{date_posted}: {safe_err}")
                 stop = f"HTTP {exc.status_code}"
                 if exc.status_code in FATAL_STATUS_CODES:
-                    # Credential- or account-scoped: the next bucket would fail
-                    # identically, and retrying a 429 deepens the rate limit.
                     fatal = True
                 break
             except Exception as exc:
@@ -333,8 +312,6 @@ def search_linkedin(
                 stop = "window quota reached"
                 break
 
-            # An all-duplicate page is expected where buckets overlap; only a
-            # run of them means the cursor has stopped yielding anything new.
             empty_adds = empty_adds + 1 if added == 0 else 0
             if empty_adds >= MAX_EMPTY_ADD_PAGES:
                 stop = f"{empty_adds} consecutive all-duplicate pages"
@@ -357,9 +334,6 @@ def search_linkedin(
 
     result: Dict[str, Any] = {"posts": posts}
     if errors:
-        # A window that failed after another succeeded must not read as a
-        # complete result — downstream would treat thin coverage as a finding
-        # about LinkedIn rather than about the request that never landed.
         result["partial"] = True
         result["error"] = errors[0]
         _log(f"PARTIAL — {len(errors)} window/page failure(s); first: {errors[0]}")
@@ -412,7 +386,6 @@ def _is_article(url: str) -> bool:
     return "/pulse/" in (url or "").lower()
 
 
-# Relevance hints: articles outrank ordinary posts at rerank time.
 _ARTICLE_RELEVANCE = 0.9
 _POST_RELEVANCE = 0.5
 
@@ -724,8 +697,6 @@ def enrich_articles(
     return articles
 
 
-# --- backend choice --------------------------------------------------------
-
 SCRAPECREATORS = "scrapecreators"
 TREG = "treg"
 _BACKEND_KEY = "_linkedin_backend"
@@ -769,17 +740,6 @@ def run_search_backend(config: Dict[str, Any], requested_sources=None) -> str | 
     return config[_BACKEND_KEY]
 
 
-# --- treg backend ---------------------------------------------------------
-#
-# Without a ScrapeCreators key, TREG_API_KEY runs the keyword search on treg,
-# which picks the provider. Its rows are remapped into the shape
-# parse_linkedin_response already reads, so the parser, normalization and
-# relevance scoring downstream stay shared. One call per search: the endpoint
-# takes the same coarse date buckets, and the caller's exact window is still
-# enforced downstream by normalize.filter_by_date_range().
-
-# treg status -> error text that pipeline._result_outcome_artifact classifies
-# (402 -> payment-required, auth -> auth-failed, 429 -> rate-limited).
 _TREG_ERRORS = {
     treg.OUT_OF_CREDITS: "treg out of credits (HTTP 402)",
     treg.AUTH_FAILED: "treg authentication failed",
@@ -926,15 +886,7 @@ def enrich_author_posts_treg(
     return out
 
 
-# --- Person-run profile read ----------------------------------------------
-#
-# A person run without a Deepline key can read the person's profile here,
-# under the LinkedIn consent rule (the caller checks it). This endpoint masks
-# job titles, so the parse keeps the person's own posts and listed links and
-# never reports a role: a masked title must not read as a current position.
-
 PROFILE_TIMEOUT = 30.0
-# Recent-post entries whose activity says someone else posted them.
 _OTHERS_ACTIVITY = ("liked by", "commented on", "reacted")
 
 

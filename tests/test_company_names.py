@@ -95,6 +95,8 @@ CASES = [
     ("Acme Licensing LLC", "Acme", [], NAME_MATCHED),
     ("Acme Property Group", "Acme", [], NAME_MATCHED),
     ("Acme Mix LLC", "Acme", [], NAME_MATCHED),
+    ("Acme Mix Inc.", "Acme", [], NAME_MATCHED),
+    ("Acme Civil LLC", "Acme", [], NAME_MATCHED),
     ("Group Acme", "Acme", [], NEITHER),
 ]
 

@@ -24,7 +24,7 @@ import contextvars
 import copy
 import threading
 import time
-from typing import Any, Callable, Hashable, Iterator, TypeVar
+from typing import Any, Callable, Hashable, Iterator, NamedTuple, TypeVar
 
 from . import health, http
 
@@ -39,13 +39,18 @@ class MemoWaitTimeout(TimeoutError):
     outcome_state = health.TIMEOUT
 
 
+class _Outcome(NamedTuple):
+    ok: bool
+    value: Any
+    failures: list
+
+
 class _Slot:
     __slots__ = ("event", "outcome")
 
     def __init__(self) -> None:
         self.event = threading.Event()
-        # (ok, value_or_exception, recorded_failures) once the owner finishes.
-        self.outcome: tuple[bool, Any, list] | None = None
+        self.outcome: _Outcome | None = None
 
 
 class _MemoStore:
@@ -95,10 +100,8 @@ def _always(_value: Any) -> bool:
     return True
 
 
-def _deliver_shared(outcome: tuple[bool, Any, list]) -> Any:
+def _deliver_shared(outcome: _Outcome) -> Any:
     ok, value, failures = outcome
-    # The owner's swallowed HTTP failures reach this caller's sink too, or a
-    # shared empty result reads as a clean no-results.
     for failure in failures:
         http._record_failure(failure)
     if not ok:
@@ -155,8 +158,6 @@ def fetch_once(
                 break
         if slot.outcome is not None:
             return _deliver_shared(slot.outcome)
-        # The owner was interrupted before publishing (e.g. KeyboardInterrupt):
-        # loop and elect a new owner.
 
     try:
         with http.tee_failures() as recorded:
@@ -167,12 +168,9 @@ def fetch_once(
                 value = exc
                 ok = False
         clean = ok and not recorded and cacheable(value)
-        # Waiters and the cache copy from this snapshot, never from the
-        # owner's own value, which the owner's caller may mutate.
         shared = copy.deepcopy(value) if ok else value
-        slot.outcome = (ok, shared, list(recorded))
+        slot.outcome = _Outcome(ok, shared, list(recorded))
         with store.lock:
-            # Slot identity guards against a reset() during the fetch.
             if clean and store.inflight.get(key) is slot:
                 if MAX_ENTRIES > 0:
                     store.cache[key] = shared

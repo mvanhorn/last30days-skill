@@ -52,6 +52,22 @@ def test_scans_matching_text_and_markdown_with_path_titles(tmp_path):
     assert result.items[0].metadata["local_only"] is True
     assert result.items[0].url.startswith("corpus://")
     assert str(note) not in result.items[0].url
+    assert result.items[0].snippet == ""
+
+
+def test_corpus_search_leaves_item_snippet_empty(tmp_path):
+    note = tmp_path / "quarterly-notes.md"
+    note.write_text(
+        "Unrelated meeting intro paragraph.\n\nMCP servers expose local tools.\n",
+        encoding="utf-8",
+    )
+    _set_mtime(note, "2026-07-05T12:00:00")
+
+    result = _scan(tmp_path)
+
+    assert len(result.items) == 1
+    assert result.items[0].snippet == ""
+    assert "MCP servers expose local tools." in result.items[0].body
 
 
 def test_multilingual_matching_reuses_shared_cjk_tokenizer(tmp_path):
@@ -255,6 +271,54 @@ def test_corpus_never_enters_remote_rerank_or_fun_prompts(tmp_path, monkeypatch)
 
     assert report.items_by_source["corpus"]
     remote.generate_json.assert_not_called()
+
+
+def test_private_corpus_skips_public_entity_miss_pruning(tmp_path, monkeypatch):
+    note = tmp_path / "meeting-notes.md"
+    note.write_text(
+        "Architecture review notes covering Anthropic Claude Code rollout and local workflows.\n",
+        encoding="utf-8",
+    )
+    _set_mtime(note, "2026-07-05T00:00:00")
+    pruned_inputs: list[list[schema.Candidate]] = []
+    real_prune = pipeline.rerank.prune_fallback_entity_misses
+
+    def spy_prune(candidates, *, topic):
+        pruned_inputs.append(list(candidates))
+        return real_prune(candidates, topic=topic)
+
+    monkeypatch.setattr(pipeline.rerank, "prune_fallback_entity_misses", spy_prune)
+
+    report = pipeline.run(
+        topic="Anthropic Claude Code",
+        config={"_CORPUS_DIRS": [str(tmp_path)], "EXCLUDE_SOURCES": ""},
+        depth="quick",
+        requested_sources=["corpus"],
+        mock=True,
+        as_of_date="2026-07-10",
+        external_plan={
+            "intent": "product",
+            "freshness_mode": "balanced_recent",
+            "cluster_mode": "story",
+            "source_weights": {"corpus": 1.0},
+            "subqueries": [{
+                "label": "primary",
+                "search_query": "Anthropic Claude Code",
+                "ranking_query": "Anthropic Claude Code",
+                "sources": ["corpus"],
+            }],
+        },
+    )
+
+    corpus_candidates = [c for c in report.ranked_candidates if c.source == "corpus"]
+    assert len(corpus_candidates) == 1
+    assert corpus_candidates[0].title == "meeting notes"
+    assert pruned_inputs
+    assert all(
+        candidate.source != "corpus"
+        for batch in pruned_inputs
+        for candidate in batch
+    )
 
 
 def test_explicit_unconfigured_corpus_records_skipped_outcome():

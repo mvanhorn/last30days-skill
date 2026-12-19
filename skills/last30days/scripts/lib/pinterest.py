@@ -22,7 +22,6 @@ def _sc_base() -> str:
     from . import env
     return f"{env.get_scrapecreators_base_url()}/v1/pinterest"
 
-# Depth configurations: how many results to fetch
 DEPTH_CONFIG = {
     "quick":   {"results_per_page": 10},
     "default": {"results_per_page": 20},
@@ -56,11 +55,9 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
         pin_id = str(raw.get("id", raw.get("pin_id", "")))
         description = str(raw.get("description") or raw.get("title") or "")
 
-        # Engagement metrics - saves are the primary signal
         save_count = raw.get("save_count") or raw.get("saves") or raw.get("repin_count") or 0
         comment_count = raw.get("comment_count") or raw.get("comments") or 0
 
-        # Author info
         pinner = raw.get("pinner") or raw.get("creator") or raw.get("user") or {}
         if isinstance(pinner, dict):
             author_name = pinner.get("username") or pinner.get("full_name") or ""
@@ -69,16 +66,13 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
         else:
             author_name = ""
 
-        # URL
         url = raw.get("link") or raw.get("url") or ""
         if not url and pin_id:
             url = f"https://www.pinterest.com/pin/{pin_id}/"
 
-        # Board info (container for pins)
         board = raw.get("board") or {}
         board_name = board.get("name", "") if isinstance(board, dict) else ""
 
-        # Compute relevance
         relevance = _compute_relevance(core_topic, description, [])
 
         items.append({
@@ -151,16 +145,12 @@ def search_pinterest(
         _log(f"ScrapeCreators error: {type(e).__name__}: {safe_err}")
         return {"items": [], "error": f"{type(e).__name__}: {safe_err}"}
 
-    # Extract items from response - try common SC response shapes
     raw_items = data.get("pins") or data.get("results") or data.get("data") or data.get("items") or []
 
-    # Limit to configured count
     raw_items = raw_items[:config["results_per_page"]]
 
-    # Parse items
     items = _parse_items(raw_items, core_topic)
 
-    # Sort by saves descending (primary engagement signal)
     items.sort(key=lambda x: x["engagement"]["saves"], reverse=True)
 
     _log(f"Found {len(items)} Pinterest pins")

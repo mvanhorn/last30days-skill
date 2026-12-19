@@ -47,7 +47,6 @@ from . import brightdata, env, log, treg
 from .relevance import token_overlap_relevance
 
 
-# Bright Data scraper IDs: "Amazon products search" and "Amazon Reviews".
 SEARCH_DATASET = "gd_lwdb4vjm1ehb499uxs"
 REVIEWS_DATASET = "gd_le8e811kzy4ggddlq"
 
@@ -62,8 +61,6 @@ DEFAULT_DOMAIN = "https://www.amazon.com"
 # It is a ceiling, never a quota -- a SKU with 31 total reviews returns 31.
 MAX_REVIEWS = 50
 
-# How many products get a review pull, per depth. Quick spends one credit
-# on discovery only: aggregate stats with no recent window.
 DEPTH_CONFIG = {
     "quick": 0,
     "default": 3,
@@ -73,30 +70,13 @@ DEPTH_CONFIG = {
 SEARCH_TIMEOUT = 90
 REVIEW_TIMEOUT = 60
 
-# Wall-clock ceiling for the whole parallel review lane. Pulls that miss it
-# are abandoned, and their products degrade to `quiet` rather than
-# disappearing. One minute, down from three: a healthy pull answers in about
-# 20s, and when the provider's review scraper does not answer at all (live
-# 2026-11-10: no records after 180s while the product search took 16s) the
-# run should lose a minute to it, not three. A slow SKU (one live pull took
-# 115s) now reads `quiet` too.
 LANE_DEADLINE = 60
 
-# The engine's foreground contract. The lane deadline is clamped against
-# whatever remains of it, minus room to render.
 FOREGROUND_CONTRACT = 300
 RENDER_MARGIN = 20
 
-# Minimum useful budget for the review lane. Below this threshold, Bright
-# Data pulls reliably time out (cli_timeout = max(5, timeout-10), so budget
-# 11s → CLI timeout 1s; 45s leaves the CLI 35s against a ~20s healthy pull).
-# Crumbs are a skip, not a short timeout: firing doomed pulls still spends 3
-# credits with no reviews returned.
 MIN_USEFUL_REVIEW_BUDGET = 45
 
-# Footer and Partial Coverage wording for a review lane whose every pull
-# failed or missed the deadline: the products and their search stats still
-# stand, and the reader is told why there are no review excerpts.
 REVIEWS_UNAVAILABLE_NOTE = "written reviews unavailable from the provider this run"
 _REVIEWS_UNAVAILABLE_STATUSES = ("review lane timed out", "review pulls failed")
 
@@ -108,7 +88,6 @@ def outcome_detail(status: str) -> str:
     return status
 
 
-# Backends. treg has priority whenever it can serve the storefront.
 BRIGHTDATA = "brightdata"
 TREG = "treg"
 
@@ -191,16 +170,10 @@ def treg_unavailable_reason(config: Optional[Dict[str, Any]]) -> str:
     return ""
 
 
-# Minimum dated reviews inside the window before a drift arrow is honest.
-# Live census: a 50-cap pull returned 31 records of which only 5 were
-# inside 30 days, so an unguarded arrow would routinely publish a "trend"
-# computed from one or two reviews.
 MIN_DRIFT_SAMPLE = 5
 
 RECENT_WINDOW_DAYS = 30
 
-# Product names run long and pipe-delimited; the footer needs a scannable
-# handle, not a title.
 SHORT_NAME_MAX = 18
 
 _STAR_FIELDS = (
@@ -220,9 +193,6 @@ def _today() -> datetime:
     return datetime.now(timezone.utc)
 
 
-# --------------------------------------------------------------- parsing
-
-
 def undouble(text: str) -> str:
     """Repair the CLI's doubled string fields.
 
@@ -235,11 +205,6 @@ def undouble(text: str) -> str:
     if not value:
         return ""
     half, odd = divmod(len(value), 2)
-    # Only treat an exact repeat as doubling when the halves are substantial
-    # and look like a phrase rather than a syllable -- otherwise a real title
-    # of "ByeBye" or "NoNo" gets silently truncated to half of itself. The
-    # observed artifact doubles whole headlines, so requiring some length and
-    # either whitespace or terminal punctuation keeps the repair targeted.
     if not odd and half >= 6 and value[:half] == value[half:]:
         first = value[:half]
         if " " in first or first[-1] in ".!?":
@@ -283,9 +248,6 @@ def short_name(name: str, brand: str = "") -> str:
     text = re.split(r"[|(–—]", str(name or ""), maxsplit=1)[0].strip(" -,")
     brand_token = str(brand or "").strip()
     if brand_token:
-        # Word-boundary anchored: a bare startswith() eats into sub-brands and
-        # coincidental prefixes ("AnkerWork" under brand "Anker" would become
-        # "Work", "Chillax" under "Chill" would become "ax").
         stripped = re.sub(
             rf"^{re.escape(brand_token)}\b[\s\-,]*", "", text, count=1, flags=re.IGNORECASE
         )
@@ -338,9 +300,6 @@ def _valid_product_url(url: str, domain: str) -> bool:
     return bool(want) and host == want
 
 
-# Amazon ASINs are a fixed shape. Validating it matters because the value
-# is interpolated into a URL that is then refetched through the CLI *and*
-# rendered as a link in the report -- two sinks, one unvalidated API field.
 _ASIN_RE = re.compile(r"^[A-Za-z0-9]{10}$")
 
 
@@ -364,9 +323,6 @@ def canonical_product_url(url: str, asin: str, domain: str) -> str:
     return f"{base}/dp/{asin}"
 
 
-# ------------------------------------------------------------- discovery
-
-
 def search_products(
     keyword: str,
     *,
@@ -378,8 +334,6 @@ def search_products(
     query = (keyword or "").strip()
     if not query:
         return {"records": []}
-    # Model-supplied and shaped by untrusted pre-research. --input JSON already
-    # keeps it out of argv; this is defense in depth, and '-x' is never a product.
     if query.startswith("-"):
         _log(f"rejecting option-shaped keyword: {query!r}")
         return {"records": [], "error": "amazon keyword may not begin with '-'"}
@@ -546,16 +500,11 @@ def parse_search_response(
 
         num_ratings = _as_int(record.get("num_ratings"))
         existing = seen.get(asin)
-        # Duplicates of one ASIN can disagree on rating count (variant-level
-        # records); keep the richest.
         if existing and _as_int(existing.get("num_ratings")) >= num_ratings:
             continue
 
         seen[asin] = {
             "asin": asin,
-            # Current-date stamped (KTD6, trustpilot precedent): a live
-            # aggregate rating is a fact about now, not about the product's
-            # launch date, so it must not be dropped by the 30-day filter.
             "date": today,
             "name": name,
             "short_name": short_name(name, brand),
@@ -601,10 +550,6 @@ def infer_brand(products: Sequence[Dict[str, Any]], keyword: str) -> str:
         return ""
     keyword_tokens = set(normalized_keyword.split())
 
-    # Keyed by the lowercased brand so one vendor spelled two ways ("Bentgo"
-    # and "BENTGO" in the same result set) reads as one candidate. Without
-    # this the set has two members, the function bails, and the guard it
-    # exists to provide silently turns off.
     candidates: Dict[str, str] = {}
     for product in products:
         brand = str(product.get("brand") or "").strip()
@@ -613,15 +558,11 @@ def infer_brand(products: Sequence[Dict[str, Any]], keyword: str) -> str:
         brand_tokens = re.findall(r"[a-z0-9]+", brand.lower())
         if not brand_tokens:
             continue
-        # Multi-word brands ("Hydro Flask") can never match a single-token
-        # test, so compare the brand's whole token sequence against the
-        # keyword's -- otherwise the guard is off for every two-word brand.
         if len(brand_tokens) == 1:
             matched = brand_tokens[0] in keyword_tokens and len(brand_tokens[0]) > 2
         else:
             matched = " ".join(brand_tokens) in normalized_keyword
         if matched:
-            # First spelling wins, so the result is deterministic across runs.
             candidates.setdefault(brand.lower(), brand)
     return next(iter(candidates.values())) if len(candidates) == 1 else ""
 
@@ -696,9 +637,6 @@ def select_enrichment_targets(
                 and str(p.get("name") or "").strip().lower().startswith(wanted))
         ]
         if matched:
-            # Rival listings define the category words. Resellers that
-            # carry the brand's own products ("Amazon Renewed Ninja
-            # CREAMi") repeat its model words, so they do not count.
             others = [
                 p for p in pool
                 if not any(p is m for m in matched)
@@ -709,8 +647,6 @@ def select_enrichment_targets(
         keyword_tokens = set(re.findall(r"[a-z0-9]+", (keyword or "").lower()))
         lead = _name_led_brand(pool, keyword_tokens).lower()
         if lead:
-            # Full-title rows with no brand field ("Ninja Crispi Glass Air
-            # Fryer"): order by the model, keep every listing eligible.
             others = [p for p in pool if lead not in str(p.get("name") or "").lower()]
             pool = _rank_by_model_tokens(pool, keyword, lead, others)
 
@@ -727,15 +663,12 @@ def select_enrichment_targets(
 
 
 _MODEL_TOKEN_RE = re.compile(r"[a-z0-9]+(?:\.[a-z0-9]+)*")
-# Words that say what the reader wants, not which product.
 _MODEL_FILLER = frozenset({
     "a", "an", "and", "the", "for", "with", "of", "to", "in", "on", "vs",
     "versus", "or", "is", "it", "its", "worth", "best", "top", "new", "review",
     "reviews", "problem", "problems", "issue", "issues", "buy", "buying",
     "right", "now", "under", "over", "price", "deal", "deals",
 })
-# A listing with fewer ratings than this has too few reviews to be worth a
-# pull while a better-reviewed listing also names the model.
 _MODEL_MIN_RATINGS = 10
 
 
@@ -788,17 +721,10 @@ def _rank_by_model_tokens(
 
     scores = [score(p) for p in pool]
     best = max((s for p, s in zip(pool, scores) if rated(p)), default=0)
-    # Reorder only when a well-rated listing names more of the model than
-    # the current leader. Otherwise slug-truncated names ("Ninja CREAMi Ice
-    # Cream Maker" vs "Ninja NC301 ...") would trade the brand's best-known
-    # listing for whichever accessory happens to repeat a keyword word.
     if best <= scores[0]:
         return pool
     order = sorted(range(len(pool)), key=lambda i: (not rated(pool[i]), -scores[i]))
     return [pool[i] for i in order]
-
-
-# ------------------------------------------------------------ enrichment
 
 
 def fetch_reviews(
@@ -928,7 +854,6 @@ def parse_reviews(response: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], Dict[
             continue
         comments.append(
             {
-                # Shared comment shape: downstream weaving reads score/excerpt.
                 "score": _as_int(record.get("helpful_count")),
                 "excerpt": excerpt,
                 "author": str(record.get("author_name") or "").strip(),
@@ -940,7 +865,6 @@ def parse_reviews(response: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], Dict[
             }
         )
 
-    # Newest first; undated records sink rather than disappear (R2a).
     comments.sort(key=lambda c: (c["date"] or "", c["score"]), reverse=True)
     return comments, stats
 
@@ -1056,7 +980,7 @@ def enrich_with_reviews(
                 asin = futures[future]
                 try:
                     response = future.result()
-                except Exception as exc:  # never let one pull kill siblings
+                except Exception as exc:
                     _log(f"review pull failed for {asin}: {exc}")
                     continue
                 if response.get("error"):
@@ -1077,8 +1001,6 @@ def enrich_with_reviews(
 
     _log(f"review lane finished in {time.monotonic() - started:.0f}s")
 
-    # Report a degraded outcome when no pull completed: dropped by the
-    # deadline, or each one came back as an error.
     status_detail = None
     if completed_count == 0:
         status_detail = "review lane timed out" if dropped_count else "review pulls failed"
@@ -1147,12 +1069,6 @@ def enrich_source_items(
             metadata["top_comments"] = product["top_comments"]
         stats = product_stats(product)
         metadata["stats"] = stats
-        # The review pull's product_rating_count supersedes the search
-        # record's, which is variant-level and can undercount by orders of
-        # magnitude (84 on a record whose pull reported 8,446). Normalization
-        # ran before enrichment, so refresh the surfaces that already baked
-        # the old number in -- otherwise one product shows two different
-        # rating counts in the same report.
         for key in ("product_rating", "product_rating_count", "star_distribution"):
             if product.get(key):
                 metadata[key] = product[key]
@@ -1174,9 +1090,6 @@ def _refresh_title(item: Any, stats: Dict[str, Any]) -> None:
     headline = f"{rating}/5 ({total:,} ratings)"
     base = title.rsplit(" - ", 1)[0] if " - " in title else title
     item.title = f"{base} - {headline}"
-
-
-# ------------------------------------------------------------------ stats
 
 
 def stats_from_item(item: Any, *, today: Optional[datetime] = None) -> Dict[str, Any]:
@@ -1289,8 +1202,6 @@ def product_stats(
 
     The engine owns every number here; the model owns the words (R1b).
     """
-    # The review pull's rating count supersedes the search record's, which
-    # can be variant-level and badly low.
     all_time = product.get("product_rating")
     if all_time is None:
         all_time = product.get("rating")

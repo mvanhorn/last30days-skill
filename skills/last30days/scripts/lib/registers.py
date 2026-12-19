@@ -117,8 +117,6 @@ _REGISTERS = {
             "reddit": 1.10,
         },
     ),
-    # ELI5 historically changed only the agent's prose. Keep the renderer
-    # descriptor identical to default and express its voice in SKILL.md.
     "eli5": _preset("eli5"),
 }
 

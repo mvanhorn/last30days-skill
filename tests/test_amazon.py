@@ -1418,3 +1418,53 @@ class TestTregBylineTitles:
     def test_malformed_url_does_not_raise(self):
         record = amazon.treg_search_record(self._row("Bentgo", "https://[broken"))
         assert record["name"] == "Bentgo"
+
+
+class TestAmazonNormalize:
+    def test_brand_does_not_become_author(self):
+        from lib import normalize
+        product = {
+            "asin": "B0AAA00001",
+            "name": "Creami Ice Cream Maker",
+            "brand": "Ninja",
+            "url": "https://www.amazon.com/dp/B0AAA00001",
+            "rating": 4.7,
+            "num_ratings": 1200,
+            "date": "2026-08-13",
+        }
+        item = normalize._normalize_amazon("amazon", product, 0, "2026-07-14", "2026-08-13")
+        assert item.author is None
+        assert item.metadata["brand"] == "Ninja"
+        assert "Ninja" in item.title
+
+    def test_sponsored_listings_are_retained_with_metadata_flag(self):
+        from lib import normalize
+        items = normalize.normalize_source_items(
+            "amazon",
+            [
+                {
+                    "asin": "B0AAA00001",
+                    "name": "Sponsored Air Fryer",
+                    "brand": "Cosori",
+                    "url": "https://www.amazon.com/dp/B0AAA00001",
+                    "rating": 4.6,
+                    "num_ratings": 500,
+                    "sponsored": True,
+                    "date": "2026-08-13",
+                },
+                {
+                    "asin": "B0AAA00002",
+                    "name": "Organic Air Fryer",
+                    "brand": "Ninja",
+                    "url": "https://www.amazon.com/dp/B0AAA00002",
+                    "rating": 4.8,
+                    "num_ratings": 900,
+                    "sponsored": False,
+                    "date": "2026-08-13",
+                },
+            ],
+            "2026-07-14",
+            "2026-08-13",
+        )
+        assert [item.item_id for item in items] == ["B0AAA00001", "B0AAA00002"]
+        assert [item.metadata["sponsored"] for item in items] == [True, False]
