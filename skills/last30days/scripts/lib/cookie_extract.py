@@ -452,6 +452,11 @@ def _try_firefox_dir(
     denials: list[PermissionError] = []
     read_errors: list[CookieDatabaseReadError] = []
 
+    def complete(result):
+        if set(cookie_names) == {"token_v2", "reddit_session"}:
+            return bool(result) and any(result.get(name) for name in cookie_names)
+        return has_complete_pair(result, cookie_names)
+
     def query(db: Path) -> Optional[Dict[str, str]]:
         try:
             return _query_cookies_db(db, domain, cookie_names, windows_wsl=windows_wsl)
@@ -467,7 +472,7 @@ def _try_firefox_dir(
     if default_profile is not None:
         result = query(default_profile / "cookies.sqlite")
         if result is not None:
-            if has_complete_pair(result, cookie_names):
+            if complete(result):
                 return result
             fallback = result
         profiles_tried = 1
@@ -482,7 +487,7 @@ def _try_firefox_dir(
                 if path_is_file(db):
                     result = query(db)
                     if result is not None:
-                        if has_complete_pair(result, cookie_names):
+                        if complete(result):
                             return result
                         if fallback is None:
                             fallback = result
@@ -493,6 +498,8 @@ def _try_firefox_dir(
         denials.append(exc)
     except OSError:
         pass
+    if fallback is not None and complete(fallback):
+        return fallback
     if denials:
         raise denials[0]
     if fallback is not None:
@@ -814,7 +821,10 @@ def extract_cookies_with_source(
             continue
 
         if result is not None:
-            if has_complete_pair(result[0], cookie_names):
+            if has_complete_pair(result[0], cookie_names) or (
+                set(cookie_names) == {"token_v2", "reddit_session"}
+                and any(result[0].get(name) for name in cookie_names)
+            ):
                 return result
             if fallback is None:
                 fallback = result
