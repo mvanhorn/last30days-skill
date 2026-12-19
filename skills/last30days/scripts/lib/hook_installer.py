@@ -94,11 +94,13 @@ def _read_json_object(path: Path) -> dict[str, Any]:
 
 
 def _write_json_atomic(path: Path, data: dict[str, Any]) -> None:
+    _write_bytes_atomic(path, (json.dumps(data, indent=2) + "\n").encode("utf-8"))
+
+
+def _write_bytes_atomic(path: Path, rendered: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    rendered = json.dumps(data, indent=2) + "\n"
     staged = tempfile.NamedTemporaryFile(
-        mode="w",
-        encoding="utf-8",
+        mode="wb",
         dir=path.parent,
         prefix=f".{path.name}.",
         delete=False,
@@ -364,13 +366,29 @@ def install_hooks(
     base = _home_dir(home)
     targets = _resolve_targets(target, base)
     script = (script_path or hook_script_path()).resolve()
-    results = {name: _install_one(name, base, script) for name in targets}
-    for name in set(targets) & {"claude", "codex", "cursor"}:
-        path = _custom_hook_path(_config_path(name, base))
-        if script_path is not None and script != hook_script_path():
-            _write_json_atomic(path, {"script": str(script)})
-        else:
-            path.unlink(missing_ok=True)
+    results = {}
+    for name in targets:
+        if name not in {"claude", "codex", "cursor"}:
+            results[name] = _install_one(name, base, script)
+            continue
+        path = _config_path(name, base)
+        marker = _custom_hook_path(path)
+        previous = path.read_bytes() if path.is_file() else None
+        results[name] = _install_one(name, base, script)
+        installed = path.stat()
+        try:
+            if script != hook_script_path():
+                _write_json_atomic(marker, {"script": str(script)})
+            else:
+                marker.unlink(missing_ok=True)
+        except OSError:
+            # Avoid undoing a concurrent edit while restoring this host.
+            if results[name]["status"] != "already-installed" and path.stat() == installed:
+                if previous is None:
+                    path.unlink()
+                else:
+                    _write_bytes_atomic(path, previous)
+            raise
     return {"ok": True, "script": str(script), "results": results}
 
 
@@ -391,9 +409,11 @@ def uninstall_hooks(
 
     base = _home_dir(home)
     targets = _resolve_targets(target, base)
-    results = {name: _uninstall_one(name, base) for name in targets}
-    for name in set(targets) & {"claude", "codex", "cursor"}:
-        _custom_hook_path(_config_path(name, base)).unlink(missing_ok=True)
+    results = {}
+    for name in targets:
+        results[name] = _uninstall_one(name, base)
+        if name in {"claude", "codex", "cursor"}:
+            _custom_hook_path(_config_path(name, base)).unlink(missing_ok=True)
     return {"ok": True, "results": results}
 
 
