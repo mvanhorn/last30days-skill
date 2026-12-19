@@ -372,7 +372,7 @@ def run_arm(topic: str, arm: str, *, keyless_dir: str | None, skip_keychain: boo
         candidate = fixtures_dir / f"{slugify(topic)}.json" if fixtures_dir else None
         if candidate is None or not candidate.exists():
             return {"arm": arm, "skipped": "no shortform-urls fixture for this topic"}
-        fixture = candidate
+        fixture = candidate.absolute()
     cmd = arm_command(topic, arm, fixture, host_flags(fixtures_dir, topic))
     started = time.monotonic()
     result: dict[str, Any] = {"arm": arm, "skipped": None, "timed_out": False, "exit_code": None}
