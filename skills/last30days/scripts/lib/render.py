@@ -6266,7 +6266,10 @@ def _is_community_comment(item: schema.SourceItem, comment: dict, text: str) -> 
         return False
     if isinstance(comment.get("is_uploader"), bool):
         return not comment["is_uploader"]
-    return not (_author_key(author) and _author_key(author) == _author_key(item.author))
+    post_author = item.author
+    if item.source == "reddit" and not post_author:
+        post_author = (item.metadata or {}).get("post_author")
+    return not (_author_key(author) and _author_key(author) == _author_key(post_author))
 
 
 def _comment_entities(report) -> tuple[list[str] | None, str]:
