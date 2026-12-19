@@ -742,6 +742,11 @@ def _x_record(config):
     return record
 
 
+def _youtube_comments_available(config):
+    installed = True if env.youtube_ssh_host(config) else None
+    return env.is_youtube_comments_available(config, ytdlp_installed=installed)
+
+
 def _youtube_record(config):
     record = _chained_record("youtube", config)
     if record["status"] != health.OK:
@@ -750,7 +755,7 @@ def _youtube_record(config):
     ssh_host = env.youtube_ssh_host(config)
     if ssh_host:
         notes.append(f"via SSH host {ssh_host} (remote availability unverified)")
-    if not env.is_youtube_comments_available(config) and not _is_excluded(
+    if not _youtube_comments_available(config) and not _is_excluded(
         "youtube_comments", env.exclude_sources(config)
     ):
         notes.append(
@@ -1837,7 +1842,7 @@ def _sub_lanes_for(source: str, config: Dict[str, Any]):
             "armed": env.is_youtube_sc_available(config),
             "note": "used when yt-dlp is rate-limited or bot-gated",
         })
-        comments = {"enabled": bool(env.is_youtube_comments_available(config))}
+        comments = {"enabled": bool(_youtube_comments_available(config))}
     elif source == "x":
         backups.append(_x_auth_path(config))
     elif source == "tiktok":

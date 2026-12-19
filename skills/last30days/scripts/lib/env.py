@@ -2021,7 +2021,7 @@ def is_youtube_comments_available(
     if 'youtube_comments' in _parse_exclude_sources(config):
         return False
     if ytdlp_installed is None:
-        ytdlp_installed = bool(youtube_ssh_host(config)) or is_ytdlp_available()
+        ytdlp_installed = is_ytdlp_available()
     if ytdlp_installed:
         return True
     if not is_youtube_sc_available(config):
