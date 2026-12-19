@@ -239,6 +239,19 @@ def test_name_and_anchor_in_one_passage_is_kept_with_its_metadata_date(web):
     assert "Northwind Freight" in page["snippet"] and NAME in page["snippet"]
 
 
+def test_cutoff_excludes_later_pages_but_keeps_undated_and_boundary_pages(web):
+    urls = [f"https://talks.example/{name}" for name in ("future", "undated", "boundary")]
+    web(FakeWeb({"all": [_result(url) for url in urls]}))
+    result = _read(_context(), FakeFetch({
+        urls[0]: _page(KEPT_BODY, '<meta name="date" content="2031-01-01">'),
+        urls[1]: _page(KEPT_BODY),
+        urls[2]: _page(KEPT_BODY, f'<meta name="date" content="{TO_DATE}">'),
+    }))
+    assert {page["url"]: page["date"] for page in result["pages"]} == {
+        urls[1]: "", urls[2]: TO_DATE,
+    }
+
+
 def test_json_ld_and_month_precision_dates_come_from_metadata_only():
     month = _page("", '<script type="application/ld+json">{"datePublished": "2018-03"}</script>')
     assert person_background.page_date(month) == "2018-03"
