@@ -92,21 +92,24 @@ def test_main_exec_missing_box_chrome_does_not_spawn():
         assert bcl.main(["--exec"]) == 0
 
 
-def test_main_exec_spawns_box_chrome_on_extras_with_18800():
+def test_main_exec_spawns_box_chrome_on_extras_with_18800(tmp_path):
     popen = mock.MagicMock()
+    profile = tmp_path / "x-chrome"
     with (
         mock.patch("lib.env.x_extras_enabled", return_value=True),
         mock.patch("shutil.which", return_value="/usr/local/bin/box-chrome"),
         mock.patch.object(bcl.env, "get_config", return_value={}),
-        mock.patch("os.makedirs"),
+        mock.patch.object(bcl, "_default_profile_dir", return_value=str(profile)),
         mock.patch("subprocess.Popen", popen),
     ):
         rc = bcl.main(["--exec"])
     assert rc == 0
+    assert profile.is_dir()
     popen.assert_called_once()
     args, kwargs = popen.call_args
     assert args[0] == ["/usr/local/bin/box-chrome", "--new-window", "https://x.com/login"]
     assert kwargs["env"]["SAND_CHROME_REMOTE_DEBUG_PORT"] == "18800"
+    assert kwargs["env"]["CHROME_USER_DATA_DIR"] == str(profile)
 
 
 def test_default_run_prints_but_does_not_spawn():
@@ -128,18 +131,31 @@ def test_grok_bot_host_gets_no_launch_command_even_when_extras_apply():
     """U6: an official-only host gets the same no-launch recipe as a MacBook
     even when the extras signals (Linux / box-chrome on PATH) are present."""
     with (
-        mock.patch("lib.env.x_extras_enabled", return_value=True),
+        mock.patch("lib.env.x_extras_enabled", return_value=True) as extras_enabled,
         mock.patch("shutil.which", return_value="/usr/local/bin/box-chrome"),
     ):
         recipe = bcl.build_recipe(dict(GROK_BOT_CONFIG))
+    extras_enabled.assert_not_called()
     assert recipe["applies"] is False
     assert recipe["command"] is None
     assert recipe["env"] is None
+    note = recipe["note"].lower()
     rendered = bcl.render_recipe(recipe).lower()
     assert "no launch needed" in rendered
     # R4: nothing in the Grok Bot output names the cookie machinery.
     for banned in ("cookie", "cdp", "bird", "auth_token", "ct0", "keychain"):
+        assert banned not in note, f"{banned!r} leaked into Grok Bot note"
         assert banned not in rendered, f"{banned!r} leaked into Grok Bot output"
+
+
+def test_grok_bot_bird_pin_reenables_box_chrome_recipe():
+    with (
+        mock.patch("lib.env.x_extras_enabled", return_value=True),
+        mock.patch("shutil.which", return_value="/usr/local/bin/box-chrome"),
+    ):
+        recipe = bcl.build_recipe({**GROK_BOT_CONFIG, "LAST30DAYS_X_BACKEND": "bird"})
+    assert recipe["applies"] is True
+    assert recipe["command"] == ["/usr/local/bin/box-chrome", "--new-window", "https://x.com/login"]
 
 
 def test_main_exec_never_spawns_on_grok_bot_host():

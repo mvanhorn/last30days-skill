@@ -1,8 +1,11 @@
 """Timeout architecture: shared X-chain deadline and bounded stream waits."""
 
+from concurrent.futures import Future
+from contextlib import contextmanager
 import queue
 import threading
 import time
+from types import SimpleNamespace
 from unittest import mock
 from uuid import uuid4
 
@@ -22,6 +25,75 @@ def test_stream_timeouts_are_bounded():
         assert 0 < value <= 600, f"{name}={value} must be a finite wall-clock bound"
 
 
+def test_background_deep_research_outlives_standard_stream_deadline(monkeypatch):
+    clock = 0.0
+    submitted = {}
+    expired = {}
+
+    class StreamFuture(Future):
+        def __init__(self, source):
+            super().__init__()
+            self.source = source
+
+        def cancel(self):
+            expired[self.source] = clock
+            return super().cancel()
+
+    class SimulatedExecutor:
+        def submit(self, fn, **kwargs):
+            source = kwargs["source"]
+            assert source not in submitted
+            submitted[source] = kwargs["config"]["_research_deadline"]
+            return StreamFuture(source)
+
+    @contextmanager
+    def executor(max_workers):
+        yield SimulatedExecutor()
+
+    def wait(futures, *, timeout, return_when):
+        nonlocal clock
+        clock += timeout
+        done = set()
+        for future in futures:
+            if future.source == "perplexity" and clock >= 200:
+                future.set_result((
+                    [{
+                        "title": "Deadline probe results",
+                        "url": "https://example.test/deadline-probe",
+                        "date": "2026-08-15",
+                        "snippet": "The deadline probe completed after 200 seconds.",
+                    }],
+                    {"label": "perplexity", "responseId": "deep-complete"},
+                ))
+                done.add(future)
+        return done, futures - done
+
+    monkeypatch.setattr(pipeline, "time", SimpleNamespace(monotonic=lambda: clock))
+    monkeypatch.setattr(pipeline, "_abandoning_executor", executor)
+    monkeypatch.setattr(pipeline, "futures_wait", wait)
+    report = pipeline.run(
+        topic="deadline probe",
+        config={"_deep_research": True, "PERPLEXITY_API_KEY": "dummy"},
+        depth="quick",
+        requested_sources=["reddit", "perplexity"],
+        mock=True,
+        web_backend="none",
+        as_of_date="2026-08-31",
+    )
+
+    assert report.source_status["reddit"].state == health.TIMEOUT
+    assert expired == {"reddit": 180}
+    assert submitted == {"reddit": 180, "perplexity": 600}
+    assert report.source_status["perplexity"].state == health.OK
+    assert [item.url for item in report.items_by_source["perplexity"]] == [
+        "https://example.test/deadline-probe",
+    ]
+    assert any(
+        item.get("responseId") == "deep-complete"
+        for item in report.artifacts["grounding"]
+    )
+
+
 def test_fetch_x_backend_forwards_deadline(monkeypatch):
     seen = {}
     monkeypatch.setattr(
@@ -32,7 +104,7 @@ def test_fetch_x_backend_forwards_deadline(monkeypatch):
         pipeline.xai_x, "search_x",
         lambda *a, **k: (seen.update(xai=k.get("deadline_monotonic")), {"items": []})[1],
     )
-    monkeypatch.setattr(pipeline.xai_x, "parse_x_response", lambda r: [])
+    monkeypatch.setattr(pipeline.xai_x, "parse_x_response", lambda *a, **k: [])
     monkeypatch.setattr(
         pipeline.xquik, "search_xquik",
         lambda *a, **k: (seen.update(xquik=k.get("deadline")), {"items": []})[1],
@@ -171,7 +243,7 @@ def test_bird_clamps_timeout_to_remaining_deadline(monkeypatch):
     seen = []
     monkeypatch.setattr(
         bird_x, "_run_bird_search",
-        lambda q, count, timeout, deadline=None: (seen.append(timeout), {"items": [], "error": ""})[1],
+        lambda q, count, timeout, deadline=None, top=False: (seen.append(timeout), {"items": [], "error": ""})[1],
     )
     monkeypatch.setattr(bird_x, "parse_bird_response", lambda *a, **k: [])
     bird_x.search_x("topic", "2026-08-01", "2026-08-31", depth="default",
@@ -215,7 +287,7 @@ def test_grok_fanout_respects_cancel(monkeypatch):
         import subprocess
         calls.append(cmd)
         return subprocess.CompletedProcess(cmd, 0, "no posts", "")
-    monkeypatch.setattr(grok_x.subprocess, "run", fake_run)
+    monkeypatch.setattr(grok_x.subproc, "run_with_timeout", fake_run)
     cancel = threading.Event()
     cancel.set()
     result = grok_x.search_x("topic", "2026-08-01", "2026-08-31", cancel=cancel)
@@ -435,6 +507,139 @@ def test_thin_retry_does_not_join_hung_retry(monkeypatch):
     assert bundle.source_status["reddit"].state == health.TIMEOUT
 
 
+@pytest.mark.parametrize("stop_at", ["hashtag", "profile", "keyword", "transcript", "comments", "empty", "complete"])
+def test_tiktok_budget_preserves_results_in_report(monkeypatch, stop_at):
+    """The lane must return its videos before the outer future discards them."""
+    from lib import tiktok
+
+    now = [1000.0]
+    calls = []
+    topic = "travel storytelling"
+    plan = schema.QueryPlan(
+        raw_topic=topic, intent="opinion", freshness_mode="balanced_recent",
+        cluster_mode="debate", source_weights={"tiktok": 1.0},
+        subqueries=[schema.SubQuery(
+            label="primary", search_query=topic, ranking_query=topic, sources=["tiktok"],
+        )],
+    )
+    runtime = schema.ProviderRuntime(
+        reasoning_provider="native", planner_model="", rerank_model="", x_search_backend="none",
+    )
+    raw = {
+        "aweme_id": "1", "desc": topic, "author": {"unique_id": "traveler"},
+        "statistics": {"play_count": 100},
+    }
+    endpoints = {
+        "hashtag": "/search/hashtag", "profile": "/profile/videos",
+        "keyword": "/search/keyword", "transcript": "/video/transcript",
+        "comments": "/video/comments", "empty": "/search/hashtag",
+    }
+
+    def fake_get(url, **kwargs):
+        calls.append((url, kwargs))
+        should_stop = url.endswith(endpoints.get(stop_at, "not-an-endpoint"))
+        if stop_at == "hashtag":
+            should_stop = should_stop and len(calls) == 2
+        if should_stop:
+            deadline = kwargs.get("deadline_monotonic")
+            # Without a shared deadline the request finishes after the stream cap.
+            now[0] = deadline if deadline is not None else 1007.0
+            raise http.DeadlineExceeded()
+        if url.endswith("/video/transcript"):
+            return {"transcript": "travel storytelling transcript"}
+        if url.endswith("/video/comments"):
+            return {"comments": [{"text": "great travel storytelling", "digg_count": 5}]}
+        return {"aweme_list": [raw], "search_item_list": [{"aweme_info": raw}]}
+
+    monkeypatch.setattr(pipeline, "STREAM_FUTURE_TIMEOUT_SECONDS", 6.0)
+    monkeypatch.setattr(pipeline.providers, "resolve_runtime", lambda *a: (runtime, None))
+    monkeypatch.setattr(pipeline, "available_sources", lambda *a, **k: ["tiktok"])
+    monkeypatch.setattr(pipeline.planner, "plan_query", lambda **k: plan)
+    monkeypatch.setattr(pipeline, "_retry_thin_sources", mock.Mock())
+    monkeypatch.setattr(tiktok.http, "get", fake_get)
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    cancel = threading.Event()
+    report = pipeline.run(
+        topic=topic, config={
+            "SCRAPECREATORS_API_KEY": "dummy-key",
+            "INCLUDE_SOURCES": "tiktok,tiktok_comments", "_enrich_cancel": cancel,
+        }, depth="quick", requested_sources=["tiktok"],
+        tiktok_hashtags=["travel", "slow", "unused"], tiktok_creators=["traveler"],
+        internal_subrun=True,
+    )
+    items = report.items_by_source.get("tiktok", [])
+    outcome = report.source_status["tiktok"]
+    if stop_at == "empty":
+        assert items == []
+        assert outcome.state == health.TIMEOUT
+    else:
+        assert len(items) == 1, "videos collected before the slow request must survive"
+        assert outcome.state == (health.OK if stop_at == "complete" else schema.PARTIAL)
+        if stop_at in ("comments", "complete"):
+            assert items[0].snippet == "travel storytelling transcript"
+    assert calls
+    assert all(call[1].get("deadline_monotonic") == 1005.0 for call in calls)
+    assert all(call[1].get("cancel") is cancel for call in calls)
+    if stop_at != "complete":
+        assert "timed out" in outcome.detail.lower()
+        expected_calls = {"empty": 1, "hashtag": 2, "profile": 4, "keyword": 5,
+                          "transcript": 6, "comments": 7}
+        assert len(calls) == expected_calls[stop_at], "no new calls may start after the budget stop"
+    else:
+        assert report.errors_by_source == {}
+        assert items[0].metadata["top_comments"][0]["excerpt"] == "great travel storytelling"
+
+
+def test_tiktok_returns_videos_before_stalled_transport_is_released(monkeypatch):
+    release = threading.Event()
+    transport_finished = threading.Event()
+    calls = []
+    raw = {"aweme_id": "1", "desc": "travel storytelling", "author": {"unique_id": "traveler"}}
+
+    def open_request(request, timeout):
+        calls.append(request.full_url)
+        response = mock.MagicMock()
+        response.__enter__.return_value = response
+        response.status = 200
+        if len(calls) == 1:
+            response.read.return_value = b'{"aweme_list": [{"aweme_id": "1", "desc": "travel storytelling", "author": {"unique_id": "traveler"}}]}'
+        else:
+            def held_read(size=-1):
+                try:
+                    release.wait(HANG_SECONDS)
+                    return b"{}"
+                finally:
+                    transport_finished.set()
+            response.read.side_effect = held_read
+        return response
+
+    monkeypatch.setattr(pipeline, "STREAM_FUTURE_TIMEOUT_SECONDS", 2.0)
+    monkeypatch.setattr(http, "_open_request", open_request)
+    monkeypatch.setattr(pipeline.providers, "resolve_runtime", lambda *a: (
+        schema.ProviderRuntime(reasoning_provider="native", planner_model="", rerank_model=""), None,
+    ))
+    monkeypatch.setattr(pipeline, "available_sources", lambda *a, **k: ["tiktok"])
+    monkeypatch.setattr(pipeline.planner, "plan_query", lambda **k: schema.QueryPlan(
+        raw_topic=raw["desc"], intent="opinion", freshness_mode="balanced_recent",
+        cluster_mode="debate", source_weights={"tiktok": 1.0},
+        subqueries=[schema.SubQuery(label="primary", search_query=raw["desc"],
+                                   ranking_query=raw["desc"], sources=["tiktok"])],
+    ))
+    monkeypatch.setattr(pipeline, "_retry_thin_sources", mock.Mock())
+    try:
+        report = pipeline.run(
+            topic=raw["desc"], config={"SCRAPECREATORS_API_KEY": "dummy-key"}, depth="quick",
+            requested_sources=["tiktok"], tiktok_hashtags=["travel", "slow"], internal_subrun=True,
+        )
+        assert not release.is_set()
+        assert len(report.items_by_source.get("tiktok", [])) == 1
+        assert report.source_status["tiktok"].state == schema.PARTIAL
+        assert len(calls) == 2
+    finally:
+        release.set()
+        assert transport_finished.wait(2), "the held transport must finish before the test exits"
+
+
 def _interstitial():
     from lib.subproc import SubprocResult
     return SubprocResult(returncode=0, stdout="<!DOCTYPE html><html>blocked</html>", stderr="")
@@ -445,7 +650,7 @@ def test_bird_decode_retry_skipped_when_delay_exceeds_budget(monkeypatch):
     timeouts, sleeps = [], []
     monkeypatch.setattr(
         bird_x, "_invoke_bird_subprocess",
-        lambda q, c, timeout: (timeouts.append(timeout), (_interstitial(), None))[1],
+        lambda q, c, timeout, top=False, **_kwargs: (timeouts.append(timeout), (_interstitial(), None))[1],
     )
     monkeypatch.setattr(bird_x.time, "sleep", lambda s: sleeps.append(s))
     response = bird_x._run_bird_search(
@@ -462,7 +667,7 @@ def test_bird_decode_retry_reclamps_timeout_to_remaining_budget(monkeypatch):
     timeouts = []
     monkeypatch.setattr(
         bird_x, "_invoke_bird_subprocess",
-        lambda q, c, timeout: (timeouts.append(timeout), (_interstitial(), None))[1],
+        lambda q, c, timeout, top=False, **_kwargs: (timeouts.append(timeout), (_interstitial(), None))[1],
     )
     monkeypatch.setattr(bird_x.time, "sleep", lambda s: None)
     bird_x._run_bird_search("q", count=10, timeout=60, deadline=time.monotonic() + 30)
@@ -474,7 +679,7 @@ def test_bird_budget_stop_keeps_clean_empty_outcome(monkeypatch):
     from lib import bird_x
     deadline = time.monotonic() + 30
     calls = []
-    def fake_run(query, count, timeout, deadline=None):
+    def fake_run(query, count, timeout, deadline=None, top=False):
         calls.append(query)
         monkeypatch.setattr(bird_x.time, "monotonic", lambda: deadline + 1)
         return {"items": []}

@@ -1,0 +1,95 @@
+{
+  "output": {
+    "reviews": [
+      {
+        "title": "Fits the Need",
+        "text": "I like my Surface, but sometimes need more than two ports. This has worked well to solve the lack of ports.",
+        "rating": 5.0,
+        "date": "2026-12-04",
+        "author": "Fictional Buyer A",
+        "country": "United States",
+        "verified": true
+      },
+      {
+        "title": "Reduced charging rate",
+        "text": "It reduces my charge rate to about thirty percent.",
+        "rating": 1.0,
+        "date": "2026-12-02",
+        "country": "United States",
+        "verified": true
+      },
+      {
+        "title": "Short timer.",
+        "text": "Stopped working after 2 weeks",
+        "rating": 1.0,
+        "date": "2026-12-01",
+        "author": "Test Reviewer B",
+        "country": "United States",
+        "verified": true
+      },
+      {
+        "title": "May not work with your peripherals",
+        "text": "This may not work with your peripherals. I bought this 5-in-1 Acer USB-C hub model ODK4L0 to use with my detachable keyboard laptop. The PD port on the hub passed charging voltage to my machine - good! But the only other thing I plugged into this hub was my everyday standard desktop wired keyboard (I generally don't like laptop keyboards for all day use). This hub did not work with the keyboard! To be clear, the keyboard works fine when plugged directly into my machine, but it does not work at all through the hub. I even tried a second unit, same thing. I returned both and instead tried the similarly priced 4-in-1 Acer USB-C ODK5S0 hub, which also supports USB-C video, so I figured it has a more capable controller chip in it. The ODK5S0 works great with the keyboard. If you have peripherals to use through your hub, try the ODK5S0 instead!",
+        "rating": 2.0,
+        "date": "2026-11-21",
+        "country": "United States",
+        "verified": true
+      },
+      {
+        "title": "Solid build, solid performance",
+        "text": "I connected 4 ssd drives to my pc through this hub and they all perform perfectly. I haven’t tested the PD port yet, but the unit is slim, very portable, light yet sturdy, with its metal body. I read reviews mentioning the rounded surface as an issue when placing it on a desk, but the unit is so light that tension from a cable can lift it, thus making the point mute as it wouldn’t sit flat anyway. I guess that factor might be important if this was to be part of a static desktop solution, but I’d rather have the portability aspect.",
+        "rating": 5.0,
+        "date": "2026-11-13",
+        "author": "Sample Shopper C",
+        "country": "United States",
+        "verified": true
+      },
+      {
+        "title": "Great hub",
+        "text": "I only have one USB-C and many devices and this is great so I don't have to keep swapping them in and out.",
+        "rating": 5.0,
+        "date": "2026-11-05",
+        "country": "United States",
+        "verified": true
+      },
+      {
+        "title": "⭐⭐⭐⭐⭐ Excellent USB-C Hub – Fast, Compact, and Versatile!",
+        "text": "The Acer 10 Gbps USB-C Hub is a great addition to any workspace! With four USB-C ports, fast data transfer speeds, and 100W Power Delivery support, it offers excellent convenience for connecting multiple devices. Its compact and lightweight design makes it perfect for travel, work, or everyday use. A practical solution for expanding USB-C connectivity without taking up much space. Great value and highly recommended!",
+        "rating": 5.0,
+        "date": "2026-11-04",
+        "country": "United States",
+        "verified": true
+      },
+      {
+        "title": "Does the job. Maybe not compatible with visual transfer.",
+        "text": "So far it's working great. My only complaint is it doesn't connect to my (very old) Thunderbolt screen that currently has an adapter to my 2020 Mac. However it leaves one slot open for that on my MacBook so it works out.",
+        "rating": 4.0,
+        "date": "2026-11-01",
+        "author": "Placeholder D",
+        "country": "United States",
+        "verified": true
+      },
+      {
+        "title": "No charging port",
+        "text": "This doesn’t have a charging port. So if you use it for a mac and you don’t have an available other USB-C port it’s not really worth it. I was going to use it on my iPad, but the same problem. And there are no USB-C ports on it. That I should’ve known by looking at the product,",
+        "rating": 1.0,
+        "date": "2026-10-11",
+        "country": "United States",
+        "verified": false
+      },
+      {
+        "title": "​Works great, but a bit pricey",
+        "text": "​​Transfers data super fast and feels very solid. It works exactly as expected with my setup. My only complaint is that it feels a bit pricey for what it is, but given the 10Gbps speeds, I’m satisfied overall!",
+        "rating": 4.0,
+        "date": "2026-10-06",
+        "country": "United States",
+        "verified": true
+      }
+    ]
+  },
+  "raw": {},
+  "_treg": {
+    "provider": "crawl4ai",
+    "charged_micro": 150
+  }
+}

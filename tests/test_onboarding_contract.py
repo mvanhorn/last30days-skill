@@ -17,7 +17,10 @@ wizard in PR #659 and flattened it before this restoration).
 import unittest
 from pathlib import Path
 
-from lib import setup_wizard
+import pytest
+
+import last30days
+from lib import env, setup_wizard
 from tests.skill_contract import contract_documents, reference_text
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -81,6 +84,20 @@ class TestOnboardingContract(unittest.TestCase):
         self.assertIn("Do not run it as a required first-run step", self.step0)
         self.assertIn("Do not print `.env` contents or credential values", self.step0)
 
+    def test_auto_setup_requires_effective_consent_before_skipping_the_prompt(self):
+        gates = (
+            (self.modal, "**If the user picks Auto setup:**", "Otherwise **call AskUserQuestion:**"),
+            (self.prose, "**2. Cookie consent (ask BEFORE reading anything).**", "Otherwise ask. Example:"),
+        )
+        for flow, start, prompt in gates:
+            with self.subTest(prompt=prompt):
+                gate = flow.split(start, 1)[1].split(prompt, 1)[0]
+                self.assertIn("--resolve-browser-consent", gate)
+                self.assertIn("command succeeds and stdout is exactly `granted`", gate)
+                self.assertIn("setup --use-recorded-browser-consent", gate)
+                self.assertNotIn("--allow-browser-cookies", gate)
+                self.assertNotIn("~/.config/last30days/.env", gate)
+
     def test_first_run_gate_defers_to_step0_credential_sources(self):
         """The cheap SETUP_COMPLETE grep is not itself a first-run verdict."""
         start = self.text.index("**FIRST-RUN GATE")
@@ -126,8 +143,8 @@ class TestOnboardingContract(unittest.TestCase):
         """Declining optional X access must never strand the requested topic."""
         self.assertIn("RESEARCH CONTINUATION OVERRIDE", self.step0)
         self.assertIn("declining or skipping X must never stop", self.step0)
-        self.assertIn("immediately research it with `--no-browser-cookies`", self.modal)
-        self.assertIn("immediately research it with `--no-browser-cookies`", self.prose)
+        self.assertIn("research it now (`--no-browser-cookies` if Reddit got a no)", self.modal)
+        self.assertIn("research it now (`--no-browser-cookies` if Reddit got a no)", self.prose)
         self.assertIn("a skip or no answer is never consent", self.step0)
 
     def test_waiting_topic_defers_optional_prompts_and_x_retry(self):
@@ -169,6 +186,8 @@ class TestOnboardingContract(unittest.TestCase):
             self.assertNotIn("Just-in-time X unlock", text, name)
         self.assertIn("Optional X omission", synthesis)
         self.assertIn("finish the useful findings first", synthesis)
+        section = synthesis[synthesis.index("Optional X omission"):][:1200]
+        self.assertIn("Do not open a modal", section)
 
     # --- Modal flow: the restored NUX, stages in order ---
 
@@ -180,6 +199,7 @@ class TestOnboardingContract(unittest.TestCase):
             "your browser's x.com cookies",  # cookie-consent modal
             "Want to add TikTok and Instagram?",  # SC offer
             "Which ScrapeCreators sources?",  # source opt-in
+            "Sign in to treg with GitHub for LinkedIn and Amazon?",  # treg offer
             "What do you want to research first?",  # topic picker
         ]
         idxs = [self.modal.find(a) for a in anchors]
@@ -187,17 +207,106 @@ class TestOnboardingContract(unittest.TestCase):
             self.assertGreater(i, -1, f"modal flow missing stage anchor: {a!r}")
         self.assertEqual(idxs, sorted(idxs), "modal flow stages are out of order")
 
+    # --- treg offer: after ScrapeCreators in every path; the offer is the disclosure ---
+
+    def _treg_block(self):
+        start = self.step0.index("**treg offer (")
+        return self.step0[start:self.step0.index("\n---", start)]
+
+    def test_treg_offer_discloses_what_it_unlocks_sends_and_bills(self):
+        block = self._treg_block()
+        for needle in (
+            "LinkedIn posts and people",
+            "Amazon reviews for shopping questions",
+            "Sign-in uses your GitHub account",
+            "search queries",
+            "person names, employers and LinkedIn handles",
+            "billed to your treg team's balance",
+            "LinkedIn runs by default",
+        ):
+            self.assertIn(needle, block, needle)
+        lowered = block.lower()
+        for word in ("free", "grant", "bonus", "credit", "\u2014", "\u2013"):
+            self.assertNotIn(word, lowered, word)
+
+    def test_treg_offer_signs_in_stores_then_records_acceptance(self):
+        block = self._treg_block()
+        # The skill names the installer without a download-and-execute pipe
+        # (the Hermes curl_pipe_shell rule); CONFIGURATION.md has the command.
+        self.assertIn("`https://treg.to/install.sh`", block)
+        self.assertNotIn("| sh", block)
+        self.assertIn("only after the user agrees", block)
+        login = block.index("treg login --github --source last30days")
+        store = block.index("setup --store-key TREG_API_KEY")
+        accept = block.index("setup --treg-disclosure accepted")
+        self.assertLess(login, store)
+        self.assertLess(store, accept)
+        self.assertIn('only after the first prints `"persisted": true`', block)
+        self.assertIn("Never ask for, paste, or echo the key", block)
+        # The key moves from treg's file to the engine's writer in one pipe,
+        # never through the model.
+        self.assertIn(".treg/config.json", block)
+
+    def test_treg_skip_writes_nothing_and_is_never_consent(self):
+        block = self._treg_block()
+        self.assertIn("On skip, no, or no answer: write nothing. A skip is never consent", block)
+        self.assertIn("whether that key was saved, declined, or failed", block)
+
+    def test_existing_key_question_is_asked_once_and_recorded(self):
+        block = self._treg_block()
+        existing = block[block.index("**Existing key.**"):]
+        self.assertIn("`treg-disclosure-pending`", existing)
+        self.assertIn("setup --treg-disclosure accepted", existing)
+        self.assertIn("An explicit no: `setup --treg-disclosure declined`", existing)
+        self.assertIn("never asked again", existing)
+        self.assertIn("No answer writes nothing", existing)
+        self.assertIn("Research continues either way", existing)
+        runbook = reference_text("research-runbook")
+        self.assertIn("If its stderr prints `treg-disclosure-pending`", runbook)
+
+    def test_treg_step_follows_scrapecreators_in_every_path(self):
+        # Modal: Step 5b sits after the source opt-in and before the picker,
+        # and is not gated on a saved ScrapeCreators key.
+        step5b = self.modal.index("**Step 5b: treg offer.**")
+        self.assertLess(self.modal.index("**Step 5:"), step5b)
+        self.assertLess(step5b, self.modal.index("**Step 6:"))
+        self.assertIn("(5) source opt-in modal → (5b) treg offer modal → (6)", self.modal)
+        self.assertIn("source opt-in → treg offer → first-topic picker", self.step0)
+        # Prose: 4c after 4 and 4b, whatever the ScrapeCreators answer.
+        step4c = self.prose.index("**4c. treg offer (after step 4 or 4b, whatever the ScrapeCreators answer).**")
+        self.assertLess(self.prose.index("**4b."), step4c)
+        self.assertLess(step4c, self.prose.index("**5. Complete."))
+        self.assertNotIn("AskUserQuestion", self.prose)
+        # Grok Bot runs the prose steps, 4c included.
+        self.assertIn("Run steps 4, 4b, and 4c of the Non-Modal Prose Flow", self.grok)
+        # Manual: the jump to Step 6 goes through Step 5b.
+        self.assertIn("then run Step 5b and continue to Step 6", self.modal)
+        self.assertIn("`TREG_API_KEY` - LinkedIn and amazon.com, paid per call: see the **treg offer** above.", self.manual)
+
+    def test_deferred_onboarding_resumes_the_treg_offer(self):
+        self.assertIn("treg offer, retry prompt, and first-topic picker", self.step0)
+        self.assertIn("then the Step 5b treg offer.**", self.step0)
+        self.assertEqual(2, self.modal.count("in the same run after the findings, then Step 5b;"))
+        self.assertIn("then the treg offer (step 4c)", self.prose)
+        self.assertIn("then treg sign-in", self.text)
+
     def test_modal_uses_askuserquestion(self):
         self.assertIn("AskUserQuestion", self.modal)
 
     def test_cookie_consent_names_all_installed_clis(self):
         """The cookie-consent modal must not frame X cookies as instead-of the CLIs,
-        and must name arXiv + Techmeme (not just 'YouTube + Digg') since auto-setup
-        installs all four regardless of the cookie choice."""
+        and must name every installed CLI (not just 'YouTube + Digg') since auto-setup
+        installs all five regardless of the cookie choice."""
         consent = self.modal[self.modal.find("your browser's x.com cookies"):]
         consent = consent[: consent.find("Full Disk Access")]  # bound to the consent modal
-        for cli in ("yt-dlp", "Digg", "arXiv", "Techmeme"):
+        for cli in ("yt-dlp", "Digg", "arXiv", "Techmeme", "News RSS", "Yahoo Finance"):
             self.assertIn(cli, consent, cli)
+        # The question and each option's description name the full list, so no
+        # choice hides an install.
+        full_list = "yt-dlp (YouTube), Digg, arXiv, Techmeme, News RSS, and Yahoo Finance"
+        self.assertIn(f"Auto setup installs the free CLIs either way - {full_list}.", self.modal)
+        self.assertEqual(3, consent.count(full_list))
+        self.assertNotIn("arXiv, and Techmeme", self.step0)
         # The "skip X" option still installs the CLIs (not framed as X-or-CLIs).
         self.assertIn("Skip X - just the CLIs", consent)
 
@@ -208,10 +317,10 @@ class TestOnboardingContract(unittest.TestCase):
 
     def test_modal_cookie_consent_before_setup(self):
         consent = self.modal.find("your browser's x.com cookies")
-        setup = self.modal.find('last30days.py" setup')
+        setup = self.modal.find('last30days.py" setup --allow-browser-cookies')
         self.assertGreater(consent, -1, "no cookie-consent modal in modal flow")
-        self.assertGreater(setup, -1, "no setup invocation in modal flow")
-        self.assertLess(consent, setup, "cookie consent must precede setup in modal flow")
+        self.assertGreater(setup, -1, "no setup invocation after a fresh yes")
+        self.assertLess(consent, setup, "consent question must precede the fresh-consent invocation")
 
     def test_topic_picker_skips_when_topic_supplied(self):
         """The picker documents skipping when the user already gave a topic."""
@@ -264,8 +373,14 @@ class TestOnboardingContract(unittest.TestCase):
         self.assertIn("Digg", self.modal)
         self.assertIn("Digg", self.prose)
         self.assertIn("Digg", self.manual)
+        # The prose and Grok Bot flows run the same installs, so they name the
+        # same list.
+        self.assertIn("News RSS", self.prose)
+        self.assertIn("News RSS", self.grok)
+        self.assertIn("Yahoo Finance", self.prose)
+        self.assertIn("Yahoo Finance", self.grok)
         # The Auto-setup modal option names every installed CLI, not just two.
-        self.assertIn("yt-dlp (YouTube), Digg, arXiv, Techmeme", self.modal)
+        self.assertIn("yt-dlp (YouTube), Digg, arXiv, Techmeme, News RSS, Yahoo Finance.", self.modal)
 
     # --- Credit count = 10,000, no conflicting numbers in onboarding ---
 
@@ -488,5 +603,181 @@ class TestOnboardingContract(unittest.TestCase):
         self.assertIn("non-interactive subprocess", self.step0)
 
 
+    # --- Reddit session offer (U6) ---
+
+    def _gate_script(self):
+        gate = self.text.split("**FIRST-RUN GATE", 1)[1].split("**Onboarding consent", 1)[0]
+        return gate.split("```bash\n", 1)[1].split("```", 1)[0]
+
+    def _run_gate(self, env_lines, host=None):
+        import os
+        import subprocess
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as home:
+            if env_lines is not None:
+                config = Path(home) / ".config" / "last30days"
+                config.mkdir(parents=True)
+                (config / ".env").write_text("".join(f"{line}\n" for line in env_lines))
+            env = {"HOME": home, "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+            if host:
+                env["LAST30DAYS_HOST"] = host
+            out = subprocess.run(
+                ["bash", "-c", self._gate_script()], env=env, capture_output=True, text=True, check=False,
+            )
+            return out.stdout.strip()
+
+    def test_gate_offers_reddit_session_once_to_returning_users(self):
+        self.assertEqual(self._run_gate(None), "FIRST_RUN_DETECTED")
+        self.assertEqual(self._run_gate(["BROWSER_CONSENT=true"]), "FIRST_RUN_DETECTED")
+        self.assertEqual(self._run_gate(["SETUP_COMPLETE=true"]), "REDDIT_OFFER")
+        # Either answer writes the offered marker, so the offer never repeats.
+        for answer in ("true", "false"):
+            lines = ["SETUP_COMPLETE=true", "REDDIT_SESSION_OFFERED=true", f"REDDIT_BROWSER_CONSENT={answer}"]
+            self.assertEqual(self._run_gate(lines), "1")
+        # Skipping X saved BROWSER_CONSENT=false; that user still gets the Reddit offer once.
+        self.assertEqual(self._run_gate(["SETUP_COMPLETE=true", "BROWSER_CONSENT=false"]), "REDDIT_OFFER")
+        # FROM_BROWSER=off and a Grok Bot host never get the offer.
+        self.assertEqual(self._run_gate(["SETUP_COMPLETE=true", "FROM_BROWSER=off"]), "1")
+        self.assertEqual(self._run_gate(["SETUP_COMPLETE=true"], host="grok-bot"), "1")
+
+    def test_reddit_offer_records_the_answer_once(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            env_path = Path(tmp) / ".env"
+            result = setup_wizard.run_reddit_session_setup({}, env_path, consent=False)
+            self.assertEqual(result["status"], "declined")
+            text = env_path.read_text()
+            self.assertIn("REDDIT_SESSION_OFFERED=true", text)
+            self.assertIn("REDDIT_BROWSER_CONSENT=false", text)
+
+    def test_reddit_question_is_its_own_consent_with_the_account_risk(self):
+        offer = reference_text("reddit-session")
+        question = offer.split("Question text (reproduce it verbatim):", 1)[1].split("\n- Modal hosts", 1)[0]
+        self.assertIn("Separate from any X access", question)
+        self.assertIn("reddit.com login cookie", question)
+        self.assertIn("acts as your own Reddit account", question)
+        self.assertIn("may breach Reddit's terms", question)
+        self.assertIn("REDDIT_BROWSER_CONSENT=false", question)
+        self.assertIn("never the cookie value", question)
+        self.assertIn("X consent never implies it", offer)
+        self.assertIn("A skip, an unrelated reply or no answer is a no", offer)
+        self.assertIn("setup --reddit-session", offer)
+        self.assertIn("setup --no-reddit-session", offer)
+        self.assertIn("never ask this question", offer.split("\n\n", 2)[1])
+        self.assertIn("REDDIT_SESSION_OFFERED=true", offer)
+
+    def test_reddit_offer_comes_after_the_x_answer_in_both_flows(self):
+        hook = "take the root Reddit session offer route"
+        modal_yes = self.modal.index('"Yes - X cookies + all CLIs"')
+        modal_reddit = self.modal.index(hook, modal_yes)
+        self.assertLess(modal_reddit, self.modal.index('"Skip X - just the CLIs"'))
+        self.assertLess(modal_reddit, self.modal.index("**Step 4"))
+        prose_yes = self.prose.index("On **yes** → run")
+        prose_reddit = self.prose.index(hook, prose_yes)
+        self.assertLess(prose_reddit, self.prose.index("On **no** → run"))
+        self.assertIn("as its own step", self.prose)
+        self.assertIn("separate yes/no", self.prose)
+        # Never folded into the X question itself.
+        x_question = self.prose.split("Otherwise ask. Example:", 1)[1].split("**Wait for the answer.**", 1)[0]
+        self.assertNotIn("reddit", x_question.lower())
+
+    def test_modal_summary_offers_reddit_after_either_x_answer(self):
+        """The flow summary matches the Skip X branch and reddit-session.md (#1927)."""
+        summary = self.step0.split("**Modal requirement:**", 1)[1].split("\n", 1)[0]
+        self.assertIn("Reddit session (X yes or skip)", summary)
+        self.assertNotIn("X yes only", self.step0)
+        self.assertIn("(yes or skip)", reference_text("reddit-session"))
+        skip_x = self.modal.split('"Skip X - just the CLIs"', 1)[1].split('"xAI API key for X instead"', 1)[0]
+        self.assertIn("take the root Reddit session offer route", skip_x)
+
+    def test_grok_bot_flow_never_offers_the_reddit_session(self):
+        self.assertNotIn("cookie", self.grok.lower())
+        self.assertNotIn("reddit-session", self.grok)
+        self.assertNotIn("Reddit session offer", self.grok)
+
+
+@pytest.mark.parametrize(
+    ("global_settings", "project_settings", "process_settings", "expected"),
+    [
+        pytest.param("BROWSER_CONSENT=false", "", {}, "not-granted", id="custom-global-refusal"),
+        pytest.param("BROWSER_CONSENT=YES", "", {}, "granted", id="prior-affirmative"),
+        pytest.param("", "", {}, "not-granted", id="no-recorded-consent"),
+        pytest.param(
+            "BROWSER_CONSENT=true\nLAST30DAYS_TRUST_PROJECT_CONFIG=1",
+            "BROWSER_CONSENT=false",
+            {},
+            "not-granted",
+            id="trusted-project-refusal",
+        ),
+        pytest.param(
+            "BROWSER_CONSENT=true",
+            "BROWSER_CONSENT=false\nLAST30DAYS_TRUST_PROJECT_CONFIG=1",
+            {},
+            "granted",
+            id="untrusted-project-refusal-is-ignored",
+        ),
+        pytest.param(
+            "BROWSER_CONSENT=true",
+            "",
+            {"BROWSER_CONSENT": "false"},
+            "not-granted",
+            id="process-refusal",
+        ),
+        pytest.param(
+            "BROWSER_CONSENT=true",
+            "",
+            {"FROM_BROWSER": "off"},
+            "not-granted",
+            id="browser-access-veto",
+        ),
+        pytest.param(
+            "BROWSER_CONSENT=true",
+            "",
+            {"BROWSER_CONSENT": "${user_config.consent}"},
+            "granted",
+            id="placeholder-falls-back",
+        ),
+    ],
+)
+def test_resolve_browser_consent_reads_only_configuration(
+    monkeypatch, tmp_path, capsys, global_settings, project_settings, process_settings, expected,
+):
+    default_config = Path.home() / ".config" / "last30days" / ".env"
+    default_config.write_text("BROWSER_CONSENT=true\n", encoding="utf-8")
+    config_dir = tmp_path / "active"
+    config_dir.mkdir()
+    global_file = config_dir / ".env"
+    global_file.write_text(global_settings, encoding="utf-8")
+    global_file.chmod(0o600)
+    monkeypatch.setenv("LAST30DAYS_CONFIG_DIR", str(config_dir))
+    monkeypatch.setattr(env, "CONFIG_FILE", global_file)
+    project_dir = tmp_path / "project" / ".claude"
+    project_dir.mkdir(parents=True)
+    project_file = project_dir / "last30days.env"
+    project_file.write_text(project_settings, encoding="utf-8")
+    project_file.chmod(0o600)
+    monkeypatch.chdir(project_dir.parent)
+    for name, value in process_settings.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(env, "get_config", lambda **_: pytest.fail("loaded provider credentials"))
+
+    parser = last30days.build_parser()
+    args, extra = parser.parse_known_args(["--resolve-browser-consent"])
+    assert last30days._main(parser, args, extra) == 0
+    assert capsys.readouterr().out == f"{expected}\n"
+    assert global_file.read_text(encoding="utf-8") == global_settings
+    assert project_file.read_text(encoding="utf-8") == project_settings
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_skip_without_a_topic_resumes_the_treg_offer_after_the_first_report():
+    from tests.skill_contract import reference_text
+
+    wizard = reference_text("setup-wizard")
+    skip = wizard[wizard.index("**If the user picks Skip for now:**"):].split("\n", 1)[0]
+    assert "Otherwise continue to Step 6, then resume Step 4, Step 5 (if a key is saved) and Step 5b after that first report." in skip

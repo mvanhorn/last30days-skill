@@ -1,10 +1,20 @@
 """dev.to source: tag and search retrieval, relevance gating, comments."""
 
+import datetime
+import time
 import urllib.parse
 
 import pytest
 
 from lib import devto, normalize, pipeline
+
+
+TODAY = datetime.date(2026, 10, 11)
+
+
+@pytest.fixture(autouse=True)
+def _fixed_today(monkeypatch):
+    monkeypatch.setattr(devto, "_today", lambda: TODAY)
 
 
 @pytest.fixture(autouse=True)
@@ -103,7 +113,7 @@ def test_tag_feed_and_search_merge_dedupe_and_filter(monkeypatch):
     assert ids == [1, 2, 3]
     assert "error" not in result
     tag_call = next(url for url in api.calls if "tag=" in url)
-    assert "top=30" in tag_call
+    assert "top=31" in tag_call
 
 
 def test_articles_outside_the_window_are_dropped(monkeypatch):
@@ -113,6 +123,155 @@ def test_articles_outside_the_window_are_dropped(monkeypatch):
     ]}))
     result = devto.search_devto("rust", "2026-09-11", "2026-10-11", tags=["rust"], search_query="")
     assert [article["id"] for article in result["articles"]] == [1]
+
+
+@pytest.mark.parametrize("tags", [None, ["rust"]])
+def test_historical_window_reaches_back_from_today_and_keeps_upper_bound(monkeypatch, tags):
+    historical = _article(1, "Rust async", tags=("rust",), published="2026-08-10T12:00:00Z")
+    recent = _article(2, "Rust async current", tags=("rust",), published="2026-10-10T12:00:00Z")
+    calls = []
+
+    def relative_window_api(method, url, headers=None, **kwargs):
+        query = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query))
+        days = int(query["top"])
+        calls.append(days)
+        assert (query["per_page"], query["page"]) == ("1000", "1")
+        cutoff = TODAY - datetime.timedelta(days=days)
+        return [row for row in (historical, recent)
+                if datetime.date.fromisoformat(row["published_at"][:10]) >= cutoff]
+
+    monkeypatch.setattr(devto.http, "request", relative_window_api)
+    result = devto.search_devto("rust async", "2026-08-01", "2026-08-31", tags=tags)
+    assert [row["id"] for row in result["articles"]] == [1]
+    assert calls and all(days == 72 for days in calls)
+    assert "error" not in result
+
+
+@pytest.mark.parametrize("end", [None, "2026-10-11"])
+def test_current_window_reach_covers_all_of_from_date(end):
+    assert devto._window_days("2026-09-11", end) == 31
+
+
+def _paged_api(pages, calls, fail_page=None, path="/api/articles"):
+    def api(method, url, headers=None, **kwargs):
+        parsed = urllib.parse.urlparse(url)
+        if parsed.path != path:
+            return []
+        query = dict(urllib.parse.parse_qsl(parsed.query))
+        page = int(query.get("page", "1"))
+        calls.append(page)
+        if page == fail_page:
+            raise OSError("page down")
+        return pages[page - 1] if page <= len(pages) else []
+    return api
+
+
+def _filler(start_id, count, published):
+    return [_article(start_id + i, f"Rust filler {i}", tags=("rust",), published=published) for i in range(count)]
+
+
+@pytest.mark.parametrize("tags", [None, ["rust"]])
+def test_historical_window_pages_past_newer_articles(monkeypatch, tags):
+    in_window = _article(1, "Rust async", tags=("rust",), published="2026-08-10T12:00:00Z")
+    calls = []
+    pages = [_filler(1000, devto.HISTORICAL_PER_PAGE, "2026-10-05T12:00:00Z"), [in_window]]
+    path = "/api/articles" if tags else "/api/articles/search"
+    monkeypatch.setattr(devto.http, "request", _paged_api(pages, calls, path=path))
+    result = devto.search_devto("rust async", "2026-08-01", "2026-08-31", tags=tags)
+    assert [row["id"] for row in result["articles"]] == [1]
+    assert calls == [1, 2]
+
+
+def test_historical_paging_stops_at_the_page_cap(monkeypatch):
+    monkeypatch.setattr(devto, "HISTORICAL_MAX_PAGES", 3)
+    calls = []
+    pages = [_filler(1000 * n, devto.HISTORICAL_PER_PAGE, "2026-10-05T12:00:00Z") for n in range(1, 6)]
+    monkeypatch.setattr(devto.http, "request", _paged_api(pages, calls))
+    devto.search_devto("rust", "2026-08-01", "2026-08-31", tags=["rust"], search_query="")
+    assert calls == [1, 2, 3]
+
+
+def test_historical_paging_stops_at_the_time_budget(monkeypatch):
+    monkeypatch.setattr(devto, "HISTORICAL_BUDGET_SECONDS", 0.0)
+    calls = []
+    pages = [_filler(1000 * n, devto.HISTORICAL_PER_PAGE, "2026-10-05T12:00:00Z") for n in range(1, 4)]
+    monkeypatch.setattr(devto.http, "request", _paged_api(pages, calls))
+    devto.search_devto("rust", "2026-08-01", "2026-08-31", tags=["rust"], search_query="")
+    assert calls == [1]
+
+
+def test_one_paging_budget_covers_every_endpoint(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(devto.time, "monotonic", lambda: clock[0])
+    calls = []
+    full = _filler(1000, devto.HISTORICAL_PER_PAGE, "2026-10-05T12:00:00Z")
+    paged = _paged_api([full] * 5, calls)
+
+    def slow_api(method, url, **kwargs):
+        clock[0] += devto.HISTORICAL_BUDGET_SECONDS / 2 + 1
+        return paged(method, url, **kwargs)
+
+    monkeypatch.setattr(devto.http, "request", slow_api)
+    devto.search_devto("rust", "2026-08-01", "2026-08-31", depth="deep", tags=["rust", "go", "zig"], search_query="")
+    assert calls == [1, 2, 1, 1]
+
+
+def test_later_page_failure_keeps_the_pages_already_fetched(monkeypatch):
+    calls = []
+    pages = [_filler(1000, devto.HISTORICAL_PER_PAGE, "2026-08-10T12:00:00Z")]
+    monkeypatch.setattr(devto.http, "request", _paged_api(pages, calls, fail_page=2))
+    result = devto.search_devto("rust", "2026-08-01", "2026-08-31", tags=["rust"], search_query="")
+    assert calls == [1, 2]
+    assert len(result["articles"]) == devto.TAG_PER_PAGE
+    assert "error" not in result
+
+
+@pytest.mark.parametrize("tagged", [False, True])
+@pytest.mark.parametrize(("published", "expected_urls", "expected_state"), [
+    ("2026-08-10T12:00:00Z", ["https://dev.to/someone/post-1"], "partial"),
+    ("2026-10-05T12:00:00Z", [], "error"),
+])
+def test_malformed_later_page_reports_incomplete_source(
+    monkeypatch, tagged, published, expected_urls, expected_state,
+):
+    from lib import schema
+
+    monkeypatch.setattr(devto, "HISTORICAL_PER_PAGE", 1)
+    path = "/api/articles" if tagged else "/api/articles/search"
+
+    def request(method, url, **kwargs):
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.path != path:
+            return []
+        if urllib.parse.parse_qs(parsed.query).get("page") == ["1"]:
+            return [_article(1, "Rust async runtimes", tags=("rust",), published=published)]
+        return {"error": "upstream temporarily unavailable"}
+
+    monkeypatch.setattr(devto.http, "request", request)
+    subquery = schema.SubQuery(label="primary", search_query="rust", ranking_query="rust", sources=["devto"])
+    items, artifact = pipeline._retrieve_stream_impl(
+        topic="rust", subquery=subquery, source="devto",
+        config={"_devto_tags": ["rust"]} if tagged else {},
+        depth="default", date_range=("2026-08-01", "2026-08-31"),
+        runtime=None, mock=False,
+    )
+
+    assert [item["url"] for item in items] == expected_urls
+    outcome = artifact["_source_outcome"]
+    assert outcome["state"] == expected_state
+    assert "page 2" in outcome["detail"]
+    assert outcome["attempted"] is True
+
+
+def test_historical_window_keeps_the_most_engaged_in_window_articles(monkeypatch):
+    rows = [
+        _article(i, f"Rust post {i}", tags=("rust",), published="2026-08-10T12:00:00Z", reactions=i)
+        for i in range(1, 51)
+    ]
+    rows.append(_article(99, "Rust hot but late", tags=("rust",), published="2026-09-10T12:00:00Z", reactions=500))
+    monkeypatch.setattr(devto.http, "request", _paged_api([rows], []))
+    result = devto.search_devto("rust", "2026-08-01", "2026-08-31", tags=["rust"], search_query="")
+    assert sorted(row["id"] for row in result["articles"]) == list(range(21, 51))
 
 
 def test_unknown_tag_and_offtopic_search_stay_quiet(monkeypatch):
@@ -261,33 +420,6 @@ def test_doctor_reports_devto_as_opt_in_until_enabled():
     assert doctor._devto_record({"INCLUDE_SOURCES": "devto"})["status"] == "ok"
 
 
-def _plan(sources):
-    from lib import schema
-
-    return schema.QueryPlan(
-        intent="concept",
-        freshness_mode="balanced_recent",
-        cluster_mode="none",
-        raw_topic="claude code",
-        subqueries=[schema.SubQuery(label="primary", search_query="claude code",
-                                    ranking_query="q", sources=list(sources), weight=1.0)],
-        source_weights={source: 1.0 for source in sources},
-    )
-
-
-def test_activated_devto_joins_a_host_plan_that_omits_it():
-    plan = _plan(["hackernews"])
-    pipeline._ensure_devto_in_plan(plan, ["hackernews", "devto"])
-    assert "devto" in plan.subqueries[0].sources
-    assert "devto" in plan.source_weights
-
-
-def test_inactive_devto_is_not_added_to_a_plan():
-    plan = _plan(["hackernews"])
-    pipeline._ensure_devto_in_plan(plan, ["hackernews"])
-    assert plan.subqueries[0].sources == ["hackernews"]
-
-
 def test_doctor_never_live_probes_devto():
     from lib import doctor
 
@@ -317,9 +449,13 @@ def test_requests_carry_a_total_deadline(monkeypatch):
         return []
 
     monkeypatch.setattr(devto.http, "request", capture)
+    before = time.monotonic()
     devto._get_list("https://dev.to/api/articles?tag=rust")
+    after = time.monotonic()
     assert seen["owned_get"] is True
-    assert seen["deadline_monotonic"] is not None
+    deadline = seen["deadline_monotonic"]
+    assert isinstance(deadline, float)
+    assert before < deadline <= after + devto.REQUEST_DEADLINE_SECONDS
 
 
 def test_enrichment_stops_waiting_at_its_time_limit(monkeypatch):
@@ -341,14 +477,3 @@ def test_enrichment_stops_waiting_at_its_time_limit(monkeypatch):
     release.set()
     assert elapsed < 2
     assert not items[0].metadata.get("top_comments")
-
-
-def test_existing_devto_route_is_left_alone():
-    from lib import schema
-
-    plan = _plan(["hackernews"])
-    plan.subqueries.append(schema.SubQuery(label="focused", search_query="claude code hooks",
-                                           ranking_query="q", sources=["devto"], weight=1.0))
-    pipeline._ensure_devto_in_plan(plan, ["hackernews", "devto"])
-    assert plan.subqueries[0].sources == ["hackernews"]
-    assert plan.subqueries[1].sources == ["devto"]

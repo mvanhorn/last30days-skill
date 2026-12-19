@@ -19,8 +19,7 @@
 set -euo pipefail
 
 PREFIX="${LAST30DAYS_PASS_PREFIX:-last30days/}"
-# Mirrors lib/env.py::KEYCHAIN_KEYS — kept in sync via
-# tests/test_env_pass.py::test_pass_keys_match_setup_script.
+STORE_DIR="${PASSWORD_STORE_DIR:-${HOME}/.password-store}"
 ALL_KEYS=(
   OPENAI_API_KEY
   XAI_API_KEY
@@ -45,6 +44,8 @@ ALL_KEYS=(
   GITHUB_TOKEN
   BRIGHTDATA_API_KEY
   X_BEARER_TOKEN
+  DEEPLINE_API_KEY
+  TREG_API_KEY
 )
 
 REPLACE=0
@@ -57,12 +58,49 @@ while [[ $# -gt 0 ]]; do
     --delete) ACTION="delete"; shift ;;
     --replace) REPLACE=1; shift ;;
     --help|-h) sed -n '2,/^$/p' "$0" | sed 's/^# //; s/^#//'; exit 0 ;;
+    --) shift; if [[ $# -gt 0 ]]; then TARGETS+=("$@"); fi; break ;;
     -*) echo "unknown flag: $1" >&2; exit 2 ;;
     *) TARGETS+=("$1"); shift ;;
   esac
 done
 
-# Checked after flag parsing so `--help` works on a box without pass installed.
+matches_regex() {
+  local LC_ALL=C
+  local value="$1"
+  local pattern="$2"
+  [[ "$value" =~ $pattern ]]
+}
+
+prefix_re='^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*/?$'
+if [[ "$PREFIX" == *$'\n'* || "$PREFIX" == *$'\r'* ]] || ! matches_regex "$PREFIX" "$prefix_re"; then
+  echo "invalid LAST30DAYS_PASS_PREFIX: must be a relative path prefix like 'last30days/'" >&2
+  exit 2
+fi
+
+key_re='^[A-Z0-9_]+$'
+is_valid_key() {
+  local candidate="$1"
+  local allowed
+  if ! matches_regex "$candidate" "$key_re"; then
+    return 1
+  fi
+  for allowed in "${ALL_KEYS[@]}"; do
+    if [[ "$candidate" == "$allowed" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+if [[ ${#TARGETS[@]} -gt 0 ]]; then
+  for key in "${TARGETS[@]}"; do
+    if ! is_valid_key "$key"; then
+      echo "unknown or invalid key: $key" >&2
+      exit 2
+    fi
+  done
+fi
+
 if ! command -v pass >/dev/null 2>&1; then
   echo "setup-pass.sh requires the pass(1) password manager (not found on PATH)." >&2
   exit 1
@@ -72,7 +110,7 @@ case "$ACTION" in
   list)
     echo "Stored ${PREFIX}* pass entries:"
     for key in "${ALL_KEYS[@]}"; do
-      if pass show "${PREFIX}${key}" >/dev/null 2>&1; then
+      if pass show -- "${PREFIX}${key}" >/dev/null 2>&1; then
         echo "  $key"
       fi
     done
@@ -83,7 +121,7 @@ case "$ACTION" in
       echo "--delete needs at least one KEY name" >&2; exit 2
     fi
     for key in "${TARGETS[@]}"; do
-      if pass rm -f "${PREFIX}${key}" >/dev/null 2>&1; then
+      if pass rm -f -- "${PREFIX}${key}" >/dev/null 2>&1; then
         echo "deleted: $key"
       else
         echo "not found: $key"
@@ -99,7 +137,9 @@ fi
 
 added=0; skipped=0; replaced=0
 for key in "${TARGETS[@]}"; do
-  if pass show "${PREFIX}${key}" >/dev/null 2>&1; then
+  # Existence must not depend on GPG decryption or a successful pinentry prompt.
+  entry="${STORE_DIR}/${PREFIX}${key}.gpg"
+  if [[ -e "${entry}" || -L "${entry}" ]]; then
     existing=1
   else
     existing=0
@@ -110,15 +150,28 @@ for key in "${TARGETS[@]}"; do
     continue
   fi
   printf "  %-28s " "$key"
-  IFS= read -rs value
+  value=""
+  if ! IFS= read -rs value && [[ -z "$value" ]]; then
+    echo
+    skipped=$((skipped + 1))
+    continue
+  fi
   echo
   if [[ -z "$value" ]]; then
     skipped=$((skipped + 1))
     continue
   fi
-  # Don't let one failed insert (gpg misconfig, missing store key, disk) abort
-  # the whole batch under `set -e`; report it and move on.
-  if ! printf '%s\n' "$value" | pass insert -m -f "${PREFIX}${key}" >/dev/null; then
+  # pass treats piped input as overwrite consent, even without --force.
+  if [[ "${REPLACE}" -eq 0 && (-e "${entry}" || -L "${entry}") ]]; then
+    printf "  %-28s (set while prompting, skipping — use --replace to overwrite)\n" "${key}"
+    skipped=$((skipped + 1))
+    continue
+  fi
+  insert_args=(-m)
+  if [[ "${REPLACE}" -eq 1 ]]; then
+    insert_args+=(-f)
+  fi
+  if ! printf '%s\n' "$value" | pass insert "${insert_args[@]}" -- "${PREFIX}${key}" >/dev/null; then
     echo "  failed: $key (pass insert error)" >&2
     skipped=$((skipped + 1))
     continue

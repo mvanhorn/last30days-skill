@@ -38,7 +38,9 @@ field value; the envelope's raw ``error`` text reaches stderr only under
 from __future__ import annotations
 
 import hashlib
+import html
 import json
+import math
 import os
 import re
 import stat
@@ -56,7 +58,6 @@ from .x_api import _clean_handle, _decode_snowflake, _looks_generated, is_own_po
 SCHEMA = "last30days-x-posts/1"
 ID_PREFIX = "XHOST"
 
-# Input bounds. Named so the recipe and the receipts can quote them.
 MAX_BYTES = 8 * 1024 * 1024
 MAX_CALLS = 20
 MAX_ROWS_PER_CALL = 500
@@ -64,6 +65,7 @@ MAX_ROWS_TOTAL = 1000
 MAX_TEXT_CHARS = 10_000
 MAX_AGE_SECONDS = 6 * 60 * 60
 MAX_ID_DIGITS = 20
+MAX_ENGAGEMENT_COUNT = 1_000_000_000_000
 
 LANES = ("topic", "from", "mention", "related")
 STATUSES = ("ok", "partial", "error")
@@ -82,10 +84,9 @@ COUNTERS = (
     "extra-fields",
 )
 
-# Engine-authored fixed outcome details. The envelope's own error text
-# never becomes a detail string.
 _CONNECTOR_LABEL = "X connector"
 _NATIVE_LABEL = "Grok Bot X"
+_BROWSE_LABEL = "OpenCode Browse"
 DETAIL_CREDITS = f"{_CONNECTOR_LABEL} reported no credits"
 DETAIL_NOT_CONNECTED = f"{_CONNECTOR_LABEL} not connected"
 DETAIL_UNAVAILABLE = f"{_CONNECTOR_LABEL} unavailable"
@@ -94,30 +95,33 @@ DETAIL_GENERATED = f"{_CONNECTOR_LABEL} rows rejected (id sequence looks generat
 DETAIL_PARTIAL = f"{_CONNECTOR_LABEL} returned partial results"
 DETAIL_NOT_PASSED = "connector result not passed"
 
-# The envelope's free-text ``provider`` reaches output only through this
-# allowlist: ``x-native`` (Grok Bot's built-in X tools) gets its own label,
-# and anything else keeps the connector wording.
 PROVIDER_NATIVE = "x-native"
+PROVIDER_OPENCODE_BROWSE = "opencode-browse"
 PROVENANCE_NATIVE = "native"
+PROVENANCE_OPENCODE_BROWSE = "opencode-browse"
 PROVENANCE_CONNECTOR = "connector"
 PROVENANCE_LABELS = {
     PROVENANCE_CONNECTOR: _CONNECTOR_LABEL,
     PROVENANCE_NATIVE: _NATIVE_LABEL,
+    PROVENANCE_OPENCODE_BROWSE: _BROWSE_LABEL,
 }
 
 CATEGORY_CREDITS = "credits"
 CATEGORY_NOT_CONNECTED = "not-connected"
 CATEGORY_UNAVAILABLE = "unavailable"
 CATEGORY_WINDOW_UNSUPPORTED = "window-unsupported"
+_ALLOWED_ERROR_CATEGORIES = frozenset({
+    CATEGORY_CREDITS,
+    CATEGORY_NOT_CONNECTED,
+    CATEGORY_UNAVAILABLE,
+    CATEGORY_WINDOW_UNSUPPORTED,
+})
 _CATEGORY_GENERATED = "generated"
 
 _REMEDY = (
     "Rewrite the file to the last30days-x-posts/1 shape, or re-run without --x-posts."
 )
 
-# Directories the envelope must never be read from: the engine's own config
-# dir (which holds .env) and the credential stores of the X tooling and the
-# usual shell neighbours. Checked after realpath so a symlink cannot reach in.
 _CREDENTIAL_STORES = (
     "~/.xurl",
     "~/.grok",
@@ -132,15 +136,14 @@ _CREDENTIAL_STORES = (
 # [2010-11-04, now + 1 day] is not a real post id.
 _SNOWFLAKE_FLOOR = datetime(2010, 11, 4, tzinfo=timezone.utc)
 
-# C0 and C1 control characters. Text keeps newlines and tabs; handles and the
-# error field keep nothing.
 _CONTROL_ANY_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _CONTROL_TEXT_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 _PLACEHOLDER_HANDLES = frozenset(
     {"unknown", "n/a", "na", "none", "null", "user", "anonymous", "placeholder", "handle"}
 )
 _STATUS_URL_RE = re.compile(
-    r"^https?://(?:www\.|mobile\.)?(?:x\.com|twitter\.com)/(?P<handle>[A-Za-z0-9_]{1,15})/status(?:es)?/(?P<id>\d+)",
+    r"^https?://(?:www\.|mobile\.)?(?:x\.com|twitter\.com)/"
+    r"(?:(?P<i_web>i/web)|(?P<handle>[A-Za-z0-9_]{1,15}))/status(?:es)?/(?P<id>\d+)(?:[/?#].*)?$",
     re.IGNORECASE,
 )
 _TOPIC_STRIP = "\"'“”‘’ \t"
@@ -207,9 +210,12 @@ class Envelope:
 
     @property
     def provenance(self) -> str:
-        """``native`` for a Grok Bot built-in X envelope, else ``connector``."""
-        if self.provider.lower() == PROVIDER_NATIVE:
+        """``native`` / ``opencode-browse`` for a named host lane, else ``connector``."""
+        provider = self.provider.lower()
+        if provider == PROVIDER_NATIVE:
             return PROVENANCE_NATIVE
+        if provider == PROVIDER_OPENCODE_BROWSE:
+            return PROVENANCE_OPENCODE_BROWSE
         return PROVENANCE_CONNECTOR
 
     def outcome(self) -> tuple[schema.RunOutcomeState, str] | None:
@@ -227,8 +233,11 @@ class Envelope:
         return None
 
     def _labelled(self, detail: str) -> str:
-        if self.provenance == PROVENANCE_NATIVE:
+        provenance = self.provenance
+        if provenance == PROVENANCE_NATIVE:
             return detail.replace(_CONNECTOR_LABEL, _NATIVE_LABEL, 1)
+        if provenance == PROVENANCE_OPENCODE_BROWSE:
+            return detail.replace(_CONNECTOR_LABEL, _BROWSE_LABEL, 1)
         return detail
 
     def receipt(self) -> str:
@@ -259,11 +268,6 @@ def _error_outcome(category: str) -> tuple[schema.RunOutcomeState, str]:
     if category == _CATEGORY_GENERATED:
         return health.ERROR, DETAIL_GENERATED
     return health.ERROR, DETAIL_ERROR
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 
 def _stat(path: Path) -> os.stat_result:
@@ -321,37 +325,87 @@ def _parse_iso(value: str) -> datetime | None:
 
 
 def _category(raw: str) -> str:
-    """The short error class: first token, lowercased, [a-z0-9-] only."""
+    """Allowlisted error class from the first token, or '' if unrecognized."""
     cleaned = _CONTROL_ANY_RE.sub("", raw or "").strip().lower()
     if not cleaned:
         return ""
     token = cleaned.split()[0]
     token = re.sub(r"[^a-z0-9-]", "", token)
-    return token[:40]
+    return token if token in _ALLOWED_ERROR_CATEGORIES else ""
+
+
+_MAX_UNESCAPE_PASSES = 3
+_ENTITY_PREFIX_RE = re.compile(
+    r"&(?=(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]+);?)"
+)
+# Valid Unicode code points are at most U+10FFFF (7 decimal / 6 hex digits).
+# Longer numeric charrefs cannot decode to a valid code point and can raise
+# ValueError under Python's int_max_str_digits limit inside html.unescape.
+_OVERSIZED_NUMERIC_ENTITY_RE = re.compile(
+    r"&(?=#(?:[0-9]{8,}|[xX][0-9A-Fa-f]{7,});?)"
+)
+
+
+def _safe_unescape(text: str) -> str:
+    """Decode HTML entities without raising on oversized numeric references."""
+    safe = _OVERSIZED_NUMERIC_ENTITY_RE.sub("& ", text)
+    try:
+        return html.unescape(safe)
+    except ValueError:
+        return safe
 
 
 def _clean_text(value: str) -> str:
-    """Strip C0/C1 controls (newlines and tabs survive) and defang markup.
+    """Unescape HTML entities, strip C0/C1 controls (newlines and tabs survive),
+    and defang markup.
 
-    Envelope text is model-written and post-authored, so the two Markdown
-    constructs that stay active in the saved report are neutralised without
-    hiding the characters: a link tail ``](`` becomes ``]\\(`` (renders as
-    the same text, never as a link) and an HTML comment opener ``<!--``
-    becomes ``<! --`` (never a comment, so a pasted META marker cannot be
-    promoted). Raw tags are left to the HTML renderer's escaping.
+    Envelope text is model-written and post-authored, so HTML entities are
+    decoded (bounded iterative unescape) before control-character stripping and
+    defanging. Any remaining entity layers past the pass cap are neutralized so
+    downstream ``html.unescape`` cannot re-introduce ``<!--``, ``](``, or
+    control bytes. The two Markdown constructs that stay active in the saved
+    report are neutralised without hiding the characters: a link tail ``](``
+    becomes ``]\\(`` (renders as the same text, never as a link) and an HTML
+    comment opener ``<!--`` becomes ``<! --`` (never a comment, so a pasted
+    META marker cannot be promoted). Raw tags are left to the HTML renderer's
+    escaping.
     """
-    text = value.replace("\r\n", "\n").replace("\r", "\n")
+    text = value
+    for _ in range(_MAX_UNESCAPE_PASSES):
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        text = _CONTROL_TEXT_RE.sub("", text)
+        if "&" not in text:
+            break
+        unescaped = _safe_unescape(text)
+        if unescaped == text:
+            break
+        text = unescaped
+    else:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        text = _CONTROL_TEXT_RE.sub("", text)
+        if "&" in text and _safe_unescape(text) != text:
+            text = _ENTITY_PREFIX_RE.sub("& ", text)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = _CONTROL_TEXT_RE.sub("", text)
     return text.replace("](", "]\\(").replace("<!--", "<! --")
 
 
-def _int(value: Any) -> int:
-    if isinstance(value, bool):
-        return 0
+def _int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
     try:
-        return max(0, int(value))
-    except (TypeError, ValueError):
-        return 0
+        parsed = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if parsed < 0 or parsed > MAX_ENGAGEMENT_COUNT:
+        return None
+    return parsed
+
+
+def _reject_constant(token: str) -> Any:
+    raise ValueError(f"invalid JSON constant: {token}")
 
 
 def _post_id(value: Any) -> str:
@@ -391,13 +445,6 @@ def _clean_handles(value: Any) -> list[str] | None:
     return cleaned
 
 
-# ---------------------------------------------------------------------------
-# Reader
-# ---------------------------------------------------------------------------
-
-
-# Clock skew a host may legitimately show; anything further ahead is a
-# stamp chosen to outlive the six-hour freshness gate.
 FUTURE_SKEW_SECONDS = 5 * 60
 
 
@@ -458,7 +505,7 @@ def read(
     except UnicodeDecodeError:
         raise fail("is not valid UTF-8") from None
     try:
-        payload = json.loads(text)
+        payload = json.loads(text, parse_constant=_reject_constant)
     except (RecursionError, MemoryError):
         raise fail("is too deeply nested or too large to parse") from None
     except ValueError:
@@ -604,7 +651,6 @@ def read(
 
     accepted = len(kept_ids)
     if status == "error":
-        # An error envelope carries no evidence: the outcome is the story.
         topic_items, lane_calls = [], []
         lane_counts = {lane: 0 for lane in LANES}
         accepted = 0
@@ -700,7 +746,7 @@ def _ingest_row(
     url_raw = row.get("url")
     if isinstance(url_raw, str) and url_raw.strip():
         match = _STATUS_URL_RE.match(url_raw.strip())
-        url_handle = match.group("handle").lower() if match else ""
+        url_handle = (match.group("handle") or "i").lower() if match else ""
         consistent = bool(match) and match.group("id") == post_id and (
             url_handle == "i" or not handle or url_handle == handle.lower()
         )

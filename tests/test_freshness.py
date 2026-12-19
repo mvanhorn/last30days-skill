@@ -1,4 +1,10 @@
 import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
 
 import last30days as cli
 from lib import freshness, github, health, hosted, http, planner, polymarket, render, schema, stocktwits
@@ -192,6 +198,7 @@ def test_source_refetch_helpers_use_shared_http_wrapper(monkeypatch):
         "request",
         lambda *_args, **_kwargs: {
             "stargazers_count": 123,
+            "visibility": "public",
             "html_url": github_item.url,
             "updated_at": "2026-07-10T12:00:00Z",
         },
@@ -324,6 +331,285 @@ def test_status_assertion_without_positive_rederivation_is_unsupported():
 
     assert verdict.verdict == "unsupported"
     assert "re-derived" in (verdict.detail or "")
+
+
+@pytest.mark.parametrize("original_status, opposite_status", [
+    ("open", "closed"), ("closed", "open"),
+])
+def test_latest_matching_status_blocks_an_intermediate_contradiction(
+    original_status, opposite_status,
+):
+    original = _item(
+        "reddit", item_id="original",
+        title=f"Widget API is {original_status}",
+        published_at="2026-07-01T10:00:00Z",
+    )
+    intermediate = _item(
+        "grounding", item_id="intermediate",
+        title=f"Widget API is {opposite_status}",
+        published_at="2026-07-05T10:00:00Z",
+        url="https://status.example.com/widget/intermediate",
+    )
+    latest = _item(
+        "grounding", item_id="latest",
+        title=f"Widget API is {original_status}",
+        published_at="2026-07-09T10:00:00Z",
+        url="https://status.example.com/widget/latest",
+    )
+    unrelated = _item(
+        "grounding", item_id="unrelated",
+        title=f"Other API is {opposite_status}",
+        published_at="2026-07-10T10:00:00Z",
+    )
+    report = _report(original, latest, intermediate, unrelated)
+
+    verdicts = freshness.verify_report(report)
+    by_item = {verdict.source_item_id: verdict for verdict in verdicts}
+
+    assert by_item[original.item_id].verdict == "unsupported"
+    assert by_item[original.item_id].current_value is None
+    assert by_item[original.item_id].evidence_url == ""
+    assert by_item[intermediate.item_id].verdict == "contradicted"
+    assert by_item[intermediate.item_id].current_value == original_status
+    assert by_item[intermediate.item_id].evidence_url == latest.url
+    assert by_item[intermediate.item_id].evidence_timestamp == latest.published_at
+
+
+def test_newest_opposite_status_wins_over_intermediate_agreement():
+    original = _item(
+        "reddit", item_id="original", title="Widget API is open",
+        published_at="2026-07-01T10:00:00Z",
+    )
+    report = _report(original)
+    latest = _item(
+        "grounding", item_id="latest", title="Widget API is closed",
+        published_at="2026-07-09T10:00:00Z",
+        url="https://status.example.com/widget/latest",
+    )
+    report.items_by_source["grounding"] = [
+        _item(
+            "grounding", item_id="intermediate", title="Widget API is open",
+            published_at="2026-07-05T10:00:00Z",
+        ),
+        latest,
+    ]
+
+    verdict = freshness.verify_report(report)[0]
+
+    assert verdict.verdict == "contradicted"
+    assert verdict.current_value == "closed"
+    assert verdict.evidence_url == latest.url
+    assert verdict.evidence_timestamp == latest.published_at
+
+
+@pytest.mark.parametrize("original_status, opposite_status", [
+    ("open", "closed"), ("closed", "open"),
+])
+@pytest.mark.parametrize("agreement_field, contradiction_field", [
+    ("title", "snippet"), ("title", "body"),
+    ("snippet", "body"), ("body", "title"),
+])
+def test_newest_item_agreement_cannot_hide_its_contradictory_assertion(
+    original_status, opposite_status, agreement_field, contradiction_field,
+):
+    original = _item(
+        "reddit", item_id="original", title=f"Widget API is {original_status}",
+        published_at="2026-07-01T10:00:00Z",
+    )
+    fields = {"title": "Status update", "snippet": "", "body": ""}
+    fields[agreement_field] = f"Widget API was {original_status}"
+    fields[contradiction_field] = f"Widget API is {opposite_status}"
+    latest = _item(
+        "grounding", item_id="latest", **fields,
+        published_at="2026-07-09T10:00:00Z",
+        url="https://status.example.com/widget/latest",
+    )
+    report = _report(original)
+    report.items_by_source["grounding"] = [latest]
+
+    verdict = freshness.verify_report(report)[0]
+
+    assert verdict.verdict == "contradicted"
+    assert verdict.current_value == opposite_status
+    assert verdict.evidence_url == latest.url
+    assert verdict.evidence_timestamp == latest.published_at
+
+
+@pytest.mark.parametrize("original_status, opposite_status", [
+    ("open", "closed"), ("closed", "open"),
+])
+@pytest.mark.parametrize("current_field, historical_field", [
+    ("title", "body"), ("body", "title"),
+    ("title", "snippet"), ("snippet", "title"),
+    ("snippet", "body"), ("body", "snippet"),
+])
+def test_current_agreement_is_not_overridden_by_historical_opposite(
+    original_status, opposite_status, current_field, historical_field,
+):
+    original = _item(
+        "reddit", item_id="original", title=f"Widget API is {original_status}",
+        published_at="2026-07-01T10:00:00Z",
+    )
+    fields = {"title": "Status update", "snippet": "", "body": ""}
+    fields[current_field] = f"Widget API is {original_status}"
+    fields[historical_field] = f"Widget API was {opposite_status}"
+    report = _report(original)
+    report.items_by_source["grounding"] = [_item(
+        "grounding", item_id="latest", **fields,
+        published_at="2026-07-09T10:00:00Z",
+    )]
+
+    verdict = freshness.verify_report(report)[0]
+
+    assert verdict.verdict == "unsupported"
+    assert verdict.current_value is None
+    assert verdict.evidence_url == ""
+
+
+@pytest.mark.parametrize("field", ["title", "snippet", "body"])
+@pytest.mark.parametrize("current_first", [True, False])
+@pytest.mark.parametrize("current_status", ["open", "closed"])
+def test_current_status_wins_over_history_within_one_field(field, current_first, current_status):
+    original = _item(
+        "reddit", item_id="original", title="Widget API is open",
+        published_at="2026-07-01T10:00:00Z",
+    )
+    historical_status = "closed" if current_status == "open" else "open"
+    sentences = [f"Widget API is {current_status}.", f"Widget API was {historical_status}."]
+    fields = {"title": "Status update", "snippet": "", "body": ""}
+    fields[field] = " ".join(sentences if current_first else reversed(sentences))
+    latest = _item(
+        "grounding", item_id="latest", **fields,
+        published_at="2026-07-09T10:00:00Z",
+        url="https://status.example.com/widget/latest",
+    )
+    report = _report(original)
+    report.items_by_source["grounding"] = [latest]
+
+    verdict = freshness.verify_report(report)[0]
+
+    if current_status == "open":
+        assert verdict.verdict == "unsupported"
+        assert verdict.current_value is None
+        assert verdict.evidence_url == ""
+    else:
+        assert verdict.verdict == "contradicted"
+        assert verdict.current_value == "closed"
+        assert verdict.evidence_url == latest.url
+        assert verdict.evidence_timestamp == latest.published_at
+
+
+@pytest.mark.parametrize("title, body", [
+    ("Widget API is open", "Widget API is closed"),
+    ("Widget API is closed", "Widget API is open"),
+])
+def test_conflicting_current_statuses_in_latest_item_remain_unsupported(title, body):
+    original = _item(
+        "reddit", item_id="original", title="Widget API is open",
+        published_at="2026-07-01T10:00:00Z",
+    )
+    report = _report(original)
+    report.items_by_source["grounding"] = [
+        _item(
+            "grounding", item_id="intermediate", title="Widget API is closed",
+            published_at="2026-07-05T10:00:00Z",
+        ),
+        _item(
+            "grounding", item_id="latest", title=title, body=body,
+            published_at="2026-07-09T10:00:00Z",
+        ),
+    ]
+
+    verdict = freshness.verify_report(report)[0]
+
+    assert verdict.verdict == "unsupported"
+    assert verdict.current_value is None
+    assert verdict.evidence_url == ""
+
+
+@pytest.mark.parametrize("verb", ["is", "remains", "was", "became", "has been"])
+def test_standalone_supported_copulas_preserve_status_verification(verb):
+    original = _item(
+        "reddit", item_id="original", title="Widget API is open",
+        published_at="2026-07-01T10:00:00Z",
+    )
+    report = _report(original)
+    latest = _item(
+        "grounding", item_id="latest", title=f"Widget API {verb} closed",
+        snippet="Other API is open",
+        published_at="2026-07-09T10:00:00Z",
+        url="https://status.example.com/widget/latest",
+    )
+    report.items_by_source["grounding"] = [latest]
+
+    verdict = freshness.verify_report(report)[0]
+
+    assert verdict.verdict == "contradicted"
+    assert verdict.current_value == "closed"
+    assert verdict.evidence_url == latest.url
+    assert verdict.evidence_timestamp == latest.published_at
+
+
+@pytest.mark.parametrize("current_verb, historical_verb", [
+    ("remains", "was"), ("is", "became"),
+    ("is", "has been"), ("has been", "was"),
+])
+@pytest.mark.parametrize("current_status", ["open", "closed"])
+def test_explicit_current_status_takes_precedence_over_less_current_forms(
+    current_verb, historical_verb, current_status,
+):
+    original = _item(
+        "reddit", item_id="original", title="Widget API is open",
+        published_at="2026-07-01T10:00:00Z",
+    )
+    historical_status = "closed" if current_status == "open" else "open"
+    latest = _item(
+        "grounding", item_id="latest",
+        title=f"Widget API {historical_verb} {historical_status}",
+        body=f"Widget API {current_verb} {current_status}",
+        published_at="2026-07-09T10:00:00Z",
+        url="https://status.example.com/widget/latest",
+    )
+    report = _report(original)
+    report.items_by_source["grounding"] = [latest]
+
+    verdict = freshness.verify_report(report)[0]
+
+    if current_status == "open":
+        assert verdict.verdict == "unsupported"
+        assert verdict.current_value is None
+        assert verdict.evidence_url == ""
+    else:
+        assert verdict.verdict == "contradicted"
+        assert verdict.current_value == "closed"
+        assert verdict.evidence_url == latest.url
+        assert verdict.evidence_timestamp == latest.published_at
+
+
+@pytest.mark.parametrize("unrelated_status", ["closed", "open"])
+def test_newest_item_agreement_ignores_another_subjects_status(unrelated_status):
+    original = _item(
+        "reddit", item_id="original", title="Widget API is open",
+        published_at="2026-07-01T10:00:00Z",
+    )
+    report = _report(original)
+    report.items_by_source["grounding"] = [
+        _item(
+            "grounding", item_id="intermediate", title="Widget API is closed",
+            published_at="2026-07-05T10:00:00Z",
+        ),
+        _item(
+            "grounding", item_id="latest", title="Widget API is open",
+            snippet=f"Other API is {unrelated_status}",
+            published_at="2026-07-09T10:00:00Z",
+        ),
+    ]
+
+    verdict = freshness.verify_report(report)[0]
+
+    assert verdict.verdict == "unsupported"
+    assert verdict.current_value is None
+    assert verdict.evidence_url == ""
 
 
 def test_status_contradiction_requires_subject_bound_to_opposite_status():
@@ -467,7 +753,8 @@ def test_unverified_drill_clears_inherited_freshness_verdicts(tmp_path, monkeypa
     merged = _report(_item("reddit", title="Widget API is open"))
     merged.freshness_verdicts = list(cached.freshness_verdicts)
     drill_report = _report(_item("reddit", title="Widget API is closed"))
-    monkeypatch.setattr(cli, "_load_last_report_cache", lambda *_args, **_kwargs: (cached, None, tmp_path / "last-report.json"))
+    monkeypatch.setattr(cli.env, "CONFIG_DIR", tmp_path)
+    assert cli._write_last_run(cached.topic, cached)
     monkeypatch.setattr(planner, "resolve_drill_clusters", lambda *_args, **_kwargs: [])
     monkeypatch.setattr(planner, "build_drill_plan", lambda *_args, **_kwargs: cached.query_plan)
     monkeypatch.setattr(cli.pipeline, "diagnose", lambda *_args, **_kwargs: {})
@@ -560,9 +847,9 @@ def test_polymarket_refetch_marks_resolved_market_movement_stale(monkeypatch):
 def test_github_refetch_reuses_resolved_gh_cli_token(monkeypatch):
     item = _item(
         "github",
-        title="owner/private",
-        url="https://github.com/owner/private",
-        container="owner/private",
+        title="owner/public",
+        url="https://github.com/owner/public",
+        container="owner/public",
     )
     seen_headers = []
     monkeypatch.setattr(github, "_resolve_token", lambda: "gh-cli-token")
@@ -571,6 +858,7 @@ def test_github_refetch_reuses_resolved_gh_cli_token(monkeypatch):
         "request",
         lambda *_args, **kwargs: seen_headers.append(kwargs["headers"]) or {
             "stargazers_count": 7,
+            "visibility": "public",
             "html_url": item.url,
         },
     )
@@ -601,15 +889,19 @@ def test_early_return_paths_do_not_ignore_freshness_verification(tmp_path, monke
     report = _report(_item("reddit", title="Widget API is open"))
     calls = []
     monkeypatch.setattr(cli.pipeline, "diagnose", lambda *_args, **_kwargs: {})
-    monkeypatch.setattr(cli, "_load_last_report_cache", lambda *_args, **_kwargs: (report, None, tmp_path / "last-report.json"))
+    monkeypatch.setattr(cli.pipeline, "run", lambda **_kwargs: pytest.fail("expected cached report reuse"))
+    monkeypatch.setattr(cli.env, "CONFIG_DIR", tmp_path)
+    assert cli._write_last_run("topic", report)
     monkeypatch.setattr(cli, "_verify_report_set", lambda *_args, **_kwargs: calls.append("verified"))
     monkeypatch.setattr(cli, "_render_save_and_print", lambda *_args, **_kwargs: calls.append("rendered") or 0)
     cached_args = parser.parse_args([
         "topic", "--emit=html", f"--synthesis-file={synthesis}", "--verify-freshness",
+        "--as-of=2026-07-10",
     ])
 
     assert cli._main(parser, cached_args, []) == 0
     assert calls == ["verified", "rendered"]
+    assert "Reusing cached report data" in capsys.readouterr().err
 
 
 def test_hosted_configured_freshness_skips_unless_cli_explicitly_enables(monkeypatch, capsys):
@@ -687,22 +979,85 @@ def test_render_surfaces_inline_flag_and_freshness_footer_table():
     assert "## Freshness Verification" in render.render_brief(report)
 
 
-def test_post_hoc_path_loads_updates_and_rewrites_cache(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize(
+    ("envelope_digest", "bound"),
+    [(None, False), ("b" * 64, False), ("b" * 64, True)],
+)
+def test_post_hoc_path_loads_updates_and_rewrites_cache(tmp_path, monkeypatch, capsys, envelope_digest, bound):
     item = _item("reddit", title="Widget API is open")
     report = _report(item)
     monkeypatch.setattr(cli.env, "CONFIG_DIR", tmp_path)
-    assert cli._write_last_run(report.topic, report)
-    before = json.loads((tmp_path / "last-report.json").read_text(encoding="utf-8"))
-    args = cli.build_parser().parse_args(["--verify-freshness", "--mock", "--emit=json"])
+    assert cli._write_last_run(report.topic, report, x_envelope_sha256=envelope_digest)
+    cache_path = tmp_path / "last-report.json"
+    before_bytes = cache_path.read_bytes()
+    before = json.loads(before_bytes)
+    real_replace = os.replace
+    published = []
 
-    rc = cli._run_cached_freshness(args, {})
+    def observe_publish(staged, target):
+        assert target == cache_path
+        assert target.read_bytes() == before_bytes
+        published.append(Path(staged).read_bytes())
+        real_replace(staged, target)
+
+    monkeypatch.setattr(os, "replace", observe_publish)
+    parser = cli.build_parser()
+    options = ["--verify-freshness", "--mock", "--emit=json"]
+    if bound:
+        options.extend([f"--followup-topic={report.topic}", f"--followup-run={before['run_id']}"])
+    args = parser.parse_args(options)
+
+    rc = cli._main(parser, args, [])
 
     assert rc == 0
-    payload = json.loads((tmp_path / "last-report.json").read_text(encoding="utf-8"))
+    updated = cache_path.read_bytes()
+    assert published == [updated]
+    payload = json.loads(updated)
     cached_verdicts = payload["reports"][0]["report"]["freshness_verdicts"]
     assert cached_verdicts[0]["verdict"] == "unsupported"
     assert payload["timestamp"] == before["timestamp"]
+    assert payload["run_id"] == before["run_id"]
+    assert payload["x_envelope_sha256"] == envelope_digest
     assert "Updated freshness verdicts" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("new_topic", ["Another topic", "Widget API"])
+def test_post_hoc_freshness_preserves_concurrent_research(tmp_path, monkeypatch, capsys, new_topic):
+    original = _report(_item("reddit", title="Widget API is open"))
+    original.topic = "Widget API"
+    replacement = _report(_item("reddit", title="Widget API is closed"))
+    replacement.topic = new_topic
+    monkeypatch.setattr(cli.env, "CONFIG_DIR", tmp_path)
+    assert cli._write_last_run(original.topic, original, x_envelope_sha256="2" * 64)
+    cache_path = tmp_path / "last-report.json"
+    original_run_id = json.loads(cache_path.read_bytes())["run_id"]
+    newest = []
+    verify = cli._verify_report_set
+
+    def verify_during_research(report, entity_reports, *, allow_network):
+        assert report.ranked_candidates[0].title == "Widget API is open"
+        verify(report, entity_reports, allow_network=allow_network)
+        assert cli._write_last_run(
+            replacement.topic,
+            replacement,
+            x_envelope_sha256="1" * 64,
+            research_options={"quick": True},
+        )
+        newest.append(cache_path.read_bytes())
+
+    monkeypatch.setattr(cli, "_verify_report_set", verify_during_research)
+    parser = cli.build_parser()
+    args = parser.parse_args([
+        "--verify-freshness", "--mock", "--emit=json",
+        f"--followup-topic={original.topic}", f"--followup-run={original_run_id}",
+    ])
+
+    assert cli._main(parser, args, []) == 0
+    output = capsys.readouterr()
+    assert "freshness_verdicts" in output.out
+    assert len(newest) == 1
+    assert cache_path.read_bytes() == newest[0]
+    assert json.loads(newest[0])["run_id"] != original_run_id
 
 
 def test_opt_in_gating_accepts_flag_or_truthy_config():
@@ -900,6 +1255,129 @@ def _candidate_star_report(*, repos: dict[str, int], item_source: str = "reddit"
     return report
 
 
+@pytest.mark.parametrize(("receipts", "expected"), [
+    ({"repo_counts_observed_at": "2026-07-10T10:00:05.45Z"}, "2026-07-10T10:00:05.45Z"),
+    ({"repo_counts_observed_at": "invalid", "repo_counts_observed_on": "2026-07-10"}, "2026-07-10"),
+    ({}, None),
+])
+def test_star_verdict_dates_the_count_separately_from_the_activity(monkeypatch, receipts, expected):
+    item = _item("github", title="Widget is active", container="example/widget",
+                 url="https://github.com/example/widget", published_at="2026-07-01",
+                 engagement={"stars": 0}, metadata=receipts)
+    report = _report(item)
+    monkeypatch.setattr(github, "_resolve_token", lambda: None)
+    monkeypatch.setattr(github.http, "request", lambda *args, **kwargs: {
+        "visibility": "public", "stargazers_count": 1, "updated_at": "2026-06-10T01:00:00Z",
+    })
+    received = datetime(2026, 7, 11, 12, 0, 5, tzinfo=timezone.utc)
+    with patch.object(github, "datetime", wraps=datetime) as clock:
+        clock.now.return_value = received
+        stars, status = freshness.verify_report(report, checked_at="2026-07-11T12:00:00Z")
+
+    assert (stars.verdict, stars.original_value, stars.current_value) == ("stale", 0, 1)
+    assert stars.source_timestamp == expected
+    assert stars.evidence_timestamp == received.isoformat()
+    assert stars.evidence_timestamp in render.render_compact(report)
+    assert status.source_timestamp == item.published_at == "2026-07-01"
+    saved = schema.to_agent_export(schema.report_from_dict(schema.to_dict(report)))
+    assert saved["freshness_verdicts"][0].get("source_timestamp") == expected
+    assert saved["freshness_verdicts"][0]["evidence_timestamp"] == received.isoformat()
+
+
+def test_enriched_star_verdict_keeps_its_own_observation_through_record_and_replay(monkeypatch):
+    repo = "acme/widget"
+    report = _report(_item("reddit", title="Tools on github.com/Acme/Widget", published_at="2026-07-01"))
+    candidate = report.ranked_candidates[0]
+    # This other count predates timestamp recording on this same candidate.
+    candidate.metadata["github_stars"] = {"another/project": 5}
+    stamp = "2026-07-10T15:30:08Z"
+    monkeypatch.setattr(github, "_resolve_token", lambda *args: "dummy-token")
+    monkeypatch.setattr(github, "_fetch_repo_info", lambda *args: {"stars": 0, "repo_counts_observed_at": stamp})
+    collected, snapshots = {}, {}
+    assert github.enrich_candidates_with_stars([candidate], collect_map=collected, collect_snapshots=snapshots) == 1
+    assert collected == {repo: 0}
+
+    def observed():
+        restored = schema.report_from_dict(schema.to_dict(report))
+        claims = freshness.extract_claims(restored)
+        return {claim.datum_key: (claim.original_value, claim.source_timestamp) for claim in claims}
+
+    assert observed() == {"Acme/Widget": (0, stamp), "another/project": (5, None)}
+    # Replaying an older count on the same candidate clears the previous observation time.
+    assert github.apply_star_map([candidate], {repo: 3}) == 1
+    assert observed()["Acme/Widget"] == (3, None)
+    assert github.apply_star_map([candidate], snapshots) == 1
+    assert observed()["Acme/Widget"] == (0, stamp)
+
+
+@pytest.mark.parametrize(("stored", "count"), [("2", 2), ("2.00", 2), ("0.00", 0), (2.0, 2)])
+def test_saved_repo_count_keeps_its_item_receipt_in_verdicts_and_agent_json(stored, count):
+    observed = "2026-07-10T10:00:00Z"
+    repo = "example/widget"
+    item = _item("github", title="Widget", container=repo, url=f"https://github.com/{repo}",
+                 engagement={"stars": stored, "open_issues": "7.00", "comments": 3},
+                 metadata={"repo_counts_observed_at": observed})
+    report = _report(item)
+    report.ranked_candidates[0].metadata["github_stars"] = {repo: 99, "Example/Extra": "3e0"}
+    report = schema.report_from_dict(schema.to_dict(report))
+
+    calls = []
+
+    def refetch(original, key):
+        calls.append((original is not None, key))
+        return {"value": count + 1 if original else 3, "url": f"https://github.com/{repo if original else key}"}
+
+    original, extra = freshness.verify_report(report, refetchers={"github": refetch})
+    assert calls == [(True, "stars"), (False, "Example/Extra")]
+    assert (original.verdict, original.original_value, original.source_timestamp) == ("stale", count, observed)
+    assert (extra.verdict, extra.original_value, extra.source_timestamp) == ("current", 3, None)
+    exported = schema.to_agent_export(report)["results"][0]["engagement"]
+    assert exported == {"stars": count, "open_issues": 7, "comments": 3}
+    assert type(exported["stars"]) is int and type(exported["open_issues"]) is int
+    saved = schema.to_dict(report)
+    assert saved["items_by_source"]["github"][0]["engagement"]["stars"] == stored
+    assert saved["ranked_candidates"][0]["metadata"]["github_stars"]["Example/Extra"] == "3e0"
+
+
+def test_saved_star_count_and_comparison_keep_adjacent_integers_distinct():
+    count = 2**53 + 1
+    report = _report(_item("github", title="Widget", container="example/widget",
+                           url="https://github.com/example/widget", engagement={"stars": str(count)}))
+    cid = report.ranked_candidates[0].candidate_id
+    report.clusters = [schema.Cluster(cluster_id="tools", title="Tools", candidate_ids=[cid],
+                                      representative_ids=[cid], sources=["github"], score=1.0)]
+    report = schema.report_from_dict(schema.to_dict(report))
+    [verdict] = freshness.verify_report(report, refetchers={
+        "github": lambda item, key: {"value": count - 1, "url": item.url},
+    })
+    assert verdict.verdict == "stale" and verdict.original_value == count and verdict.current_value == count - 1
+    assert f"{count:,} stars" in render.render_compact(report)
+    assert render._aggregate_engagement("github", report.items_by_source["github"]) == f"{count:,}stars"
+    assert schema.to_agent_export(report)["clusters"][0]["engagement_total"] == count
+
+
+@pytest.mark.parametrize("show", [render.render_compact, render.render_for_html, render.render_brief])
+def test_freshness_table_separates_original_observation_from_new_evidence(show):
+    first = "2026-07-10T09:00:00Z"
+    second = "2026-07-12T13:00:02Z"
+    report = _report(_item("github", title="Widget", container="a/widget", url="https://github.com/a/widget",
+                           published_at="2026-07-01", engagement={"stars": 2},
+                           metadata={"repo_counts_observed_at": first}))
+    freshness.verify_report(report, refetchers={
+        "github": lambda item, key: {"value": 2, "url": item.url, "timestamp": second},
+    })
+    current = next(line for line in show(report).splitlines() if line.startswith("| **current**"))
+    _, claim, evidence, _ = current.strip("| ").split(" | ")
+    assert f"original source {first}" in claim
+    assert evidence == f"[{second}](https://github.com/a/widget)"
+
+    freshness.verify_report(report, allow_network=False)
+    missing = next(line for line in show(report).splitlines() if line.startswith("| **unsupported**"))
+    _, claim, evidence, _ = missing.strip("| ").split(" | ")
+    assert f"original source {first}" in claim
+    assert evidence == "No fresh evidence"
+
+
 def test_candidate_star_claims_dispatch_despite_non_github_primary_item():
     """Regression: star facts attached during post-rerank enrichment carried
     no claims because extraction read only item-level engagement, so a
@@ -1011,6 +1489,7 @@ def test_refetch_datum_accepts_repo_slug_datum_key(monkeypatch):
         "request",
         lambda _method, url, **_kwargs: seen_urls.append(url) or {
             "stargazers_count": 42,
+            "visibility": "public",
             "html_url": "https://github.com/a/b",
         },
     )
@@ -1110,6 +1589,130 @@ def test_slug_refetch_rejects_same_slug_different_event_id(monkeypatch):
     assert polymarket.refetch_datum(cached, "Yes") is not None
 
 
+def _ladder_event(questions_and_prices):
+    return {
+        "id": "77",
+        "slug": "ladder",
+        "title": "Ladder by...?",
+        "updatedAt": "2026-11-10T12:00:00Z",
+        "markets": [
+            {
+                "active": True,
+                "closed": False,
+                "question": question,
+                "liquidity": str(100 - index),
+                "outcomes": '["Yes", "No"]',
+                "outcomePrices": f'["{price}", "{round(1 - price, 3)}"]',
+            }
+            for index, (question, price) in enumerate(questions_and_prices)
+        ],
+    }
+
+
+_LONG_TAIL = "after the annual shareholder meeting held in Santa Clara in June 2027?"
+
+
+@pytest.mark.parametrize(
+    "questions, saved_names",
+    [
+        # The old name was cut at 40 characters and then lost its leading
+        # article, so it is shorter than 40 and no prefix of the new name.
+        pytest.param(
+            [
+                "The Nvidia board removes Jensen Huang by June 30, 2027?",
+                "The Nvidia board removes Jensen Huang by December 31, 2026?",
+            ],
+            ["Nvidia board removes Jensen Huang by", "Nvidia board removes Jensen Huang by"],
+            id="the-ladder",
+        ),
+        pytest.param(
+            [
+                "A successor to Jensen Huang is named by June 30, 2027?",
+                "Nvidia stock above 200 dollars on December 31, 2026?",
+            ],
+            ["successor to Jensen Huang is named by ", "Nvidia stock above 200 dollars on Decemb"],
+            id="a-and-plain",
+        ),
+        pytest.param(
+            [
+                "An Nvidia chief executive other than Jensen Huang by June 30, 2027?",
+                "An Nvidia chief executive other than Jensen Huang by December 31, 2026?",
+            ],
+            ["Nvidia chief executive other than Jen", "Nvidia chief executive other than Jen"],
+            id="an-ladder",
+        ),
+        # A question longer than the new limit is cut in both, at other places.
+        pytest.param(
+            [
+                "The Nvidia board announces a successor to Jensen Huang " + _LONG_TAIL,
+                "Jensen Huang announces his own successor as chief executive " + _LONG_TAIL,
+            ],
+            ["Nvidia board announces a successor t", "Jensen Huang announces his own successor"],
+            id="longer-than-the-new-limit",
+        ),
+        # Names the old "Will ..." rules produced are the names of today.
+        pytest.param(
+            [
+                "Will Arizona win the 2026 NCAA Tournament?",
+                "Will the Duke Blue Devils be a number 1 seed?",
+            ],
+            ["Arizona", "the Duke Blue Devils"],
+            id="will-subject",
+        ),
+        pytest.param(
+            [
+                "Will Jensen Huang step down?",
+                "Will Lisa Su step down?",
+            ],
+            ["Jensen", "Lisa"],
+            id="will-short-subject",
+        ),
+    ],
+)
+def test_polymarket_refetch_matches_every_name_the_old_shortener_saved(
+    monkeypatch, questions, saved_names
+):
+    prices = [0.32, 0.2]
+    item = _item(
+        "polymarket",
+        title="Ladder by...?",
+        url="https://polymarket.com/event/ladder",
+        metadata={
+            "event_id": "77",
+            "outcome_prices": [list(pair) for pair in zip(saved_names, prices)],
+        },
+    )
+    event = _ladder_event(list(zip(questions, prices)))
+    monkeypatch.setattr(polymarket.http, "request", lambda *_a, **_k: event)
+
+    verdicts = freshness.verify_report(_report(item))
+
+    assert [verdict.verdict for verdict in verdicts] == ["current", "current"]
+
+
+def test_polymarket_refetch_old_cut_name_reads_its_own_market(monkeypatch):
+    # Both old names are the same text; the second one is the second market.
+    saved = "Nvidia board removes Jensen Huang by"
+    item = _item(
+        "polymarket",
+        title="Ladder by...?",
+        url="https://polymarket.com/event/ladder",
+        metadata={"event_id": "77", "outcome_prices": [[saved, 0.32], [saved, 0.2]]},
+    )
+    event = _ladder_event(
+        [
+            ("The Nvidia board removes Jensen Huang by June 30, 2027?", 0.32),
+            ("The Nvidia board removes Jensen Huang by December 31, 2026?", 0.05),
+        ]
+    )
+    monkeypatch.setattr(polymarket.http, "request", lambda *_a, **_k: event)
+
+    verdicts = freshness.verify_report(_report(item))
+
+    assert [verdict.verdict for verdict in verdicts] == ["current", "stale"]
+    assert verdicts[1].current_value == 0.05
+
+
 def test_slug_refetch_fails_closed_without_any_event_identity(monkeypatch):
     """A synthetic PM<N> parse id carries no identity, so slug equality alone
     must not verify a claim; the refetch fails closed to unsupported."""
@@ -1128,3 +1731,77 @@ def test_slug_refetch_fails_closed_without_any_event_identity(monkeypatch):
     with pytest.raises(ValueError):
         polymarket.refetch_datum(cached, "Yes")
     assert calls == []  # fails closed before any network request
+
+
+def test_polymarket_refetch_matches_names_saved_with_the_old_forty_character_cut(monkeypatch):
+    # Reports saved before sub-market names were kept whole hold names cut at
+    # 40 characters, so sibling deadlines collapsed to one repeated name.
+    cut = "Jensen Huang announced resignation or re"
+    item = _item(
+        "polymarket",
+        title="Jensen Huang announced resignation or removal by...?",
+        url="https://polymarket.com/event/jensen-huang-out",
+        metadata={
+            "event_id": "77",
+            "outcome_prices": [[cut, 0.32], [cut, 0.2]],
+        },
+    )
+    event = {
+        "id": "77",
+        "slug": "jensen-huang-out",
+        "title": "Jensen Huang announced resignation or removal by...?",
+        "updatedAt": "2026-11-10T12:00:00Z",
+        "markets": [
+            {
+                "active": True,
+                "closed": False,
+                "question": "Jensen Huang announced resignation or removal by June 30, 2027?",
+                "liquidity": "100",
+                "outcomes": '["Yes", "No"]',
+                "outcomePrices": '["0.32", "0.68"]',
+            },
+            {
+                "active": True,
+                "closed": False,
+                "question": "Jensen Huang announced resignation or removal by December 31, 2026?",
+                "liquidity": "90",
+                "outcomes": '["Yes", "No"]',
+                "outcomePrices": '["0.2", "0.8"]',
+            },
+        ],
+    }
+    monkeypatch.setattr(polymarket.http, "request", lambda *_a, **_k: event)
+
+    verdicts = freshness.verify_report(_report(item))
+
+    assert [verdict.verdict for verdict in verdicts] == ["current", "current"]
+
+
+def test_polymarket_refetch_reads_a_repeated_subject_name_from_its_own_market(monkeypatch):
+    # A run saved while sibling brackets were all named by their subject holds
+    # "Waymo" three times. Each still reads its own bracket, now that the
+    # brackets carry their own labels.
+    item = _item(
+        "polymarket",
+        title="How many cities will Waymo operate in by December 31?",
+        url="https://polymarket.com/event/ladder",
+        metadata={
+            "event_id": "77",
+            "outcome_prices": [["Waymo", 0.79], ["Waymo", 0.12], ["Waymo", 0.046]],
+        },
+    )
+    event = _ladder_event(
+        [
+            ("Will Waymo operate in 12-15 cities on December 31 2026?", 0.79),
+            ("Will Waymo operate in 16-19 cities on December 31 2026?", 0.3),
+            ("Will Waymo operate in fewer than 12 cities on December 31 2026?", 0.046),
+        ]
+    )
+    for market, label in zip(event["markets"], ("12-15", "16-19", "<12")):
+        market["groupItemTitle"] = label
+    monkeypatch.setattr(polymarket.http, "request", lambda *_a, **_k: event)
+
+    verdicts = freshness.verify_report(_report(item))
+
+    assert [verdict.verdict for verdict in verdicts] == ["current", "stale", "current"]
+    assert verdicts[1].current_value == 0.3

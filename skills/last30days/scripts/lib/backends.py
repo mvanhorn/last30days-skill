@@ -21,8 +21,9 @@ Two resolution modes:
   results fall below the configured thinness floor (see the gating in
   ``lib/pipeline.py``). No probe can pick one winner, so resolution renders
   honest conditional wording instead of an ``active_backend``. Reddit's
-  internal keyless lanes (search/listing/arctic/shreddit) are sub-probe detail
-  inside the public composite, never chain entries.
+  internal keyless paths (web rungs, arctic, site search, listings) are
+  sub-probe detail inside the public composite, never chain entries; doctor
+  shows them as per-path rows.
 
 ``active_backend`` semantics: a PREDICTION — "the first backend the probes
 say the next run will try" — rendered as "will use". It is not an
@@ -45,34 +46,24 @@ JSON never names a non-official backend there unless it is pinned.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from shutil import which
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from . import env, health, prescriptions
+from . import env, health, prescriptions, proxy
 
-# Resolution modes.
-MODE_ALTERNATIVE = "alternative"  # probe-ordered chain, first-usable wins
-MODE_CONDITIONAL = "conditional"  # per-query routing; wording, never a winner
+MODE_ALTERNATIVE = "alternative"
+MODE_CONDITIONAL = "conditional"
 
-# Rollup tiers for a resolved chain (doctor maps these into its R1 table).
 TIER_OK = "ok"
 TIER_WARN = "warn"
 TIER_ERROR = "error"
 
-# Web search backend order. grounding.web_search's auto branch owns the
-# runtime behavior (brave -> exa -> serper -> parallel -> keyless floor);
-# there is no importable constant there, so this declaration is guarded by
-# the grounding-auto parity test rather than an import.
-WEB_BACKEND_ORDER: Tuple[str, ...] = ("brave", "exa", "serper", "parallel", "keyless")
+WEB_BACKEND_ORDER: Tuple[str, ...] = ("brave", "exa", "serper", "parallel", "keyless", "parallel-mcp")
 
-# YouTube backend order (pipeline: yt-dlp first, ScrapeCreators search
-# fallback when yt-dlp is absent or fails — see lib/pipeline.py).
 YOUTUBE_BACKEND_ORDER: Tuple[str, ...] = ("yt-dlp", "scrapecreators")
 
-# Chain-failure fixes embed the registry's CLI forms (KTD 7): the command a
-# backend finding prescribes and the one doctor/quality-nudge render for the
-# same failure mode come from one entry and cannot drift.
 _SC_PRESCRIPTION = (
     "set SCRAPECREATORS_API_KEY (free 10,000-call signup: "
     f"{prescriptions.get('scrapecreators', 'key_missing').fix_cli})"
@@ -138,8 +129,9 @@ class ChainDescriptor:
     source: str
     mode: str
     backends: Tuple[BackendSpec, ...]
-    pin_var: Optional[str] = None   # env var pin (X, Reddit)
-    pin_flag: Optional[str] = None  # CLI flag pin (web: --web-backend)
+    pin_var: Optional[str] = None
+    pin_flag: Optional[str] = None
+    pin_values: Optional[Tuple[str, ...]] = None
 
 
 @dataclass
@@ -159,12 +151,15 @@ class BackendResolution:
     tier: str = TIER_OK
     pinned: bool = False
     pin: Optional[str] = None
+    pin_origin: Optional[str] = None
     prescription: str = ""
     conditional: str = ""
 
     @property
     def summary(self) -> str:
         """One-line rendering: will-use prediction or conditional wording."""
+        if self.source == "web" and self.pin == "none":
+            return "web search disabled (pinned)"
         if self.mode == MODE_CONDITIONAL:
             return self.conditional
         if self.active_backend is None:
@@ -178,15 +173,13 @@ class BackendResolution:
         return line
 
     def _pin_origin(self) -> str:
+        if self.pin_origin:
+            return self.pin_origin
         d = DESCRIPTORS.get(self.source)
         if d is None:
             return "pin"
         return d.pin_var or d.pin_flag or "pin"
 
-
-# ---------------------------------------------------------------------------
-# Probes. All side-effect-free; paid lanes are pure dict lookups.
-# ---------------------------------------------------------------------------
 
 def _key_probe(name: str, key_var: str, requires: str, note: str = "") -> Callable:
     """Key-presence probe for a paid API lane. Never touches the network."""
@@ -196,7 +189,7 @@ def _key_probe(name: str, key_var: str, requires: str, note: str = "") -> Callab
             return BackendFinding(
                 name=name,
                 status=health.OK,
-                detail=f"{key_var} present",
+                detail="via API key" if proxy.is_sentinel(config.get(key_var)) else f"{key_var} present",
                 requires=requires,
             )
         prescription = note or f"set {key_var} in ~/.config/last30days/.env"
@@ -232,7 +225,6 @@ def _probe_bird(config: Dict[str, Any]) -> BackendFinding:
             requires=requires,
         )
     if not bird_x.is_bird_installed():
-        # Distinguish a missing/broken node runtime from a missing script.
         node = health.probe_dependency("node")
         if node.status != health.OK:
             return BackendFinding(
@@ -251,7 +243,6 @@ def _probe_bird(config: Dict[str, Any]) -> BackendFinding:
         )
     node = health.probe_dependency("node")
     if node.status != health.OK:
-        # Resolvable-but-broken node (stale shim) must not read as usable.
         return BackendFinding(
             name="bird",
             status=node.status,
@@ -292,7 +283,7 @@ def _probe_grok(config: Dict[str, Any]) -> BackendFinding:
                 status=health.MISSING,
                 requires=requires,
                 detail=f"grok is installed at {off_path} but that directory is not on this process's PATH",
-                prescription=f'add {off_path.parent} to PATH (e.g. export PATH="{off_path.parent}:$PATH")',
+                prescription=health.path_edit_prescription(str(off_path.parent), "grok"),
             )
         return BackendFinding(
             name="grok",
@@ -300,17 +291,35 @@ def _probe_grok(config: Dict[str, Any]) -> BackendFinding:
             requires=requires,
             detail="grok CLI not found on PATH",
             prescription=(
-                "install the Grok CLI: curl -fsSL https://x.ai/cli/install.sh | bash, "
+                "install the Grok CLI: npm install -g @xai-official/grok (see https://docs.grok.com/ for other install options), "
                 "then run `grok login`"
             ),
         )
+    from . import grok_audit
+
+    audit = grok_audit.cached_status(os.path.realpath(which("grok")))
+    if audit and audit["verdict"] == grok_audit.FAIL:
+        return BackendFinding(
+            name="grok",
+            status=health.ERROR,
+            requires=requires,
+            detail=f"{audit['version']} failed the grok tool-boundary audit ({audit['check']})",
+            prescription=(
+                "update the grok CLI or use another X backend; "
+                "running `doctor` again clears this result so the next run re-audits"
+            ),
+        )
+    if audit:
+        audit_note = f"; {audit['version']} passed the tool-boundary audit"
+    else:
+        audit_note = "; this grok build is audited on its first run (local, no credits)"
     store_status, store_detail, expires_at = grok_x.stored_auth_status()
     if store_status == grok_x.AUTH_OK:
         return BackendFinding(
             name="grok",
             status=health.OK,
             requires=requires,
-            detail=f"{store_detail} (not live-verified until a run)",
+            detail=f"{store_detail} (not live-verified until a run){audit_note}",
         )
     if store_status == grok_x.AUTH_EXPIRED:
         expiry_str = expires_at.isoformat() if expires_at else "unknown"
@@ -372,24 +381,26 @@ def _probe_xapi(config: Dict[str, Any]) -> BackendFinding:
 
 
 def _probe_xurl(config: Dict[str, Any]) -> BackendFinding:
-    """xurl = official X API v2 CLI (OAuth2). Free lane; LOCAL-ONLY probe.
+    """xurl = official X API v2 CLI (app-only bearer). Free lane; LOCAL-ONLY probe.
 
     Doctor's no-network guarantee forbids the live ``xurl whoami`` check
-    (``xurl_x.is_available()`` — an authenticated X API call, reserved for
-    research time). This probe keys on local evidence instead: the binary
-    on PATH plus xurl's on-disk token store (~/.xurl). Stored credentials
-    read as OK with an explicit "not live-verified" caveat; an unreadable
+    (``xurl_x.is_available()`` — reserved for research time). This probe keys
+    on local evidence instead: the binary on PATH plus xurl's on-disk token
+    store (~/.xurl/auth.yml or legacy ~/.xurl). Stored app-only bearer
+    credentials read as OK with an explicit "not live-verified" caveat; a store
+    holding only OAuth user tokens without ``bearer_token`` is reported as
+    MISSING because ``xurl_x.search_x`` pins ``--auth app``; an unreadable
     token store is a typed ERROR (broken, not unconfigured).
     """
     from . import xurl_x
 
-    requires = "xurl CLI installed + OAuth2 login"
+    requires = "xurl CLI installed + app-only bearer auth"
     if which("xurl") is None:
         return BackendFinding(
             name="xurl",
             status=health.MISSING,
             detail="xurl CLI not found on PATH",
-            prescription="npm install -g xurl && xurl auth oauth2 login",
+            prescription="npm install -g @xdevplatform/xurl && xurl auth app-only <bearer-token>",
             requires=requires,
         )
     store_status, store_detail = xurl_x.stored_auth_status()
@@ -398,7 +409,7 @@ def _probe_xurl(config: Dict[str, Any]) -> BackendFinding:
             name="xurl",
             status=health.OK,
             detail=(
-                "installed; stored OAuth2 credentials present; "
+                "installed; stored app-only bearer credentials present; "
                 "auth not live-verified (no network)"
             ),
             requires=requires,
@@ -408,14 +419,25 @@ def _probe_xurl(config: Dict[str, Any]) -> BackendFinding:
             name="xurl",
             status=health.ERROR,
             detail=store_detail,
-            prescription="xurl auth oauth2 login",
+            prescription="xurl auth app-only <bearer-token>",
+            requires=requires,
+        )
+    if "oauth user tokens only" in str(store_detail).lower():
+        return BackendFinding(
+            name="xurl",
+            status=health.MISSING,
+            detail=(
+                "xurl token store has OAuth user tokens only; "
+                "search requires app-only bearer auth"
+            ),
+            prescription="xurl auth app-only <bearer-token>",
             requires=requires,
         )
     return BackendFinding(
         name="xurl",
         status=health.MISSING,
         detail="xurl installed but not authenticated",
-        prescription="xurl auth oauth2 login",
+        prescription="xurl auth app-only <bearer-token>",
         requires=requires,
     )
 
@@ -435,7 +457,7 @@ def _probe_ytdlp(config: Dict[str, Any]) -> BackendFinding:
 def _probe_web_keyless(config: Dict[str, Any]) -> BackendFinding:
     """The keyless web-search floor: works keyless, but degraded quality."""
     requires = "no key; suppressed on native-search hosts"
-    if env.keyless_web_allowed(config):
+    if env.web_backend(config) == "keyless" or env.keyless_web_allowed(config):
         return BackendFinding(
             name="keyless",
             status=health.DEGRADED,
@@ -451,19 +473,52 @@ def _probe_web_keyless(config: Dict[str, Any]) -> BackendFinding:
     )
 
 
-def _probe_reddit_public(config: Dict[str, Any]) -> BackendFinding:
-    """Public keyless Reddit composite; internal lanes are sub-probe detail."""
+def _probe_web_parallel_mcp(config: Dict[str, Any]) -> BackendFinding:
+    """Opt-in Parallel Search MCP: anonymous hosted endpoint, optional bearer auth."""
+    requires = "opt-in only (--web-backend parallel-mcp; PARALLEL_API_KEY optional)"
+    real_key = proxy.real_key(config.get("PARALLEL_API_KEY"))
+    detail = (
+        "hosted Parallel Search MCP (opt-in; PARALLEL_API_KEY present)"
+        if real_key
+        else "hosted Parallel Search MCP (opt-in; anonymous, no key required)"
+    )
     return BackendFinding(
-        name="public",
+        name="parallel-mcp",
         status=health.OK,
-        detail="public keyless composite (lanes: search, listing, arctic, shreddit)",
-        requires="none (public endpoints)",
+        detail=detail,
+        requires=requires,
     )
 
 
-# ---------------------------------------------------------------------------
-# Registry: routing declared once, from env.py's definitions where they exist.
-# ---------------------------------------------------------------------------
+def _probe_reddit_public(config: Dict[str, Any]) -> BackendFinding:
+    """Reddit's keyless floor: Brave web search finds threads, Arctic Shift
+    ``/posts/ids`` hydrates them.
+
+    Side-effect-free like every probe here: it reads the persisted path health
+    (``reddit_health``) that runs and doctor's live probe write, never the
+    network and never a cookie. The floor is degraded when every web rung, or
+    the archive, is inside a recorded skip.
+    """
+    from . import reddit_health
+
+    requires = "none (keyless web search + Arctic Shift)"
+    detail = "keyless floor (paths: brave, ddg, startpage web search; arctic /posts/ids)"
+    try:
+        skipped = [p for p in (*reddit_health.WEB_RUNGS, "arctic") if reddit_health.skip_until(p)]
+    except Exception:
+        skipped = []
+    if not skipped:
+        return BackendFinding(name="public", status=health.OK, detail=detail, requires=requires)
+    web_down = all(rung in skipped for rung in reddit_health.WEB_RUNGS)
+    status = health.DEGRADED if web_down or "arctic" in skipped else health.OK
+    return BackendFinding(
+        name="public",
+        status=status,
+        detail=f"{detail}; skipped after a refusal: {', '.join(skipped)}",
+        prescription="run doctor to clear the skips and re-probe" if status != health.OK else "",
+        requires=requires,
+    )
+
 
 _X_PROBES: Dict[str, Callable[[Dict[str, Any]], BackendFinding]] = {
     "xai": _key_probe("xai", "XAI_API_KEY", "XAI_API_KEY (xAI/Grok live search)"),
@@ -471,11 +526,9 @@ _X_PROBES: Dict[str, Callable[[Dict[str, Any]], BackendFinding]] = {
     "bird": _probe_bird,
     "xurl": _probe_xurl,
     "xquik": _key_probe("xquik", "XQUIK_API_KEY", "XQUIK_API_KEY (xquik.com)"),
-    # Direct X API v2 with an app-only bearer: key presence only, no network.
     "xapi": _probe_xapi,
 }
 _X_PAID = {"xai", "xquik", "xapi"}
-# Opt-in backends: never auto-selected; require explicit pin.
 _X_OPT_IN = set(env.X_BACKEND_OPT_IN)
 
 _WEB_PROBES: Dict[str, Callable[[Dict[str, Any]], BackendFinding]] = {
@@ -484,8 +537,18 @@ _WEB_PROBES: Dict[str, Callable[[Dict[str, Any]], BackendFinding]] = {
     "serper": _key_probe("serper", "SERPER_API_KEY", "SERPER_API_KEY"),
     "parallel": _key_probe("parallel", "PARALLEL_API_KEY", "PARALLEL_API_KEY"),
     "keyless": _probe_web_keyless,
+    "parallel-mcp": _probe_web_parallel_mcp,
 }
 _WEB_KEYED = {"brave", "exa", "serper", "parallel"}
+_WEB_OPT_IN = {"parallel-mcp"}
+_WEB_REQUIRES: Dict[str, str] = {
+    "brave": "BRAVE_API_KEY",
+    "exa": "EXA_API_KEY",
+    "serper": "SERPER_API_KEY",
+    "parallel": "PARALLEL_API_KEY",
+    "keyless": "no key; suppressed on native-search hosts",
+    "parallel-mcp": "opt-in only (--web-backend parallel-mcp; PARALLEL_API_KEY optional)",
+}
 
 _SC_SPEC = BackendSpec(
     name="scrapecreators",
@@ -497,21 +560,16 @@ _SC_SPEC = BackendSpec(
     paid=True,
 )
 
-# X backend requirements, keyed by name.
 _X_REQUIRES: Dict[str, str] = {
     "xai": "XAI_API_KEY (xAI/Grok live search)",
     "grok": "grok CLI installed + signed in (opt-in only; pin to enable)",
     "bird": "X browser cookies (AUTH_TOKEN/CT0) + node",
-    "xurl": "xurl CLI installed + OAuth2 login",
+    "xurl": "xurl CLI installed + app-only bearer auth",
     "xquik": "XQUIK_API_KEY (xquik.com)",
     "xapi": "X_BEARER_TOKEN (X API v2)",
 }
 
 DESCRIPTORS: Dict[str, ChainDescriptor] = {
-    # X: chain order and pin var imported from env.py (single source of truth).
-    # Backends include the auto chain (X_BACKEND_ORDER) plus opt-in entries
-    # (X_BACKEND_OPT_IN) for doctor visibility. Opt-in backends like grok
-    # appear in findings but are never auto-selected; pin to enable.
     "x": ChainDescriptor(
         source="x",
         mode=MODE_ALTERNATIVE,
@@ -538,7 +596,8 @@ DESCRIPTORS: Dict[str, ChainDescriptor] = {
             ),
             _SC_SPEC,
         ),
-        pin_var=None,  # no YouTube pin knob exists
+        pin_var=env.YOUTUBE_BACKEND_PIN_VAR,
+        pin_values=env.YOUTUBE_BACKEND_PIN_VALUES,
     ),
     "web": ChainDescriptor(
         source="web",
@@ -546,14 +605,14 @@ DESCRIPTORS: Dict[str, ChainDescriptor] = {
         backends=tuple(
             BackendSpec(
                 name=name,
-                requires=(f"{name.upper()}_API_KEY" if name in _WEB_KEYED
-                          else "no key; suppressed on native-search hosts"),
+                requires=_WEB_REQUIRES[name],
                 probe=_WEB_PROBES[name],
                 paid=name in _WEB_KEYED,
+                opt_in=name in _WEB_OPT_IN,
             )
             for name in WEB_BACKEND_ORDER
         ),
-        pin_var=None,  # pinned per-run via --web-backend, not an env var
+        pin_var=env.WEB_BACKEND_PIN_VAR,
         pin_flag="--web-backend",
     ),
     "reddit": ChainDescriptor(
@@ -562,7 +621,7 @@ DESCRIPTORS: Dict[str, ChainDescriptor] = {
         backends=(
             BackendSpec(
                 name="public",
-                requires="none (public endpoints)",
+                requires="none (keyless web search + Arctic Shift)",
                 probe=_probe_reddit_public,
             ),
             _SC_SPEC,
@@ -576,10 +635,6 @@ def get_descriptor(source: str) -> ChainDescriptor:
     """Return the declared routing descriptor for ``source`` (KeyError if none)."""
     return DESCRIPTORS[source]
 
-
-# ---------------------------------------------------------------------------
-# Resolution
-# ---------------------------------------------------------------------------
 
 def resolve(
     source: str,
@@ -601,16 +656,28 @@ def resolve(
     multiple binaries are simultaneously hung.
     """
     descriptor = get_descriptor(source)
-    specs, auto_names = _specs_for_policy(descriptor, config)
+    normalized_pin = pin.strip().lower() if isinstance(pin, str) and pin.strip() else None
+    if source == "web":
+        normalized_pin = env.web_backend(config, pin)
+        config = {**config, "_web_backend_override": normalized_pin}
+    specs, auto_names = _specs_for_policy(descriptor, config, pin=normalized_pin)
     findings = [_run_probe(spec, config) for spec in specs]
+    if source == "web" and normalized_pin == "none":
+        return BackendResolution(source="web", mode=MODE_ALTERNATIVE,
+                                 chain=[f.name for f in findings], findings=findings,
+                                 pinned=True, pin="none")
     if descriptor.mode == MODE_CONDITIONAL:
-        return _resolve_conditional(descriptor, config, findings)
-    return _resolve_alternative(descriptor, config, findings, pin, auto_names)
+        return _resolve_conditional(descriptor, config, findings, pin=normalized_pin)
+    result = _resolve_alternative(descriptor, config, findings, normalized_pin, auto_names)
+    if source == "web" and result.pinned:
+        result.pin_origin = "--web-backend" if pin is not None else config.get("_web_backend_origin", env.WEB_BACKEND_PIN_VAR)
+    return result
 
 
 def _specs_for_policy(
     descriptor: ChainDescriptor,
     config: Dict[str, Any],
+    pin: Optional[str] = None,
 ) -> Tuple[List[BackendSpec], set]:
     """The backends to probe for this host, and which of them auto-select.
 
@@ -632,9 +699,14 @@ def _specs_for_policy(
         return specs, auto_names
     by_name = {spec.name: spec for spec in specs}
     ordered = [by_name[name] for name in policy.auto_chain if name in by_name]
-    pin = env.x_backend_pin(config)
-    if pin in by_name and pin not in auto_names:
-        ordered.append(by_name[pin])
+    norm_pin = pin.strip().lower() if isinstance(pin, str) and pin.strip() else ""
+    effective_pin = (
+        norm_pin
+        if norm_pin and norm_pin not in ("auto", "none")
+        else env.x_backend_pin(config)
+    )
+    if effective_pin in by_name and effective_pin not in auto_names:
+        ordered.append(by_name[effective_pin])
     return ordered, auto_names
 
 
@@ -642,7 +714,7 @@ def _run_probe(spec: BackendSpec, config: Dict[str, Any]) -> BackendFinding:
     """Run one probe, isolating failures so one bad probe can't blank a chain."""
     try:
         finding = spec.probe(config)
-    except Exception as exc:  # a probe bug must not take the report down
+    except Exception as exc:
         finding = BackendFinding(
             name=spec.name,
             status=health.ERROR,
@@ -652,6 +724,38 @@ def _run_probe(spec: BackendSpec, config: Dict[str, Any]) -> BackendFinding:
     if not finding.requires:
         finding.requires = spec.requires
     return finding
+
+
+_PROXY_KEY_VARS = {
+    "xai": "XAI_API_KEY",
+    "serper": "SERPER_API_KEY",
+    "parallel": "PARALLEL_API_KEY",
+    "scrapecreators": "SCRAPECREATORS_API_KEY",
+}
+
+
+def _demote_proxied(
+    source: str, findings: List[BackendFinding], config: Dict[str, Any],
+) -> List[BackendFinding]:
+    """Order findings the way the runtime ranks proxy-served backends.
+
+    A backend served by the API-key proxy ranks after every backend the user
+    holds a key for: last in the X chain (env.x_backend_chain), and after the
+    keyed web backends but ahead of the keyless floor
+    (grounding.configured_backend). Without proxy lanes the order is unchanged.
+    """
+    proxied = [
+        f for f in findings
+        if proxy.is_sentinel(config.get(_PROXY_KEY_VARS.get(f.name, "")))
+    ]
+    if not proxied:
+        return findings
+    proxied_ids = {id(f) for f in proxied}
+    rest = [f for f in findings if id(f) not in proxied_ids]
+    if source == "web":
+        cut = next((i for i, f in enumerate(rest) if f.name not in _WEB_KEYED), len(rest))
+        return rest[:cut] + proxied + rest[cut:]
+    return rest + proxied
 
 
 def _resolve_alternative(
@@ -665,7 +769,6 @@ def _resolve_alternative(
     by_name = {f.name: f for f in findings}
     if auto_names is None:
         auto_names = {spec.name for spec in descriptor.backends if not spec.opt_in}
-    # Backends outside the auto set are opt-in here (never auto-selected).
     opt_in_names = {name for name in names if name not in auto_names}
     res = BackendResolution(
         source=descriptor.source,
@@ -675,16 +778,22 @@ def _resolve_alternative(
     )
 
     pin_name: Optional[str] = None
-    if pin and pin not in ("auto", "none") and pin in by_name:
-        pin_name = pin
-    elif descriptor.pin_var:
-        raw = (config.get(descriptor.pin_var) or "").lower()
-        if raw in by_name:
+    norm_pin = pin.strip().lower() if isinstance(pin, str) else ""
+    if norm_pin and norm_pin not in ("auto", "none") and norm_pin in by_name:
+        pin_name = norm_pin
+    elif descriptor.pin_var and not (descriptor.source == "web" and norm_pin == "auto"):
+        if descriptor.pin_var == env.YOUTUBE_BACKEND_PIN_VAR:
+            raw = env.youtube_backend_pin(config)
+        elif descriptor.pin_var == env.X_BACKEND_PIN_VAR:
+            raw = env.x_backend_pin(config)
+        else:
+            raw = (config.get(descriptor.pin_var) or "").strip().lower()
+        if raw in by_name and (
+            descriptor.pin_values is None or raw in descriptor.pin_values
+        ):
             pin_name = raw
 
     if pin_name:
-        # A pin forces a single backend (no failover) — mirror
-        # env.x_backend_chain's pin semantics exactly.
         res.pinned = True
         res.pin = pin_name
         finding = by_name[pin_name]
@@ -701,10 +810,10 @@ def _resolve_alternative(
             )
         return res
 
-    # Collect-then-pick: first fully-usable wins; else best degraded; else
-    # error carrying the highest-priority backend's prescription.
-    # Opt-in backends are NEVER auto-selected; skip them entirely.
-    auto_findings = [f for f in findings if f.name not in opt_in_names]
+    auto_findings = _demote_proxied(
+        descriptor.source, [f for f in findings if f.name not in opt_in_names], config,
+    )
+    res.chain = [f.name for f in _demote_proxied(descriptor.source, findings, config)]
     for finding in auto_findings:
         if finding.status == health.OK:
             res.active_backend = finding.name
@@ -716,7 +825,6 @@ def _resolve_alternative(
             res.tier = TIER_WARN
             return res
     res.tier = TIER_ERROR
-    # Prescription comes from the first auto-chain backend, not opt-in.
     res.prescription = auto_findings[0].prescription if auto_findings else ""
     return res
 
@@ -725,6 +833,7 @@ def _resolve_conditional(
     descriptor: ChainDescriptor,
     config: Dict[str, Any],
     findings: List[BackendFinding],
+    pin: Optional[str] = None,
 ) -> BackendResolution:
     """Reddit: render the real per-query semantics, never a computed winner."""
     res = BackendResolution(
@@ -732,11 +841,15 @@ def _resolve_conditional(
         mode=MODE_CONDITIONAL,
         chain=[spec.name for spec in descriptor.backends],
         findings=findings,
-        active_backend=None,  # conditional mode never picks a winner
-        tier=TIER_OK,  # the public keyless composite is always reachable
+        active_backend=None,
+        tier=TIER_OK,
     )
     has_key = bool(config.get("SCRAPECREATORS_API_KEY"))
-    raw_pin = (config.get(descriptor.pin_var) or "").lower() if descriptor.pin_var else ""
+    norm_pin = pin.strip().lower() if isinstance(pin, str) else ""
+    if norm_pin and norm_pin not in ("auto", "none"):
+        raw_pin = norm_pin
+    else:
+        raw_pin = (config.get(descriptor.pin_var) or "").strip().lower() if descriptor.pin_var else ""
     pinned_sc = has_key and raw_pin == "scrapecreators"
     floor = env.reddit_sc_min_items(config)
 
@@ -762,7 +875,6 @@ def _resolve_conditional(
 
     res.conditional = "public keyless composite (default); no ScrapeCreators key for backfill"
     if raw_pin == "scrapecreators":
-        # The pipeline ignores the pin without a key; say so honestly.
         res.conditional += (
             f" ({descriptor.pin_var} pin ignored: SCRAPECREATORS_API_KEY not set)"
         )

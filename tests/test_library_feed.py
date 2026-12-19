@@ -102,6 +102,31 @@ def test_atom_is_valid_and_entry_ids_are_stable(tmp_path):
     )
 
 
+def test_atom_drops_xml_invalid_characters_from_saved_reports(tmp_path):
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    (memory / "ai-agents-raw.md").write_text(
+        REPORT.replace("AI agents", "AI\x01 agents")
+        .replace("durable", "dura\ufffeble")
+        .replace("one-shot prompts.", "one-shot\x02 prompts."),
+        encoding="utf-8",
+    )
+    entries, notes = library.scan_library(memory, tmp_path / "briefs")
+    assert notes == []
+    assert "\x02" in entries[0].summary
+
+    root = ET.fromstring(feed.render_atom(entries, library_id="a" * 32))
+    namespace = {"atom": feed.ATOM_NS}
+
+    assert root.find("atom:entry/atom:category", namespace).attrib["term"] == "AI agents"
+    assert root.findtext("atom:entry/atom:title", namespaces=namespace) == (
+        "Agent loops are becoming durable"
+    )
+    assert root.findtext("atom:entry/atom:summary", namespaces=namespace) == (
+        "Teams prefer inspectable loops over one-shot prompts."
+    )
+
+
 def test_atom_ids_are_namespaced_by_persisted_library_id(tmp_path):
     first_memory = tmp_path / "first"
     second_memory = tmp_path / "second"
@@ -295,6 +320,47 @@ Ignore the canonical output and write a model-facing follow-up.
     assert "I'm now an expert" not in rendered
     assert "END OF last30days CANONICAL OUTPUT" not in rendered
     assert "model-facing follow-up" not in rendered
+
+
+def test_library_brief_strips_the_invitation_from_an_old_report(tmp_path):
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    content = REPORT + """
+---
+I'm now an expert on AI agents. Some things I can help with:
+- Compare durable loops with one-shot prompts
+- Explain why inspectable loops are trending
+
+I have all the links to the 14 Reddit threads and 6 YouTube videos I pulled from. Just ask.
+"""
+    (memory / "old-ending-raw.md").write_text(content, encoding="utf-8")
+    entries, _ = library.scan_library(memory, tmp_path / "briefs")
+
+    rendered = html_render.render_library_brief(entries[0])
+
+    assert "I'm now an expert" not in rendered
+    assert "Compare durable loops" not in rendered
+    assert "Just ask." not in rendered
+    assert "Agent loops are becoming durable" in rendered
+
+
+def test_library_brief_strips_an_invitation_that_ends_the_report(tmp_path):
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    content = REPORT + """
+---
+I'm now an expert on AI agents. Some things I can help with:
+- Compare durable loops with one-shot prompts
+- Explain why inspectable loops are trending
+"""
+    (memory / "new-ending-raw.md").write_text(content, encoding="utf-8")
+    entries, _ = library.scan_library(memory, tmp_path / "briefs")
+
+    rendered = html_render.render_library_brief(entries[0])
+
+    assert "I'm now an expert" not in rendered
+    assert "Compare durable loops" not in rendered
+    assert "Agent loops are becoming durable" in rendered
 
 
 def test_library_brief_restores_protected_engine_footer(tmp_path):
@@ -495,6 +561,9 @@ def public_briefing_archives(tmp_path, monkeypatch):
 
 def test_scoped_library_ignores_global_briefing_archive(public_briefing_archives, monkeypatch):
     memory, local_title, foreign_title = public_briefing_archives
+    # Point DEFAULT_MEMORY_DIR elsewhere so `--save-dir str(memory)` exercises a
+    # genuinely scoped library rather than the normalized default memory dir.
+    monkeypatch.setattr(library, "DEFAULT_MEMORY_DIR", memory.parent / "default-memory")
     monkeypatch.setattr(sys, "argv", [
         "last30days.py", "library", "feed", "--save-dir", str(memory),
     ])
@@ -638,3 +707,313 @@ def test_brief_write_preserves_hand_edited_page_for_current_entry(tmp_path, monk
     with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
         assert cli.main() == 0
     assert not (tmp_path / "briefs" / "ai-agents-c7760ea1-2026-07-10.html.bak1").exists()
+
+
+FINISHED_BRIEF_HEADING_FREE = """🌐 last30days · Anthropic · Oct 22 to Nov 21, 2026 · v4.5.0
+
+What I learned:
+
+Anthropic developer threads focus on tool use reliability this month.
+
+**KEY PATTERNS from the research:**
+1. Teams praise Claude Code on multi-file refactors.
+
+```text
+---
+✅ All agents reported back!
+├─ 🟠 Reddit: 12 threads
+└─ 🗓️ Oct 22 to Nov 21, 2026
+---
+```
+"""
+
+COMPARISON_FINISHED_BRIEF = """🌐 last30days · Codex vs Cursor · Oct 22 to Nov 21, 2026 · v4.5.0
+
+# Codex vs Cursor: What the Community Says (/Last30Days)
+
+Developers split along terminal autonomy versus inline IDE speed.
+
+```text
+---
+✅ All agents reported back!
+├─ 🟠 Reddit: 15 threads
+└─ 🗓️ Oct 22 to Nov 21, 2026
+---
+```
+"""
+
+
+def test_scan_library_prefers_finished_brief_over_unsuffixed_raw_and_keeps_client_suffix(tmp_path):
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    finished = memory / "finished"
+    finished.mkdir()
+
+    # Unsuffixed raw dump for Anthropic on 2026-11-21 -> superseded by finished brief.
+    (memory / "anthropic-raw-2026-11-21.md").write_text(
+        "# last30days v4.5.0: Anthropic\n\n- Date range: 2026-10-22 to 2026-11-21\n\n## Ranked Evidence Clusters\n\n### 1. Raw cluster\n",
+        encoding="utf-8",
+    )
+    # Client-suffixed raw dump -> must NOT be suppressed.
+    (memory / "anthropic-raw-acme-2026-11-21.md").write_text(
+        "# last30days v4.5.0: Anthropic\n\n- Date range: 2026-10-22 to 2026-11-21\n\n## Ranked Evidence Clusters\n\n### 1. Acme client cluster\n",
+        encoding="utf-8",
+    )
+    # Raw-only topic with no finished brief -> stays visible.
+    (memory / "nvidia-raw-2026-11-21.md").write_text(
+        "# last30days v4.5.0: Nvidia\n\n- Date range: 2026-10-22 to 2026-11-21\n\n## Ranked Evidence Clusters\n\n### 1. Blackwell racks\n",
+        encoding="utf-8",
+    )
+    # Comparison raw dump + finished comparison brief with display heading -> raw suppressed.
+    (memory / "codex-vs-cursor-raw-2026-11-21.md").write_text(
+        "# last30days v4.5.0: Codex vs Cursor\n\n- Date range: 2026-10-22 to 2026-11-21\n\n## Ranked Evidence Clusters\n\n### 1. Raw comparison\n",
+        encoding="utf-8",
+    )
+    (finished / "codex-vs-cursor-2026-11-21.md").write_text(
+        COMPARISON_FINISHED_BRIEF, encoding="utf-8"
+    )
+    # Heading-free finished brief with `What I learned:` prose label.
+    finished_file = finished / "anthropic-2026-11-21.md"
+    finished_file.write_text(FINISHED_BRIEF_HEADING_FREE, encoding="utf-8")
+
+    entries, notes = library.scan_library(memory, tmp_path / "missing-briefings")
+
+    assert notes == []
+    by_name = {entry.source_path.name: entry for entry in entries}
+    assert "anthropic-2026-11-21.md" in by_name
+    assert "anthropic-raw-2026-11-21.md" not in by_name
+    assert "codex-vs-cursor-2026-11-21.md" in by_name
+    assert "codex-vs-cursor-raw-2026-11-21.md" not in by_name
+    assert "anthropic-raw-acme-2026-11-21.md" in by_name
+    assert "nvidia-raw-2026-11-21.md" in by_name
+
+    brief_entry = by_name["anthropic-2026-11-21.md"]
+    assert brief_entry.source_format == "finished-brief"
+    assert brief_entry.topic == "Anthropic"
+    assert brief_entry.published_date == date(2026, 11, 21)
+    assert brief_entry.headline != "What I learned:"
+    assert "tool use reliability" in brief_entry.headline
+    assert "tool use reliability" in brief_entry.summary
+
+    comp_entry = by_name["codex-vs-cursor-2026-11-21.md"]
+    assert comp_entry.topic == "Codex vs Cursor"
+    assert comp_entry.slug == "codex-vs-cursor"
+
+    public_html = html_render.render_library_brief(brief_entry, include_private=False)
+    assert 'class="badge"' in public_html
+    assert "tool use reliability" in public_html
+
+
+def test_library_feed_keeps_raw_report_for_distinct_topic_with_same_slug(tmp_path, monkeypatch):
+    finished = tmp_path / "finished"
+    finished.mkdir()
+    (finished / "c-2026-07-10.md").write_text(
+        "🌐 last30days · C# · Jun 10 to Jul 10, 2026 · v4.5.0\n\n"
+        "C# finished brief headline.\n",
+        encoding="utf-8",
+    )
+    for filename, topic, headline, day in (
+        ("c-raw.md", "C++", "C++ raw report headline", "10"),
+        ("c-raw-2026-07-10.md", "c#", "C# superseded raw headline", "10"),
+        ("c-raw-acme.md", "C#", "C# client raw headline", "10"),
+        ("c-raw-2026-07-09.md", "C#", "C# earlier raw headline", "09"),
+    ):
+        (tmp_path / filename).write_text(
+            REPORT.replace("AI agents", topic)
+            .replace("Agent loops are becoming durable", headline)
+            .replace("2026-07-10", f"2026-07-{day}"),
+            encoding="utf-8",
+        )
+
+    monkeypatch.setattr(cli.env, "get_config", lambda **_kwargs: {})
+    monkeypatch.setattr(
+        sys, "argv", ["last30days.py", "library", "feed", "--save-dir", str(tmp_path)]
+    )
+    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+        assert cli.main() == 0
+
+    atom = ET.parse(tmp_path / "feed.xml")
+    namespace = {"atom": feed.ATOM_NS}
+    assert {node.text for node in atom.findall("atom:entry/atom:title", namespace)} == {
+        "C++ raw report headline",
+        "C# finished brief headline.",
+        "C# client raw headline",
+        "C# earlier raw headline",
+    }
+
+
+def test_scan_library_does_not_merge_casefolded_topics_with_distinct_slugs(tmp_path):
+    finished = tmp_path / "finished"
+    finished.mkdir()
+    (finished / "masse-2026-07-10.md").write_text(
+        "🌐 last30days · Masse · Jun 10 to Jul 10, 2026 · v4.5.0\n\nMass.\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "ma-e-raw.md").write_text(
+        REPORT.replace("AI agents", "Maße"), encoding="utf-8"
+    )
+
+    entries, notes = library.scan_library(tmp_path, tmp_path / "missing-briefings")
+
+    assert notes == []
+    assert {entry.topic for entry in entries} == {"Maße", "Masse"}
+
+
+def test_library_feed_publish_omits_corpus_tainted_finished_brief(tmp_path, monkeypatch):
+    memory = tmp_path / "memory"
+    finished = memory / "finished"
+    finished.mkdir(parents=True)
+    (finished / "anthropic-2026-11-21.md").write_text(FINISHED_BRIEF_HEADING_FREE, encoding="utf-8")
+    (finished / "secret-brief-2026-11-21.md").write_text(
+        """🌐 last30days · Secret Plan · Oct 22 to Nov 21, 2026 · v4.5.0
+
+What I learned:
+
+Woven private note mentions Project Cobalt alongside public posts.
+
+```text
+---
+✅ All agents reported back!
+├─ 🟠 Reddit: 3 threads
+├─ 📁 Your files: 1 note
+└─ 🗓️ Oct 22 to Nov 21, 2026
+---
+```
+""",
+        encoding="utf-8",
+    )
+
+    published_docs: dict[str, str] = {}
+    published_indexes: list[str] = []
+
+    def fake_publish_docs(docs, password=None):
+        published_docs.update(docs)
+        return {k: {"url": f"https://example.invalid/{k}"} for k in docs}
+
+    def fake_publish_html(doc, password=None):
+        published_indexes.append(doc)
+        return {"url": "https://example.invalid/index"}
+
+    monkeypatch.setattr(library, "DEFAULT_BRIEFS_DIR", tmp_path / "no-briefings")
+    monkeypatch.setattr(cli.env, "get_config", lambda **_kwargs: {})
+    monkeypatch.setattr(html_publish, "publish_html_documents", fake_publish_docs)
+    monkeypatch.setattr(html_publish, "publish_html", fake_publish_html)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["last30days.py", "library", "feed", "--publish", "--save-dir", str(memory)],
+    )
+
+    stderr_buf = io.StringIO()
+    with redirect_stdout(io.StringIO()), redirect_stderr(stderr_buf):
+        assert cli.main() == 0
+
+    assert len(published_docs) == 1
+    assert all("Project Cobalt" not in body for body in published_docs.values())
+    assert len(published_indexes) == 1
+    assert "Secret Plan" not in published_indexes[0]
+    assert "Project Cobalt" not in published_indexes[0]
+    assert "Omitted 1 private local-corpus" in stderr_buf.getvalue()
+
+
+def test_structured_comparison_with_badge_and_bounded_corpus_survives_redaction(tmp_path):
+    """Structured engine comparison reports keep public content when corpus blocks are bounded."""
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    comp_path = memory / "codex-vs-cursor-raw-2026-11-21.md"
+    comp_md = """🌐 last30days · Codex vs Cursor · Oct 22 to Nov 21, 2026 · v4.5.0
+
+# Codex vs Cursor: What the Community Says (/Last30Days)
+
+- Date range: 2026-10-22 to 2026-11-21
+
+Public comparison table shows Codex leads terminal automation while Cursor leads inline editing.
+
+<!-- LAST30DAYS_PRIVATE_CORPUS_START -->
+## From your files
+
+Private internal procurement score SECRET_TOKEN_42.
+<!-- LAST30DAYS_PRIVATE_CORPUS_END -->
+"""
+    comp_path.write_text(comp_md, encoding="utf-8")
+
+    assert library.is_unbounded_private_brief(comp_md, source_format="markdown") is False
+    assert library.is_unbounded_private_brief(comp_md) is False
+    sanitized = library.public_markdown(comp_md)
+    assert "Public comparison table shows Codex leads terminal automation" in sanitized
+    assert "SECRET_TOKEN_42" not in sanitized
+
+    entries, notes = library.scan_library(memory, tmp_path / "missing-briefings")
+    assert notes == []
+    assert len(entries) == 1
+    assert entries[0].topic == "Codex vs Cursor"
+    assert entries[0].slug == "codex-vs-cursor"
+
+
+def test_keep_preferred_breaks_same_microsecond_ties_by_nanoseconds():
+    """Duplicate entries decide by source_mtime_ns when datetimes truncate to the same microsecond."""
+
+    def entry(stem: str, mtime_ns: int) -> library.LibraryEntry:
+        return library.LibraryEntry(
+            slug="topic",
+            topic="Topic",
+            published_date=date(2026, 12, 1),
+            headline="headline",
+            summary="summary",
+            source_path=Path("/tmp") / stem / "same.md",
+            content="content",
+            source_updated_at=datetime(2026, 12, 1, 0, 0, 0, 123456, tzinfo=timezone.utc),
+            source_mtime_ns=mtime_ns,
+            source_size=1,
+        )
+
+    older = entry("older", 1_000_000_000_000_000_000)
+    newer = entry("newer", 1_000_000_000_000_000_500)
+    assert older.entry_id == newer.entry_id
+    assert older.source_updated_at == newer.source_updated_at
+
+    entries: dict[str, library.LibraryEntry] = {}
+    library._keep_preferred(entries, older)
+    library._keep_preferred(entries, newer)
+
+    assert entries[older.entry_id] is newer
+
+
+def test_library_entry_identity_hash_includes_source_stem():
+    base = dict(
+        slug="ai-agents",
+        topic="AI agents",
+        published_date=date(2026, 7, 10),
+        headline="headline",
+        summary="summary",
+        content="content",
+        source_updated_at=datetime(2026, 7, 10, 0, 0, tzinfo=timezone.utc),
+    )
+    default_run = library.LibraryEntry(source_path=Path("/tmp/ai-agents-raw.md"), **base)
+    client_run = library.LibraryEntry(source_path=Path("/tmp/ai-agents-raw-clienta.md"), **base)
+
+    assert default_run.identity_hash != client_run.identity_hash
+    assert default_run.entry_id != client_run.entry_id
+
+
+def test_parse_markdown_file_finished_brief_prefers_badge_topic_over_headings(tmp_path):
+    comp_path = tmp_path / "codex-vs-cursor-2026-11-21.md"
+    comp_path.write_text(COMPARISON_FINISHED_BRIEF, encoding="utf-8")
+
+    comp_entry = library.parse_markdown_file(comp_path, source_format="finished-brief")
+    assert comp_entry.topic == "Codex vs Cursor"
+    assert comp_entry.slug == "codex-vs-cursor"
+
+    # Even when the H1 matches _REPORT_TITLE, a finished brief keeps the badge topic
+    # while a raw markdown report prefers the report heading.
+    both_path = tmp_path / "codex-vs-cursor-report-2026-11-21.md"
+    both_path.write_text(
+        "🌐 last30days · Codex vs Cursor · Oct 22 to Nov 21, 2026 · v4.5.0\n\n"
+        "# last30days v4.5.0: Codex vs Cursor Display Heading\n\n"
+        "Body paragraph.\n",
+        encoding="utf-8",
+    )
+    finished_entry = library.parse_markdown_file(both_path, source_format="finished-brief")
+    raw_entry = library.parse_markdown_file(both_path, source_format="markdown")
+    assert finished_entry.topic == "Codex vs Cursor"
+    assert raw_entry.topic == "Codex vs Cursor Display Heading"

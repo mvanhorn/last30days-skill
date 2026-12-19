@@ -86,6 +86,17 @@ def _build_report(topic: str, cluster_titles: list[str]) -> schema.Report:
 
 
 class RenderComparisonMultiTests(unittest.TestCase):
+    def test_table_uses_the_explicit_labels_from_the_research_runs(self):
+        reports = [
+            ("Research vs Development", _build_report("Research vs Development", [])),
+            ("Early | Access", _build_report("Early | Access", [])),
+        ]
+        rendered = render.render_comparison_multi(reports)
+        self.assertIn(
+            "| Dimension | Research vs Development | Early \\| Access |\n|---|---|---|",
+            rendered,
+        )
+
     def test_three_entity_table(self):
         reports = [
             ("OpenAI", _build_report("OpenAI", ["GPT-5 drop", "API pricing cut"])),
@@ -104,8 +115,8 @@ class RenderComparisonMultiTests(unittest.TestCase):
         # No verdict row: the pitch-vs-pulse signal ships as synthesis prose,
         # not a table axis (early drafts emitted a "Setting the narrative?" row)
         self.assertNotIn("Setting the narrative?", rendered)
-        # "What it is" grounds in positioning fetched this run, never memory
-        self.assertIn("never from memory", rendered)
+        # The scaffold is data; filling guidance lives in the skill.
+        self.assertIn("empty cells contain no findings", rendered)
         # Envelope scaffolding present
         self.assertIn("EVIDENCE FOR SYNTHESIS", rendered)
         self.assertIn("END OF last30days CANONICAL OUTPUT", rendered)

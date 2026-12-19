@@ -1,6 +1,7 @@
 import errno
 import json
 import os
+import shutil
 import socket
 import signal
 import sqlite3
@@ -12,6 +13,7 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 from unittest.mock import patch
 
@@ -136,8 +138,11 @@ def test_doctor_returns_before_held_response_is_released(local_http, children):
 ])
 def test_short_doctor_budget_preserves_completed_reddit_status(local_http, children, status, expected_audit):
     url, _, _, _ = local_http
+    probe_time = SimpleNamespace(monotonic=time.monotonic, sleep=time.sleep)
     with patch.dict(doctor._HTTP_PROBE_URLS, {"reddit": f"{url}/status/{status}"}), \
-         patch.object(doctor.time, "sleep") as sleep:
+         patch.object(doctor, "time", probe_time), \
+         patch.object(doctor.reddit_health, "arctic_listing_probe_url", return_value=f"{url}/status/{status}"), \
+         patch.object(probe_time, "sleep") as sleep:
         result = doctor._probe_source("reddit", {}, 1)
     assert not result["ok"]
     assert result["probed"]
@@ -145,7 +150,7 @@ def test_short_doctor_budget_preserves_completed_reddit_status(local_http, child
     assert result.get("transient", False) is (status == 429)
     assert doctor.audit_state("reddit", {"tier": doctor.TIER_OK},
                               probe_result=result) == expected_audit
-    assert len(children) == 1
+    assert len(children) == (2 if status == 403 else 1)
     sleep.assert_not_called()
 
 
@@ -218,6 +223,25 @@ def test_owned_get_preserves_redirect_auth_policy(local_http, children, cross_or
     else:
         assert lowered["authorization"] == "Bearer dummy"
         assert lowered["x-api-key"] == "dummy-key"
+
+
+def test_owned_get_worker_keeps_installed_sources_clean(local_http, tmp_path, monkeypatch):
+    url, _, _, _ = local_http
+    installed = tmp_path / "installed skill" / "lib"
+    shutil.copytree(
+        Path(bounded_get.__file__).parent, installed,
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
+    monkeypatch.setattr(bounded_get, "__file__", str(installed / "bounded_get.py"))
+
+    req = urllib.request.Request(url + "/echo", headers={"X-Example": "worker"})
+    status, body, error = bounded_get.get(
+        req, timeout=3, deadline_monotonic=time.monotonic() + 5, bypass_proxy=True,
+    )
+    assert status == 200 and error is None
+    assert json.loads(body)["X-Example"] == "worker"
+    assert not list(installed.rglob("__pycache__"))
+    assert not list(installed.rglob("*.pyc"))
 
 
 def test_owned_get_cancellation_reaps_transport(local_http, children):
@@ -540,7 +564,8 @@ def test_doctor_retry_spends_one_operation_budget(monkeypatch):
     monkeypatch.setattr(doctor.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
     monkeypatch.setattr(doctor, "_http_ok", get)
     assert doctor._probe_source("reddit", {}, 10)["ok"]
-    assert timeouts == [(10, 110), (2, 110)]
+    # Brave, its one retry, then the Arctic Shift step on what is left.
+    assert timeouts == [(10, 110), (2, 110), (1.5, 110)]
 
 
 @pytest.mark.parametrize("elapsed", [8, 9])

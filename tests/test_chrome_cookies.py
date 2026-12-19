@@ -15,13 +15,11 @@ OPENSSL_AVAILABLE = shutil.which("openssl") is not None
 
 from lib import chrome_cookies
 from lib.chrome_cookies import (
-    CHROME_COOKIES_DB,
-    CHROME_IV_HEX,
     CHROME_KEY_LENGTH,
     CHROME_PBKDF2_ITERATIONS,
     CHROME_SALT,
     _derive_aes_key,
-    _get_chrome_encryption_key,
+    _get_chromium_encryption_key,
     _get_db_version,
     _remove_pkcs7_padding,
     _extract_chromium_cookies_macos,
@@ -35,7 +33,7 @@ def test_cookie_copy_permission_denial_is_not_reported_as_missing(tmp_path):
     db = tmp_path / "Cookies"
     db.touch()
     with mock.patch(
-        "lib.chrome_cookies.shutil.copyfile",
+        "lib.chrome_cookies.copy_snapshot",
         side_effect=PermissionError(1, "Operation not permitted", str(db)),
     ):
         with pytest.raises(PermissionError):
@@ -49,7 +47,7 @@ def test_temporary_storage_denial_is_not_blamed_on_browser_access(tmp_path):
     db.touch()
     denied_temp = tmp_path / "temporary.sqlite"
     with mock.patch(
-        "lib.chrome_cookies.shutil.copyfile",
+        "lib.chrome_cookies.copy_snapshot",
         side_effect=PermissionError(13, "Permission denied", str(denied_temp)),
     ):
         assert _extract_chromium_cookies_macos(
@@ -134,7 +132,7 @@ def _encrypt_value_v10(plaintext: str, aes_key: bytes) -> bytes:
         [
             "openssl", "enc", "-aes-128-cbc", "-e",
             "-K", hex_key,
-            "-iv", CHROME_IV_HEX,
+            "-iv", "20" * 16,
         ],
         input=plaintext.encode("utf-8"),
         capture_output=True,
@@ -152,7 +150,7 @@ def _encrypt_value_v10_with_sha_prefix(plaintext: str, aes_key: bytes) -> bytes:
         [
             "openssl", "enc", "-aes-128-cbc", "-e",
             "-K", hex_key,
-            "-iv", CHROME_IV_HEX,
+            "-iv", "20" * 16,
         ],
         input=raw,
         capture_output=True,
@@ -201,6 +199,27 @@ def _create_chrome_cookies_db(path: str, cookies: list[tuple], db_version: int =
     conn.close()
 
 
+@pytest.mark.parametrize("domain", [".x.com", "x.com", ".example.test", "example.test"])
+def test_chromium_cookie_host_family_and_requested_names(tmp_path, domain):
+    host = domain.lstrip(".")
+    db = tmp_path / "Cookies"
+    _create_chrome_cookies_db(str(db), [
+        (host, "auth_token", "dummy-auth", b""),
+        ("." + host, "ct0", "dummy-ct0", b""),
+        ("sub." + host, "sub_cookie", "dummy-sub", b""),
+        ("not" + host, "near_cookie", "dummy-near", b""),
+        (host + ".example", "suffix_cookie", "dummy-suffix", b""),
+        (host, "unrequested", "dummy-other", b""),
+    ])
+    with mock.patch("lib.chrome_cookies._get_chromium_encryption_key") as key:
+        result = _extract_chromium_cookies_macos(
+            db, "Chrome Safe Storage", domain,
+            ["auth_token", "ct0", "sub_cookie", "near_cookie", "suffix_cookie"],
+        )
+    assert result == {"auth_token": "dummy-auth", "ct0": "dummy-ct0"}
+    key.assert_not_called()
+
+
 def test_denied_modern_path_uses_accessible_legacy_cookie_database(tmp_path):
     profile = tmp_path / "Default"
     profile.mkdir()
@@ -230,14 +249,14 @@ def test_denied_default_copy_uses_complete_pair_in_later_profile(tmp_path):
         (".x.com", "auth_token", "dummy-auth", b""),
         (".x.com", "ct0", "dummy-ct0", b""),
     ])
-    real_copyfile = shutil.copyfile
+    real_copyfile = chrome_cookies.copy_snapshot
 
     def guarded_copyfile(source, target):
-        if source == str(blocked):
+        if Path(source) == blocked:
             raise PermissionError(1, "Operation not permitted", str(blocked))
         return real_copyfile(source, target)
 
-    with mock.patch("lib.chrome_cookies.shutil.copyfile", side_effect=guarded_copyfile):
+    with mock.patch("lib.chrome_cookies.copy_snapshot", side_effect=guarded_copyfile):
         found = chrome_cookies._extract_chromium_cookies_any_profile(
             tmp_path, "Chrome Safe Storage", ".x.com", ["auth_token", "ct0"]
         )
@@ -372,12 +391,12 @@ class TestKeychainDenied:
             mock_run.return_value = subprocess.CompletedProcess(
                 args=[], returncode=44, stdout="", stderr="security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain."
             )
-            result = _get_chrome_encryption_key()
+            result = _get_chromium_encryption_key("Chrome Safe Storage")
             assert result is None
 
     def test_security_command_not_found(self):
         with mock.patch("lib.chrome_cookies.subprocess.run", side_effect=FileNotFoundError):
-            result = _get_chrome_encryption_key()
+            result = _get_chromium_encryption_key("Chrome Safe Storage")
             assert result is None
 
 # ---------------------------------------------------------------------------
@@ -385,13 +404,15 @@ class TestKeychainDenied:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.skipif(not OPENSSL_AVAILABLE, reason="openssl not installed")
-class TestOpensslNotFound:
-    def test_openssl_missing(self):
-        encrypted = _encrypt_value_v10("test", KNOWN_AES_KEY)
-        with mock.patch("lib.chrome_cookies.subprocess.run", side_effect=FileNotFoundError):
-            result = _decrypt_v10_value(encrypted, KNOWN_AES_KEY, db_version=20)
-            assert result is None
+class TestInProcessDecryption:
+    def test_decrypts_without_openssl_subprocess(self):
+        with mock.patch("lib.chrome_cookies.subprocess.run", side_effect=AssertionError("no subprocess")):
+            result = _decrypt_v10_value(V10_AUTH_TOKEN, V10_AES_KEY, db_version=20)
+            assert result == "my_auth_token_123"
+
+    def test_decryptor_failure_returns_none(self):
+        with mock.patch("lib.chrome_cookies._decrypt_aes128_cbc", return_value=None):
+            assert _decrypt_v10_value(V10_AUTH_TOKEN, V10_AES_KEY, db_version=20) is None
 
 # ---------------------------------------------------------------------------
 # Unencrypted cookie values → returned as-is
@@ -411,7 +432,9 @@ class TestUnencryptedCookies:
         real_connect = sqlite3.connect
 
         def assert_temp_copy_locked(path, *args, **kwargs):
-            if Path(str(path)) != db_path:
+            if kwargs.get("uri"):
+                assert path == db_path.resolve().as_uri() + "?mode=ro"
+            elif Path(str(path)) != db_path:
                 assert Path(str(path)).stat().st_mode & 0o777 == 0o600
             return real_connect(path, *args, **kwargs)
 

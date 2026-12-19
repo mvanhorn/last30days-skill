@@ -5,28 +5,54 @@ metrics (views, likes, comments, shares), and fetch video transcripts.
 
 Requires SCRAPECREATORS_API_KEY in config. 100 free API calls, then PAYG.
 API docs: https://scrapecreators.com/docs
+
+When the key is missing or ScrapeCreators returns 402, search_and_enrich
+falls back to web discovery + yt-dlp (lib.shortform_oss).
 """
 
 import re
 import sys
+import threading
+import time
 from typing import Any, Dict, List, Optional, Set
 
 from . import dates, http, log
+from .captions import limit_words, prepare_shortform_captions, transcript_text
+from .normalize import select_text_comments
 
 SCRAPECREATORS_BASE = "https://api.scrapecreators.com/v1/tiktok"
 
-# Depth configurations: how many results to fetch / captions to extract
+
+def _sc_base() -> str:
+    if SCRAPECREATORS_BASE != "https://api.scrapecreators.com/v1/tiktok":
+        return SCRAPECREATORS_BASE
+    from . import env
+    return f"{env.get_scrapecreators_base_url()}/v1/tiktok"
+
+
+def _sc_root() -> str:
+    from . import env
+    return env.get_scrapecreators_base_url()
+
 DEPTH_CONFIG = {
     "quick":   {"results_per_page": 10, "max_captions": 3},
     "default": {"results_per_page": 20, "max_captions": 5},
     "deep":    {"results_per_page": 40, "max_captions": 8},
 }
 
-# Max words to keep from each caption
 CAPTION_MAX_WORDS = 500
+
+BUDGET_ERROR = "TikTok timed out: research budget exhausted or cancelled"
 
 from .query import infer_query_intent
 from .relevance import token_overlap_relevance as _compute_relevance
+
+
+def _check_budget(deadline: float | None, cancel: threading.Event | None) -> None:
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        raise http.DeadlineExceeded()
 
 
 def _extract_core_subject(topic: str) -> str:
@@ -49,14 +75,12 @@ def expand_tiktok_queries(topic: str, depth: str) -> List[str]:
     core = _extract_core_subject(topic)
     queries = [core]
 
-    # Include cleaned original topic as variant if different from core
     original_clean = topic.strip().rstrip('?!.')
     if core.lower() != original_clean.lower() and len(original_clean.split()) <= 8:
         queries.append(original_clean)
 
     qtype = infer_query_intent(topic)
 
-    # Intent-specific TikTok content-type variants
     if qtype in ("breaking_news", "opinion"):
         queries.append(f"{core} edit OR reaction OR trend")
     elif qtype == "product":
@@ -68,11 +92,9 @@ def expand_tiktok_queries(topic: str, depth: str) -> List[str]:
     else:
         queries.append(f"{core} edit OR reaction OR trend")
 
-    # Deep depth: add viral content variant
     if depth == "deep":
         queries.append(f"{core} viral OR fyp OR trending")
 
-    # Cap by depth budget
     caps = {"quick": 1, "default": 2, "deep": 3}
     cap = caps.get(depth, 2)
     return queries[:cap]
@@ -93,26 +115,6 @@ def _parse_date(item: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-def _clean_webvtt(text: str) -> str:
-    """Strip WebVTT timestamps and headers from transcript text."""
-    if not text:
-        return ""
-    lines = text.split('\n')
-    cleaned = []
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        if line.startswith('WEBVTT'):
-            continue
-        if re.match(r'^\d{2}:\d{2}', line):
-            continue
-        if '-->' in line:
-            continue
-        cleaned.append(line)
-    return ' '.join(cleaned)
-
-
 def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[str, Any]]:
     """Parse raw TikTok items into normalized dicts."""
     items = []
@@ -121,7 +123,7 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
         text = raw.get("desc", "")
 
         stats = raw.get("statistics") if isinstance(raw.get("statistics"), dict) else {}
-        play_count = stats.get("play_count") if stats.get("play_count") is not None else 0
+        play_count = stats.get("play_count")
         digg_count = stats.get("digg_count") if stats.get("digg_count") is not None else 0
         comment_count = stats.get("comment_count") if stats.get("comment_count") is not None else 0
         share_count = stats.get("share_count") if stats.get("share_count") is not None else 0
@@ -144,10 +146,8 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
 
         date_str = _parse_date(raw)
 
-        # Compute relevance with hashtag boost
         relevance = _compute_relevance(core_topic, text, hashtag_names)
 
-        # Build URL: prefer share_url, fallback to constructed URL
         url = share_url.split("?")[0] if share_url else ""
         if not url and author_name and video_id:
             url = f"https://www.tiktok.com/@{author_name}/video/{video_id}"
@@ -168,7 +168,7 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
             "duration": duration,
             "relevance": relevance,
             "why_relevant": f"TikTok: {text[:60]}" if text else f"TikTok: {core_topic}",
-            "caption_snippet": "",  # populated by fetch_captions
+            "caption_snippet": "",
         })
     return items
 
@@ -176,6 +176,9 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
 def _hashtag_search(
     hashtag: str,
     token: str,
+    *,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> List[Dict[str, Any]]:
     """Search TikTok by hashtag via ScrapeCreators.
 
@@ -186,15 +189,20 @@ def _hashtag_search(
     Returns:
         List of raw TikTok item dicts (aweme_info format).
     """
+    _check_budget(deadline, cancel)
     _log(f"Hashtag search: #{hashtag}")
     try:
         data = http.get(
-            f"{SCRAPECREATORS_BASE}/search/hashtag",
+            f"{_sc_base()}/search/hashtag",
             params={"hashtag": hashtag},
             headers=http.scrapecreators_headers(token),
             timeout=30,
             retries=2,
+            deadline_monotonic=deadline,
+            cancel=cancel,
         )
+    except http.DeadlineExceeded:
+        raise
     except Exception as e:
         _log(f"Hashtag search error for #{hashtag}: {e}")
         return []
@@ -208,6 +216,9 @@ def _profile_videos(
     handle: str,
     token: str,
     count: int = 10,
+    *,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> List[Dict[str, Any]]:
     """Fetch a TikTok creator's recent videos via ScrapeCreators.
 
@@ -219,8 +230,9 @@ def _profile_videos(
     Returns:
         List of raw TikTok item dicts (aweme_info format).
     """
+    _check_budget(deadline, cancel)
     _log(f"Profile videos: @{handle}")
-    profile_url = "https://api.scrapecreators.com/v3/tiktok/profile/videos"
+    profile_url = f"{_sc_root()}/v3/tiktok/profile/videos"
     try:
         data = http.get(
             profile_url,
@@ -228,7 +240,11 @@ def _profile_videos(
             headers=http.scrapecreators_headers(token),
             timeout=30,
             retries=2,
+            deadline_monotonic=deadline,
+            cancel=cancel,
         )
+    except http.DeadlineExceeded:
+        raise
     except Exception as e:
         _log(f"Profile videos error for @{handle}: {e}")
         return []
@@ -244,6 +260,9 @@ def search_tiktok(
     to_date: str,
     depth: str = "default",
     token: str = None,
+    *,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> Dict[str, Any]:
     """Search TikTok via ScrapeCreators API.
 
@@ -260,6 +279,7 @@ def search_tiktok(
     if not token:
         return {"items": [], "error": "No SCRAPECREATORS_API_KEY configured"}
 
+    _check_budget(deadline, cancel)
     config = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["default"])
     core_topic = _extract_core_subject(topic)
 
@@ -267,17 +287,20 @@ def search_tiktok(
 
     try:
         data = http.get(
-            f"{SCRAPECREATORS_BASE}/search/keyword",
+            f"{_sc_base()}/search/keyword",
             params={"query": core_topic, "sort_by": "relevance"},
             headers=http.scrapecreators_headers(token),
             timeout=30,
             retries=2,
+            deadline_monotonic=deadline,
+            cancel=cancel,
         )
+    except http.DeadlineExceeded:
+        raise
     except Exception as e:
         _log(f"ScrapeCreators error: {e}")
         return {"items": [], "error": f"{type(e).__name__}: {e}"}
 
-    # Items are nested under aweme_info
     raw_entries = data.get("search_item_list") or data.get("data") or []
     raw_items = []
     for entry in raw_entries:
@@ -285,13 +308,10 @@ def search_tiktok(
             info = entry.get("aweme_info", entry)
             raw_items.append(info)
 
-    # Limit to configured count
     raw_items = raw_items[:config["results_per_page"]]
 
-    # Parse items
     items = _parse_items(raw_items, core_topic)
 
-    # Hard date filter
     in_range = [i for i in items if i["date"] and from_date <= i["date"] <= to_date]
     out_of_range = len(items) - len(in_range)
     if in_range:
@@ -301,8 +321,7 @@ def search_tiktok(
     else:
         _log(f"No videos within date range, keeping all {len(items)}")
 
-    # Sort by views descending
-    items.sort(key=lambda x: x["engagement"]["views"], reverse=True)
+    items.sort(key=lambda x: x.get("engagement", {}).get("views") or 0, reverse=True)
 
     _log(f"Found {len(items)} TikTok videos")
     return {"items": items}
@@ -312,6 +331,9 @@ def fetch_captions(
     video_items: List[Dict[str, Any]],
     token: str,
     depth: str = "default",
+    *,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> Dict[str, str]:
     """Fetch transcripts for top N TikTok videos via ScrapeCreators.
 
@@ -325,7 +347,9 @@ def fetch_captions(
         depth: Depth level for caption limit
 
     Returns:
-        Dict mapping video_id -> caption text (truncated to 500 words)
+        Dict mapping video_id -> caption text (truncated to 500 words).
+        Captions are also attached to items as they arrive, even if a later
+        request raises DeadlineExceeded.
     """
     config = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["default"])
     max_captions = config["max_captions"]
@@ -336,52 +360,50 @@ def fetch_captions(
     top_items = video_items[:max_captions]
     _log(f"Enriching captions for {len(top_items)} videos")
 
-    captions = {}
-
-    # First pass: use text field as caption (always available, free)
-    for item in top_items:
-        vid = item["video_id"]
-        text = item.get("text", "")
-        if text:
-            words = text.split()
-            if len(words) > CAPTION_MAX_WORDS:
-                text = ' '.join(words[:CAPTION_MAX_WORDS]) + '...'
-            captions[vid] = text
-
-    # Second pass: try to get spoken-word transcripts (1 credit each)
-    for item in top_items:
+    captions, pending = prepare_shortform_captions(top_items, CAPTION_MAX_WORDS)
+    for item in pending:
+        _check_budget(deadline, cancel)
         vid = item["video_id"]
         url = item.get("url", "")
         if not url:
             continue
         try:
-            # Isolate transcript fetch errors from the pipeline-level
-            # capture_failures() context so an individual video's 400
-            # doesn't poison the entire source outcome.
             with http.capture_failures() as _tf:
                 data = http.get(
-                    f"{SCRAPECREATORS_BASE}/video/transcript",
+                    f"{_sc_base()}/video/transcript",
                     params={"url": url},
                     headers=http.scrapecreators_headers(token),
                     timeout=15,
                     retries=1,
+                    deadline_monotonic=deadline,
+                    cancel=cancel,
                 )
-            transcript = data.get("transcript")
+            transcript = transcript_text(data.get("transcript")) or transcript_text(
+                data.get("transcript_with_timestamp")
+            )
             if transcript:
-                if isinstance(transcript, list):
-                    transcript = " ".join(str(s) for s in transcript)
-                transcript = _clean_webvtt(transcript)
-                if transcript:
-                    words = transcript.split()
-                    if len(words) > CAPTION_MAX_WORDS:
-                        transcript = ' '.join(words[:CAPTION_MAX_WORDS]) + '...'
-                    captions[vid] = transcript
+                transcript = limit_words(transcript, CAPTION_MAX_WORDS)
+                captions[vid] = transcript
+                item["caption_snippet"] = transcript
+                item["caption_is_transcript"] = True
+        except http.DeadlineExceeded:
+            raise
         except Exception as e:
             _log(f"Transcript fetch failed for {vid}: {e}")
 
     got = sum(1 for v in captions.values() if v)
     _log(f"Got captions for {got}/{len(top_items)} videos")
     return captions
+
+
+def _filter_by_window(
+    items: List[Dict[str, Any]], from_date: str, to_date: str, source: str,
+) -> List[Dict[str, Any]]:
+    kept = [item for item in items if not item["date"] or from_date <= item["date"] <= to_date]
+    dropped = len(items) - len(kept)
+    if dropped:
+        _log(f"Filtered {dropped} videos outside date range for {source}")
+    return kept
 
 
 def search_and_enrich(
@@ -392,11 +414,16 @@ def search_and_enrich(
     token: str = None,
     hashtags: List[str] | None = None,
     creators: List[str] | None = None,
+    config: Dict[str, Any] | None = None,
+    *,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> Dict[str, Any]:
     """Full TikTok search: find videos, then fetch captions for top results.
 
     Uses expand_tiktok_queries() to generate multiple search queries,
     runs ScrapeCreators for each, and merges/deduplicates results by video ID.
+    Falls back to web discovery + yt-dlp when the key is missing or 402s.
 
     Args:
         topic: Search topic (raw topic, not planner's narrowed query)
@@ -406,64 +433,84 @@ def search_and_enrich(
         token: ScrapeCreators API key
         hashtags: Optional list of TikTok hashtags to search (without #)
         creators: Optional list of TikTok creator handles to fetch videos from
+        config: Optional env config (discovery keys for the OSS fallback)
+        deadline: Shared monotonic deadline for search and enrichment
+        cancel: Optional research cancellation event
 
     Returns:
         Dict with 'items' list. Each item has a 'caption_snippet' field.
     """
+    from . import shortform_oss
+
     core_topic = _extract_core_subject(topic)
     seen_ids: Set[str] = set()
     items: List[Dict[str, Any]] = []
     last_error = None
 
-    # Step 0a: Hashtag search (high-signal, runs first)
-    if hashtags and token:
-        for hashtag in hashtags:
-            raw_items = _hashtag_search(hashtag, token)
-            parsed = _parse_items(raw_items, core_topic)
-            for item in parsed:
-                vid = item.get("video_id", "")
-                if vid and vid not in seen_ids:
-                    seen_ids.add(vid)
-                    items.append(item)
+    try:
+        if hashtags and token:
+            for hashtag in hashtags:
+                raw_items = _hashtag_search(hashtag, token, deadline=deadline, cancel=cancel)
+                parsed = _parse_items(raw_items, core_topic)
+                for item in _filter_by_window(parsed, from_date, to_date, f"#{hashtag}"):
+                    vid = item.get("video_id", "")
+                    if vid and vid not in seen_ids:
+                        seen_ids.add(vid)
+                        items.append(item)
 
-    # Step 0b: Creator profile videos (high-signal)
-    if creators and token:
-        for creator in creators:
-            raw_items = _profile_videos(creator, token)
-            parsed = _parse_items(raw_items, core_topic)
-            for item in parsed:
-                vid = item.get("video_id", "")
-                if vid and vid not in seen_ids:
-                    seen_ids.add(vid)
-                    items.append(item)
+        if creators and token:
+            for creator in creators:
+                raw_items = _profile_videos(creator, token, deadline=deadline, cancel=cancel)
+                parsed = _parse_items(raw_items, core_topic)
+                for item in _filter_by_window(parsed, from_date, to_date, f"@{creator}"):
+                    vid = item.get("video_id", "")
+                    if vid and vid not in seen_ids:
+                        seen_ids.add(vid)
+                        items.append(item)
 
-    # Step 1: Multi-query keyword search — run ScrapeCreators for each expanded query
-    queries = expand_tiktok_queries(topic, depth)
-    for q in queries:
-        search_result = search_tiktok(q, from_date, to_date, depth, token)
-        if search_result.get("error"):
-            last_error = search_result["error"]
-        for item in search_result.get("items", []):
-            vid = item.get("video_id", "")
-            if vid and vid not in seen_ids:
-                seen_ids.add(vid)
-                items.append(item)
+        if token:
+            queries = expand_tiktok_queries(topic, depth)
+            for q in queries:
+                search_result = search_tiktok(
+                    q, from_date, to_date, depth, token, deadline=deadline, cancel=cancel,
+                )
+                if search_result.get("error"):
+                    last_error = search_result["error"]
+                for item in search_result.get("items", []):
+                    vid = item.get("video_id", "")
+                    if vid and vid not in seen_ids:
+                        seen_ids.add(vid)
+                        items.append(item)
+    except http.DeadlineExceeded:
+        last_error = BUDGET_ERROR
 
-    # Sort merged results by views descending
     items.sort(key=lambda x: x.get("engagement", {}).get("views") or 0, reverse=True)
+
+    from_oss = False
+    if not items and (not token or shortform_oss.credits_exhausted(last_error)):
+        cfg = config
+        if cfg is None:
+            from . import env as envmod
+            cfg = envmod.get_config()
+        oss = shortform_oss.search(
+            "tiktok", topic, from_date, to_date, depth, cfg, creators=creators,
+            deadline=deadline, cancel=cancel,
+        )
+        items = oss.get("items") or []
+        from_oss = bool(items)
+        if from_oss:
+            last_error = None
+        elif not last_error:
+            last_error = oss.get("error")
 
     if not items:
         return {"items": [], "error": last_error}
 
-    # Step 2: Fetch captions for top N
-    captions = fetch_captions(items, token, depth)
-
-    # Step 3: Attach captions to items
-    for item in items:
-        vid = item["video_id"]
-        caption = captions.get(vid)
-        if caption:
-            item["caption_snippet"] = caption
+    if not from_oss and last_error != BUDGET_ERROR:
+        try:
+            fetch_captions(items, token, depth, deadline=deadline, cancel=cancel)
+        except http.DeadlineExceeded:
+            last_error = BUDGET_ERROR
 
     return {"items": items, "error": last_error}
 
@@ -488,8 +535,15 @@ def enrich_with_comments(
     token: str,
     max_posts: int = 3,
     max_comments: int = 5,
+    *,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
+    public: bool = False,
 ) -> List[Dict[str, Any]]:
     """Enrich top TikTok posts with comment data from ScrapeCreators.
+
+    With ``public=True`` the comments come from TikTok's public web comment
+    endpoint instead: free, no key, same comment shape.
 
     For the top N posts by engagement, fetches comments via the SC API
     and attaches them as a ``top_comments`` field on each item. Mirrors
@@ -503,10 +557,13 @@ def enrich_with_comments(
 
     Returns:
         Items list (mutated in place) with top_comments added to enriched items.
+        Raises DeadlineExceeded on a budget stop; collected comments remain attached.
     """
-    if not items or not token or max_posts <= 0:
+    if not items or max_posts <= 0 or not (token or public):
         return items
+    fetch = _fetch_public_comments if public else _fetch_post_comments
 
+    _check_budget(deadline, cancel)
     ranked = sorted(items, key=_tiktok_total_engagement, reverse=True)
     top_items = ranked[:max_posts]
     _log(f"Enriching comments for {len(top_items)} TikTok posts")
@@ -518,10 +575,15 @@ def enrich_with_comments(
         if not post_url:
             return False
         try:
-            comments = _fetch_post_comments(post_url, token, max_comments)
+            comments = fetch(
+                post_url, token, max_comments, deadline=deadline, cancel=cancel,
+                creator=str(item.get("author_name") or ""),
+            )
             if comments:
                 item["top_comments"] = comments
                 return True
+        except http.DeadlineExceeded:
+            raise
         except Exception as exc:
             _log(f"Comment enrichment failed for {post_url}: {exc}")
         return False
@@ -541,6 +603,10 @@ def _fetch_post_comments(
     post_url: str,
     token: str,
     max_comments: int = 5,
+    *,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
+    creator: str = "",
 ) -> List[Dict[str, Any]]:
     """Fetch comments for a single TikTok post via ScrapeCreators.
 
@@ -554,35 +620,79 @@ def _fetch_post_comments(
 
     Returns:
         List of comment dicts with author, text, digg_count (likes), date.
-        Empty list on any error — comment failures never crash the pipeline.
+        Empty list on provider errors; DeadlineExceeded propagates to the lane.
     """
+    _check_budget(deadline, cancel)
     try:
         data = http.get(
-            f"{SCRAPECREATORS_BASE}/video/comments",
+            f"{_sc_base()}/video/comments",
             params={"url": post_url, "trim": "true"},
             headers=http.scrapecreators_headers(token),
             timeout=30,
             retries=2,
+            deadline_monotonic=deadline,
+            cancel=cancel,
         )
+    except http.DeadlineExceeded:
+        raise
     except Exception as exc:
         _log(f"Comment fetch error for {post_url}: {exc}")
         return []
 
-    raw_comments = data.get("comments") or data.get("data") or []
-    # Sort by digg_count desc so normalize sees the highest-signal first.
-    raw_comments = sorted(
-        raw_comments,
-        key=lambda c: c.get("digg_count", 0) or 0,
-        reverse=True,
-    )
+    raw_comments = (data.get("comments") or data.get("data")) if isinstance(data, dict) else None
+    return _normalize_comments(raw_comments, max_comments, creator)
+
+
+_PUBLIC_COMMENTS_URL = "https://www.tiktok.com/api/comment/list/"
+_POST_ID_RE = re.compile(r"/(?:video|photo)/(\d{8,})")
+
+
+def _fetch_public_comments(
+    post_url: str,
+    _token: str = "",
+    max_comments: int = 5,
+    *,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
+    creator: str = "",
+) -> List[Dict[str, Any]]:
+    """Top comments for one post from TikTok's public web endpoint, no key.
+
+    Same shape as ``_fetch_post_comments``. Empty list on any provider error;
+    DeadlineExceeded propagates to the lane.
+    """
+    m = _POST_ID_RE.search(post_url or "")
+    if not m:
+        return []
+    _check_budget(deadline, cancel)
+    try:
+        with http.capture_failures():
+            data = http.get(
+                _PUBLIC_COMMENTS_URL,
+                params={"aweme_id": m.group(1), "count": 20, "cursor": 0, "aid": 1988},
+                headers={"User-Agent": http.BROWSER_USER_AGENT, "Referer": "https://www.tiktok.com/"},
+                timeout=10,
+                retries=1,
+                deadline_monotonic=deadline,
+                cancel=cancel,
+            )
+    except http.DeadlineExceeded:
+        raise
+    except Exception as exc:
+        _log(f"Public comment fetch error for {post_url}: {exc}")
+        return []
+    raw_comments = data.get("comments") if isinstance(data, dict) else None
+    return _normalize_comments(raw_comments, max_comments, creator)
+
+
+def _normalize_comments(
+    raw_comments: object, max_comments: int, creator: str,
+) -> List[Dict[str, Any]]:
+    """TikTok comment payloads (ScrapeCreators or the public endpoint, same
+    field names) to the ``top_comments`` shape, most liked first."""
     out: List[Dict[str, Any]] = []
-    for c in raw_comments[:max_comments]:
-        text = c.get("text") or ""
-        if not text:
-            continue
+    for c, text in select_text_comments(raw_comments, max_comments, like_key="digg_count"):
         user = c.get("user") if isinstance(c.get("user"), dict) else {}
-        # Prefer unique_id (the @handle) over nickname (display name) so
-        # downstream render can cite @handle consistently across platforms.
         author = user.get("unique_id") or user.get("nickname") or ""
         create_time = c.get("create_time")
         date_str = ""
@@ -597,4 +707,8 @@ def _fetch_post_comments(
             "digg_count": c.get("digg_count", 0) or 0,
             "date": date_str,
         })
+        handle = str(user.get("unique_id") or "").strip().lstrip("@").lower()
+        owner = str(creator or "").strip().lstrip("@").lower()
+        if handle and owner:
+            out[-1]["is_uploader"] = handle == owner
     return out

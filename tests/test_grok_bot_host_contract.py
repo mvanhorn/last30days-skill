@@ -122,6 +122,15 @@ class TestGrokBotProseFlow(unittest.TestCase):
     def test_flow_has_no_r4_vocabulary(self):
         self.assertEqual([], _forbidden_hits(self.flow))
 
+    def test_flow_runs_the_treg_offer_and_its_shared_text_keeps_the_vocabulary(self):
+        """Grok Bot reaches the treg offer through prose step 4c; the shared
+        offer text it then follows carries none of the R4 vocabulary."""
+        self.assertIn("4c", self.flow)
+        self.assertIn("treg offer", self.flow)
+        start = self.text.index("**treg offer (")
+        block = self.text[start:self.text.index("\n---", start)]
+        self.assertEqual([], _forbidden_hits(block))
+
     def test_flow_names_the_official_contract(self):
         for token in (
             "LAST30DAYS_HOST=grok-bot",
@@ -146,6 +155,25 @@ class TestGrokBotProseFlow(unittest.TestCase):
             self.assertIn(f"`{lane}`", self.flow, lane)
         for field in ROW_FIELDS:
             self.assertIn(f"`{field}`", self.flow, field)
+
+    def test_flow_summary_matches_the_recipe(self):
+        """The flow's summary of the X recipe must not drift from grok-bot-x.md (#1927)."""
+        recipe = reference_text("grok-bot-x")
+        self.assertIn("follow `grok-bot-x.md` in full", self.flow)
+        self.assertNotIn("recipe in Research Execution", self.flow)
+        self.assertIn("One `topic` call per planned X query, at most 2", recipe)
+        self.assertIn("per planned X query (at most 2) a `topic` call", self.flow)
+        self.assertNotIn("one `topic` call", self.flow)
+        self.assertIn("Per handle the user explicitly passed with `--x-related`", recipe)
+        self.assertIn("per user-passed `--x-related` handle", self.flow)
+        example = recipe.split("```json\n", 1)[1].split("```", 1)[0]
+        top_level = re.findall(r'^  "([a-z_]+)":', example, flags=re.MULTILINE)
+        self.assertEqual(
+            {"schema", "generated_at", "topic", "window", "provider", "status", "calls"}, set(top_level),
+        )
+        envelope = self.flow.split("`last30days-x-posts/1` envelope (", 1)[1].split(")", 1)[0]
+        for field in top_level:
+            self.assertIn(f"`{field}`", envelope, field)
 
     def test_flow_names_the_x_for_grok_bot_plugin(self):
         """The connector is the marketplace "X for Grok Bot" plugin: the flow
@@ -383,6 +411,13 @@ class TestSecurityAndFrontmatter(unittest.TestCase):
         self.assertIn("X_BEARER_TOKEN", security)
         self.assertIn("sent only in the Authorization header", security)
         self.assertIn("no X backend is called", security)
+
+    def test_post_write_checks_never_remove_required_sections_or_quotes(self):
+        text = reference_text("grok-bot-x")
+        self.assertIn("6. **Checks after writing.**", text)
+        self.assertIn("may never remove a section `synthesis.md` requires", text)
+        self.assertIn("a quote copied verbatim from the raw file", text)
+        self.assertIn("when a check and the template disagree, the template wins", text)
 
 
 class TestConfigurationGrokBotSubsection(unittest.TestCase):

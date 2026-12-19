@@ -7,15 +7,21 @@ Requires SCRAPECREATORS_API_KEY in config. 100 free API calls, then PAYG.
 API docs: https://scrapecreators.com/docs
 """
 
-import re
-import sys
-from typing import Any, Dict, List, Optional, Set
+from datetime import timezone
+from email.utils import parsedate_to_datetime
+from typing import Any, Dict, List, Optional
 
-from . import dates, http, log
+from . import auth_safety, dates, http, log
 
 SCRAPECREATORS_BASE = "https://api.scrapecreators.com/v1/pinterest"
 
-# Depth configurations: how many results to fetch
+
+def _sc_base() -> str:
+    if SCRAPECREATORS_BASE != "https://api.scrapecreators.com/v1/pinterest":
+        return SCRAPECREATORS_BASE
+    from . import env
+    return f"{env.get_scrapecreators_base_url()}/v1/pinterest"
+
 DEPTH_CONFIG = {
     "quick":   {"results_per_page": 10},
     "default": {"results_per_page": 20},
@@ -35,6 +41,22 @@ def _log(msg: str):
     log.source_log("Pinterest", msg, tty_only=False)
 
 
+def _created_day(value: Any) -> Optional[str]:
+    """Read a pin's UTC day, including Pinterest's RFC 2822 timestamps."""
+    published = dates.parse_date(value)
+    if published:
+        return published.date().isoformat()
+    if not isinstance(value, str):
+        return None
+    try:
+        published = parsedate_to_datetime(value)
+        if published.tzinfo is not None:
+            published = published.astimezone(timezone.utc)
+        return published.date().isoformat()
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
 def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[str, Any]]:
     """Parse raw Pinterest items into normalized dicts.
 
@@ -49,11 +71,9 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
         pin_id = str(raw.get("id", raw.get("pin_id", "")))
         description = str(raw.get("description") or raw.get("title") or "")
 
-        # Engagement metrics - saves are the primary signal
         save_count = raw.get("save_count") or raw.get("saves") or raw.get("repin_count") or 0
         comment_count = raw.get("comment_count") or raw.get("comments") or 0
 
-        # Author info
         pinner = raw.get("pinner") or raw.get("creator") or raw.get("user") or {}
         if isinstance(pinner, dict):
             author_name = pinner.get("username") or pinner.get("full_name") or ""
@@ -62,20 +82,18 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
         else:
             author_name = ""
 
-        # URL
         url = raw.get("link") or raw.get("url") or ""
         if not url and pin_id:
             url = f"https://www.pinterest.com/pin/{pin_id}/"
 
-        # Board info (container for pins)
         board = raw.get("board") or {}
         board_name = board.get("name", "") if isinstance(board, dict) else ""
 
-        # Compute relevance
         relevance = _compute_relevance(core_topic, description, [])
 
         items.append({
             "pin_id": pin_id,
+            "date": _created_day(raw.get("created_at")),
             "description": description,
             "url": url,
             "author": author_name,
@@ -118,7 +136,12 @@ def search_pinterest(
     Returns:
         Dict with 'items' list and optional 'error'.
     """
-    if not token:
+    raw_token = token
+    clean_token, token_err = auth_safety.normalize_header_token(raw_token)
+    if token_err:
+        _log(f"ScrapeCreators error: {token_err}")
+        return {"items": [], "error": token_err}
+    if not clean_token:
         return {"items": [], "error": "No SCRAPECREATORS_API_KEY configured"}
 
     config = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["default"])
@@ -128,26 +151,24 @@ def search_pinterest(
 
     try:
         data = http.get(
-            f"{SCRAPECREATORS_BASE}/search",
+            f"{_sc_base()}/search",
             params={"query": core_topic},
-            headers=http.scrapecreators_headers(token),
+            headers=http.scrapecreators_headers(clean_token),
             timeout=30,
             retries=2,
         )
     except Exception as e:
-        _log(f"ScrapeCreators error: {e}")
-        return {"items": [], "error": f"{type(e).__name__}: {e}"}
+        safe_err = auth_safety.scrub_secrets(str(e), (raw_token, clean_token))
+        _log(f"ScrapeCreators error: {type(e).__name__}: {safe_err}")
+        return {"items": [], "error": f"{type(e).__name__}: {safe_err}"}
 
-    # Extract items from response - try common SC response shapes
     raw_items = data.get("pins") or data.get("results") or data.get("data") or data.get("items") or []
 
-    # Limit to configured count
-    raw_items = raw_items[:config["results_per_page"]]
+    items = [
+        item for item in _parse_items(raw_items, core_topic)
+        if item["date"] is None or from_date <= item["date"] <= to_date
+    ][:config["results_per_page"]]
 
-    # Parse items
-    items = _parse_items(raw_items, core_topic)
-
-    # Sort by saves descending (primary engagement signal)
     items.sort(key=lambda x: x["engagement"]["saves"], reverse=True)
 
     _log(f"Found {len(items)} Pinterest pins")

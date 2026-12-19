@@ -13,6 +13,9 @@ Usage:
 
 import argparse
 import json
+import os
+import re
+import stat
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -21,6 +24,9 @@ SCRIPT_DIR = Path(__file__).parent.resolve()
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import store
+from lib.private_files import write_private_text
+
+_parse_budget = store.parse_budget
 
 BRIEFS_DIR = Path.home() / ".local" / "share" / "last30days" / "briefs"
 
@@ -50,7 +56,6 @@ def generate_daily(since: str = None) -> dict:
             "message": "All topics are paused. Enable a topic to generate briefings.",
         }
 
-    # Default: findings since yesterday
     if not since:
         since = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
 
@@ -62,14 +67,13 @@ def generate_daily(since: str = None) -> dict:
         last_run = topic.get("last_run")
         last_status = topic.get("last_status", "unknown")
 
-        # Calculate staleness
         stale = False
         hours_ago = None
         if last_run:
             try:
                 run_dt = _parse_sqlite_utc_timestamp(last_run)
                 hours_ago = (datetime.now(timezone.utc) - run_dt).total_seconds() / 3600
-                stale = hours_ago > 36  # Stale if > 36 hours
+                stale = hours_ago > 36
             except (ValueError, TypeError):
                 stale = True
 
@@ -83,7 +87,6 @@ def generate_daily(since: str = None) -> dict:
             "hours_ago": round(hours_ago, 1) if hours_ago else None,
         }
 
-        # Extract top finding by engagement
         if findings:
             top = max(findings, key=lambda f: f.get("engagement_score") or 0)
             topic_data["top_finding"] = {
@@ -97,11 +100,15 @@ def generate_daily(since: str = None) -> dict:
         briefing_topics.append(topic_data)
         total_new += len(findings)
 
-    # Cost info
     daily_cost = store.get_daily_cost()
-    budget = float(store.get_setting("daily_budget", "5.00"))
+    raw_budget = store.get_setting("daily_budget", "5.00")
+    try:
+        budget: float | None = _parse_budget(raw_budget)
+        budget_error = None
+    except ValueError as exc:
+        budget = None
+        budget_error = str(exc)
 
-    # Find the single top finding across all topics (for TL;DR)
     all_findings = []
     for t in briefing_topics:
         for f in t["findings"]:
@@ -111,6 +118,13 @@ def generate_daily(since: str = None) -> dict:
     top_overall = None
     if all_findings:
         top_overall = max(all_findings, key=lambda f: f.get("engagement_score") or 0)
+
+    cost_info: dict = {
+        "daily": daily_cost,
+        "budget": budget,
+    }
+    if budget_error is not None:
+        cost_info["budget_error"] = budget_error
 
     result = {
         "status": "ok",
@@ -126,16 +140,12 @@ def generate_daily(since: str = None) -> dict:
             "topic": top_overall.get("_topic", ""),
             "engagement": top_overall.get("engagement_score", 0),
         } if top_overall else None,
-        "cost": {
-            "daily": daily_cost,
-            "budget": budget,
-        },
+        "cost": cost_info,
         "failed_topics": [
             t["name"] for t in briefing_topics if t["last_status"] == "failed"
         ],
     }
 
-    # Save briefing data
     _save_briefing(result)
 
     return result
@@ -158,16 +168,13 @@ def generate_weekly() -> dict:
         if not topic["enabled"]:
             continue
 
-        # This week's findings
         this_week = store.get_new_findings(topic["id"], week_ago)
 
-        # Last week's findings (for comparison)
         last_week = store.get_new_findings(topic["id"], two_weeks_ago, before=week_ago)
 
         this_engagement = sum(f.get("engagement_score") or 0 for f in this_week)
         last_engagement = sum(f.get("engagement_score") or 0 for f in last_week)
 
-        # Trend calculation
         if last_engagement > 0:
             engagement_change = ((this_engagement - last_engagement) / last_engagement) * 100
         else:
@@ -180,10 +187,6 @@ def generate_weekly() -> dict:
             "this_week_engagement": this_engagement,
             "last_week_engagement": last_engagement,
             "engagement_change_pct": round(engagement_change, 1),
-            # get_new_findings returns first_seen DESC, so sort by engagement
-            # before slicing — otherwise the digest headlines the most recent
-            # items, not the highest-engagement ones (the daily path keys on
-            # engagement too).
             "top_findings": sorted(
                 this_week,
                 key=lambda f: f.get("engagement_score") or 0,
@@ -203,21 +206,88 @@ def generate_weekly() -> dict:
     return result
 
 
+_BRIEFING_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def _read_briefing_json(candidate: Path, root: Path) -> dict | None:
+    if candidate.is_symlink() or (
+        hasattr(os.path, "isjunction") and os.path.isjunction(candidate)
+    ):
+        return None
+    try:
+        resolved = candidate.resolve(strict=False)
+    except OSError:
+        return None
+    if not resolved.is_relative_to(root):
+        return None
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = -1
+    parent_fd = -1
+    try:
+        if (
+            candidate.name
+            and os.open in os.supports_dir_fd
+            and hasattr(os, "O_DIRECTORY")
+            and hasattr(os, "O_NOFOLLOW")
+        ):
+            parent_fd = os.open(
+                root,
+                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+            )
+            fd = os.open(candidate.name, flags, dir_fd=parent_fd)
+        else:
+            fd = os.open(candidate, flags)
+    except OSError:
+        return None
+    finally:
+        if parent_fd >= 0:
+            try:
+                os.close(parent_fd)
+            except OSError:
+                pass
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        handle = os.fdopen(fd, "r", encoding="utf-8")
+        fd = -1
+        with handle as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else None
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
 def show_briefing(date: str = None) -> dict:
     """Load a saved briefing by date."""
     if not date:
         date = datetime.now().strftime("%Y-%m-%d")
+    if not isinstance(date, str) or not _BRIEFING_DATE_RE.fullmatch(date):
+        return {
+            "status": "invalid_date",
+            "message": "Invalid date format; expected YYYY-MM-DD.",
+        }
+    try:
+        datetime.strptime(date, "%Y-%m-%d")
+    except ValueError:
+        return {
+            "status": "invalid_date",
+            "message": "Invalid calendar date; expected YYYY-MM-DD.",
+        }
 
-    path = BRIEFS_DIR / f"{date}.json"
-    if not path.exists():
-        # Try weekly
-        path = BRIEFS_DIR / f"{date}-weekly.json"
+    root = BRIEFS_DIR.resolve(strict=False)
+    for filename in (f"{date}.json", f"{date}-weekly.json"):
+        loaded = _read_briefing_json(BRIEFS_DIR / filename, root)
+        if loaded is not None:
+            return loaded
 
-    if not path.exists():
-        return {"status": "not_found", "message": f"No briefing found for {date}."}
-
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
+    return {"status": "not_found", "message": f"No briefing found for {date}."}
 
 
 def _save_briefing(data: dict, suffix: str = ""):
@@ -225,20 +295,18 @@ def _save_briefing(data: dict, suffix: str = ""):
     BRIEFS_DIR.mkdir(parents=True, exist_ok=True)
     date = datetime.now().strftime("%Y-%m-%d")
     path = BRIEFS_DIR / f"{date}{suffix}.json"
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, default=str)
+    write_private_text(path, json.dumps(data, indent=2, default=str), encoding="utf-8")
 
 
 def main():
+    os.environ.setdefault("LAST30DAYS_SCHEDULED_RUN", "1")
     parser = argparse.ArgumentParser(description="Generate last30days briefings")
     sub = parser.add_subparsers(dest="command")
 
-    # generate
     g = sub.add_parser("generate", help="Generate a briefing")
     g.add_argument("--weekly", action="store_true", help="Weekly digest")
     g.add_argument("--since", help="Findings since date (YYYY-MM-DD)")
 
-    # show
     s = sub.add_parser("show", help="Show a saved briefing")
     s.add_argument("--date", help="Date (YYYY-MM-DD, default: today)")
 
@@ -254,6 +322,8 @@ def main():
     elif args.command == "show":
         result = show_briefing(date=args.date)
         print(json.dumps(result, indent=2, default=str))
+        if result.get("status") == "invalid_date":
+            sys.exit(2)
 
     else:
         parser.print_help()

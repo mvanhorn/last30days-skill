@@ -1,6 +1,7 @@
 """Tests for scripts/lib/reddit_shreddit.py — keyless shreddit comment scrape."""
 
 from pathlib import Path
+import time
 from unittest import mock
 
 from lib import reddit_shreddit as rs
@@ -85,6 +86,13 @@ class TestParseComments:
     def test_empty_html_returns_empty(self):
         assert rs.parse_comments("") == []
         assert rs.parse_comments("<html>no comments here</html>") == []
+
+    def test_nested_replies_keep_their_depth(self):
+        depths = {c["url"].rstrip("/").rsplit("/", 1)[-1]: c["depth"]
+                  for c in rs.parse_comments(_html())}
+        assert depths["ol8tp8n"] == 0
+        assert depths["olcy1iv"] == 1
+        assert depths["omlbiqg"] == 2
 
     def test_lowercased_attribute_names_parsed(self):
         comments = rs.parse_comments(LOWERCASED_ATTR_HTML)
@@ -174,7 +182,8 @@ class TestFetchComments:
 
     def test_fetch_failure_returns_empty(self):
         url = "https://www.reddit.com/r/Rakuten/comments/1taeiw0/title/"
-        with mock.patch.object(rs.http, "get_text", return_value=None):
+        with mock.patch.object(rs.http, "get_text", return_value=None), \
+             mock.patch.object(rs.reddit_arctic, "fetch_post_comments", return_value=[]):
             out = rs.fetch_comments(url)
         assert out["top_comments"] == [] and out["num_comments"] is None
 
@@ -195,3 +204,63 @@ class TestEnrichmentBudget:
         out = rs.parse_comments(html)
         assert len(out) == rs.MAX_COMMENTS == 12
         assert [c["score"] for c in out] == list(range(100, 88, -1))
+
+
+class TestFetchCommentsFallback:
+    """fetch_comments falls back to the arctic-shift archive when the shreddit
+    comment partials return nothing (datacenter egress 403)."""
+
+    URL = "https://www.reddit.com/r/Rakuten/comments/1taeiw0/title/"
+
+    def _arctic_comment(self, score=10, body="great thread", author="u"):
+        return {
+            "score": score, "date": "2026-07-02", "author": author,
+            "body": body, "excerpt": body[:200], "permalink": "/r/Rakuten/comments/1taeiw0/x/",
+            "url": "https://reddit.com/r/Rakuten/comments/1taeiw0/x/",
+        }
+
+    def test_arctic_fallback_when_shreddit_empty(self):
+        comments = [self._arctic_comment(score=42)]
+        future_deadline = time.monotonic() + 123.0
+        with mock.patch.object(rs.http, "get_text", return_value=None), \
+             mock.patch.object(rs.reddit_arctic, "fetch_post_comments",
+                               return_value=comments) as arctic:
+            out = rs.fetch_comments(self.URL, deadline=future_deadline)
+        assert out["top_comments"] == [{
+            "score": 42, "date": "2026-07-02", "author": "u",
+            "excerpt": "great thread", "url": "https://reddit.com/r/Rakuten/comments/1taeiw0/x/",
+            "depth": 0,
+        }]
+        assert out["comment_insights"] == [] or isinstance(out["comment_insights"], list)
+        assert out["num_comments"] is None  # archive rows carry no post total
+        arctic.assert_called_once_with(
+            "1taeiw0", limit=rs.MAX_COMMENTS, skip_author=rs._is_bot_author,
+            deadline=future_deadline)
+
+    def test_shreddit_results_skip_arctic(self):
+        with mock.patch.object(rs.http, "get_text", return_value=_html()), \
+             mock.patch.object(rs.reddit_arctic, "fetch_post_comments") as arctic:
+            out = rs.fetch_comments(self.URL)
+        assert out["top_comments"]  # shreddit parse results
+        assert out["num_comments"] == 14
+        arctic.assert_not_called()
+
+    def test_both_empty_returns_empty(self):
+        with mock.patch.object(rs.http, "get_text", return_value=None), \
+             mock.patch.object(rs.reddit_arctic, "fetch_post_comments", return_value=[]):
+            out = rs.fetch_comments(self.URL)
+        assert out["top_comments"] == [] and out["num_comments"] is None
+
+    def test_both_empty_keeps_shreddit_total(self):
+        html = '<shreddit-comment-tree-stats total-comments="37"></shreddit-comment-tree-stats>'
+        with mock.patch.object(rs.http, "get_text", return_value=html), \
+             mock.patch.object(rs.reddit_arctic, "fetch_post_comments", return_value=[]):
+            out = rs.fetch_comments(self.URL)
+        assert out["top_comments"] == [] and out["num_comments"] == 37
+
+    def test_never_raises_when_arctic_fails(self):
+        with mock.patch.object(rs.http, "get_text", return_value=None), \
+             mock.patch.object(rs.reddit_arctic, "fetch_post_comments",
+                               side_effect=Exception("boom")):
+            out = rs.fetch_comments(self.URL)
+        assert out["top_comments"] == [] and out["num_comments"] is None

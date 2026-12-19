@@ -6,39 +6,60 @@ from unittest import mock
 from lib import health, pipeline
 
 
-class TestProbeCommand:
+class TestProbeDependency:
+    def teardown_method(self):
+        health.clear_dependency_probe_cache()
+
     def test_missing_when_not_on_path(self):
-        result = health.probe_command(["definitely-not-a-real-binary-xyz"])
-        assert result.state == health.MISSING
-        assert not result.usable
-
-    def test_ok_on_exit_zero(self):
-        result = health.probe_command(["true"])
-        assert result.state == health.OK
-        assert result.ok
-
-    def test_error_on_nonzero_exit(self):
-        result = health.probe_command(["false"])
-        assert result.state == health.ERROR
+        health.clear_dependency_probe_cache()
+        result = health.probe_dependency("definitely-not-a-real-binary-xyz")
+        assert result.status == health.MISSING
         assert not result.ok
 
+    def test_ok_on_exit_zero(self):
+        health.clear_dependency_probe_cache()
+        fake = subprocess.CompletedProcess(args=["fake", "--version"], returncode=0, stdout="1.2.3", stderr="")
+        with mock.patch.object(health.shutil, "which", return_value="/usr/bin/fake"), \
+             mock.patch.object(health.subproc, "run_with_timeout", return_value=fake):
+            result = health.probe_dependency("fake")
+        assert result.status == health.OK
+        assert result.ok
+        assert result.detail == "1.2.3"
+
+    def test_broken_on_nonzero_exit(self):
+        health.clear_dependency_probe_cache()
+        fake = subprocess.CompletedProcess(args=["fake", "--version"], returncode=1, stdout="", stderr="boom")
+        with mock.patch.object(health.shutil, "which", return_value="/usr/bin/fake"), \
+             mock.patch.object(health.subproc, "run_with_timeout", return_value=fake):
+            result = health.probe_dependency("fake")
+        assert result.status == health.BROKEN
+        assert not result.ok
+        assert "boom" in result.detail
+
     def test_timeout(self):
-        result = health.probe_command(["sleep", "5"], timeout=0.1)
-        assert result.state == health.TIMEOUT
+        health.clear_dependency_probe_cache()
+        with mock.patch.object(health.shutil, "which", return_value="/usr/bin/fake"), \
+             mock.patch.object(health.subproc, "run_with_timeout", side_effect=health.subproc.SubprocTimeout("timed out")):
+            result = health.probe_dependency("fake", timeout=1.0)
+        assert result.status == health.TIMEOUT
+        assert "timed out" in result.detail
 
     def test_broken_when_exec_raises(self):
-        # On PATH (which returns a path) but exec raises -> broken, not missing.
+        health.clear_dependency_probe_cache()
         with mock.patch.object(health.shutil, "which", return_value="/usr/bin/x"), \
-             mock.patch.object(health.subprocess, "run", side_effect=OSError("exec format error")):
-            result = health.probe_command(["x"])
-        assert result.state == health.BROKEN
+             mock.patch.object(health.subproc, "run_with_timeout", side_effect=OSError("exec format error")):
+            result = health.probe_dependency("x")
+        assert result.status == health.BROKEN
+        assert "exec format error" in result.detail
 
     def test_broken_on_exit_127(self):
-        fake = subprocess.CompletedProcess(args=["x"], returncode=127, stdout="", stderr="not found")
+        health.clear_dependency_probe_cache()
+        fake = subprocess.CompletedProcess(args=["x", "--version"], returncode=127, stdout="", stderr="not found")
         with mock.patch.object(health.shutil, "which", return_value="/usr/bin/x"), \
-             mock.patch.object(health.subprocess, "run", return_value=fake):
-            result = health.probe_command(["x"])
-        assert result.state == health.BROKEN
+             mock.patch.object(health.subproc, "run_with_timeout", return_value=fake):
+            result = health.probe_dependency("x")
+        assert result.status == health.BROKEN
+        assert "not found" in result.detail
 
 
 class _FakeCandidate:
@@ -73,3 +94,20 @@ class TestDegradationWarnings:
             degraded_by_source={},
         )
         assert not any("degraded" in w.lower() for w in warnings)
+
+
+def test_pinned_installer_string_lives_in_one_place():
+    """Setup and doctor share one pinned catalog installer, so a version bump
+    cannot leave the two pointing at different releases."""
+    import re
+    from pathlib import Path
+
+    lib_dir = Path(health.__file__).parent
+    pinned = re.compile(r"@mvanhorn/printing-press-library@\d")
+    hits = [
+        f"{path.name}:{lineno}"
+        for path in sorted(lib_dir.glob("*.py"))
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if pinned.search(line)
+    ]
+    assert len(hits) == 1 and hits[0].startswith("health.py:"), hits

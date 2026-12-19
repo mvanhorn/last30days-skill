@@ -43,10 +43,10 @@ import last30days as cli
 
 # Source names the engine can emit in available_sources today (v3.10.0).
 KNOWN_SOURCE_NAMES = {
-    "reddit", "x", "youtube", "tiktok", "instagram", "hackernews", "bluesky",
+    "reddit", "x", "youtube", "podcasts", "tiktok", "instagram", "hackernews", "bluesky",
     "truthsocial", "polymarket", "grounding", "xiaohongshu", "github",
     "perplexity", "threads", "pinterest", "digg", "jobs", "linkedin",
-    "arxiv", "techmeme", "stocktwits", "trustpilot", "dripstack",
+    "arxiv", "techmeme", "news_rss", "stocktwits", "trustpilot", "dripstack",
 }
 
 # ---------------------------------------------------------------------------
@@ -70,6 +70,9 @@ DIAGNOSE_TOP_KEYS = {
     "has_github",
     "brightdata_installed",
     "brightdata_authenticated",
+    # Which backend serves Amazon (brightdata, treg, or null).
+    "amazon_backend",
+    "trustpilot_can_run",
     "x_pending_browser_auth",
     "available_sources",
     "safe",
@@ -103,18 +106,26 @@ PREFLIGHT_TOP_KEYS = {
     "network",
     "action_items",
 }
-PREFLIGHT_LOCAL_READS_KEYS = {"config_source", "project_config", "browser_cookies"}
+PREFLIGHT_LOCAL_READS_KEYS = {
+    "config_source",
+    "secret_stores",
+    "corpus_dirs",
+    "project_config",
+    "browser_cookies",
+}
 PREFLIGHT_PROJECT_CONFIG_KEYS = {"status", "trusted", "ignored_path", "ignored_keys"}
 PREFLIGHT_BROWSER_COOKIES_KEYS = {"status", "mode", "browsers", "reads_values"}
 PREFLIGHT_CREDENTIALS_KEYS = {
     "google", "openai", "xai", "openrouter", "perplexity", "scrapecreators", "github",
-    # X API bearer (X_BEARER_TOKEN): computed inside permission_preflight from
-    # config, never surfaced through diagnose.providers (whose key set above
-    # stays frozen).
-    "x_bearer",
+    # Computed inside permission_preflight from config, never surfaced through
+    # diagnose.providers (whose key set above stays frozen).
+    "x_bearer", "x_cookies", "brave", "exa", "serper", "parallel", "bluesky",
+    "truthsocial", "apify", "xquik", "brightdata", "groq", "deepline", "treg",
+    "hosted_api", "publish_password",
 }
 PREFLIGHT_NETWORK_KEYS = {
-    "available_sources", "native_search", "endpoint_overrides", "ignored_endpoint_overrides",
+    "available_sources", "hosted_mode", "native_search", "endpoint_overrides",
+    "ignored_endpoint_overrides",
 }
 
 
@@ -191,6 +202,40 @@ class DiagnoseShapeCompat(unittest.TestCase):
     def test_top_level_key_set_is_frozen_with_keys_configured(self):
         payload = self._diagnose(FAKE_KEYED_CONFIG)
         self.assertEqual(DIAGNOSE_TOP_KEYS, set(payload.keys()))
+
+    def test_amazon_backend_names_the_serving_backend(self):
+        # treg serves only with consent: the disclosure accepted or amazon in
+        # INCLUDE_SOURCES. The key alone reports no treg backend (v5).
+        bare_key = {"TREG_API_KEY": "dummy-treg-secret-000"}
+        treg_key = {**bare_key, "TREG_DISCLOSURE": "accepted"}
+        cases = (
+            ("bright data ready", True, {}, "brightdata"),
+            ("treg wins over bright data", True, treg_key, "treg"),
+            ("bright data serves the store treg cannot", True,
+             {**treg_key, "LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.co.uk"}, "brightdata"),
+            ("treg only", False, treg_key, "treg"),
+            ("treg opted in through INCLUDE_SOURCES", False,
+             {**bare_key, "INCLUDE_SOURCES": "amazon"}, "treg"),
+            ("treg key, disclosure unanswered", False, bare_key, None),
+            ("treg key, disclosure declined", False,
+             {**bare_key, "TREG_DISCLOSURE": "declined"}, None),
+            ("declined treg key leaves bright data serving", True,
+             {**bare_key, "TREG_DISCLOSURE": "declined"}, "brightdata"),
+            ("treg on another store", False,
+             {**treg_key, "LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.co.uk"}, None),
+            ("neither", False, {}, None),
+        )
+        for label, bd_ready, extra, expected in cases:
+            with self.subTest(label):
+                rc, out = _run_cli(
+                    ["--diagnose"],
+                    {**FAKE_KEYLESS_CONFIG, **extra},
+                    extra_patches=(
+                        mock.patch("lib.brightdata.is_available", return_value=bd_ready),
+                    ),
+                )
+                self.assertEqual(0, rc)
+                self.assertEqual(expected, json.loads(out)["amazon_backend"])
 
     def test_nested_shapes_are_frozen(self):
         payload = self._diagnose(FAKE_KEYLESS_CONFIG)
@@ -305,7 +350,7 @@ class DiagnoseXurlAuthWiring(unittest.TestCase):
         return json.loads(out)
 
     def test_new_layout_auth_yml_makes_xurl_the_reported_backend(self):
-        payload = self._diagnose_with_store("access_token: dummy-not-real\n")
+        payload = self._diagnose_with_store("bearer_token:\n  bearer: dummy-not-real\n")
         self.assertEqual("xurl", payload["x_backend"])
         self.assertIn("x", payload["available_sources"])
 

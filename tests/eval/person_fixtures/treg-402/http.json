@@ -1,0 +1,27 @@
+{
+  "format": "person-fixture/v1",
+  "treg": {
+    "people_company": [
+      {
+        "profile_url": "https://www.linkedin.com/in/marisol-eberhardt-gf",
+        "name": "Marisol Eberhardt",
+        "headline": "Fleet Planner at Gannet Freightways"
+      }
+    ],
+    "people_name": [
+      {
+        "profile_url": "https://www.linkedin.com/in/marisol-eberhardt-gf",
+        "name": "Marisol Eberhardt",
+        "headline": "Fleet Planner at Gannet Freightways"
+      }
+    ],
+    "profiles": {
+      "marisol-eberhardt-gf": {
+        "error": {
+          "message": "HTTP 402",
+          "status_code": 402
+        }
+      }
+    }
+  }
+}

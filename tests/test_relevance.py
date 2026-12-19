@@ -1,7 +1,4 @@
-"""Tests for relevance.py — shared relevance scoring.
-
-Migrated from test_youtube_relevance.py + new hashtag/synonym tests.
-"""
+"""Tests for relevance.py — shared relevance scoring."""
 
 import unittest
 
@@ -53,6 +50,19 @@ class TestTokenize(unittest.TestCase):
         tokens = tokenize("vue components")
         self.assertIn("vuejs", tokens)
 
+    def test_empty_and_all_stopwords(self):
+        self.assertEqual(tokenize(""), set())
+        self.assertEqual(tokenize("the a an to for how"), set())
+
+    def test_strips_apostrophe_punctuation(self):
+        tokens = tokenize("What's new in Claude?")
+        self.assertIn("claude", tokens)
+        self.assertNotIn("what's", tokens)
+
+    def test_expands_hiphop_synonym(self):
+        tokens = tokenize("How to use JS for hip hop apps")
+        self.assertIn("hiphop", tokens)
+
 
 class TestTokenOverlapRelevance(unittest.TestCase):
     """Tests for token_overlap_relevance()."""
@@ -101,6 +111,20 @@ class TestTokenOverlapRelevance(unittest.TestCase):
         informative = token_overlap_relevance("anthropic odds", "Anthropic valuation market")
         self.assertGreater(informative, generic_only)
 
+    def test_empty_content_returns_zero(self):
+        self.assertEqual(token_overlap_relevance("Claude Code", ""), 0.0)
+
+    def test_rewards_exact_phrase_matches(self):
+        phrase_score = token_overlap_relevance(
+            "openclaw nanoclaw",
+            "A detailed openclaw nanoclaw comparison for agents.",
+        )
+        partial_score = token_overlap_relevance(
+            "openclaw nanoclaw",
+            "A detailed openclaw comparison for agents.",
+        )
+        self.assertGreater(phrase_score, partial_score)
+
 
 class TestHashtagRelevance(unittest.TestCase):
     """Tests for hashtag-aware relevance (TikTok/Instagram pattern)."""
@@ -113,9 +137,41 @@ class TestHashtagRelevance(unittest.TestCase):
         self.assertGreater(rel_with_hash, rel_no_hash)
 
     def test_concatenated_hashtag_splitting(self):
-        # "claudecode" should match "claude" from query via substring check
-        rel = token_overlap_relevance("claude", "video", ["claudecode"])
-        self.assertGreater(rel, 0.5)
+        for query in ("claude", "code"):
+            with self.subTest(query=query):
+                rel = token_overlap_relevance(query, "video", ["claudecode"])
+                self.assertGreater(rel, 0.5)
+
+    def test_hashtag_substring_in_middle_does_not_match(self):
+        # "ai" is inside "mountains" but is not a concatenated-word part of it
+        rel = token_overlap_relevance("ai", "video", ["mountains"])
+        self.assertEqual(rel, 0.0)
+
+    def test_interior_match_recognizes_word_boundaries_and_joined_queries(self):
+        for query, tag, expected in (
+            ("claude code", "best_claude_code", 0.93),
+            ("OpenAI", "best_OpenAI_tools", 1.0),
+            ("ChatGPT", "new_ChatGPT_tips", 1.0),
+            ("OpenAI", "bestOpenAITools", 1.0),
+            ("ChatGPT", "newChatGPTTips", 1.0),
+            ("GitHubCopilot", "dailyGitHubCopilotNews", 1.0),
+            ("OpenAI", "bestReopenAITools", 0.0),
+            ("OpenAI", "bestOpenAirtime", 0.0),
+            ("OpenAI", "İstanbulOpenAITools", 1.0),
+            ("ai", "best_OpenAI_tools", 0.47),
+            ("ai", "open_ai_tools", 0.47),
+            ("ai", "open_mountains_tools", 0.0),
+            ("claude", "bestClaudeCode", 1.0),
+            ("ai", "openAITools", 0.47),
+            ("code claude", "bestClaudeCodeTips", 0.93),
+            ("claude code", "bestclaudecode", 0.93),
+            ("latest claude code", "bestclaudecodetips", 0.70),
+            ("code claude", "bestclaudecodetips", 0.0),
+            ("ai tools", "mountains", 0.0),
+        ):
+            with self.subTest(query=query, tag=tag):
+                rel = token_overlap_relevance(query, f"#{tag}", [tag])
+                self.assertEqual(rel, expected)
 
     def test_none_hashtags_same_as_no_hashtags(self):
         rel1 = token_overlap_relevance("test query", "test content", None)

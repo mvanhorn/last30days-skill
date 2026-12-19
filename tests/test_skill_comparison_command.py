@@ -40,11 +40,11 @@ def test_host_comparison_plan_covers_only_the_main_entity():
     assert "`{TOPIC_A} vs {TOPIC_B} comparison {YEAR}`" in comparison
 
 
-def test_comparison_command_preserves_both_plans_and_cleans_them_up(tmp_path):
+def test_comparison_command_preserves_stdin_plan_and_cleans_up_peer_plan(tmp_path):
     text = reference_text("comparison")
     marker = tmp_path / "must-not-execute"
     untrusted = f"people's choice $(touch {shlex.quote(str(marker))})"
-    main_topic = f"Main Widget $(touch {shlex.quote(str(marker))})"
+    main_topic = f"McDonald's `Main Widget` $(touch {shlex.quote(str(marker))})"
     quoted_context = 'The product says "zero setup" and uses C:\\docs'
     main_plan = {
         "intent": "general",
@@ -86,13 +86,12 @@ def test_comparison_command_preserves_both_plans_and_cleans_them_up(tmp_path):
     interpreter = tmp_path / "engine capture"
     interpreter.write_text(
         f"#!{sys.executable}\n"
-        "import json, pathlib, sys\n"
+        "import json, os, pathlib, sys\n"
         "args = sys.argv[1:]\n"
-        "if args[:2] == ['-m', 'json.tool']:\n"
-        "    json.loads(pathlib.Path(args[2]).read_text())\n"
-        "    raise SystemExit(0)\n"
-        "paths = [pathlib.Path(args[args.index(flag) + 1]) for flag in ('--plan', '--competitors-plan')]\n"
-        "record = {'args': args, 'plans': [json.loads(path.read_text()) for path in paths], 'paths': [str(path) for path in paths]}\n"
+        "if args[:3] == ['-I', '-m', 'json.tool']:\n"
+        "    os.execv(sys.executable, [sys.executable, *args])\n"
+        "peer_path = pathlib.Path(args[args.index('--competitors-plan') + 1])\n"
+        "record = {'args': args, 'plans': [json.load(sys.stdin), json.loads(peer_path.read_text())], 'peer_path': str(peer_path)}\n"
         f"with open({str(capture)!r}, 'a') as out: out.write(json.dumps(record) + '\\n')\n"
     )
     interpreter.chmod(0o755)
@@ -139,12 +138,12 @@ def test_comparison_command_preserves_both_plans_and_cleans_them_up(tmp_path):
     assert "--subreddits=main_sub" in call["args"]
     parsed = cli.build_parser().parse_args(call["args"][1:])
     assert parsed.emit == "compact"
-    assert parsed.plan == call["paths"][0]
-    assert parsed.competitors_plan == call["paths"][1]
+    assert parsed.plan == "-"
+    assert parsed.competitors_plan == call["peer_path"]
     assert call["plans"][0] == main_plan
     planner.validate_external_plan(call["plans"][0])
     assert call["plans"][1] == peer_plan
-    assert all(not Path(path).exists() for path in call["paths"])
+    assert not Path(call["peer_path"]).exists()
     assert list(temporary.iterdir()) == []
     assert parent_trap_marker.exists()
     assert not envelope_dir.exists()
@@ -158,7 +157,7 @@ def test_no_web_search_comparison_command_uses_engine_planning(tmp_path, peers):
     text = reference_text("comparison")
     command = _command(text, "Without host web search")
     marker = tmp_path / "must-not-execute"
-    topic = f"Main $(touch {shlex.quote(str(marker))}) vs " + " vs ".join(peers)
+    topic = f"McDonald's `Main` $(touch {shlex.quote(str(marker))}) vs " + " vs ".join(peers)
     command = command.replace("{TOPIC_A} vs {TOPIC_B} vs {TOPIC_C}", topic)
 
     installed = tmp_path / "installed skill"
@@ -193,7 +192,8 @@ def test_no_web_search_comparison_command_uses_engine_planning(tmp_path, peers):
     assert parsed.emit == "compact"
 
 
-def test_no_web_grok_bot_comparison_passes_connector_posts_without_host_plan(tmp_path):
+@pytest.mark.parametrize("host", ["grok-bot", None], ids=["grok-bot", "opencode"])
+def test_no_web_host_lane_comparison_passes_posts_without_host_plan(tmp_path, host):
     text = reference_text("comparison")
     command = _command(text, "Without host web search")
     command = command.replace("{TOPIC_A} vs {TOPIC_B} vs {TOPIC_C}", "Main Brand vs Peer Brand")
@@ -223,11 +223,10 @@ def test_no_web_grok_bot_comparison_passes_connector_posts_without_host_plan(tmp
     interpreter = tmp_path / "engine capture"
     interpreter.write_text(
         f"#!{sys.executable}\n"
-        "import json, pathlib, sys\n"
+        "import json, os, pathlib, sys\n"
         "args = sys.argv[1:]\n"
-        "if args[:2] == ['-m', 'json.tool']:\n"
-        "    json.loads(pathlib.Path(args[2]).read_text())\n"
-        "    raise SystemExit(0)\n"
+        "if args[:3] == ['-I', '-m', 'json.tool']:\n"
+        "    os.execv(sys.executable, [sys.executable, *args])\n"
         "plan_path = pathlib.Path(args[args.index('--competitors-plan') + 1])\n"
         "record = {'args': args, 'plan': json.loads(plan_path.read_text()), 'path': str(plan_path)}\n"
         f"pathlib.Path({str(capture)!r}).write_text(json.dumps(record))\n"
@@ -235,20 +234,21 @@ def test_no_web_grok_bot_comparison_passes_connector_posts_without_host_plan(tmp
     interpreter.chmod(0o755)
     temporary = tmp_path / "temporary plans"
     temporary.mkdir()
+    env = {
+        "PATH": os.defpath,
+        "SKILL_DIR": str(installed),
+        "LAST30DAYS_PYTHON": str(interpreter),
+        "LAST30DAYS_MEMORY_DIR": str(tmp_path / "saved research"),
+        "LAST30DAYS_X_HOST_LANE": "1",
+        "X_POSTS_DIR": str(envelope_dir),
+        "PARENT_TRAP_MARKER": str(parent_trap_marker),
+        "TMPDIR": str(temporary),
+    }
+    if host is not None:
+        env["LAST30DAYS_HOST"] = host
     result = subprocess.run(
         ["bash", "-eC", "-c", command], cwd=tmp_path,
-        env={
-            "PATH": os.defpath,
-            "SKILL_DIR": str(installed),
-            "LAST30DAYS_PYTHON": str(interpreter),
-            "LAST30DAYS_MEMORY_DIR": str(tmp_path / "saved research"),
-            "LAST30DAYS_HOST": "grok-bot",
-            "LAST30DAYS_X_HOST_LANE": "1",
-            "X_POSTS_DIR": str(envelope_dir),
-            "PARENT_TRAP_MARKER": str(parent_trap_marker),
-            "TMPDIR": str(temporary),
-        },
-        text=True, capture_output=True, timeout=15,
+        env=env, text=True, capture_output=True, timeout=15,
     )
     assert result.returncode == 0, result.stderr
     call = json.loads(capture.read_text())
