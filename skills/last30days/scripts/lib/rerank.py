@@ -937,6 +937,8 @@ def _entity_grounding_verdict(haystack: str, primary_entity: str) -> bool | None
         return None
     head = tokens[0]
     if len(head) > 3 and head not in relevance.LOW_SIGNAL_QUERY_TOKENS:
+        if head.isascii():
+            return re.search(rf"\b{re.escape(head)}\b", haystack) is not None
         return head in haystack
 
     if len(tokens) < _GENERIC_GROUNDING_MIN_TOKENS:
