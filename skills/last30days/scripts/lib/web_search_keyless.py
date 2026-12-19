@@ -401,15 +401,15 @@ def keyless_search(
     deadline_monotonic: Optional[float] = None,
     cancel: Optional[threading.Event] = None,
     accept_result: Optional[Callable[[dict], bool]] = None,
-    filter_searxng_dates: bool = False,
+    select_searxng: Optional[Callable[[list[dict], int], list[dict]]] = None,
 ) -> tuple[list[dict], dict]:
     """Run keyless web search; returns (items, artifact). Never raises.
 
     ``deadline_monotonic`` bounds every page fetch, and no further rung starts
     once it passes or ``cancel`` is set.
     ``accept_result`` filters each rung before deciding whether it served.
-    Grounding checks SearXNG publication dates before the cap. URL discovery
-    leaves ``filter_searxng_dates`` off because it dates the destination itself.
+    Grounding uses ``select_searxng`` to check dates before the cap. URL
+    discovery dates the destination itself.
 
     ``freshness`` (``day``/``week``/``month``/``year``) asks each HTML rung for
     results from that recent period only. The artifact's ``keyless_rungs``
@@ -439,11 +439,6 @@ def keyless_search(
 
     current = date_range[1] >= datetime.now(timezone.utc).date().isoformat()
 
-    def accept_dated_result(item: dict) -> bool:
-        published = item.get("date")
-        eligible = date_range[0] <= published <= date_range[1] if published else current
-        return eligible and (accept_result is None or accept_result(item))
-
     searxng_attempted = False
     searxng_state: Optional[str] = None
     with http.tee_failures() as run_failures:
@@ -455,7 +450,7 @@ def keyless_search(
                 searxng_outcome: dict[str, str] = {}
                 items = _search_searxng(
                     query, count, searxng_url,
-                    accept_result=accept_dated_result if filter_searxng_dates else accept_result,
+                    accept_result=accept_result, select_results=select_searxng,
                     time_range=_searxng_time_range(date_range),
                     outcome=searxng_outcome, **bound,
                 )
@@ -888,6 +883,7 @@ def _search_searxng(
     cancel: Optional[threading.Event] = None,
     accept_result: Optional[Callable[[dict], bool]] = None,
     outcome: Optional[dict[str, str]] = None,
+    select_results: Optional[Callable[[list[dict], int], list[dict]]] = None,
 ) -> list[dict]:
     """SearXNG results, up to ``count`` that ``accept_result`` keeps.
 
@@ -941,11 +937,11 @@ def _search_searxng(
     if not isinstance(raw_results, list):
         record(ERROR)
         return []
-    if accept_result is not None:
+    if accept_result is not None or select_results is not None:
         raw_results = raw_results[:_MAX_SEARXNG_SCANNED]
     items: list[dict] = []
     for r in raw_results:
-        if len(items) >= count:
+        if select_results is None and len(items) >= count:
             break
         if not isinstance(r, dict):
             continue
@@ -964,6 +960,10 @@ def _search_searxng(
         if accept_result is not None and not accept_result(item):
             continue
         items.append(item)
+    if select_results is not None:
+        items = select_results(items, count)
+        for index, item in enumerate(items, 1):
+            item["id"] = f"WK{index}"
     record(OK if items else EMPTY)
     return items
 
