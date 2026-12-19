@@ -38,6 +38,7 @@ _SUPPORTS_DIR_FD = (
 _SUPPORTS_LISTDIR_FD = os.listdir in getattr(os, "supports_fd", set())
 _DARWIN_F_GETPATH = 50
 _DARWIN_MAXPATHLEN = 1024
+MOCK_REPORT_MARKER = "<!-- LAST30DAYS_MOCK_REPORT -->"
 PUBLIC_DRILL_MARKER = "<!-- LAST30DAYS_PUBLIC_DRILL -->"
 PUBLIC_FRESHNESS_MARKER = "<!-- LAST30DAYS_PUBLIC_FRESHNESS -->"
 PUBLIC_CLUSTERS_MARKER = "<!-- LAST30DAYS_PUBLIC_CLUSTERS -->"
@@ -1143,6 +1144,8 @@ def parse_markdown_file(
         expected_parent_dir=expected_parent_dir,
         expected_parent_id=expected_parent_id,
     )
+    if content.startswith(MOCK_REPORT_MARKER):
+        raise ValueError("mock report")
     unbounded_private = is_unbounded_private_brief(content, source_format=source_format)
     parse_source = content if unbounded_private else public_markdown(content)
     meta_topic_match = _TOPIC_META_COMMENT.search(content)

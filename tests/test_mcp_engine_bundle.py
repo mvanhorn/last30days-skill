@@ -64,7 +64,8 @@ def test_synced_engine_persists_research_and_emits_json(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["query"] == topic
-    db_path = save_dir / "research.db"
+    assert not (save_dir / "research.db").exists()
+    db_path = save_dir / "mock-research.db"
     assert db_path.is_file()
     with closing(sqlite3.connect(db_path)) as conn:
         assert conn.execute("SELECT name FROM topics").fetchall() == [(topic,)]

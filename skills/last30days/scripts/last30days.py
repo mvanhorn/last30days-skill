@@ -354,6 +354,14 @@ def _ensure_output_directory(path: Path, *, private: bool) -> None:
         directory.chmod(0o700)
 
 
+def _saved_content(content: str, emit: str, mock: bool) -> str:
+    if mock and emit not in {"json", "html"}:
+        from lib.library import MOCK_REPORT_MARKER
+
+        return f"{MOCK_REPORT_MARKER}\n{content}"
+    return content
+
+
 def save_output(
     report: schema.Report,
     emit: str,
@@ -366,6 +374,7 @@ def save_output(
     register: str = "default",
     private: bool | None = None,
     render_fn: Callable[[Path], str] | None = None,
+    mock: bool = False,
 ) -> Path:
     from datetime import datetime
     if save_dir is None or str(save_dir) == "" or pipeline.is_blank_save_dir(save_dir):
@@ -409,14 +418,14 @@ def save_output(
         try:
             with os.fdopen(fd, "wb") as f:
                 content = render_fn(candidate) if render_fn is not None else static_content
-                f.write(content.encode("utf-8"))
+                f.write(_saved_content(content, emit, mock).encode("utf-8"))
         except BaseException:
             try:
                 candidate.unlink(missing_ok=True)
             except OSError:
                 pass
             raise
-        if candidate.suffix.lower() == ".md":
+        if not mock and candidate.suffix.lower() == ".md":
             try:
                 from lib import library_index
 
@@ -671,7 +680,13 @@ def _is_scoped_save_dir(save_dir: Path | str | None) -> bool:
 
 def _scoped_store_db(args: argparse.Namespace) -> Path | None:
     """Scoped runs write findings inside the save dir, matching scoped reads."""
-    return pipeline.scoped_store_db_path(getattr(args, "save_dir", None))
+    path = pipeline.scoped_store_db_path(getattr(args, "save_dir", None))
+    if getattr(args, "mock", False):
+        import store
+
+        path = path or store.DB_PATH
+        return path.with_name("mock-" + path.name)
+    return path
 
 
 def _research_store_enabled(args: argparse.Namespace, config: dict[str, object]) -> bool:
@@ -691,7 +706,7 @@ def _add_preflight_library_writes(
     if context_db is not None:
         write = {"kind": "library_index_on_save" if on_save else "library_index", "path": str(context_db)}
         (conditional if on_save else local).append(write)
-    if save_dir and not pipeline.is_blank_save_dir(save_dir) and args.emit != "html":
+    if not getattr(args, "mock", False) and save_dir and not pipeline.is_blank_save_dir(save_dir) and args.emit != "html":
         markdown_db = library_index.saved_report_index_path(Path(save_dir).expanduser().resolve())
         if markdown_db != context_db:
             conditional.append({"kind": "library_index_on_markdown_save", "path": str(markdown_db)})
@@ -724,7 +739,7 @@ def _add_preflight_research_writes(
     research_writes = preflight["conditional_writes" if mcp_preflight else "local_writes"]
     kind_suffix = "_on_save" if mcp_preflight else ""
     if env.CONFIG_DIR is not None:
-        for filename in ("last-run.json", "last-report.json"):
+        for filename in _cache_filenames(args.mock):
             research_writes.append({
                 "kind": "research_cache" + kind_suffix, "path": str(env.CONFIG_DIR / filename),
             })
@@ -744,7 +759,7 @@ def _add_preflight_research_writes(
         return
     import store
 
-    store_args = argparse.Namespace(save_dir=args.preflight_report_on_save_dir) if mcp_preflight else args
+    store_args = argparse.Namespace(save_dir=args.preflight_report_on_save_dir, mock=args.mock) if mcp_preflight else args
     db_path = _scoped_store_db(store_args) or store.DB_PATH
     research_writes.append({"kind": "research_store" + kind_suffix, "path": str(db_path)})
 
@@ -1879,10 +1894,15 @@ class _CachedReport(NamedTuple):
     x_envelope_sha256: str | None
 
 
-def _last_report_cache_path() -> Path | None:
+def _cache_filenames(mock: bool) -> tuple[str, str]:
+    prefix = "mock-" if mock else ""
+    return f"{prefix}last-run.json", f"{prefix}last-report.json"
+
+
+def _last_report_cache_path(mock: bool = False) -> Path | None:
     if env.CONFIG_DIR is None:
         return None
-    return env.CONFIG_DIR / "last-report.json"
+    return env.CONFIG_DIR / _cache_filenames(mock)[1]
 
 
 @contextmanager
@@ -1936,6 +1956,7 @@ def _write_last_run(
         if env.CONFIG_DIR is None:
             return False
         target = env.CONFIG_DIR
+        summary_name, report_name = _cache_filenames(bool((research_options or {}).get("mock")))
         cached_reports = entity_reports or [(report.topic, report)]
         has_private_corpus = any(
             cached_report.items_by_source.get("corpus")
@@ -1948,7 +1969,7 @@ def _write_last_run(
             "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "sources": counts,
             "total": sum(counts.values()),
-            "report_cache": str(target / "last-report.json"),
+            "report_cache": str(target / report_name),
             "comparison": bool(entity_reports),
         }
         run_id = uuid.uuid4().hex
@@ -1968,7 +1989,7 @@ def _write_last_run(
                 for label, cached_report in cached_reports
             ],
         }
-        report_cache_path = target / "last-report.json"
+        report_cache_path = target / report_name
         report_json = json.dumps(cache_payload, indent=2)
         run_json = json.dumps(payload, indent=2)
         with _report_cache_lock(report_cache_path):
@@ -1979,7 +2000,7 @@ def _write_last_run(
             ):
                 return False
             replace_private_text(report_cache_path, report_json)
-            replace_private_text(target / "last-run.json", run_json)
+            replace_private_text(target / summary_name, run_json)
         sys.stderr.write(f"[last30days] Follow-up cache ID: {run_id}\n")
         return True
     except Exception as exc:
@@ -1997,7 +2018,8 @@ def _load_last_report_cache(
     use_cached_envelopes: bool = False,
     run_id: str | None = None,
 ) -> _CachedReport | None:
-    cache_path = _last_report_cache_path()
+    mock = bool((research_options or {}).get("mock"))
+    cache_path = _last_report_cache_path(mock)
     if cache_path is None or not cache_path.exists():
         return None
     try:
@@ -2018,6 +2040,8 @@ def _load_last_report_cache(
             return None
         cached_options = payload.get("research_options") or {}
         if not isinstance(cached_options, dict):
+            return None
+        if cached_options.get("mock", False) is not mock:
             return None
         if any(cached_options.get(key) != value for key, value in (research_options or {}).items()):
             return None
@@ -2073,7 +2097,7 @@ def _cache_research_options(
     )
     options = {
         name: getattr(args, name, None) for name in names
-        if not supplied_only or name in getattr(args, "_explicit_options", ())
+        if not supplied_only or name == "mock" or name in getattr(args, "_explicit_options", ())
     }
     if "web_backend" in options:
         options["web_backend"] = env.web_backend(config or {}, options["web_backend"])
@@ -2199,6 +2223,7 @@ def _load_followup_report(
 ) -> _CachedReport | None:
     cached = _load_last_report_cache(
         args.followup_topic,
+        research_options={"mock": args.mock},
         ttl_seconds=_report_cache_ttl_seconds(config),
         use_cached_envelopes=True,
         run_id=args.followup_run,
@@ -2580,11 +2605,11 @@ def _emit_and_save_discovery_report(
         rendered = render.render_discovery(report)
 
     if args.output:
-        output_path = save_rendered_output(rendered, args.output)
+        output_path = save_rendered_output(_saved_content(rendered, args.emit, getattr(args, "mock", False)), args.output)
         sys.stderr.write(f"[last30days] Saved output to {output_path}\n")
     if args.save_dir and not pipeline.is_blank_save_dir(args.save_dir):
         save_path = _save_discovery_output(
-            rendered,
+            _saved_content(rendered, args.emit, getattr(args, "mock", False)),
             domain=domain or "trending",
             emit=args.emit,
             save_dir=args.save_dir,
@@ -3187,10 +3212,11 @@ def _render_save_and_print(
         and any(_report_has_private_corpus(entity) for _label, entity in entity_reports)
     )
     private_saved_format = has_private_corpus
+    mock_run = getattr(args, "mock", False)
     publish_companion_paths: list[Path] = []
     if args.output:
         output_path = save_rendered_output(
-            rendered,
+            _saved_content(rendered, args.emit, mock_run),
             args.output,
             private=private_saved_format,
         )
@@ -3236,6 +3262,7 @@ def _render_save_and_print(
             register=audience.name,
             private=private_saved_format,
             render_fn=_render_with_actual_path,
+            mock=mock_run,
         )
         if args.emit == "html":
             publish_companion_paths.append(save_path)
@@ -3249,6 +3276,7 @@ def _render_save_and_print(
                     synthesis_md=synthesis_md,
                     json_profile=args.json_profile,
                     private=_report_has_private_corpus(entity_report),
+                    mock=mock_run,
                 )
                 comparison_peer_paths.append(peer_path)
                 sys.stderr.write(f"[last30days] Saved output to {peer_path}\n")
