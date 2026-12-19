@@ -616,23 +616,58 @@ def _enrich_batch(
     return result.stdout or ""
 
 
+def _enrich_datafortok(
+    kind: str,
+    urls: List[str],
+    core_topic: str,
+    config: Dict[str, Any] | None,
+    deadline: float | None,
+    cancel: threading.Event | None,
+) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """TikTok URLs through DataForTok when DATAFORTOK_API_KEY is set.
+
+    Returns the items read and the URLs left for yt-dlp. With no key (or
+    for Instagram) every URL is left for yt-dlp and nothing is called.
+    """
+    from . import datafortok
+
+    key = datafortok.api_key(config)
+    if kind != "tiktok" or not key or not urls:
+        return [], urls
+    pairs = [(u, _post_id(kind, u)) for u in urls]
+    raws, missed = datafortok.hydrate(pairs, key, deadline=deadline, cancel=cancel)
+    items: List[Dict[str, Any]] = []
+    for raw in raws:
+        item = _item_from_ytdlp(kind, raw, core_topic)
+        if item:
+            item["_oss_backend"] = "datafortok"
+            items.append(item)
+    return items, missed
+
+
 def enrich_urls(
     kind: str,
     urls: List[str],
     core_topic: str,
     deadline: float | None = None,
     cancel: threading.Event | None = None,
+    config: Dict[str, Any] | None = None,
 ) -> List[Dict[str, Any]]:
     """yt-dlp --dump-json over a URL list. Never raises; stops at deadline/cancel.
 
     Each URL runs in its own yt-dlp, a few at a time, so a timeout or cancel
-    loses only the posts still running: posts already read are kept.
+    loses only the posts still running: posts already read are kept. With
+    DATAFORTOK_API_KEY in ``config``, TikTok URLs are read through DataForTok
+    first and only the ones it misses go to yt-dlp.
     """
     if not urls or _stopped(deadline, cancel):
         return []
+    dft_items, urls = _enrich_datafortok(kind, urls, core_topic, config, deadline, cancel)
+    if not urls or _stopped(deadline, cancel):
+        return dft_items
     if not youtube_yt.is_ytdlp_installed():
         _log(kind, "yt-dlp not installed; skip OSS enrich")
-        return []
+        return dft_items
     batches = [urls[i:i + _ENRICH_BATCH] for i in range(0, len(urls), _ENRICH_BATCH)]
     if len(batches) == 1:
         outputs = [_enrich_batch(kind, batches[0], deadline, cancel)]
@@ -644,8 +679,8 @@ def enrich_urls(
                 for b in batches
             ]
             outputs = [f.result() for f in futures]
-    items: List[Dict[str, Any]] = []
-    seen: set[str] = set()
+    items: List[Dict[str, Any]] = list(dft_items)
+    seen: set[str] = {item["video_id"] for item in dft_items}
     for output in outputs:
         for line in output.splitlines():
             line = line.strip()
@@ -663,7 +698,7 @@ def enrich_urls(
                 continue
             seen.add(vid)
             items.append(item)
-    _log(kind, f"yt-dlp enriched {len(items)}/{len(urls)} posts")
+    _log(kind, f"yt-dlp enriched {len(items) - len(dft_items)}/{len(urls)} posts")
     return items
 
 
@@ -768,7 +803,7 @@ def search(
             return {"items": [], "error": "oss discovery empty (the host passed no --shortform-urls)"}
         return {"items": [], "error": "oss discovery empty"}
 
-    items = enrich_urls(kind, urls, topic, deadline=deadline, cancel=cancel)
+    items = enrich_urls(kind, urls, topic, deadline=deadline, cancel=cancel, config=config)
     if not items:
         return {"items": [], "error": "yt-dlp extracted 0 posts"}
 

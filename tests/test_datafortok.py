@@ -1,0 +1,155 @@
+"""Pin the optional DataForTok hydration of keyless TikTok URLs.
+
+With DATAFORTOK_API_KEY set, shortform_oss.enrich_urls reads TikTok URLs
+through DataForTok first and hands only the misses to yt-dlp. Without the key
+nothing is called and the yt-dlp path is unchanged. Instagram never uses it.
+"""
+
+from unittest import mock
+
+import pytest
+
+from lib import datafortok, http, shortform_oss
+
+KEY = "sk_test_dummy"
+URL_A = "https://www.tiktok.com/@creator/video/7590000000000000001"
+URL_B = "https://www.tiktok.com/@creator/video/7590000000000000002"
+
+
+def _result(video_id: str, plays: int = 1200) -> dict:
+    return {
+        "id": video_id,
+        "type": "video",
+        "url": f"https://www.tiktok.com/@creator/video/{video_id}",
+        "description": "testing the new thing #topic #words",
+        "createdAt": "2026-12-10T12:00:00.000Z",
+        "author": {"id": "1", "username": "creator", "nickname": "Creator"},
+        "stats": {"plays": plays, "likes": 90, "comments": 7, "shares": 3, "saves": 5},
+        "durationSeconds": 21,
+    }
+
+
+def _job(results=None, unavailable=None, status="succeeded") -> dict:
+    return {
+        "id": "job1",
+        "status": status,
+        "unavailable": unavailable,
+        "results": results if results is not None else [],
+    }
+
+
+class TestShape:
+    def test_maps_onto_ytdlp_keys(self):
+        raw = datafortok.to_ytdlp_shape(_result("7590000000000000001"))
+        assert raw["id"] == "7590000000000000001"
+        assert raw["uploader"] == "creator"
+        assert raw["view_count"] == 1200
+        assert raw["like_count"] == 90
+        assert raw["comment_count"] == 7
+        assert raw["repost_count"] == 3
+        assert raw["duration"] == 21
+        assert raw["timestamp"] is not None
+
+    def test_item_matches_the_ytdlp_item(self):
+        raw = datafortok.to_ytdlp_shape(_result("7590000000000000001"))
+        item = shortform_oss._item_from_ytdlp("tiktok", raw, "new thing")
+        assert item["url"] == URL_A
+        assert item["date"] == "2026-12-10"
+        assert item["engagement"]["views"] == 1200
+        assert item["hashtags"] == ["topic", "words"]
+
+    def test_result_without_id_is_dropped(self):
+        assert datafortok.to_ytdlp_shape({"stats": {}}) is None
+
+
+class TestHydrate:
+    def test_no_key_calls_nothing(self):
+        with mock.patch.object(http, "post") as post:
+            raws, missed = datafortok.hydrate([(URL_A, "1")], "")
+        post.assert_not_called()
+        assert raws == [] and missed == [URL_A]
+
+    def test_request_shape(self):
+        with mock.patch.object(http, "post", return_value=_job([_result("7590000000000000001")])) as post:
+            raws, missed = datafortok.hydrate([(URL_A, "7590000000000000001")], KEY)
+        assert len(raws) == 1 and missed == []
+        args, kwargs = post.call_args
+        assert args[0] == "https://api.datafortok.com/v1/tiktok/video"
+        assert args[1] == {"url": URL_A}
+        assert kwargs["params"]["wait"] == "true"
+        assert kwargs["headers"]["Authorization"] == f"Bearer {KEY}"
+        assert kwargs["headers"]["Idempotency-Key"] == "last30days-tiktok-video-7590000000000000001"
+
+    @pytest.mark.parametrize("job", [
+        _job(unavailable={"reason": "private", "message": "private video"}),
+        _job(status="running"),
+        _job(status="failed"),
+        _job(results=[]),
+    ])
+    def test_unanswered_jobs_are_misses(self, job):
+        with mock.patch.object(http, "post", return_value=job):
+            raws, missed = datafortok.hydrate([(URL_A, "1")], KEY)
+        assert raws == [] and missed == [URL_A]
+
+    def test_402_stops_further_calls(self):
+        calls = []
+
+        def post(url, body, **kwargs):
+            calls.append(body["url"])
+            raise http.HTTPError("insufficient_credits", status_code=402)
+
+        with mock.patch.object(datafortok, "_WORKERS", 1), \
+             mock.patch.object(http, "post", side_effect=post):
+            raws, missed = datafortok.hydrate([(URL_A, "1"), (URL_B, "2")], KEY)
+        assert calls == [URL_A]
+        assert raws == [] and missed == [URL_A, URL_B]
+
+    def test_other_errors_never_raise(self):
+        with mock.patch.object(http, "post", side_effect=RuntimeError("boom")):
+            raws, missed = datafortok.hydrate([(URL_A, "1")], KEY)
+        assert raws == [] and missed == [URL_A]
+
+
+class TestEnrichUrls:
+    def test_datafortok_first_then_ytdlp_for_misses(self):
+        def post(url, body, **kwargs):
+            if body["url"] == URL_A:
+                return _job([_result("7590000000000000001")])
+            return _job(unavailable={"reason": "not_found", "message": "gone"})
+
+        with mock.patch.object(http, "post", side_effect=post), \
+             mock.patch("lib.youtube_yt.is_ytdlp_installed", return_value=True), \
+             mock.patch.object(shortform_oss, "_enrich_batch", return_value="") as batch:
+            items = shortform_oss.enrich_urls(
+                "tiktok", [URL_A, URL_B], "new thing", config={"DATAFORTOK_API_KEY": KEY},
+            )
+        assert [i["video_id"] for i in items] == ["7590000000000000001"]
+        assert items[0]["_oss_backend"] == "datafortok"
+        sent = [call.args[1] for call in batch.call_args_list]
+        assert sent == [[URL_B]]
+
+    def test_all_read_skips_ytdlp(self):
+        with mock.patch.object(http, "post", return_value=_job([_result("7590000000000000001")])), \
+             mock.patch("lib.youtube_yt.is_ytdlp_installed", return_value=False), \
+             mock.patch.object(shortform_oss, "_enrich_batch") as batch:
+            items = shortform_oss.enrich_urls(
+                "tiktok", [URL_A], "new thing", config={"DATAFORTOK_API_KEY": KEY},
+            )
+        batch.assert_not_called()
+        assert len(items) == 1
+
+    def test_without_key_datafortok_is_not_called(self):
+        with mock.patch.object(http, "post") as post, \
+             mock.patch("lib.youtube_yt.is_ytdlp_installed", return_value=True), \
+             mock.patch.object(shortform_oss, "_enrich_batch", return_value="") as batch:
+            shortform_oss.enrich_urls("tiktok", [URL_A], "new thing", config={})
+        post.assert_not_called()
+        assert batch.call_count == 1
+
+    def test_instagram_never_uses_datafortok(self):
+        ig = "https://www.instagram.com/reel/Cabc123/"
+        with mock.patch.object(http, "post") as post, \
+             mock.patch("lib.youtube_yt.is_ytdlp_installed", return_value=True), \
+             mock.patch.object(shortform_oss, "_enrich_batch", return_value=""):
+            shortform_oss.enrich_urls("instagram", [ig], "t", config={"DATAFORTOK_API_KEY": KEY})
+        post.assert_not_called()
