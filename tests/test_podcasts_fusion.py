@@ -110,6 +110,8 @@ class TestPodcastFusionAndSignals:
             "https://youtu.be/abc123XYZ01?si=track123",
             "https://m.youtube.com/watch?v=abc123XYZ01&feature=share",
             "https://www.youtube.com/live/abc123XYZ01",
+            "https://www.youtube-nocookie.com/embed/abc123XYZ01?start=495",
+            "https://youtube-nocookie.com/embed/abc123XYZ01",
         ]
         keys = set()
         for url in urls:
@@ -138,6 +140,14 @@ class TestPodcastFusionAndSignals:
         assert len(merged.metadata["top_comments"]) == 1
         assert len(merged.metadata["chapters"]) == 1
         assert len(merged.metadata["timestamped_highlights"]) == 1
+
+    def test_privacy_enhanced_player_only_matches_embed_urls(self):
+        for url in (
+            "https://www.youtube-nocookie.com/watch?v=abc123XYZ01",
+            "https://youtube-nocookie.com.example.org/embed/abc123XYZ01",
+            "https://www.youtube-nocookie.com/embed/",
+        ):
+            assert fusion.youtube_video_id_from_url(url) is None
 
     def test_signals_parity_no_viral_noise_bypass_and_register_weights(self):
         off_topic_viral = schema.SourceItem(
