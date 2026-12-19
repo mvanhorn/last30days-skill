@@ -902,9 +902,9 @@ def test_mcp_clarification(remote_env, monkeypatch, response):
     result = json.loads(out)
     assert result["status"] == "needs_clarification"
     assert result["question"] == response["question"]
-    assert result["options"] == [
-        {"label": item["label"], "clarify_angle": item["query"]}
-        for item in response.get("angles", [])
+    assert [choice["label"] for choice in result["options"]] == response["options"]
+    assert [choice["clarify_angle"] for choice in result["options"] if "clarify_angle" in choice] == [
+        item["query"] for item in response.get("angles", [])
     ]
     assert result["clarify_broadly"] is True
 

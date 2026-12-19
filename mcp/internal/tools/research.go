@@ -164,7 +164,7 @@ func makeResearchHandler(cfg Config) server.ToolHandlerFunc {
 			if res != nil && res.ExitCode == strictExitCode && !res.TimedOut && !res.StdoutTruncated && ctx.Err() == nil {
 				var payload map[string]any
 				if json.Unmarshal(res.Stdout, &payload) == nil && payload["status"] == "needs_clarification" && payload["clarify_broadly"] == true {
-					return mcplib.NewToolResultStructured(payload, "No search started. Ask the user to select an angle or search broadly, then repeat the same topic with clarify_angle or clarify_broadly.\n"+string(res.Stdout)), nil
+					return mcplib.NewToolResultStructured(payload, "No search started. Ask the user to choose. Repeat the topic with the selected clarify_angle or set clarify_broadly to true. For a label without an angle, refine the topic and submit it as a new search.\n"+string(res.Stdout)), nil
 				}
 			}
 			if isDegradedReport(res, runErr, emit) {

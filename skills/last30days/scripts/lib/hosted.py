@@ -238,9 +238,15 @@ def _handle_clarify(resp: dict) -> int:
     queries = _angle_queries(resp)
     if os.environ.get("LAST30DAYS_MCP_CLARIFY") == "1":
         choices = []
+        labels = options if isinstance(options, list) else []
+        for index, label in enumerate(labels, 1):
+            choice = {"label": label if isinstance(label, str) else json.dumps(label)}
+            if index in queries:
+                choice["clarify_angle"] = queries[index]
+            choices.append(choice)
         for index, query in queries.items():
-            label = options[index - 1] if isinstance(options, list) and index <= len(options) else query
-            choices.append({"label": label if isinstance(label, str) else query, "clarify_angle": query})
+            if index > len(labels):
+                choices.append({"label": query, "clarify_angle": query})
         print(json.dumps({
             "status": "needs_clarification",
             "question": str(question),
