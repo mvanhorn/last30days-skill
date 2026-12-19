@@ -3313,37 +3313,58 @@ def _paged_run(
     came back empty or would start after the deadline. Once one has, no later
     call that has not started yet is made; an earlier one still is, so the
     pages before the failed one are all read."""
-    lock = threading.Lock()
+    if not calls:
+        return []
+    width = max(1, min(workers, len(calls)))
+    cond = threading.Condition()
     first_bad = [len(calls)]
+    finished = [False] * len(calls)
+    frontier = [0]  # lowest page index not yet finished
 
     def mark(index: int) -> None:
-        with lock:
+        with cond:
             first_bad[0] = min(first_bad[0], index)
 
     def run(index: int, call: Callable[[float], Any]) -> Any:
-        if index > first_bad[0]:
-            return _STOPPED
-        remaining = deadline - clock()
-        if remaining <= 0:
-            mark(index)
-            return _OUT_OF_TIME
+        # A page starts only once every page up to ``width`` places before it has finished.
+        # A slow failing page then cannot let the other workers run more than width - 1
+        # pages past it: a failure is only known when its call returns.
+        with cond:
+            while index - width >= frontier[0]:
+                cond.wait()
+            stopped = index > first_bad[0]
         try:
-            payload = call(time.monotonic() + min(remaining, _request_seconds(API_TIMEOUT_SECONDS, 2)))
-        except http.HTTPError:
-            mark(index)
-            return None
-        try:
-            rows = parse(payload)[0] if payload is not None else []
-        except BoardShapeError:
-            rows = []
-        if not rows:
-            mark(index)
-        return rows
+            if stopped:
+                return _STOPPED
+            remaining = deadline - clock()
+            if remaining <= 0:
+                mark(index)
+                return _OUT_OF_TIME
+            try:
+                payload = call(time.monotonic() + min(remaining, _request_seconds(API_TIMEOUT_SECONDS, 2)))
+            except http.HTTPError:
+                mark(index)
+                return None
+            except Exception:
+                # An unexpected error must stop the later pages too, not only the ones behind an HTTP failure.
+                mark(index)
+                raise
+            try:
+                rows = parse(payload)[0] if payload is not None else []
+            except BoardShapeError:
+                rows = []
+            if not rows:
+                mark(index)
+            return rows
+        finally:
+            with cond:
+                finished[index] = True
+                while frontier[0] < len(calls) and finished[frontier[0]]:
+                    frontier[0] += 1
+                cond.notify_all()
 
-    if not calls:
-        return []
     pages: list[list[dict[str, Any]]] = []
-    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(calls)))) as executor:
+    with ThreadPoolExecutor(max_workers=width) as executor:
         futures = [
             http.submit_with_context(executor, run, index, call)
             for index, call in enumerate(calls)

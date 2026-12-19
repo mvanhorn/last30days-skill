@@ -1001,3 +1001,26 @@ def test_a_kula_board_that_times_out_raises_the_timeout_not_a_shape_error():
         with pytest.raises(http.HTTPError) as raised:
             kula.read_board(KULA_ENTRY, deadline=jobs.time.monotonic() + 5, date_range=WINDOW)
     assert raised.value.outcome_state == health.TIMEOUT
+
+
+def test_an_unexpected_error_on_one_page_stops_the_later_pages_too():
+    asked, page, parse = _pages(2000, 100)
+    base = page
+
+    def failing(offset):
+        call = base(offset)
+
+        def wrapped(deadline):
+            if offset == 1000:
+                asked.append(offset)
+                raise ValueError("unexpected page error")
+            return call(deadline)
+        return wrapped
+
+    with pytest.raises(ValueError):
+        jobs._read_newest_first(
+            failing, parse, page_size=100, row_ceiling=7000, window_start=None,
+            deadline=jobs.time.monotonic() + 30, workers=4,
+        )
+    # Paging stops after the failed page: at most the pages already in flight, as for an HTTP failure.
+    assert max(asked) <= 1000 + 4 * 100
