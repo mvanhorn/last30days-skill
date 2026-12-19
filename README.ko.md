@@ -91,6 +91,10 @@ CEO를 만나기 전에 그 사람의 최근 30일 치 트윗과 YouTube 영상 
 | **Xiaohongshu (RED)** | 중국의 라이프스타일, 제품, 크리에이터 트렌드. 로그인된 x-mcp 브라우저 플러그인이나 `xiaohongshu-mcp` 서비스가 로컬에서 실행 중일 때 `--search xhs`로 명시적으로 요청합니다. |
 | **Juejin** | 갓 출시된 제품과 기능을 다룬 중국 개발자들의 글을 좋아요, 댓글, 저장, 조회수를 기준으로 순위를 매겨 보여 줍니다. `--search juejin` 또는 `INCLUDE_SOURCES=juejin`으로 켤 수 있습니다. 무료, API 키 없음. |
 | **V2EX** | 중국 개발자 포럼. 인기 토픽의 스레드와 답글을 가져옵니다. `--search v2ex` 또는 `INCLUDE_SOURCES=v2ex`로 켤 수 있습니다. 무료, API 키 없음. |
+| **Bilibili** | 동영상. API 키 없이 선택적으로 활성화 · `--search bilibili` / `INCLUDE_SOURCES=bilibili` |
+| **Douyin** | DuckDuckGo와 Startpage를 통한 짧은 동영상 검색. API 키 없이 선택적으로 활성화 · `--search douyin` / `INCLUDE_SOURCES=douyin` |
+| **Weibo** | 마이크로블로그 게시물. API 키 없이 선택적으로 활성화 · `--search weibo` / `INCLUDE_SOURCES=weibo` |
+| **Zhihu** | 질문, 답변 및 기사. API 키 없이 선택적으로 활성화 · `--search zhihu` / `INCLUDE_SOURCES=zhihu` |
 | **Bluesky** | 탈중앙화 SNS. 트위터를 떠나 넘어온 사람들의 AT Protocol 게시물을 가져옵니다. |
 | **Perplexity** | Agent API로 만든 종합 답변, 대체 경로인 OpenRouter Sonar, Search API 원본 결과, 그리고 따로 요청하면 실행하는 Deep Research. |
 | **DEV Community (dev.to)** | 키 없이 쓰는 공개 API로 개발자 아티클과 상위 댓글을 가져옵니다. `--devto-tags`, `--search devto`, 또는 `INCLUDE_SOURCES=devto`로 켤 수 있습니다. |
@@ -305,6 +309,7 @@ Reddit(댓글 포함), Hacker News, Polymarket, GitHub는 바로 쓸 수 있고,
 | YouTube | `brew install yt-dlp` | 무료 |
 | Bluesky | bsky.app의 앱 비밀번호 | 무료 |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + YouTube 댓글 | ScrapeCreators 키 | 10,000회 무료 호출, 이후 사용한 만큼 과금 |
+| Threads | ScrapeCreators 키 없이 · [Chrome / Chromium + (Playwright / `uv`)](CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn(게시물과 인물) + Amazon 리뷰(amazon.com) | treg 키: 첫 설정에서 `treg login --github --source last30days`를 제안 | 호출마다 treg 팀 잔액에서 청구: LinkedIn 조회·검색 1회 약 $0.001-0.004, Amazon 검색 1회 $0.0135, 리뷰 가져오기 1회 $0.00015 |
 | 키 없이 TikTok (Instagram은 가능한 범위에서) | ScrapeCreators 키가 없을 때 `yt-dlp` 사용; 결과가 적고 댓글 없음 | 무료 |
 | Xiaohongshu (RED) | 로그인된 x-mcp 브라우저 플러그인이나 `xiaohongshu-mcp` 서비스를 실행하고, 실행할 때마다 `--search xhs`를 붙이거나 `.env`에 `INCLUDE_SOURCES=xiaohongshu`를 넣어 켬; last30days가 `http://localhost:18060`, 그다음 `http://host.docker.internal:18060`을 자동으로 확인하며, 사용자 지정 URL은 `XIAOHONGSHU_API_BASE`로 지정 | last30days API 키 불필요; 로컬 브라우저 세션 서비스에 의존 |

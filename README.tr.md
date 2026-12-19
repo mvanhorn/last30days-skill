@@ -91,6 +91,10 @@ Bir CEO ile görüşecekseniz son 30 gündeki tüm gönderilerini ve YouTube dö
 | **Xiaohongshu (RED)** | Çin'den yaşam tarzı, ürün ve içerik üreticisi sinyalleri. Yerelde giriş yapılmış x-mcp tarayıcı eklentisi veya `xiaohongshu-mcp` hizmeti çalışırken `--search xhs` ile açıkça istenir. |
 | **Juejin** | Yeni çıkanlar üzerine Çinli geliştirici yazıları; beğeni, yorum, kaydetme ve görüntülenmeye göre sıralanır. `--search juejin` veya `INCLUDE_SOURCES=juejin` ile etkinleştirin. Ücretsiz, API anahtarı gerekmez. |
 | **V2EX** | Çin'in geliştirici forumu: öne çıkan konulardan başlıklar ve yanıtlar. `--search v2ex` veya `INCLUDE_SOURCES=v2ex` ile etkinleştirin. Ücretsiz, API anahtarı gerekmez. |
+| **Bilibili** | Videolar. API anahtarı olmadan isteğe bağlı etkinleştirme · `--search bilibili` / `INCLUDE_SOURCES=bilibili` |
+| **Douyin** | DuckDuckGo ve Startpage üzerinden kısa videolar. API anahtarı olmadan isteğe bağlı etkinleştirme · `--search douyin` / `INCLUDE_SOURCES=douyin` |
+| **Weibo** | Mikroblog gönderileri. API anahtarı olmadan isteğe bağlı etkinleştirme · `--search weibo` / `INCLUDE_SOURCES=weibo` |
+| **Zhihu** | Sorular, yanıtlar ve makaleler. API anahtarı olmadan isteğe bağlı etkinleştirme · `--search zhihu` / `INCLUDE_SOURCES=zhihu` |
 | **Bluesky** | Merkeziyetsiz sosyal katman. Twitter sonrası göçten gelen AT Protocol gönderileri. |
 | **Perplexity** | Kontrollü Agent API sentezi, yedek OpenRouter Sonar, ham Search API satırları ve açıkça istenen Deep Research. |
 | **DEV Community (dev.to)** | Genel, anahtarsız API üzerinden geliştirici yazıları ve öne çıkan yorumlar. `--devto-tags`, `--search devto` veya `INCLUDE_SOURCES=devto` ile etkinleştirin. |
@@ -305,6 +309,7 @@ Bu platformlar birbirine bağlı değil. X, Reddit'in ne düşündüğünü bilm
 | YouTube | `brew install yt-dlp` | Ücretsiz |
 | Bluesky | bsky.app uygulama parolası | Ücretsiz |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + YouTube yorumları | ScrapeCreators anahtarı | İlk 10.000 çağrı ücretsiz, sonra kullandıkça öde |
+| Threads | ScrapeCreators anahtarı olmadan · [Chrome / Chromium + (Playwright / `uv`)](CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn (gönderiler ve kişiler) + Amazon yorumları (amazon.com) | Bir treg anahtarı: ilk kurulum `treg login --github --source last30days` önerir | Çağrı başına treg ekip bakiyenizden: LinkedIn araması başına yaklaşık 0,001-0,004 $, Amazon araması başına 0,0135 $, yorum çekme başına 0,00015 $ |
 | Anahtarsız TikTok (Instagram sınırlı) | `yt-dlp`; ScrapeCreators anahtarı yoksa kullanılır; daha az sonuç, yorum yok | Ücretsiz |
 | Xiaohongshu (RED) | Giriş yapılmış x-mcp tarayıcı eklentisi veya `xiaohongshu-mcp` çalıştırıp her çalışmada `--search xhs` ya da `.env` içinde `INCLUDE_SOURCES=xiaohongshu` ile açın. last30days önce `http://localhost:18060`, sonra `http://host.docker.internal:18060` adresini dener; özel URL için `XIAOHONGSHU_API_BASE` kullanın | last30days API anahtarı gerekmez; yerel tarayıcı oturumu hizmetinize bağlıdır |

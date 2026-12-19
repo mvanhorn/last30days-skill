@@ -91,6 +91,10 @@ Se você vai se reunir com um CEO, já leu todos os tweets e todas as transcriç
 | **Xiaohongshu (RED)** | Sinais chineses sobre estilo de vida, produtos e criadores. É pedido explicitamente com `--search xhs` quando há um plugin de navegador x-mcp logado ou um serviço `xiaohongshu-mcp` rodando localmente. |
 | **Juejin** | Artigos de desenvolvedores chineses sobre o que acabou de sair, ordenados por curtidas, comentários, salvamentos e visualizações. Ative com `--search juejin` ou `INCLUDE_SOURCES=juejin`. Grátis, sem chave de API. |
 | **V2EX** | O fórum chinês de desenvolvedores: tópicos e respostas dos temas principais. Ative com `--search v2ex` ou `INCLUDE_SOURCES=v2ex`. Grátis, sem chave de API. |
+| **Bilibili** | Vídeos. Ativação opcional sem chave de API · `--search bilibili` / `INCLUDE_SOURCES=bilibili` |
+| **Douyin** | Vídeos curtos via DuckDuckGo e Startpage. Ativação opcional sem chave de API · `--search douyin` / `INCLUDE_SOURCES=douyin` |
+| **Weibo** | Publicações curtas. Ativação opcional sem chave de API · `--search weibo` / `INCLUDE_SOURCES=weibo` |
+| **Zhihu** | Perguntas, respostas e artigos. Ativação opcional sem chave de API · `--search zhihu` / `INCLUDE_SOURCES=zhihu` |
 | **Bluesky** | A camada social descentralizada. Publicações do AT Protocol vindas da migração pós-Twitter. |
 | **Perplexity** | Síntese controlada da Agent API, alternativa Sonar via OpenRouter, resultados brutos da Search API e Deep Research explícito. |
 | **DEV Community (dev.to)** | Artigos de desenvolvedores e melhores comentários pela API pública, sem chave. Ative com `--devto-tags`, `--search devto` ou `INCLUDE_SOURCES=devto`. |
@@ -306,6 +310,7 @@ Essas plataformas não têm relação nenhuma entre si. O X não sabe o que o Re
 | YouTube | `brew install yt-dlp` | De graça |
 | Bluesky | Uma senha de aplicativo do bsky.app | De graça |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + comentários do YouTube | Uma chave do ScrapeCreators | 10.000 chamadas gratuitas e depois pagamento por uso |
+| Threads | Sem chave ScrapeCreators · [Chrome / Chromium + (Playwright / `uv`)](CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn (publicações e pessoas) + avaliações da Amazon (amazon.com) | Uma chave do treg: a configuração inicial oferece `treg login --github --source last30days` | Cobrado por chamada do saldo da sua equipe no treg: cerca de US$ 0,001-0,004 por busca no LinkedIn, US$ 0,0135 por busca na Amazon, US$ 0,00015 por leitura de avaliações |
 | TikTok (e Instagram, com cobertura limitada) sem chave | `yt-dlp`, usado quando não há chave do ScrapeCreators; menos resultados e sem comentários | De graça |
 | Xiaohongshu (RED) | Deixe rodando um plugin de navegador x-mcp logado ou um serviço `xiaohongshu-mcp` e habilite a fonte com `--search xhs` por execução ou com `INCLUDE_SOURCES=xiaohongshu` no `.env`; o last30days testa automaticamente `http://localhost:18060` e depois `http://host.docker.internal:18060`, ou use `XIAOHONGSHU_API_BASE` para uma URL própria | Não precisa de chave de API do last30days; depende do seu serviço local de sessão de navegador |

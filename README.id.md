@@ -91,6 +91,10 @@ Jika Anda akan bertemu seorang CEO, sudahkah Anda membaca semua tweet dan transk
 | **Xiaohongshu (RED)** | Sinyal gaya hidup, produk, dan kreator dari Tiongkok. Diminta secara eksplisit dengan `--search xhs` saat plugin browser x-mcp yang sudah login atau layanan `xiaohongshu-mcp` berjalan secara lokal. |
 | **Juejin** | Tulisan developer Tiongkok tentang apa yang baru dirilis, diurutkan berdasarkan like, komentar, simpanan, dan view. Opt-in dengan `--search juejin` atau `INCLUDE_SOURCES=juejin`. Gratis, tanpa API key. |
 | **V2EX** | Forum developer Tiongkok: thread dan balasan dari topik-topik teratas. Opt-in dengan `--search v2ex` atau `INCLUDE_SOURCES=v2ex`. Gratis, tanpa API key. |
+| **Bilibili** | Video. Aktivasi opsional tanpa kunci API · `--search bilibili` / `INCLUDE_SOURCES=bilibili` |
+| **Douyin** | Video pendek lewat DuckDuckGo dan Startpage. Aktivasi opsional tanpa kunci API · `--search douyin` / `INCLUDE_SOURCES=douyin` |
+| **Weibo** | Kiriman mikroblog. Aktivasi opsional tanpa kunci API · `--search weibo` / `INCLUDE_SOURCES=weibo` |
+| **Zhihu** | Pertanyaan, jawaban, dan artikel. Aktivasi opsional tanpa kunci API · `--search zhihu` / `INCLUDE_SOURCES=zhihu` |
 | **Bluesky** | Lapisan sosial terdesentralisasi. Post AT Protocol dari migrasi pasca-Twitter. |
 | **Perplexity** | Sintesis Agent API yang terkontrol, fallback OpenRouter Sonar, baris mentah Search API, dan Deep Research yang eksplisit. |
 | **DEV Community (dev.to)** | Artikel developer dan komentar teratas lewat API publik tanpa key. Opt-in dengan `--devto-tags`, `--search devto`, atau `INCLUDE_SOURCES=devto`. |
@@ -301,6 +305,7 @@ Platform-platform ini tidak saling terhubung. X tidak tahu apa pendapat Reddit. 
 | YouTube | `brew install yt-dlp` | Gratis |
 | Bluesky | App password dari bsky.app | Gratis |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + komentar YouTube | Key ScrapeCreators | 10.000 panggilan gratis, lalu PAYG |
+| Threads | Tanpa kunci ScrapeCreators · [Chrome / Chromium + (Playwright / `uv`)](CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn (post dan orang) + ulasan Amazon (amazon.com) | Key treg: setup pertama menawarkan `treg login --github --source last30days` | Ditagih per panggilan ke saldo tim treg Anda: sekitar $0.001-0.004 per pencarian LinkedIn, $0.0135 per pencarian Amazon, $0.00015 per pengambilan ulasan |
 | TikTok (dan Instagram, sebisanya) tanpa key | `yt-dlp`, digunakan jika key ScrapeCreators tidak diatur; hasil lebih sedikit, tanpa komentar | Gratis |
 | Xiaohongshu (RED) | Jalankan plugin browser x-mcp yang sudah login atau layanan `xiaohongshu-mcp` dan opt-in dengan `--search xhs` per run atau `INCLUDE_SOURCES=xiaohongshu` di `.env`; last30days otomatis memeriksa `http://localhost:18060` lalu `http://host.docker.internal:18060`, atau gunakan `XIAOHONGSHU_API_BASE` untuk URL kustom | Tanpa API key last30days; bergantung pada layanan sesi browser lokal Anda |

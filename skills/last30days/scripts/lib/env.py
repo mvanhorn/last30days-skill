@@ -69,6 +69,7 @@ KEYCHAIN_KEYS = (
     "OPENROUTER_API_KEY", "PERPLEXITY_API_KEY", "PARALLEL_API_KEY", "XQUIK_API_KEY",
     "XIAOHONGSHU_API_BASE", "GITHUB_TOKEN", "BRIGHTDATA_API_KEY",
     "X_BEARER_TOKEN", "DEEPLINE_API_KEY", "TREG_API_KEY", "DATAFORTOK_API_KEY",
+    "THREADS_ACCESS_TOKEN", "THREADS_APP_TOKEN",
 )
 
 DEFAULT_PASS_PATH_PREFIX = "last30days/"
@@ -804,6 +805,15 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         ('LAST30DAYS_NEWS_RSS_SOURCES', None),
         ('LAST30DAYS_NEWS_RSS_DB', None),
         ('LAST30DAYS_TRUSTPILOT_NO_BROWSER', None),
+        # Keyless Threads browser search (lib/threads.py): "off" disables it;
+        # THREADS_PYTHON names an interpreter that has Playwright installed.
+        ('LAST30DAYS_THREADS_BROWSER', None),
+        ('LAST30DAYS_THREADS_PYTHON', None),
+        # Optional official Threads API (lib/threads.py): a user token
+        # adds keyword_search, an app token (TH|id|secret) adds trending topics.
+        ('THREADS_ACCESS_TOKEN', None),
+        ('THREADS_APP_TOKEN', None),
+        ('LAST30DAYS_THREADS_TRENDS_COUNTRY', None),
         ('FROM_BROWSER', None),
         ('BROWSER_CONSENT', None),
         (REDDIT_CONSENT_VAR, None),
@@ -2274,14 +2284,9 @@ def is_setup_complete(config: dict[str, Any]) -> bool:
 
 
 def is_threads_available(config: dict[str, Any]) -> bool:
-    """Check if the Threads credential is available.
-
-    Returns True when SCRAPECREATORS_API_KEY is set. This is an availability
-    predicate only: whether Threads is actually *scheduled* is gated in the
-    pipeline's ``available_sources`` by an ``INCLUDE_SOURCES=threads`` opt-in
-    (the onboarding "Everything" tier), so a key alone no longer runs Threads.
-    """
-    return bool(config.get('SCRAPECREATORS_API_KEY'))
+    """Check configured providers separately from opt-in scheduling."""
+    from . import threads
+    return threads.is_available(config)
 
 
 def is_instagram_available(config: dict[str, Any]) -> bool:

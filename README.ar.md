@@ -100,6 +100,10 @@ npx skills add mvanhorn/last30days-skill -g
 | **Xiaohongshu (RED)** | إشارات من المحتوى الصيني حول أسلوب الحياة والمنتجات، ويطلب صراحة باستخدام `--search xhs` مع تشغيل `x-mcp` أو `xiaohongshu-mcp` محليا وتسجيل الدخول |
 | **Juejin** | مقالات مطورين صينيين عما صدر للتو، مرتبة حسب الإعجابات والتعليقات والحفظ والمشاهدات. فعّلها بـ`--search juejin` أو `INCLUDE_SOURCES=juejin`. مجانية ودون مفتاح API |
 | **V2EX** | منتدى المطورين الصيني: مواضيع وردود من أبرز الأقسام. فعّلها بـ`--search v2ex` أو `INCLUDE_SOURCES=v2ex`. مجانية ودون مفتاح API |
+| **Bilibili** | مقاطع فيديو. تفعيل اختياري دون مفتاح API · `--search bilibili` / `INCLUDE_SOURCES=bilibili` |
+| **Douyin** | فيديوهات قصيرة عبر DuckDuckGo وStartpage. تفعيل اختياري دون مفتاح API · `--search douyin` / `INCLUDE_SOURCES=douyin` |
+| **Weibo** | تدوينات قصيرة. تفعيل اختياري دون مفتاح API · `--search weibo` / `INCLUDE_SOURCES=weibo` |
+| **Zhihu** | أسئلة وإجابات ومقالات. تفعيل اختياري دون مفتاح API · `--search zhihu` / `INCLUDE_SOURCES=zhihu` |
 | **Bluesky** | منشورات شبكة AT Protocol الاجتماعية اللامركزية |
 | **Perplexity** | تلخيص عبر Agent API، مع بديل OpenRouter Sonar، ونتائج Search API الخام، وإمكانية طلب Deep Research صراحة |
 | **DEV Community (dev.to)** | مقالات المطورين وأبرز التعليقات عبر API عامة دون مفتاح، ويمكن تفعيلها بـ`--devto-tags` أو `--search devto` أو `INCLUDE_SOURCES=devto` |
@@ -314,6 +318,7 @@ ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 | YouTube | `brew install yt-dlp` | مجاني |
 | Bluesky | كلمة مرور التطبيق من bsky.app | مجاني |
 | TikTok وInstagram وThreads وPinterest وLinkedIn وتعليقات YouTube | مفتاح ScrapeCreators | 10,000 استدعاء مجاني، ثم الدفع حسب الاستخدام |
+| Threads | بدون مفتاح ScrapeCreators · [Chrome / Chromium + (Playwright / `uv`)](CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn (المنشورات والأشخاص) + مراجعات Amazon (amazon.com) | مفتاح treg: يعرض الإعداد الأول `treg login --github --source last30days` | يُحتسب لكل استدعاء من رصيد فريقك في treg: نحو 0.001 إلى 0.004 دولار لكل بحث في LinkedIn، و0.0135 دولار لكل بحث في Amazon، و0.00015 دولار لكل سحب مراجعات |
 | TikTok (وInstagram بتغطية محدودة) دون مفتاح | `yt-dlp`، ويُستخدم عند عدم ضبط مفتاح ScrapeCreators؛ نتائج أقل ودون تعليقات | مجاني |
 | Xiaohongshu (RED) | تشغيل `x-mcp` أو `xiaohongshu-mcp` محليا مع جلسة دخول، ثم اختيار `--search xhs` أو `INCLUDE_SOURCES=xiaohongshu` في `.env`، وتفحص last30days العنوانين `http://localhost:18060` و`http://host.docker.internal:18060` تلقائيا، أو تستخدم `XIAOHONGSHU_API_BASE` لعنوان آخر | لا تحتاج إلى مفتاح API خاص بـlast30days، وتتوقف التكلفة على خدمة جلسة المتصفح المحلية |

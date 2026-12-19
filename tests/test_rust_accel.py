@@ -729,6 +729,36 @@ def test_juejin_signal_parity(monkeypatch):
     assert rs_res[0].local_rank_score == pytest.approx(py_res[0].local_rank_score, abs=1e-9)
 
 
+@requires_rust
+@pytest.mark.parametrize("source", ["bilibili", "douyin", "weibo", "zhihu"])
+def test_regional_signal_parity(monkeypatch, source):
+    items = [
+        schema.SourceItem(
+            item_id=f"{source}-{index}", source=source, title="Rust async runtime",
+            body="Comparing Tokio and smol.", url=f"https://example.org/{index}",
+            published_at="2026-11-25", engagement=engagement,
+        )
+        for index, engagement in enumerate([
+            {}, {"likes": 83}, {"comments": 1024}, {"views": 20000}, {"favorites": 128},
+            {"likes": 120, "comments": 6, "views": 9300, "favorites": 14},
+        ])
+    ]
+    query, mode, day = "Rust async runtime", "balanced_recent", "2026-11-26"
+    monkeypatch.setenv("LAST30DAYS_ENGINE", "python")
+    signals.annotate_stream(items, query, mode, reference_date=day)
+    monkeypatch.setenv("LAST30DAYS_ENGINE", "rust")
+    native = rust_accel.annotate_stream(
+        [signals._item_to_rust_signal(item) for item in items], query, mode, day, 30
+    )
+    assert native is not None
+    assert sorted(row["index"] for row in native) == list(range(len(items)))
+    for row in native:
+        expected = items[row["index"]]
+        assert row["source_quality"] == pytest.approx(expected.source_quality, abs=1e-9)
+        assert row["engagement_score"] == expected.engagement_score
+        assert row["local_rank_score"] == pytest.approx(expected.local_rank_score, abs=1e-9)
+
+
 def test_setup_status_and_doctor_render_rust_core(monkeypatch):
     text = setup_wizard.get_setup_status_text(
         {

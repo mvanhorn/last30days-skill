@@ -91,6 +91,10 @@ Nếu bạn sắp gặp một CEO, bạn đã đọc hết tweet và bản ghi c
 | **Xiaohongshu (RED)** | Tín hiệu lối sống, sản phẩm và nhà sáng tạo của Trung Quốc. Yêu cầu rõ ràng bằng `--search xhs` khi một plugin trình duyệt x-mcp đã đăng nhập hoặc dịch vụ `xiaohongshu-mcp` đang chạy cục bộ. |
 | **Juejin** | Bài viết của lập trình viên Trung Quốc về những gì vừa ra mắt, xếp hạng theo lượt thích, bình luận, lưu và xem. Chọn tham gia bằng `--search juejin` hoặc `INCLUDE_SOURCES=juejin`. Miễn phí, không cần khóa API. |
 | **V2EX** | Diễn đàn lập trình viên Trung Quốc: chủ đề và phản hồi từ các mục nổi bật. Chọn tham gia bằng `--search v2ex` hoặc `INCLUDE_SOURCES=v2ex`. Miễn phí, không cần khóa API. |
+| **Bilibili** | Video. Tùy chọn bật mà không cần khóa API · `--search bilibili` / `INCLUDE_SOURCES=bilibili` |
+| **Douyin** | Video ngắn qua DuckDuckGo và Startpage. Tùy chọn bật mà không cần khóa API · `--search douyin` / `INCLUDE_SOURCES=douyin` |
+| **Weibo** | Bài đăng ngắn. Tùy chọn bật mà không cần khóa API · `--search weibo` / `INCLUDE_SOURCES=weibo` |
+| **Zhihu** | Câu hỏi, câu trả lời và bài viết. Tùy chọn bật mà không cần khóa API · `--search zhihu` / `INCLUDE_SOURCES=zhihu` |
 | **Bluesky** | Lớp mạng xã hội phi tập trung. Các bài đăng AT Protocol từ làn sóng rời Twitter. |
 | **Perplexity** | Tổng hợp Agent API có kiểm soát, dự phòng OpenRouter Sonar, các hàng Search API thô, và Deep Research tường minh. |
 | **DEV Community (dev.to)** | Bài viết của lập trình viên và bình luận hàng đầu qua API công khai, không cần khóa. Chọn tham gia bằng `--devto-tags`, `--search devto`, hoặc `INCLUDE_SOURCES=devto`. |
@@ -305,6 +309,7 @@ Các nền tảng này không có quan hệ với nhau. X không biết Reddit n
 | YouTube | `brew install yt-dlp` | Miễn phí |
 | Bluesky | Mật khẩu ứng dụng từ bsky.app | Miễn phí |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + bình luận YouTube | Khóa ScrapeCreators | 10.000 cuộc gọi miễn phí, sau đó PAYG |
+| Threads | Không có khóa ScrapeCreators · [Chrome / Chromium + (Playwright / `uv`)](CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn (bài đăng và người) + đánh giá Amazon (amazon.com) | Một khóa treg: bước thiết lập đầu tiên đề xuất `treg login --github --source last30days` | Tính theo lệnh gọi vào số dư nhóm treg: khoảng $0.001-0.004 mỗi lần tra cứu LinkedIn, $0.0135 mỗi lần tìm Amazon, $0.00015 mỗi lần lấy đánh giá |
 | TikTok (và Instagram, tối đa khả năng) không cần khóa | `yt-dlp`, dùng khi không có khóa ScrapeCreators (`INCLUDE_SOURCES=tiktok,instagram`) | Miễn phí |
 | Xiaohongshu (RED) | Chạy một plugin trình duyệt x-mcp đã đăng nhập hoặc dịch vụ `xiaohongshu-mcp` và chọn tham gia bằng `--search xhs` mỗi lượt chạy hoặc `INCLUDE_SOURCES=xiaohongshu` trong `.env`; last30days tự thăm dò `http://localhost:18060` rồi `http://host.docker.internal:18060`, hoặc dùng `XIAOHONGSHU_API_BASE` cho một URL tùy chỉnh | Không cần API key của last30days; phụ thuộc vào dịch vụ phiên trình duyệt cục bộ của bạn |

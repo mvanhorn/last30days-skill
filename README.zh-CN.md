@@ -94,6 +94,10 @@ Google 聚合编辑选出的内容，`/last30days` 搜索真实的人。
 | **小红书（RED）** | 来自中国生活方式、产品和创作者的信号。当本机运行已登录的 x-mcp 浏览器插件或 `xiaohongshu-mcp` 服务时，通过 `--search xhs` 显式启用。 |
 | **Juejin** | 稀土掘金上关于新发布内容的中文开发者文章，按点赞、评论、收藏和浏览量排序。通过 `--search juejin` 或 `INCLUDE_SOURCES=juejin` 按需启用。免费，无需 API 密钥。 |
 | **V2EX** | 中文开发者论坛：热门节点中的主题与回复。通过 `--search v2ex` 或 `INCLUDE_SOURCES=v2ex` 按需启用。免费，无需 API 密钥。 |
+| **Bilibili** | 视频. 按需启用，无需 API 密钥 · `--search bilibili` / `INCLUDE_SOURCES=bilibili` |
+| **Douyin** | 通过 DuckDuckGo 和 Startpage 搜索短视频. 按需启用，无需 API 密钥 · `--search douyin` / `INCLUDE_SOURCES=douyin` |
+| **Weibo** | 微博帖子. 按需启用，无需 API 密钥 · `--search weibo` / `INCLUDE_SOURCES=weibo` |
+| **Zhihu** | 问题、回答和文章. 按需启用，无需 API 密钥 · `--search zhihu` / `INCLUDE_SOURCES=zhihu` |
 | **Bluesky** | 去中心化的社交内容层，搜索 Twitter 用户迁移后产生的 AT Protocol 帖子。 |
 | **Perplexity** | 受控 Agent API 综合结果、OpenRouter Sonar 回退、原始 Search API 数据和显式 Deep Research。 |
 | **DEV Community（dev.to）** | 通过无需密钥的公共 API 搜索开发者文章和热门评论。通过 `--devto-tags`、`--search devto` 或 `INCLUDE_SOURCES=devto` 按需启用。 |
@@ -304,6 +308,7 @@ Reddit（含评论）、Hacker News、Polymarket 和 GitHub 无需任何配置�
 | YouTube | `brew install yt-dlp` | 免费 |
 | Bluesky | 来自 bsky.app 的应用密码 | 免费 |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + YouTube 评论 | ScrapeCreators 密钥 | 前 10,000 次调用免费，之后按量付费 |
+| Threads | 无 ScrapeCreators 密钥 · [Chrome / Chromium + (Playwright / `uv`)](CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn（帖子和人物）+ Amazon 评价（amazon.com） | treg 密钥：首次设置会提供 `treg login --github --source last30days` | 按次从你的 treg 团队余额扣费：LinkedIn 查找或搜索每次约 $0.001-0.004，Amazon 搜索每次 $0.0135，评价拉取每次 $0.00015 |
 | 无密钥的 TikTok（Instagram 覆盖有限） | `yt-dlp`，未设置 ScrapeCreators 密钥时使用；结果较少，不含评论 | 免费 |
 | 小红书（RED） | 运行已登录的 x-mcp 浏览器插件或 `xiaohongshu-mcp` 服务，并在单次运行中通过 `--search xhs` 启用，或在 `.env` 中设置 `INCLUDE_SOURCES=xiaohongshu`；last30days 会依次自动探测 `http://localhost:18060` 和 `http://host.docker.internal:18060`，也可通过 `XIAOHONGSHU_API_BASE` 指定自定义地址 | last30days 不需要 API 密钥；依赖本地浏览器会话服务 |

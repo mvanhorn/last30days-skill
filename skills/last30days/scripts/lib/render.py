@@ -250,6 +250,10 @@ SOURCE_LABELS = {
     "fxmacrodata": "FXMacroData",
     "v2ex": "V2EX",
     "juejin": "Juejin",
+    "bilibili": "Bilibili",
+    "douyin": "Douyin",
+    "weibo": "Weibo",
+    "zhihu": "Zhihu",
     "truthsocial": "Truth Social",
     "linkedin": "LinkedIn",
     "linkedin_profile": "LinkedIn",
@@ -992,6 +996,10 @@ def render_compact(
     # and MCP tool description, outside the returned evidence (#1082).
     lines.append("<!-- EVIDENCE FOR SYNTHESIS: ranked source data. -->")
     lines.append("")
+    trend = (report.artifacts or {}).get("threads_trend")
+    if isinstance(trend, dict) and trend.get("title"):
+        title = " ".join(str(trend["title"]).split())
+        lines.extend([f"## Threads trending ({trend.get('country', '')})", f"- {title}", ""])
     visible_clusters = evidence_report.clusters[:cluster_limit]
     solid_clusters = _clusters_clearing_relevance_floor(
         evidence_report,
@@ -2028,6 +2036,10 @@ def render_full(report: schema.Report, save_path: str | None = None) -> str:
         "devto",
         "v2ex",
         "juejin",
+        "bilibili",
+        "douyin",
+        "weibo",
+        "zhihu",
         "bluesky",
         "truthsocial",
         "polymarket",
@@ -4053,6 +4065,10 @@ _FOOTER_SOURCES: list[tuple[str, str, str, str, list[tuple[str, str]]]] = [
     ("devto", "👩‍💻", "dev.to", "article", [("reactions", "reactions"), ("comments", "comments")]),
     ("v2ex", "💬", "V2EX", "topic", [("replies", "replies")]),
     ("juejin", "📘", "Juejin", "article", [("likes", "likes"), ("comments", "comments"), ("views", "views")]),
+    ("bilibili", "📺", "Bilibili", "video", [("likes", "likes"), ("comments", "cmt"), ("views", "views")]),
+    ("douyin", "🎬", "Douyin", "video", [("likes", "likes"), ("comments", "cmt"), ("views", "views")]),
+    ("weibo", "📝", "Weibo", "post", [("likes", "likes"), ("comments", "cmt"), ("views", "views")]),
+    ("zhihu", "📘", "Zhihu", "article", [("likes", "likes"), ("comments", "cmt"), ("views", "views")]),
     ("bluesky", "🦋", "Bluesky", "post", [("likes", "likes"), ("reposts", "reposts")]),
     (
         "truthsocial",
@@ -4908,6 +4924,10 @@ ENGAGEMENT_DISPLAY: dict[str, list[tuple[str, str]]] = {
     "devto": [("reactions", "react"), ("comments", "cmt")],
     "v2ex": [("replies", "re")],
     "juejin": [("likes", "likes"), ("comments", "cmt"), ("views", "views")],
+    "bilibili": [("likes", "likes"), ("comments", "cmt"), ("views", "views")],
+    "douyin": [("likes", "likes"), ("comments", "cmt"), ("views", "views")],
+    "weibo": [("likes", "likes"), ("comments", "cmt"), ("views", "views")],
+    "zhihu": [("likes", "likes"), ("comments", "cmt"), ("views", "views")],
     "bluesky": [("likes", "likes"), ("reposts", "rt"), ("replies", "re")],
     "truthsocial": [("likes", "likes"), ("reposts", "rt"), ("replies", "re")],
     "linkedin": [("likes", "likes"), ("comments", "cmt")],
@@ -5239,6 +5259,14 @@ _TOP_COMMENT_MIN_SCORE: dict[str, int] = {
     # Most Juejin comments have no likes; any positive floor would drop the
     # whole source.
     "juejin": 0,
+    # Bilibili comments have likes; set a low floor for now.
+    "bilibili": 5,
+    # Douyin comments have likes; set a low floor for now.
+    "douyin": 5,
+    # Weibo comments have likes; set a low floor for now.
+    "weibo": 5,
+    # Zhihu comments have likes; set a low floor for now.
+    "zhihu": 5,
 }
 _TOP_COMMENT_VOTE_LABEL: dict[str, str] = {
     "reddit": "upvotes",
@@ -5249,6 +5277,10 @@ _TOP_COMMENT_VOTE_LABEL: dict[str, str] = {
     "podcasts": "likes",
     "tiktok": "likes",
     "instagram": "likes",
+    "bilibili": "likes",
+    "douyin": "likes",
+    "weibo": "likes",
+    "zhihu": "likes",
 }
 
 

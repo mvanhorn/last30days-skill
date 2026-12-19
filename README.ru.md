@@ -91,6 +91,10 @@ Google собирает мнения редакторов. /last30days ищет 
 | **Xiaohongshu (RED)** | Китайские сигналы о стиле жизни, товарах и авторах. Подключается явно флагом `--search xhs`, когда локально работает залогиненный браузерный плагин x-mcp или сервис `xiaohongshu-mcp`. |
 | **Juejin** | Статьи китайских разработчиков о том, что только что вышло, с ранжированием по лайкам, комментариям, сохранениям и просмотрам. Подключается флагом `--search juejin` или `INCLUDE_SOURCES=juejin`. Бесплатно, без API-ключа. |
 | **V2EX** | Китайский форум разработчиков: треды и ответы из главных тем. Подключается флагом `--search v2ex` или `INCLUDE_SOURCES=v2ex`. Бесплатно, без API-ключа. |
+| **Bilibili** | Видео. Подключение по желанию без ключа API · `--search bilibili` / `INCLUDE_SOURCES=bilibili` |
+| **Douyin** | Короткие видео через DuckDuckGo и Startpage. Подключение по желанию без ключа API · `--search douyin` / `INCLUDE_SOURCES=douyin` |
+| **Weibo** | Записи в микроблогах. Подключение по желанию без ключа API · `--search weibo` / `INCLUDE_SOURCES=weibo` |
+| **Zhihu** | Вопросы, ответы и статьи. Подключение по желанию без ключа API · `--search zhihu` / `INCLUDE_SOURCES=zhihu` |
 | **Bluesky** | Децентрализованный социальный слой. Посты в AT Protocol после массового ухода из Twitter. |
 | **Perplexity** | Управляемый синтез через Agent API, запасной вариант Sonar через OpenRouter, сырые строки Search API и Deep Research по явному запросу. |
 | **DEV Community (dev.to)** | Статьи разработчиков и лучшие комментарии через открытый API без ключа. Подключается флагами `--devto-tags`, `--search devto` или `INCLUDE_SOURCES=devto`. |
@@ -305,6 +309,7 @@ Reddit (с комментариями), Hacker News, Polymarket и GitHub раб
 | YouTube | `brew install yt-dlp` | Бесплатно |
 | Bluesky | Пароль приложения с bsky.app | Бесплатно |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + комментарии YouTube | Ключ ScrapeCreators | 10 000 бесплатных вызовов, дальше оплата по факту |
+| Threads | Без ключа ScrapeCreators · [Chrome / Chromium + (Playwright / `uv`)](CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn (посты и люди) + отзывы Amazon (amazon.com) | Ключ treg: первичная настройка предлагает `treg login --github --source last30days` | Оплата за вызов с баланса команды в treg: около $0.001-0.004 за поиск в LinkedIn, $0.0135 за поиск на Amazon, $0.00015 за загрузку отзывов |
 | TikTok (и Instagram, по возможности) без ключа | `yt-dlp`, используется, когда ключ ScrapeCreators не задан; меньше результатов, без комментариев | Бесплатно |
 | Xiaohongshu (RED) | Запустите залогиненный браузерный плагин x-mcp или сервис `xiaohongshu-mcp` и подключите источник флагом `--search xhs` на один запуск или `INCLUDE_SOURCES=xiaohongshu` в `.env`; last30days сам проверяет `http://localhost:18060`, затем `http://host.docker.internal:18060`, а для своего адреса есть `XIAOHONGSHU_API_BASE` | API-ключ last30days не нужен; зависит от вашего локального сервиса с сессией браузера |
