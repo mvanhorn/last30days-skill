@@ -30,12 +30,27 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
-# Depth configurations: how many videos to search / transcribe
 DEPTH_CONFIG = {
     "quick": 6,
     "default": 8,
     "deep": 40,
 }
+
+# Every yt-dlp call here reads metadata, captions or comments, never media.
+# Some player clients (the default android one now needs a PO token) return
+# no playable formats, and yt-dlp then fails the whole video with
+# "Requested format is not available". Format errors are irrelevant here.
+_YTDLP_NO_FORMATS_OK = "--ignore-no-formats-error"
+
+# YouTube search can put a channel card first even with the videos-only
+# filter (searching "openai" returns the OpenAI channel). Without --flat-playlist
+# yt-dlp expands that channel into every upload and the search times out.
+# playlist-match-filter makes yt-dlp apply --match-filters to such
+# unresolved entries; "!=?" keeps resolved videos, which have no ie_key.
+_YTDLP_SKIP_CHANNEL_RESULTS = (
+    "--compat-options", "playlist-match-filter",
+    "--match-filters", "ie_key!=?YoutubeTab",
+)
 
 TRANSCRIPT_LIMITS = {
     "quick": 0,
@@ -43,18 +58,6 @@ TRANSCRIPT_LIMITS = {
     "deep": 8,
 }
 
-# Cumulative yt-dlp transcript-fetch stats for the current process. The final
-# report only sees post-pruning items, so it can't distinguish "fetches failed
-# (stale binary)" from "fetches succeeded but the videos were pruned later".
-# quality_nudge reads these via last30days.py to suppress the stale-yt-dlp
-# nudge when every attempted fetch actually succeeded. yt-dlp path only: the
-# nudge diagnoses the local binary, not the ScrapeCreators API.
-#
-# ``target`` sums each search's transcript target, so health is measured
-# against what the run tried to get rather than every surviving video.
-# ``blocked`` counts searches whose yt-dlp hit a YouTube bot check or rate
-# limit, and ``sc_rescued`` counts transcripts the ScrapeCreators fallback
-# fetched instead: those failures are the network, not a stale binary.
 _TRANSCRIPT_FETCH_STATS = {
     "attempts": 0, "failures": 0, "target": 0, "blocked": 0, "sc_rescued": 0,
 }
@@ -62,7 +65,15 @@ _TRANSCRIPT_FETCH_STATS_LOCK = threading.Lock()
 
 
 def get_transcript_fetch_stats() -> Dict[str, int]:
-    """Return cumulative transcript-fetch stats for this process."""
+    """Return cumulative yt-dlp transcript-fetch stats for this process.
+
+    Keys:
+        attempts: Total yt-dlp transcript fetch attempts.
+        failures: Failed yt-dlp transcript fetches.
+        target: Sum of each search's transcript target count.
+        blocked: Searches where yt-dlp hit a YouTube bot check or rate limit.
+        sc_rescued: Transcripts recovered via the ScrapeCreators fallback.
+    """
     with _TRANSCRIPT_FETCH_STATS_LOCK:
         return dict(_TRANSCRIPT_FETCH_STATS)
 
@@ -79,7 +90,6 @@ def _add_transcript_fetch_stats(**counts: int) -> None:
         for key, value in counts.items():
             _TRANSCRIPT_FETCH_STATS[key] += value
 
-# Max words to keep from each transcript
 TRANSCRIPT_MAX_WORDS = 5000
 
 from . import bounded_get, captions, cjk, dates, health, http, log, public_host, subproc
@@ -88,46 +98,55 @@ from .query import infer_query_intent
 
 from .relevance import token_overlap_relevance as _compute_relevance
 
-# yt-dlp transcript-fetch resilience. A non-zero yt-dlp exit means a real fetch
-# error (rate-limit / bot-check / network), NOT "no captions" — yt-dlp exits 0
-# with no file for a video that genuinely lacks the requested captions. So we
-# capture the returncode, log a classified reason instead of failing silently,
-# and retry transient errors a couple of times with a small per-video staggered
-# backoff.
 _TRANSCRIPT_MAX_RETRIES = 2
-_TRANSCRIPT_BACKOFF_BASE = 2.0  # seconds; multiplied by (attempt + 1)
-_TRANSCRIPT_TIMEOUT = 30  # seconds per yt-dlp attempt (keyless: no fallback to fail over to)
-_TRANSCRIPT_FAST_TIMEOUT = 12  # seconds per attempt when a ScrapeCreators fallback exists
-_SEARCH_TIMEOUT = 120  # seconds per ytsearch metadata extraction
+_TRANSCRIPT_BACKOFF_BASE_SECONDS = 2.0
+_TRANSCRIPT_TIMEOUT_SECONDS = 30
+_TRANSCRIPT_FAST_TIMEOUT_SECONDS = 12
+_SEARCH_TIMEOUT_SECONDS = 120
 # Comparison-mode fan-out (and nested transcript/comment pools) can stampede the
 # same throttled YouTube IP. Cap concurrent yt-dlp processes process-wide.
 _YTDLP_MAX_CONCURRENT = 2
 _ytdlp_slots = threading.Semaphore(_YTDLP_MAX_CONCURRENT)
-# In-run search cache: comparison mode re-issues identical ytsearch queries from
-# every entity sub-run; cache hits avoid the redundant expensive --dump-json work.
-# Inflight coalescing prevents N concurrent identical searches from all missing
-# the cache and stampeding YouTube together.
 _search_cache: Dict[Tuple[str, int, str, str, Optional[str], Optional[str]], Dict[str, Any]] = {}
 _search_inflight: Dict[Tuple[str, int, str, str, Optional[str], Optional[str]], tuple[threading.Event, list]] = {}
 _search_cache_lock = threading.Lock()
-# Comments are enrichment, not core evidence: keep the budget tight so a slow
-# comment API can never dominate a run's wall clock (bounded to 3 videos).
 _COMMENT_TIMEOUT = 20
-_SC_LOW_CREDIT_THRESHOLD = 50  # warn once ScrapeCreators credits drop below this
+_SC_LOW_CREDIT_THRESHOLD = 50
 _SC_TRANSCRIPT_MAX_LANGUAGES = 3
 _SC_TRANSCRIPT_TIMEOUT = 30
-# Transient = worth retrying (and definitely not "no captions").
 _TRANSIENT_RE = re.compile(
     r"429|too many requests|sign in to confirm|not a bot|rate.?limit"
     r"|temporarily|try again|timed out|timeout|connection|unable to (extract|download)"
     r"|failed to (extract|download)|got error|read error",
     re.IGNORECASE,
 )
-# A genuine no-captions signal — treat as no captions, never retry/surface.
 _NO_CAPTION_RE = re.compile(
     r"no subtitles|requested (format|language)|there'?s no .*subtitles",
     re.IGNORECASE,
 )
+
+
+_MIN_HIGHLIGHT_WORDS = 8
+_UNPUNCTUATED_CHUNK_WORDS = 20
+
+
+def _split_transcript_sentences(transcript: str, max_words: int) -> list[str]:
+    ends = [
+        match.end() for match in re.finditer(r"[。！？]+[」』”’）]*|[.!?](?=\s)", transcript)
+    ]
+    boundaries = [0, *ends, len(transcript)]
+    sentences = [
+        sentence for start, end in zip(boundaries, boundaries[1:])
+        if (sentence := transcript[start:end].strip())
+    ]
+    if len(sentences) == 1:
+        sentence = sentences[0]
+        spans = list(cjk.caption_word_spans(sentence))
+        if len(spans) > max_words:
+            chunk = min(_UNPUNCTUATED_CHUNK_WORDS, max_words)
+            cuts = [0, *(start for start, _ in spans[chunk::chunk]), len(sentence)]
+            sentences = [sentence[a:b].strip() for a, b in zip(cuts, cuts[1:])]
+    return sentences
 
 
 def extract_transcript_highlights(
@@ -142,27 +161,10 @@ def extract_transcript_highlights(
     specificity (numbers, proper nouns, topic relevance), and returns
     the top highlights.
     """
-    if not transcript or max_words < 8:
+    if not transcript or max_words < _MIN_HIGHLIGHT_WORDS:
         return []
 
-    ends = [
-        match.end() for match in re.finditer(r"[。！？]+[」』”’）]*|[.!?](?=\s)", transcript)
-    ]
-    boundaries = [0, *ends, len(transcript)]
-    sentences = [
-        sentence for start, end in zip(boundaries, boundaries[1:])
-        if (sentence := transcript[start:end].strip())
-    ]
-
-    # Fallback for punctuation-free transcripts (common with auto-captions):
-    # chunk into ~20-word segments so they pass the 8-to-max_words filter.
-    if len(sentences) == 1:
-        sentence = sentences[0]
-        spans = list(cjk.caption_word_spans(sentence))
-        if len(spans) > max_words:
-            chunk = min(20, max_words)
-            cuts = [0, *(start for start, _ in spans[chunk::chunk]), len(sentence)]
-            sentences = [sentence[a:b].strip() for a, b in zip(cuts, cuts[1:])]
+    sentences = _split_transcript_sentences(transcript, max_words)
 
     filler = [
         r"^(hey |hi |what's up|welcome back|in today's video|don't forget to)",
@@ -179,7 +181,7 @@ def extract_transcript_highlights(
     candidates = []
     for sent in sentences:
         sent = sent.strip()
-        if not 8 <= sum(1 for _ in cjk.caption_word_spans(sent)) <= max_words:
+        if not _MIN_HIGHLIGHT_WORDS <= sum(1 for _ in cjk.caption_word_spans(sent)) <= max_words:
             continue
         if any(re.search(p, sent, re.IGNORECASE) for p in filler):
             continue
@@ -245,8 +247,6 @@ def sc_spend_until(
         _sc_spend_limit.reset(token)
 
 
-# The pipeline discards a lane that is still running at its deadline, so the
-# lane must hand back what it found this long before that moment.
 _LANE_RETURN_MARGIN_SECONDS = 10.0
 
 
@@ -276,8 +276,6 @@ def _lane_out_of_time() -> bool:
     return seconds_left is not None and seconds_left <= 0
 
 
-# Another expanded search has to leave this long for transcripts. A default
-# run targets 2 (60s); a deep run targets 8 (75s). In between, scale linearly.
 _TRANSCRIPT_RESERVE_FLOOR_SECONDS = 60.0
 _TRANSCRIPT_RESERVE_CEILING_SECONDS = 75.0
 _TRANSCRIPT_RESERVE_FLOOR_TARGET = 2
@@ -303,8 +301,6 @@ def _lane_under_transcript_reserve(reserve: float) -> bool:
     return reserve > 0 and seconds_left is not None and seconds_left < reserve
 
 
-# yt-dlp text for "stop calling YouTube for transcripts this search".
-# Timeouts are not included: one slow video is not a block.
 _YOUTUBE_BLOCK_RE = re.compile(
     r"429|too many requests|sign in to confirm(?! your age)|not a bot|bot-gate",
     re.IGNORECASE,
@@ -429,7 +425,7 @@ def _env_positive_float(name: str, default: float) -> float:
 
 def _search_timeout() -> float:
     """Return the ytsearch timeout, preserving the 120s default."""
-    return _env_positive_float("LAST30DAYS_YT_SEARCH_TIMEOUT", float(_SEARCH_TIMEOUT))
+    return _env_positive_float("LAST30DAYS_YT_SEARCH_TIMEOUT", float(_SEARCH_TIMEOUT_SECONDS))
 
 
 class _YtdlpBlocked(Exception):
@@ -491,8 +487,6 @@ def _run_ytdlp(
                 cmd, timeout=bounded, deadline_monotonic=deadline, cancel=cancel,
             )
         except subproc.SubprocTimeout as exc:
-            # The attempt cap was not what stopped the process. The lane
-            # deadline was shorter, so don't report the full cap.
             if bounded < timeout:
                 raise subproc.SubprocTimeout(
                     "lane deadline reached", started=exc.started,
@@ -541,7 +535,6 @@ def _finish_search_slot(
     shared = copy.deepcopy(payload)
     with _search_cache_lock:
         if slot[0] is not None:
-            # Idempotent re-finish of this slot (e.g. finally after return).
             event.set()
             return payload
         slot[0] = shared
@@ -550,7 +543,6 @@ def _finish_search_slot(
             if not payload.get("error"):
                 _search_cache[cache_key] = shared
             _search_inflight.pop(cache_key, None)
-        # else: stale leader after a reset — wake local waiters only.
         event.set()
     return payload
 
@@ -616,9 +608,6 @@ def is_ytdlp_installed() -> bool:
     return shutil.which("yt-dlp") is not None
 
 
-# Host aliases must be plain hostnames / SSH config aliases — no flags, no
-# shell metacharacters. Rejects any value that could be reinterpreted by ssh
-# (or the surrounding shell) as something other than a destination.
 _SSH_HOST_ALIAS_RE = re.compile(r"^(?!-)[a-zA-Z0-9._-]+$")
 
 
@@ -639,7 +628,7 @@ def _ytdlp_ssh_host() -> Optional[str]:
     with ``-`` or containing shell/SSH metacharacters is rejected with a
     stderr warning and treated as unset, so a misconfigured or attacker-
     controlled value can't slip through as an SSH option flag or proxy command.
-    The ``--`` option terminator in ``_wrap_ytdlp_cmd`` is a second line of
+    The ``--`` option terminator in ``wrap_ytdlp_cmd`` is a second line of
     defense; this regex closes the door on the env var ever reaching ssh
     in the first place.
 
@@ -775,16 +764,14 @@ def _extract_core_subject(topic: str) -> str:
     are intentionally KEPT — they're YouTube content types that improve search.
     """
     from .query import VIRAL_NOISE, extract_core_subject
-    # YouTube extends VIRAL_NOISE with temporal/meta words the planner emits
-    # that don't appear in YouTube titles (months, recent year tokens, etc.).
-    _YT_EXTRA = frozenset({
+    _YOUTUBE_NON_TITLE_NOISE = frozenset({
         'last', 'days', 'recent', 'recently', 'month', 'week',
         'january', 'february', 'march', 'april', 'may', 'june',
         'july', 'august', 'september', 'october', 'november', 'december',
         '2025', '2026', '2027',
         'music', 'public', 'appearances', 'developments', 'discussions', 'coverage',
     })
-    return extract_core_subject(topic, noise=VIRAL_NOISE | _YT_EXTRA)
+    return extract_core_subject(topic, noise=VIRAL_NOISE | _YOUTUBE_NON_TITLE_NOISE)
 
 
 def comparison_share(total: int, entity_count: int) -> int:
@@ -812,14 +799,12 @@ def expand_youtube_queries(topic: str, depth: str, entity_count: int = 1) -> Lis
     core = _extract_core_subject(topic)
     queries = [core]
 
-    # Include cleaned original topic as variant if different from core
     original_clean = topic.strip().rstrip('?!.')
     if core.lower() != original_clean.lower() and len(original_clean.split()) <= 8:
         queries.append(original_clean)
 
     qtype = infer_query_intent(topic)
 
-    # Intent-specific YouTube content-type variants
     if qtype == "opinion":
         queries.append(f"{core} review OR reaction OR breakdown")
     elif qtype == "product":
@@ -829,22 +814,16 @@ def expand_youtube_queries(topic: str, depth: str, entity_count: int = 1) -> Lis
     elif qtype == "how_to":
         queries.append(f"{core} tutorial OR guide OR explained")
     else:
-        # breaking_news / general — YouTube content types
         queries.append(f"{core} review OR reaction OR breakdown")
 
-    # Deep depth: add full-length content variant
     if depth == "deep":
         queries.append(f"{core} full OR complete OR official")
 
-    # Cap by depth budget
     caps = {"quick": 1, "default": 2, "deep": 3}
     cap = comparison_share(caps.get(depth, 2), entity_count)
     return queries[:cap]
 
 
-# Freshness modes where an out-of-window video is noise, not a fallback: a
-# recent topic with no in-range videos returns an honest empty result rather
-# than years-old, often off-topic matches.
 _RECENT_FRESHNESS_MODES = frozenset({"strict_recent", "balanced_recent"})
 
 
@@ -930,9 +909,8 @@ def _parse_search_stdout(stdout: str, core_topic: str) -> List[Dict[str, Any]]:
         view_count = video.get("view_count") if video.get("view_count") is not None else 0
         like_count = video.get("like_count") if video.get("like_count") is not None else 0
         comment_count = video.get("comment_count") if video.get("comment_count") is not None else 0
-        upload_date = video.get("upload_date", "")  # YYYYMMDD
+        upload_date = video.get("upload_date", "")
 
-        # Convert YYYYMMDD to YYYY-MM-DD
         date_str = None
         if upload_date and len(upload_date) == 8:
             date_str = f"{upload_date[:4]}-{upload_date[4:6]}-{upload_date[6:8]}"
@@ -981,9 +959,11 @@ def _search_recent_uploads(
         "--dump-json",
         "--no-warnings",
         "--no-download",
+        _YTDLP_NO_FORMATS_OK,
+        *_YTDLP_SKIP_CHANNEL_RESULTS,
     ]
     try:
-        result = _run_ytdlp(_wrap_ytdlp_cmd(cmd), timeout=timeout)
+        result = _run_ytdlp(wrap_ytdlp_cmd(cmd), timeout=timeout)
     except subproc.SubprocTimeout:
         _log(f"YouTube upload-date search timed out ({timeout:g}s)")
         return [], f"Upload-date search timed out after {timeout:g}s"
@@ -1053,8 +1033,10 @@ def search_youtube(
         "--dump-json",
         "--no-warnings",
         "--no-download",
+        _YTDLP_NO_FORMATS_OK,
+        *_YTDLP_SKIP_CHANNEL_RESULTS,
     ]
-    cmd = _wrap_ytdlp_cmd(cmd)
+    cmd = wrap_ytdlp_cmd(cmd)
 
     published: Dict[str, Any] | None = None
     try:
@@ -1071,10 +1053,6 @@ def search_youtube(
             return published
 
         stdout = result.stdout
-        # A bot-check can land after yt-dlp has already printed some videos.
-        # Keep those videos. Still record the block so later transcripts in
-        # this search do not start another yt-dlp call. An empty stdout keeps
-        # going through the error path below.
         if result.returncode != 0:
             _note_youtube_block(result.stderr or "")
         stderr = result.stderr or ""
@@ -1094,9 +1072,6 @@ def search_youtube(
 
         items = _parse_search_stdout(stdout, core_topic) if stdout.strip() else []
 
-        # Old catalog videos can crowd every relevance slot, and an age-gated
-        # result can leave stdout empty. For a recent window, retry once with
-        # YouTube's upload-date filter and merge. A bot block skips it.
         retry_error: Optional[str] = None
         sp = None
         if (
@@ -1117,22 +1092,15 @@ def search_youtube(
         if not items and not search_error and not retry_error:
             _log("YouTube search returned 0 results")
 
-        # Date filter: prefer recent items; the keep-all fallback is scoped
-        # by freshness mode (evergreen only), see _apply_date_window.
         items = _apply_date_window(items, from_date, to_date, freshness_mode)
 
-        # Sort by views descending
         items.sort(key=lambda x: x["engagement"]["views"], reverse=True)
         payload: Dict[str, Any] = {"items": items}
-        # Nothing usable survived: keep whichever search failed visible so the
-        # run reports a failed source instead of a quiet zero.
         if not items and (search_error or retry_error):
             payload["error"] = search_error or retry_error
         published = _publish(payload)
         return published
     except Exception as exc:
-        # Post-subprocess failures (parse/relevance/sort) must still unblock
-        # coalesced waiters — otherwise the inflight key orphans forever.
         published = _publish({"items": [], "error": str(exc)})
         return published
     finally:
@@ -1147,12 +1115,9 @@ def _clean_vtt(vtt_text: str | None) -> str:
 
 _YT_USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
-# Safe YouTube video ID alphabet (base64url; real IDs are 11 chars, 1-64 permits
-# synthetic/fallback IDs while blocking path separators, traversal dots, glob
-# metacharacters, whitespace, control characters, and URL delimiters).
 _VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
-_MAX_TRANSCRIPT_RESPONSE_BYTES = 5 * 1024 * 1024  # 5 MiB cap for watch HTML & VTT
+_MAX_TRANSCRIPT_RESPONSE_BYTES = 5 * 1024 * 1024
 _YT_TRANSCRIPT_EXACT_HOSTS = frozenset({"youtube.com", "video.google.com"})
 _YT_TRANSCRIPT_SUFFIX_HOSTS = (".youtube.com", ".googlevideo.com", ".ytimg.com")
 _YT_TRANSCRIPT_REDIRECT_POLICY = {
@@ -1217,7 +1182,6 @@ def _read_bounded_response(
     try:
         data = response.read(max_bytes + 1)
     except TypeError:
-        # Minimal unit-test stubs implement read() without a size parameter.
         data = response.read()
     if not isinstance(data, (bytes, bytearray)):
         raise OSError("unexpected non-bytes HTTP response body")
@@ -1285,7 +1249,6 @@ def _fetch_transcript_direct(
         "Accept-Language": "en-US,en;q=0.9",
     }
 
-    # Step 1: Fetch the watch page HTML
     req = urllib.request.Request(watch_url, headers=headers)
     try:
         html = _read_transcript_url(req, timeout)
@@ -1293,14 +1256,11 @@ def _fetch_transcript_direct(
         _log(f"Direct transcript: failed to fetch watch page for {video_id}: {exc}")
         return None
 
-    # Step 2: Extract captions URL from ytInitialPlayerResponse
-    # YouTube embeds this as a JS variable in the page HTML
     match = re.search(
         r'ytInitialPlayerResponse\s*=\s*(\{.+?\})\s*;(?:\s*var\s|\s*<\/script>)',
         html,
     )
     if not match:
-        # Fallback: try the JSON embedded in the script tag
         match = re.search(
             r'var\s+ytInitialPlayerResponse\s*=\s*(\{.+?\})\s*;',
             html,
@@ -1317,7 +1277,6 @@ def _fetch_transcript_direct(
     if not isinstance(player_response, dict):
         return None
 
-    # Navigate to caption tracks
     captions = player_response.get("captions") or {}
     renderer = captions.get("playerCaptionsTracklistRenderer") or {} if isinstance(captions, dict) else {}
     caption_tracks = renderer.get("captionTracks") or [] if isinstance(renderer, dict) else []
@@ -1331,7 +1290,6 @@ def _fetch_transcript_direct(
             status["no_caption_tracks"] = True
         return None
 
-    # Find English track (prefer exact 'en', then any en variant, then first track)
     base_url = None
     for track in caption_tracks:
         lang = track.get("languageCode", "")
@@ -1345,7 +1303,6 @@ def _fetch_transcript_direct(
                 base_url = track.get("baseUrl")
                 break
     if not base_url:
-        # Fall back to first available track
         base_url = caption_tracks[0].get("baseUrl")
     if not isinstance(base_url, str) or not base_url:
         _log(f"Direct transcript: no baseUrl in caption tracks for {video_id}")
@@ -1354,7 +1311,6 @@ def _fetch_transcript_direct(
         _log(f"Direct transcript: refused disallowed caption baseUrl for {video_id}: {base_url!r}")
         return None
 
-    # Step 3: Fetch the VTT subtitle file
     parsed_base = urllib.parse.urlsplit(base_url)
     clean_base = urllib.parse.urlunsplit(parsed_base._replace(fragment=""))
     sep = "&" if "?" in clean_base else "?"
@@ -1403,7 +1359,7 @@ def _fetch_transcript_ytdlp_via_ssh(
         f"{extractor}"
         f"{proxy_flag}"
         f"--write-subs --write-auto-subs --sub-lang {sub_langs} --sub-format vtt "
-        "--skip-download --no-warnings "
+        f"--skip-download --no-warnings {_YTDLP_NO_FORMATS_OK} "
         f'-o "$TMPD/%(id)s" -- {quoted_url} >/dev/null || YTDLP_RC=$?; '
         'VTT=$(find "$TMPD" -maxdepth 1 -name "*.vtt" 2>/dev/null | head -1); '
         '[ -n "$VTT" ] && cat "$VTT"; '
@@ -1461,7 +1417,7 @@ def _transcript_fast_timeout() -> float:
     """Return the keyed-run yt-dlp timeout, preserving the 12s default."""
     return _env_positive_float(
         "LAST30DAYS_YT_TRANSCRIPT_FAST_TIMEOUT",
-        float(_TRANSCRIPT_FAST_TIMEOUT),
+        float(_TRANSCRIPT_FAST_TIMEOUT_SECONDS),
     )
 
 
@@ -1480,7 +1436,6 @@ def _pick_ytdlp_vtt(video_id: str, temp_dir: str, priority: List[str]) -> Option
         return None
     base_dir = Path(temp_dir).resolve()
     escaped = glob.escape(video_id)
-    # Require a dot separator after video_id so prefix IDs like YT1 cannot match YT10.en.vtt.
     raw_matches = list(base_dir.glob(f"{escaped}.*.vtt"))
     exact_vtt = base_dir / f"{video_id}.vtt"
     if exact_vtt.exists():
@@ -1501,7 +1456,6 @@ def _pick_ytdlp_vtt(video_id: str, temp_dir: str, priority: List[str]) -> Option
             matches.append(resolved)
     if not matches:
         return None
-    # A configured "en-orig" ranks as "en": files are matched by base code.
     priority_index: Dict[str, int] = {}
     for code in priority:
         priority_index.setdefault(code.removesuffix("-orig"), len(priority_index))
@@ -1525,8 +1479,8 @@ def _transcript_backoff(video_id: str, attempt: int) -> float:
     Staggered per-video (a sub-second offset derived from the id) so parallel
     workers don't retry in lockstep and re-trip YouTube's limiter.
     """
-    offset = (sum(ord(c) for c in video_id) % 1000) / 1000.0  # 0.0–1.0s
-    return _TRANSCRIPT_BACKOFF_BASE * (attempt + 1) + offset
+    offset = (sum(ord(c) for c in video_id) % 1000) / 1000.0
+    return _TRANSCRIPT_BACKOFF_BASE_SECONDS * (attempt + 1) + offset
 
 
 def _wait_for_transcript_retry(video_id: str, attempt: int) -> bool:
@@ -1598,6 +1552,7 @@ def _fetch_transcript_ytdlp(
         "--sub-format", "vtt",
         "--skip-download",
         "--no-warnings",
+        _YTDLP_NO_FORMATS_OK,
         "-o", f"{temp_dir}/%(id)s",
         "--",
         watch_url,
@@ -1607,7 +1562,7 @@ def _fetch_transcript_ytdlp(
     if proxy:
         cmd = _append_ytdlp_option(cmd, ["--proxy", proxy])
 
-    timeout = _transcript_fast_timeout() if fast_fail else _TRANSCRIPT_TIMEOUT
+    timeout = _transcript_fast_timeout() if fast_fail else _TRANSCRIPT_TIMEOUT_SECONDS
     attempts = _transcript_fast_attempts() if fast_fail else _TRANSCRIPT_MAX_RETRIES + 1
     last_reason: Optional[str] = None
     for attempt in range(attempts):
@@ -1636,7 +1591,6 @@ def _fetch_transcript_ytdlp(
                 continue
             break
         except FileNotFoundError:
-            # yt-dlp binary missing — not transient, not retryable.
             if status is not None:
                 status["ytdlp_error"] = "yt-dlp not found"
             return None
@@ -1661,7 +1615,6 @@ def _fetch_transcript_ytdlp(
         if partial_vtt is not None:
             return partial_vtt
 
-        # Non-zero exit == a real error worth classifying & surfacing.
         stderr = (result.stderr or "").strip()
         snippet = (stderr.splitlines()[-1][:200] if stderr
                    else f"exit {result.returncode}")
@@ -1677,7 +1630,6 @@ def _fetch_transcript_ytdlp(
             _log(f"yt-dlp transcript transient failure for {video_id} "
                  f"(attempt {attempt + 1}/{attempts}): {snippet}")
             continue
-        # Non-transient, or retries exhausted — surface the real reason.
         _log(f"yt-dlp transcript failed for {video_id} "
              f"(exit {result.returncode}): {snippet}")
         break
@@ -1771,10 +1723,6 @@ def fetch_transcript(
     try_direct = False
     skip_ytdlp = False
     ssh_host = _ytdlp_ssh_host()
-    # A bot-check or 429 already happened in this search. More yt-dlp calls
-    # hit the same wall, so a keyed run goes straight to ScrapeCreators.
-    # With no key, every video still tries yt-dlp. Workers that queued for a
-    # slot before the flag flipped raise _YtdlpBlocked once the slot is free.
     if token and _youtube_transcripts_blocked():
         skip_ytdlp = True
     elif ssh_host and is_ytdlp_installed():
@@ -1807,11 +1755,6 @@ def fetch_transcript(
             if not transcript:
                 ytdlp_error = (status or {}).get("ytdlp_error")
                 if ytdlp_error:
-                    # Hard failure (429 / bot-gate / timeout). The direct-HTTP
-                    # fallback is also YouTube-blocked, so skip it and let the
-                    # ScrapeCreators fallback below handle it when a key is present.
-                    # A 429 or bot-check also stops later videos in this search
-                    # from starting another yt-dlp call.
                     _note_youtube_block(ytdlp_error)
                     _log(f"Transcript fetch failed for {video_id}: {ytdlp_error}")
                 else:
@@ -1832,10 +1775,6 @@ def fetch_transcript(
     if transcript:
         return captions.limit_words(transcript, TRANSCRIPT_MAX_WORDS)
 
-    # Keyless cascade produced nothing. When a ScrapeCreators key is present and
-    # the video was not proven caption-less, fall back to the SC transcript
-    # endpoint (fetched server-side: no 429, cookies, or PO tokens). Returns
-    # already-cleaned, word-capped plaintext.
     if (
         token
         and _should_try_sc_transcript(status)
@@ -1849,13 +1788,6 @@ def fetch_transcript(
             if rescue_budget is not None:
                 rescue_budget.settle(bool(sc_transcript))
         if sc_transcript:
-            # The keyless cascade (yt-dlp / direct HTTP) already logged its
-            # failure above. Without this line that failure is the last thing
-            # printed for this video, and the batch summary in
-            # fetch_transcripts_parallel() counts it as a plain success —
-            # making a rate-limited/bot-gated run look like nothing went
-            # wrong. Log the rescue and flag it in `status` so the summary
-            # can report it explicitly instead of masking it (#831).
             _log(f"ScrapeCreators transcript fallback rescued {video_id} "
                  f"after the keyless fetch cascade failed")
             if status is not None:
@@ -1920,7 +1852,6 @@ def _fetch_transcripts_parallel(
     statuses: Dict[str, Dict[str, Any]] = {vid: {} for vid in video_ids}
     unfinished: List[str] = []
     seconds_left = _lane_seconds_left()
-    # A yt-dlp child killed at the lane deadline can still be writing here.
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
         executor = ThreadPoolExecutor(max_workers=max_workers)
         try:
@@ -1959,14 +1890,6 @@ def _fetch_transcripts_parallel(
 
     got = sum(1 for v in results.values() if v)
     errors = sum(1 for v in results.values() if v is None)
-    # `got` includes videos that only succeeded because the ScrapeCreators
-    # fallback rescued a failed keyless fetch — yt-dlp when available, or the
-    # direct HTTP path alone (see fetch_transcript()). Folding
-    # those into a bare "M failed" count previously made a fully rate-limited
-    # yt-dlp run — every fetch failing, silently saved by the fallback — read
-    # as "0 failed", with no trace of the fallback ever having fired (#831).
-    # Surface the split so the summary can't misrepresent a masked failure
-    # as a clean success.
     sc_rescued = sum(1 for st in statuses.values() if st.get("sc_rescued"))
     _add_transcript_fetch_stats(sc_rescued=sc_rescued)
     if sc_rescued:
@@ -2018,8 +1941,6 @@ def backfill_transcripts(
             token=token,
             max_sc_rescues=need,
         )
-    # A bot check here is a network loss like one in the search pass, so the
-    # footer gives the bot-check advice rather than "upgrade yt-dlp".
     if block.tripped:
         _add_transcript_fetch_stats(blocked=1)
     for it in attempts:
@@ -2108,9 +2029,6 @@ def _search_and_transcribe(
     freshness_mode: Optional[str] = None,
     entity_count: int = 1,
 ) -> Dict[str, Any]:
-    # Step 1: Multi-query search — run yt-dlp for each expanded query.
-    # Leave a reserve for transcripts: another full search is not worth
-    # starting once the lane has less than that left.
     transcript_limit = comparison_share(
         TRANSCRIPT_LIMITS.get(depth, TRANSCRIPT_LIMITS["default"]), entity_count,
     )
@@ -2146,7 +2064,6 @@ def _search_and_transcribe(
                 seen_ids.add(vid)
                 items.append(item)
 
-    # Sort merged results by views descending
     items.sort(key=lambda x: x.get("engagement", {}).get("views") or 0, reverse=True)
 
     if not items:
@@ -2155,13 +2072,6 @@ def _search_and_transcribe(
             result["out_of_time"] = "no search finished before the stream deadline"
         return result
 
-    # Step 2: Fetch transcripts for top videos.
-    # Sort candidates by a combination of views and recency so that recent
-    # videos (which survive strict_recent pruning) are not starved of
-    # transcript budget by older high-view-count outliers.
-    # Try more candidates than the limit because some videos (music videos,
-    # short clips) lack captions. Attempt up to 3x the limit so we have a
-    # good chance of reaching the target number of successful transcripts.
     transcripts: Dict[str, Optional[str]] = {}
     captions_disabled_ids: Set[str] = set()
     unfinished_ids: Set[str] = set()
@@ -2177,9 +2087,6 @@ def _search_and_transcribe(
             token=token, max_sc_rescues=transcript_limit,
         )
         unfinished_ids = {vid for vid in candidate_ids if vid not in transcripts}
-        # Record fetch outcomes (captions-disabled videos can never succeed,
-        # and unfinished ones never ran to an answer, so neither counts as a
-        # failure) for the stale-yt-dlp nudge.
         finished_ids = [vid for vid in candidate_ids if vid not in unfinished_ids]
         _add_transcript_fetch_stats(
             attempts=len(finished_ids),
@@ -2193,10 +2100,6 @@ def _search_and_transcribe(
     else:
         _log(f"Transcript limit is 0 for depth={depth}, skipping transcript fetch")
 
-    # Step 3: Attach transcripts and extract highlights. Mark captions_disabled
-    # so quality_nudge can subtract those videos from the degraded-ratio
-    # denominator (uploader-disabled captions can never produce a transcript;
-    # counting them was producing false-positive stale-yt-dlp nudges).
     core_topic = _extract_core_subject(topic)
     for item in items:
         vid = item["video_id"]
@@ -2209,8 +2112,6 @@ def _search_and_transcribe(
 
     result: Dict[str, Any] = {"items": items}
     if search_error:
-        # Partial coverage: some queries succeeded; keep the failure visible so
-        # source_status becomes partial/timeout rather than a quiet OK.
         result["error"] = search_error
     cut = []
     if skipped_queries:
@@ -2220,8 +2121,6 @@ def _search_and_transcribe(
     if cut:
         result["out_of_time"] = f"{' and '.join(cut)} to return before the stream deadline"
     elif _lane_out_of_time():
-        # Transcript fetches that hit the deadline answer None instead of
-        # going missing, so the deadline itself is the signal.
         result["out_of_time"] = "reached the stream deadline while fetching transcripts"
     return result
 
@@ -2234,10 +2133,6 @@ def parse_youtube_response(response: Dict[str, Any]) -> List[Dict[str, Any]]:
     """
     return response.get("items", [])
 
-
-# ---------------------------------------------------------------------------
-# ScrapeCreators YouTube API support
-# ---------------------------------------------------------------------------
 
 SCRAPECREATORS_YT_BASE = "https://api.scrapecreators.com/v1/youtube"
 
@@ -2284,7 +2179,6 @@ def enrich_with_comments(
     max_videos = comparison_share(max_videos, entity_count)
     if not items or max_videos <= 0:
         return items
-    # yt-dlp needs no key, so an empty token is only fatal when it is absent too.
     if not token and not is_ytdlp_installed():
         return items
 
@@ -2341,12 +2235,13 @@ def _ytdlp_comments_result(
     # Request top-level parents only (0 replies, 0 replies per thread) with a
     # small buffer so empty-text entries do not starve the requested cap.
     fetch_cap = max_comments + 2
-    cmd = _wrap_ytdlp_cmd([
+    cmd = wrap_ytdlp_cmd([
         "yt-dlp",
         "--write-comments",
         "--skip-download",
         "--dump-single-json",
         "--no-warnings",
+        _YTDLP_NO_FORMATS_OK,
         "--ignore-config",
         "--no-cookies-from-browser",
         "--extractor-args",
@@ -2413,18 +2308,6 @@ def _ytdlp_comments_result(
     return comments, True
 
 
-def _fetch_video_comments_ytdlp(
-    video_id: str,
-    max_comments: int = 5,
-) -> List[Dict[str, Any]]:
-    """Comments for a video via yt-dlp (free, keyless), or [] on any failure.
-
-    Thin list-returning wrapper over ``_ytdlp_comments_result`` for callers
-    that don't need to tell a clean empty result from a failure.
-    """
-    return _ytdlp_comments_result(video_id, max_comments)[0]
-
-
 def _fetch_video_comments(
     video_id: str,
     token: str,
@@ -2450,8 +2333,6 @@ def _fetch_video_comments(
     ytdlp_comments, ran_cleanly = _ytdlp_comments_result(video_id, max_comments)
     if ytdlp_comments:
         return ytdlp_comments
-    # Clean run with no comments -> the video simply has none. Don't spend an
-    # SC credit chasing comments that aren't there; only fall back on failure.
     if ran_cleanly:
         return []
 
@@ -2476,13 +2357,11 @@ def _fetch_video_comments(
     comments = []
     for c, text in select_text_comments(raw_comments, max_comments, text_keys=("text", "body", "content")):
 
-        # SC returns author as {"name": "@handle", ...}; legacy mocks may pass a string.
         author = c.get("author") or c.get("author_name", "")
         is_uploader = _sc_comment_is_uploader(c)
         if isinstance(author, dict):
             author = author.get("name") or author.get("handle") or ""
 
-        # SC nests likes under engagement.likes; legacy shapes used top-level keys.
         engagement = c.get("engagement") or {}
         likes = c.get("likes")
         if likes is None:
@@ -2510,9 +2389,6 @@ def _fetch_video_comments(
     return comments
 
 
-# Keys under which a comment payload may say its author is the video's
-# channel. Read from the comment and from its author object; a payload with
-# none of them leaves the comment's authorship unknown.
 _SC_UPLOADER_FLAG_KEYS = (
     "author_is_uploader", "authorIsChannelOwner", "isChannelOwner", "isCreator",
     "is_creator",
@@ -2566,13 +2442,11 @@ def search_youtube_sc(
     core_topic = _extract_core_subject(topic)
     _log(f"Searching YouTube via ScrapeCreators for '{core_topic}' (depth={depth})")
 
-    # Step 1: Search
     raw_items = _sc_youtube_search(core_topic, token)
     if not raw_items:
         _log("SC YouTube search returned 0 results")
         return {"items": []}
 
-    # Parse into normalized items
     items = []
     for i, raw in enumerate(raw_items[:count]):
         video_id = (
@@ -2584,9 +2458,6 @@ def search_youtube_sc(
             _log(f"Skipping SC YouTube item with invalid video_id: {video_id!r}")
             continue
         title = raw.get("title", "")
-        # SC's /v1/youtube/search returns camelCase fields (viewCountInt,
-        # publishedTime, lengthSeconds) and `channel` as an object; the
-        # snake_case names stay as fallbacks.
         channel = raw.get("channel") or raw.get("channel_name") or raw.get("uploader", "")
         if isinstance(channel, dict):
             channel = channel.get("title") or channel.get("handle") or ""
@@ -2595,7 +2466,6 @@ def search_youtube_sc(
         like_count = raw.get("like_count") or raw.get("likes", 0)
         comment_count = raw.get("comment_count") or raw.get("comments", 0)
 
-        # Date: try multiple field names
         date_str = (
             raw.get("upload_date") or raw.get("date") or raw.get("published_at")
             or raw.get("publishedTime") or ""
@@ -2626,20 +2496,14 @@ def search_youtube_sc(
             "description": description,
         })
 
-    # Date filter (keep-all fallback scoped by freshness mode)
     items = _apply_date_window(items, from_date, to_date, freshness_mode)
 
-    # Sort by views
     items.sort(key=lambda x: x["engagement"]["views"], reverse=True)
 
-    # Step 2: Fetch transcripts for top videos
     transcript_limit = comparison_share(
         TRANSCRIPT_LIMITS.get(depth, TRANSCRIPT_LIMITS["default"]), entity_count,
     )
     if transcript_limit > 0 and items:
-        # Same in-window-first ordering as search_and_transcribe(): don't let
-        # an out-of-window back-catalog (kept by the soft date filter above)
-        # consume the transcript budget of videos the freshness scorer keeps.
         in_window = [i for i in items if i.get("date") and i["date"] >= from_date]
         out_of_window = [i for i in items if not (i.get("date") and i["date"] >= from_date)]
         excluded_ids = skip_transcript_ids or set()
@@ -2649,13 +2513,8 @@ def search_youtube_sc(
         ]
         attempt_count = min(len(transcript_candidates), transcript_limit * 3)
         _log(f"Fetching SC transcripts for up to {attempt_count} videos (target: {transcript_limit})")
-        # Transcripts the free search already has count toward the target, so
-        # a thin backfill tops up to it instead of paying for a full target
-        # on top of them.
         got = len(excluded_ids)
         for item in transcript_candidates[:attempt_count]:
-            # Each attempt is paid: stop once the target is met. The 3x
-            # headroom is only for videos that come back without captions.
             if got >= transcript_limit:
                 break
             vid = item["video_id"]
@@ -2742,13 +2601,9 @@ def _sc_fetch_transcript(video_id: str, token: str) -> Optional[str]:
     for language in languages:
         if time.monotonic() >= deadline:
             break
-        # The run can end while an earlier language is in flight; don't
-        # buy the next one.
         if language != languages[0] and _sc_spend_blocked(f"transcript for {video_id}"):
             return None
         try:
-            # Isolate SC transcript fetch errors from the pipeline-level
-            # capture_failures() context.
             with http.capture_failures() as _tf:
                 data = http.get(
                     f"{_sc_yt_base()}/video/transcript",
@@ -2775,7 +2630,3 @@ def _sc_fetch_transcript(video_id: str, token: str) -> Optional[str]:
         return None
 
     return captions.limit_words(transcript, TRANSCRIPT_MAX_WORDS)
-
-
-# Backward-compat alias: internal call sites predate the public name.
-_wrap_ytdlp_cmd = wrap_ytdlp_cmd

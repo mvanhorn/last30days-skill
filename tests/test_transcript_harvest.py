@@ -300,3 +300,60 @@ def test_cli_library_harvest_end_to_end_and_flag_guards(tmp_path):
         check=False,
     )
     assert bad_since.returncode == 2
+
+
+BRIEF_CURSOR_HOOKS = """🌐 last30days · Claude Hooks · Oct 23 to Nov 22, 2026 · v4.5.0
+
+## What I learned
+
+Hook authors trade pre-commit recipes for agent edits.
+
+```text
+---
+✅ All agents reported back!
+├─ 🟠 Reddit: 6 threads
+└─ 🗓️ Oct 23 to Nov 22, 2026
+---
+```
+"""
+
+
+def test_harvest_reads_cursor_agent_transcripts(tmp_path):
+    # Cursor writes ~/.cursor/projects/<project>/agent-transcripts/<id>/<id>.jsonl,
+    # one {"role", "message": {"content": [...]}} record per line.
+    session_id = "493eec21-5c27-4fcd-855a-a45fb023e91c"
+    cursor_dir = tmp_path / ".cursor" / "projects" / "Users-me-demo" / "agent-transcripts" / session_id
+    cursor_dir.mkdir(parents=True)
+    (cursor_dir / f"{session_id}.jsonl").write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "role": "user",
+                        "message": {"content": [{"type": "text", "text": "/last30days Claude Hooks"}]},
+                    }
+                ),
+                json.dumps(
+                    {
+                        "role": "assistant",
+                        "message": {"content": [{"type": "text", "text": BRIEF_CURSOR_HOOKS}]},
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    # Other JSONL files under agent-transcripts are not session transcripts.
+    (cursor_dir / "notes.jsonl").write_text("{}\n", encoding="utf-8")
+    nested = cursor_dir / "backup" / session_id
+    nested.mkdir(parents=True)
+    (nested / f"{session_id}.jsonl").write_text("{}\n", encoding="utf-8")
+    save_dir = tmp_path / "memory"
+
+    result = transcript_harvest.harvest_transcripts(save_dir=save_dir, source="cursor", home=tmp_path)
+
+    assert result.scanned_files == 1
+    assert result.matched_briefs == 1
+    assert result.saved == 1
+    assert (save_dir / "finished" / "claude-hooks-2026-11-22.md").is_file()

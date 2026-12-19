@@ -17,8 +17,6 @@
 set -euo pipefail
 
 PREFIX="last30days-"
-# Mirrors lib/env.py::KEYCHAIN_KEYS — kept in sync via
-# tests/test_env_keychain.py::test_keychain_keys_match_setup_script.
 ALL_KEYS=(
   OPENAI_API_KEY
   XAI_API_KEY

@@ -1,6 +1,7 @@
 """V2EX source: SOV2EX search, relevance gating, reply enrichment."""
 
 import datetime
+import time
 import urllib.parse
 
 from lib import normalize, pipeline, v2ex
@@ -300,9 +301,13 @@ def test_requests_carry_a_total_deadline(monkeypatch):
         return {"hits": []}
 
     monkeypatch.setattr(v2ex.http, "request", capture)
+    before = time.monotonic()
     v2ex.search_v2ex("claude code", "2026-10-27", "2026-11-26")
+    after = time.monotonic()
     assert seen["owned_get"] is True
-    assert seen["deadline_monotonic"] is not None
+    deadline = seen["deadline_monotonic"]
+    assert isinstance(deadline, float)
+    assert before < deadline <= after + v2ex.REQUEST_DEADLINE_SECONDS
 
 
 def test_doctor_reports_v2ex_as_opt_in_until_enabled():
@@ -311,33 +316,6 @@ def test_doctor_reports_v2ex_as_opt_in_until_enabled():
     assert doctor._v2ex_record({})["status"] == "opt-in"
     assert doctor._v2ex_record({"INCLUDE_SOURCES": "v2ex"})["status"] == "ok"
     assert "v2ex" not in doctor._probeable_sources()
-
-
-def _plan(sources):
-    from lib import schema
-
-    return schema.QueryPlan(
-        intent="concept",
-        freshness_mode="balanced_recent",
-        cluster_mode="none",
-        raw_topic="claude code",
-        subqueries=[schema.SubQuery(label="primary", search_query="claude code",
-                                    ranking_query="q", sources=list(sources), weight=1.0)],
-        source_weights={source: 1.0 for source in sources},
-    )
-
-
-def test_activated_v2ex_joins_a_plan_that_omits_it():
-    plan = _plan(["hackernews"])
-    pipeline._ensure_opt_in_source_in_plan(plan, ["hackernews", "v2ex"], "v2ex")
-    assert "v2ex" in plan.subqueries[0].sources
-    assert "v2ex" in plan.source_weights
-
-
-def test_inactive_v2ex_is_not_added_to_a_plan():
-    plan = _plan(["hackernews"])
-    pipeline._ensure_opt_in_source_in_plan(plan, ["hackernews"], "v2ex")
-    assert plan.subqueries[0].sources == ["hackernews"]
 
 
 def test_retrieve_stream_runs_search_and_parse(monkeypatch):

@@ -37,9 +37,6 @@ class SubprocTimeout(Exception):
 _child_pids: set[int] = set()
 _child_pids_lock = threading.RLock()
 _child_jobs: dict[int, object] = {}
-# Set once cleanup_children starts. Worker threads keep running while the
-# handler sleeps through the grace, so a source can spawn a child after the
-# snapshot; register_child_pid kills such late children itself.
 _shutting_down = False
 _WINDOWS = os.name == "nt"
 
@@ -60,11 +57,6 @@ def unregister_child_pid(pid: int) -> None:
             job.close()
 
 
-# Upper bound on how long cleanup_children waits for SIGTERMed groups before
-# SIGKILLing them. It runs inside the engine's SIGTERM handler, so it must
-# finish well inside the MCP server's termGracePeriod
-# (mcp/internal/engine/run.go), after which the engine group is SIGKILLed and
-# the handler never reaches the escalation. Pinned by tests/test_subproc.py.
 CLEANUP_TERM_GRACE_SECONDS = 0.8
 _CLEANUP_POLL_SECONDS = 0.05
 
@@ -319,7 +311,6 @@ def run_with_timeout(
             try:
                 proc.wait(timeout=cleanup_grace)
             except subprocess.TimeoutExpired:
-                # Child ignored SIGTERM (or our killpg lost the race); escalate.
                 try:
                     if pgid is not None:
                         os.killpg(pgid, signal.SIGKILL)

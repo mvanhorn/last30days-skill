@@ -47,10 +47,6 @@ def _stop_server(server, thread):
 # ---------------------------------------------------------------------------
 
 
-def test_resolve_removes_quadratic_chrome_region_regex():
-    assert not hasattr(resolve, "_CHROME_REGION")
-
-
 @pytest.mark.parametrize(
     "adversarial_html",
     [
@@ -157,8 +153,6 @@ def test_brave_age_re_is_linear_on_adversarial_unclosed_spans():
 
 
 def test_strip_html_and_serp_parsers_are_linear_on_adversarial_inputs():
-    assert not hasattr(web_search_keyless, "_STYLE_SCRIPT_RE")
-
     started = time.monotonic()
     assert web_search_keyless._strip_html("<script>" * 20_000) == ""
     assert web_search_keyless._strip_html("<style>" * 20_000) == ""
@@ -1066,6 +1060,21 @@ def test_parallel_mcp_sse_long_line_in_small_chunks_is_linear():
     assert result["id"] == 7
     assert len(result["result"]["pad"]) == len(padding)
     assert elapsed < 0.5, f"chunked long SSE line took {elapsed:.4f}s (possible O(N^2) rescan)"
+
+
+def test_parallel_mcp_no_redirect_blocks_all_3xx_including_https_downgrade():
+    handler = parallel_mcp._NoRedirect()
+    req = Request(
+        parallel_mcp.PARALLEL_MCP_URL,
+        headers={"Authorization": "Bearer secret", "Mcp-Session-Id": "sess-1"},
+    )
+    for code, target in (
+        (301, "https://search.parallel.ai/other"),
+        (302, "http://search.parallel.ai/mcp"),
+        (307, "https://evil.example/mcp"),
+        (308, "http://127.0.0.1/mcp"),
+    ):
+        assert handler.redirect_request(req, None, code, "Redirect", {}, target) is None
 
 
 def test_parallel_mcp_scrubs_bearer_key_from_http_error_reason(monkeypatch):

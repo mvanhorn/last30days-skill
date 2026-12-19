@@ -4,8 +4,6 @@ import re
 from collections import Counter
 from typing import Any, Dict, List
 
-# Handles that appear too frequently to be useful for targeted search.
-# These are generic/platform accounts, not topic-specific voices.
 GENERIC_HANDLES = {
     "elonmusk", "openai", "google", "microsoft", "apple", "meta",
     "github", "youtube", "x", "twitter", "reddit", "wikipedia",
@@ -17,8 +15,6 @@ GENERIC_HANDLES = {
 # emails (hello@gmail.com) and fediverse addresses (@dev@mastodon.social), and
 # end the handle where unspaced text follows it (@handleさん).
 _X_MENTION = re.compile(r"(?<![A-Za-z0-9_])@([A-Za-z0-9_]{1,15})(?![A-Za-z0-9_@])")
-# A local part can end in punctuation (contact-@gmail.com). Check at the
-# candidate @ so a long local part is never rescanned from each character.
 _EMAIL_DOMAIN = re.compile(r"""(?<=[\w!#$%&'*+/=?^`{|}~"-])@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+""")
 
 ENTITY_STOPWORDS = frozenset({
@@ -104,12 +100,10 @@ def _extract_x_handles(x_items: List[Dict[str, Any]]) -> List[str]:
     handle_counts = Counter()
 
     for item in x_items:
-        # Author handle
         author = item.get("author_handle", "").strip().lstrip("@").lower()
         if author and author not in GENERIC_HANDLES:
             handle_counts[author] += 1
 
-        # @mentions in text
         text = item.get("text", "")
         for mention in _X_MENTION.finditer(text):
             if _EMAIL_DOMAIN.match(text, mention.start()):
@@ -118,7 +112,6 @@ def _extract_x_handles(x_items: List[Dict[str, Any]]) -> List[str]:
             if mention_lower not in GENERIC_HANDLES:
                 handle_counts[mention_lower] += 1
 
-    # Return all handles ranked by frequency
     return [h for h, _ in handle_counts.most_common()]
 
 
@@ -135,7 +128,6 @@ def _extract_x_hashtags(x_items: List[Dict[str, Any]]) -> List[str]:
         for tag in tags:
             hashtag_counts[tag.lower()] += 1
 
-    # Return all hashtags ranked by frequency
     return [f"#{t}" for t, _ in hashtag_counts.most_common()]
 
 
@@ -151,25 +143,21 @@ def _extract_subreddits(reddit_items: List[Dict[str, Any]]) -> List[str]:
     sub_counts = Counter()
 
     for item in reddit_items:
-        # Primary subreddit
         sub = item.get("subreddit", "").strip().removeprefix("r/")
         if sub:
             sub_counts[sub] += 1
 
-        # Cross-references in comment insights
         for insight in item.get("comment_insights", []):
             cross_refs = re.findall(r'r/(\w{2,30})', insight)
             for ref in cross_refs:
                 sub_counts[ref] += 1
 
-        # Cross-references in top comments
         for comment in item.get("top_comments", []):
             excerpt = comment.get("excerpt", "")
             cross_refs = re.findall(r'r/(\w{2,30})', excerpt)
             for ref in cross_refs:
                 sub_counts[ref] += 1
 
-    # Return subreddits ranked by frequency
     return [sub for sub, _ in sub_counts.most_common()]
 
 
@@ -189,6 +177,9 @@ def matches_person_identity(
     """
     metadata = item.metadata or {}
     if metadata.get("identity_anchor") is True:
+        return True
+    if (item.source == "amazon" and metadata.get("grounding_exempt")
+            and metadata.get("amazon_keyword_explicit") is True):
         return True
     if not anchors and not person_run:
         return True

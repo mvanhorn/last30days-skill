@@ -219,6 +219,25 @@ def test_format_price_movement_missing_data():
     
     assert result is None
 
+
+def test_price_movement_tie_breaks_to_shorter_period_in_both_helpers():
+    """Equal-magnitude changes resolve to the shorter period in both helpers."""
+    day_vs_month = {
+        "oneDayPriceChange": 0.05,
+        "oneWeekPriceChange": 0.02,
+        "oneMonthPriceChange": -0.05,
+    }
+    assert polymarket._format_price_movement(day_vs_month) == "up 5.0% today"
+    assert polymarket._price_movement_points(day_vs_month) == [5.0, "today"]
+
+    week_vs_month = {
+        "oneDayPriceChange": 0.0,
+        "oneWeekPriceChange": -0.05,
+        "oneMonthPriceChange": 0.05,
+    }
+    assert polymarket._format_price_movement(week_vs_month) == "down 5.0% this week"
+    assert polymarket._price_movement_points(week_vs_month) == [-5.0, "this week"]
+
 # === Tests for _shorten_question() ===
 
 

@@ -224,11 +224,63 @@ def test_pipeline_deferred_floor_keeps_subject_and_prunes_unrelated_account(hand
             for item in candidate.source_items} == {"subject", "relevant"}
 
 
-def test_related_handles_lane_gets_the_exemption():
-    import inspect
-    from lib import pipeline
-    src = inspect.getsource(pipeline._run_supplemental_searches)
-    assert "first_party_handles=related_handles," in src
+def test_related_handles_lane_gets_the_exemption(monkeypatch):
+    import threading
+    from lib import bird_x, dates, pipeline, schema
+
+    from_date, to_date = dates.get_date_range(2)
+    monkeypatch.setattr(pipeline.env, "x_backend_chain", lambda _c: ["bird"])
+    monkeypatch.setattr(
+        bird_x, "search_handles",
+        lambda *_a, **_k: [
+            {
+                "id": "rel", "text": "unrelated lunch photo", "author_handle": "relatedacct",
+                "url": "https://x.com/relatedacct/status/1", "date": to_date,
+                "engagement": {"likes": 100, "reposts": 0, "replies": 0},
+                "relevance": 0.0,
+            },
+            {
+                "id": "ontopic", "text": "agent loops eval notes", "author_handle": "dev_a",
+                "url": "https://x.com/dev_a/status/2", "date": to_date,
+                "engagement": {"likes": 50, "reposts": 0, "replies": 0},
+                "relevance": 0.9,
+            },
+            {
+                "id": "spam", "text": "buy cheap watches now", "author_handle": "spam_acct",
+                "url": "https://x.com/spam_acct/status/3", "date": to_date,
+                "engagement": {"likes": 0, "reposts": 0, "replies": 0},
+                "relevance": 0.0,
+            },
+        ],
+    )
+    bundle = schema.RetrievalBundle()
+    plan = schema.QueryPlan(
+        intent="general", freshness_mode="balanced_recent", cluster_mode="none",
+        raw_topic="agent loops",
+        subqueries=[schema.SubQuery(
+            label="primary", search_query="agent loops", ranking_query="agent loops",
+            sources=["x"], weight=1.0,
+        )],
+        source_weights={"x": 1.0},
+    )
+    pipeline._run_supplemental_searches(
+        topic="agent loops",
+        bundle=bundle,
+        plan=plan,
+        config={},
+        depth="default",
+        date_range=(from_date, to_date),
+        runtime=schema.ProviderRuntime(
+            reasoning_provider="mock", planner_model="mock", rerank_model="mock",
+        ),
+        mock=False,
+        rate_limited_sources=set(),
+        rate_limit_lock=threading.Lock(),
+        x_related=["relatedacct"],
+    )
+    authors = {item.author for item in bundle.items_by_source.get("x", [])}
+    assert "relatedacct" in authors
+    assert "spam_acct" not in authors
 
 
 def test_quick_run_without_an_explicit_handle_still_protects_the_subject():
@@ -278,13 +330,57 @@ def test_topic_candidates_do_not_exempt_unrelated_authors():
 
 
 def test_topic_candidates_are_unioned_into_the_explicit_set():
-    import inspect
-    from lib import pipeline
-    src = inspect.getsource(pipeline.run)
-    assert "_topic_first_party_candidates(topic)" in src
-    build = src.index("explicit_first_party")
-    use = src.index("first_party_handles=explicit_first_party,")
-    assert build < use
+    from unittest.mock import patch
+    from lib import dates, pipeline
+
+    day = dates.get_date_range(2)[0]
+    raw_items = [
+        {
+            "id": "1", "text": "unrelated lunch photo", "author_handle": "steipete",
+            "url": "https://x.com/steipete/status/1", "date": day,
+            "engagement": {"likes": 200, "reposts": 0, "replies": 0, "quotes": 0},
+            "relevance": 0.0,
+        },
+        {
+            "id": "2", "text": "steipete agent loops are great", "author_handle": "dev_a",
+            "url": "https://x.com/dev_a/status/2", "date": day,
+            "engagement": {"likes": 100, "reposts": 0, "replies": 0, "quotes": 0},
+            "relevance": 0.9,
+        },
+        {
+            "id": "3", "text": "steipete agent loops need better evals", "author_handle": "dev_b",
+            "url": "https://x.com/dev_b/status/3", "date": day,
+            "engagement": {"likes": 80, "reposts": 0, "replies": 0, "quotes": 0},
+            "relevance": 0.9,
+        },
+        {
+            "id": "4", "text": "buy cheap watches now", "author_handle": "spam_acct",
+            "url": "https://x.com/spam_acct/status/4", "date": day,
+            "engagement": {"likes": 0, "reposts": 0, "replies": 0, "quotes": 0},
+            "relevance": 0.0,
+        },
+    ]
+    plan = {
+        "intent": "general", "freshness_mode": "balanced_recent", "cluster_mode": "story",
+        "subqueries": [{
+            "label": "primary", "search_query": "steipete agent loops",
+            "ranking_query": "steipete agent loops", "sources": ["x"],
+        }],
+        "source_weights": {"x": 1.0},
+    }
+    with patch("lib.pipeline._retrieve_stream_impl", return_value=(raw_items, {})):
+        report = pipeline.run(
+            topic="steipete agent loops",
+            config={},
+            depth="quick",
+            requested_sources=["x"],
+            mock=True,
+            x_related=["otheracct"],
+            external_plan=plan,
+        )
+    authors = {item.author for item in report.items_by_source["x"]}
+    assert "steipete" in authors
+    assert "spam_acct" not in authors
 
 
 def test_name_only_topic_resolves_the_subject_from_mentions():
@@ -336,13 +432,40 @@ def test_batch_inference_is_unioned_not_gated():
     for essentially every real topic -- a fallback would never fire and the
     name-only case would stay broken while looking fixed.
     """
-    import inspect
-    from lib import pipeline
-    src = inspect.getsource(pipeline._normalize_score_dedupe)
-    assert "floor_handles |= _batch_subject_handles(raw_items)" in src
-    assert "not floor_handles" not in src, (
-        "batch inference must union, never gate on an empty supplied set"
+    from lib import dates, pipeline
+
+    from_date, to_date = dates.get_date_range(2)
+    raw = [
+        {
+            "id": "subject", "text": "unrelated lunch photo", "author_handle": "steipete",
+            "url": "https://x.com/steipete/status/1", "date": to_date,
+            "engagement": {"likes": 500, "reposts": 0, "replies": 0}, "relevance": 0.0,
+        },
+        {
+            "id": "m1", "text": "Great thread from @steipete on agent loops", "author_handle": "dev_a",
+            "url": "https://x.com/dev_a/status/2", "date": to_date,
+            "engagement": {"likes": 50, "reposts": 0, "replies": 0}, "relevance": 0.9,
+        },
+        {
+            "id": "m2", "text": "@steipete nailed agent loops", "author_handle": "dev_b",
+            "url": "https://x.com/dev_b/status/3", "date": to_date,
+            "engagement": {"likes": 40, "reposts": 0, "replies": 0}, "relevance": 0.9,
+        },
+        {
+            "id": "spam", "text": "buy cheap watches now", "author_handle": "spam_acct",
+            "url": "https://x.com/spam_acct/status/4", "date": to_date,
+            "engagement": {"likes": 0, "reposts": 0, "replies": 0}, "relevance": 0.0,
+        },
+    ]
+    kept = pipeline._normalize_score_dedupe(
+        "x", raw, from_date, to_date,
+        freshness_mode="balanced_recent",
+        ranking_query="agent loops",
+        first_party_handles={"explicit_acct"},
     )
+    authors = {item.author for item in kept}
+    assert "steipete" in authors
+    assert "spam_acct" not in authors
 
 
 def test_name_only_topic_keeps_subject_posts_end_to_end():
@@ -365,27 +488,6 @@ def test_name_only_topic_keeps_subject_posts_end_to_end():
 
 
 # --- ordering fix: prune X after resolution, not before ---------------------
-
-def test_x_defers_its_relevance_floor_past_resolution():
-    """The root ordering bug: X was pruned before the run knew who the subject
-    was, so the floor could not exempt an author nobody had identified yet. No
-    amount of guessing at prune time substitutes for knowing."""
-    import inspect
-    from lib import pipeline
-    src = inspect.getsource(pipeline.run)
-    assert 'defer_relevance_prune=(source == "x")' in src
-
-
-def test_deferred_prune_runs_after_resolution_and_before_fusion():
-    import inspect
-    from lib import pipeline
-    src = inspect.getsource(pipeline.run)
-    resolve_at = src.index("resolved_handles = explicit_first_party")
-    prune_at = src.index("Deferred X relevance floor")
-    fuse_at = src.index("candidates = weighted_rrf(")
-    assert resolve_at < prune_at < fuse_at, (
-        "the deferred floor must see resolved handles and still run before fusion"
-    )
 
 
 def test_deferred_prune_reaches_the_report_not_just_fusion():
@@ -445,14 +547,6 @@ def test_deferred_prune_reaches_the_report_not_just_fusion():
     assert "steipete" in authors, "first-party post must survive the floor"
     assert "spam_acct" not in authors, "the floor must reach the report's per-source view"
     assert report.source_status["x"].items_returned == len(report.items_by_source["x"])
-
-
-def test_non_x_sources_still_prune_in_place():
-    """Only X defers; everything else keeps its existing behavior."""
-    import inspect
-    from lib import pipeline
-    src = inspect.getsource(pipeline._normalize_score_dedupe)
-    assert 'if source != "jobs" and not defer_relevance_prune:' in src
 
 
 def test_deferred_prune_still_drops_off_topic_posts():

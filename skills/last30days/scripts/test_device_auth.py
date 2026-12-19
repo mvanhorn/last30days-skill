@@ -37,7 +37,6 @@ def _get(url, token):
 
 
 def main():
-    # Step 1: Start device flow
     print("Starting ScrapeCreators GitHub device auth...\n")
     try:
         code_resp = _post(f"{BASE}/code")
@@ -59,12 +58,10 @@ def main():
     print(f"Open:       {verification_uri}")
     print(f"Expires in: {expires_in}s\n")
 
-    # Open browser
     if verification_uri:
         webbrowser.open(verification_uri)
         print("Opened browser. Enter the code above, then authorize.\n")
 
-    # Step 2: Poll for token
     print("Waiting for authorization", end="", flush=True)
     deadline = time.time() + expires_in
     access_token = None
@@ -87,7 +84,6 @@ def main():
             access_token = token_resp["access_token"]
             break
 
-        # Check for explicit error states
         error = token_resp.get("error")
         if error == "authorization_pending" or error == "slow_down":
             if error == "slow_down":
@@ -103,7 +99,6 @@ def main():
 
     print(f"\n\nAuthorized! Access token: {access_token[:12]}...\n")
 
-    # Step 3: Fetch profile
     print("Fetching profile...")
     try:
         profile = _get(f"{BASE}/profile", access_token)

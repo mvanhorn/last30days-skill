@@ -56,6 +56,9 @@ DOC_ONLY_KEYS = {
     "LAST30DAYS_NO_REPORT_CHECKLIST",
     # Same wrapper, same reason: a .env line cannot opt ambient tokens into xapi.
     "LAST30DAYS_X_API_OPT_IN",
+    # Same wrapper: the MCP server passes its build version for the report
+    # badge, read from the process environment only.
+    "LAST30DAYS_VERSION",
     # Optional Rust accelerator controls are read from the process environment
     # only so a .env file cannot redirect the executed binary or worker policy.
     "LAST30DAYS_ENGINE",

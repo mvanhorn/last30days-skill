@@ -133,9 +133,6 @@ def format_window(from_date: str, to_date: str, now: Optional[datetime] = None) 
     return f"{start_text} to {end:%b} {end.day}, {end.year}"
 
 
-# Epoch-second guard for ambiguous string parsing: 9-10 integer digits
-# (1973-03-03 to 2286-11-20), so compact YYYYMMDD dates (8 digits), bare
-# 4-digit years, "0", and huge numeric IDs are never misread as 1970 epochs.
 _UNIX_SECONDS_RE = re.compile(r"^\d{9,10}(?:\.\d+)?$")
 _MIN_UNIX_SECONDS = 100_000_000.0
 _MAX_UNIX_SECONDS = 10_000_000_000.0
@@ -166,7 +163,6 @@ def parse_date(date_str: Optional[str]) -> Optional[datetime]:
     if not cleaned:
         return None
 
-    # Plausible Unix epoch seconds (e.g. Reddit created_utc as string)
     if _UNIX_SECONDS_RE.match(cleaned):
         try:
             ts = float(cleaned)
@@ -175,8 +171,6 @@ def parse_date(date_str: Optional[str]) -> Optional[datetime]:
         except (ValueError, TypeError, OverflowError, OSError):
             return None
 
-    # ISO 8601 (Python 3.12 handles YYYY-MM-DD, YYYYMMDD, Z, ±HH:MM, ±HHMM,
-    # naive/aware fractional seconds, and space-separated date/time)
     try:
         dt = datetime.fromisoformat(cleaned)
         if dt.tzinfo is not None:
@@ -205,8 +199,11 @@ def provider_publication_day(value: object) -> Optional[str]:
     if not isinstance(value, str):
         return None
     raw = value.strip()
-    parsed = parse_date(raw) or parse_date(raw[:10])
-    return parsed.date().isoformat() if parsed else None
+    parsed = parse_date(raw)
+    if parsed:
+        return parsed.date().isoformat()
+    # Only a calendar date can prefix a label. Ten digits may be part of a longer ID.
+    return iso_day(raw[:10]) if len(raw) > 10 else None
 
 
 def timestamp_to_date(ts: Optional[float]) -> Optional[str]:

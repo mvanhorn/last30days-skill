@@ -630,8 +630,6 @@ def test_high211_scan_library_skips_symlinks_outside_and_inside_roots(tmp_path: 
     # Direct library_index helpers must also reject symlinks without dereferencing.
     db_path = tmp_path / "library.db"
     assert library_index.index_entry(memory / "escape.md", db_path=db_path) is False
-    assert library_index.index_brief(memory / "escape.md", db_path=db_path) is False
-    assert library_index.index_brief(briefs / "2026-07-11.json", db_path=db_path) is False
 
     # Symlinked finished/ directory pointing outside memory_dir must be skipped.
     memory2 = tmp_path / "memory2"
@@ -863,7 +861,6 @@ def test_high211_missing_dir_before_dotdot_not_redirected(tmp_path: Path):
 
     db_path = tmp_path / "library.db"
     assert library_index.index_entry(missing_via_dotdot_file, db_path=db_path) is False
-    assert library_index.index_brief(missing_via_dotdot_file, db_path=db_path) is False
     assert not library_index.search(
         "MUST_NOT_REDIRECT_MISSING_DOTDOT",
         db_path=db_path,

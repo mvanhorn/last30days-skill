@@ -22,8 +22,6 @@ from .. import http, jobs
 
 PROVIDER_GOOGLE = "google"
 PAGE_SIZE = 20
-# Twenty-five pages of twenty: 500 of the newest-changed roles, enough for the
-# digest's forty, in about five seconds.
 PAGE_LIMIT = 25
 WORKERS = 2
 RESULTS_URL = "https://www.google.com/about/careers/applications/jobs/results/"

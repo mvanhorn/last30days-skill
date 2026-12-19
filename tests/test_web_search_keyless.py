@@ -397,3 +397,21 @@ class TestBraveRung:
              mock.patch.object(web_search_keyless.http, "get_text", side_effect=side_effect):
             web_search_keyless.keyless_search(_REDDIT_QUERY, _WINDOW, {})
         assert [f.status_code for f in failures] == [429]
+
+
+def test_domain_matches_grounding_domain_normalization():
+    from lib import grounding
+
+    samples = [
+        "https://WWW.Reddit.COM/r/python",
+        "https://Example.ORG/path?q=1",
+        "  https://Sub.Domain.IO/page  ",
+        "https://Spaced.Example.COM /path",
+        "",
+        "not-a-url",
+        "://missing-scheme",
+    ]
+    for url in samples:
+        assert web_search_keyless._domain(url) == grounding._domain(url), url
+
+    assert web_search_keyless._domain("http://[invalid") == ""

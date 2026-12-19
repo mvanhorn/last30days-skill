@@ -64,8 +64,6 @@ SCHEMA = "last30days-shortform-urls/1"
 MAX_URLS = 40
 
 ENTRY_FIELDS = frozenset({"url"})
-# Counters, in receipt order. All are judged when the file is read; the
-# hydration outcome is logged per platform by the keyless lane.
 COUNTERS = (
     "non-shortform",
     "redirect",

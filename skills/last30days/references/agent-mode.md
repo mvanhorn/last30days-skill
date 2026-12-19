@@ -8,8 +8,8 @@ If `--agent` appears in ARGUMENTS (e.g., `/last30days plaud granola --agent`):
 
 1. **Skip** the intro display block ("I'll research X across Reddit...")
 2. **Skip** any `AskUserQuestion` calls - use `TARGET_TOOL = "unknown"` if not specified
-3. **Run** the research script and WebSearch exactly as normal
-4. **Skip** the "WAIT FOR USER RESPONSE" pause
+3. **Run** the research script and WebSearch as normal, exporting `LAST30DAYS_NO_STAR_PROMPT=1` in the engine shell so automated runs never increment or trigger the one-time GitHub star offer
+4. **Skip** the "WAIT FOR USER RESPONSE" pause and ignore any `STAR_OFFER` marker
 5. **Skip** the follow-up invitation ("I'm now an expert on X...")
 6. **Output** the complete research report and stop - do not wait for further input
 

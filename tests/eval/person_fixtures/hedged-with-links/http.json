@@ -1,0 +1,75 @@
+{
+  "format": "person-fixture/v1",
+  "treg": {
+    "people_name": [
+      {
+        "profile_url": "https://www.linkedin.com/in/anouk-verhaegen-fx",
+        "name": "Anouk Verhaegen",
+        "headline": "Product designer at Vellum Works"
+      }
+    ],
+    "profiles": {
+      "anouk-verhaegen-fx": {
+        "publicIdentifier": "anouk-verhaegen-fx",
+        "linkedinUrl": "https://www.linkedin.com/in/anouk-verhaegen-fx",
+        "firstName": "Anouk",
+        "lastName": "Verhaegen",
+        "headline": "Product designer at Vellum Works",
+        "currentPosition": [
+          {
+            "position": "Product Designer",
+            "companyName": "Vellum Works",
+            "startDate": {
+              "text": "Jan 2024"
+            },
+            "endDate": {
+              "text": "Present"
+            }
+          }
+        ],
+        "experience": [
+          {
+            "position": "Product Designer",
+            "companyName": "Vellum Works",
+            "startDate": {
+              "text": "Jan 2024"
+            },
+            "endDate": {
+              "text": "Present"
+            }
+          }
+        ],
+        "education": [],
+        "websites": [
+          "https://x.com/anouk_vh_fx",
+          "https://github.com/anouk-vh-fixture",
+          "https://anouk-verhaegen.example"
+        ]
+      }
+    },
+    "posts": {
+      "anouk-verhaegen-fx": [
+        {
+          "id": "7410000000000000041",
+          "linkedinUrl": "https://www.linkedin.com/posts/anouk-verhaegen-fx_fixture-activity-7410000000000000041",
+          "content": "New case study on the Vellum onboarding flow.",
+          "author": {
+            "name": "Anouk Verhaegen",
+            "publicIdentifier": "anouk-verhaegen-fx"
+          },
+          "postedAt": {
+            "date": "2026-07-01T09:00:00.000Z"
+          },
+          "engagement": {
+            "likes": 12,
+            "comments": 2,
+            "shares": 0
+          }
+        }
+      ]
+    }
+  },
+  "pages": {
+    "https://anouk-verhaegen.example": "<html><body><main><p>Anouk Verhaegen is a designer. Hand-written fixture content.</p></main></body></html>"
+  }
+}

@@ -7,7 +7,7 @@
     "location": "Columbus, Ohio, United States",
     "followers": 2140,
     "connections": 500,
-    "about": "Running freight operations that keep perishables moving.",
+    "about": "Running freight operations that keep perishables moving. Reach me at dana.okafor@personal.example or 614-555-0142. Married to Sam with two kids. I write about cold-chain resilience.",
     "linkedin_url": "https://www.linkedin.com/in/dana-okafor-nwf",
     "title": "VP Operations",
     "company": "Northwind Freight"
@@ -20,7 +20,9 @@
       "firstName": "Dana",
       "lastName": "Okafor",
       "headline": "VP Operations at Northwind Freight. Cold-chain and cross-dock logistics.",
-      "websites": ["https://danaokafor.example"],
+      "websites": [
+        "https://danaokafor.example"
+      ],
       "openToWork": false,
       "hiring": false,
       "location": {
@@ -36,7 +38,7 @@
       },
       "connectionsCount": 500,
       "followerCount": 2140,
-      "about": "Running freight operations that keep perishables moving.",
+      "about": "Running freight operations that keep perishables moving. Reach me at dana.okafor@personal.example or 614-555-0142. Married to Sam with two kids. I write about cold-chain resilience.",
       "currentPosition": [
         {
           "position": "VP Operations",
@@ -49,8 +51,14 @@
           "companyId": "90000001",
           "duration": "2 yrs 9 mos",
           "description": "Cold-chain lanes and the Rotterdam cross-dock.",
-          "startDate": {"month": "Mar", "year": 2024, "text": "Mar 2024"},
-          "endDate": {"text": "Present"}
+          "startDate": {
+            "month": "Mar",
+            "year": 2024,
+            "text": "Mar 2024"
+          },
+          "endDate": {
+            "text": "Present"
+          }
         }
       ],
       "experience": [
@@ -63,8 +71,15 @@
           "companyLinkedinUrl": "https://www.linkedin.com/company/northwind-freight/",
           "companyId": "90000001",
           "duration": "2 yrs 9 mos",
-          "startDate": {"month": "Mar", "year": 2024, "text": "Mar 2024"},
-          "endDate": {"text": "Present"}
+          "startDate": {
+            "month": "Mar",
+            "year": 2024,
+            "text": "Mar 2024"
+          },
+          "endDate": {
+            "text": "Present"
+          },
+          "description": "Cold-chain lanes and the Rotterdam cross-dock."
         },
         {
           "position": "Director of Dispatch",
@@ -75,8 +90,17 @@
           "companyLinkedinUrl": "https://www.linkedin.com/company/contoso-logistics/",
           "companyId": "90000002",
           "duration": "5 yrs 2 mos",
-          "startDate": {"month": "Jan", "year": 2019, "text": "Jan 2019"},
-          "endDate": {"month": "Feb", "year": 2024, "text": "Feb 2024"}
+          "startDate": {
+            "month": "Jan",
+            "year": 2019,
+            "text": "Jan 2019"
+          },
+          "endDate": {
+            "month": "Feb",
+            "year": 2024,
+            "text": "Feb 2024"
+          },
+          "description": "Ran dispatch for 140 drivers across three states. Desk line 937-555-0110."
         },
         {
           "position": "Dispatcher",
@@ -84,12 +108,61 @@
           "companyUniversalName": "fabrikam-kitchens",
           "companyLinkedinUrl": "https://www.linkedin.com/company/fabrikam-kitchens/",
           "companyId": "90000003",
-          "startDate": {"month": "Jun", "year": 2014, "text": "Jun 2014"},
-          "endDate": {"month": "Dec", "year": 2018, "text": "Dec 2018"}
+          "startDate": {
+            "month": "Jun",
+            "year": 2014,
+            "text": "Jun 2014"
+          },
+          "endDate": {
+            "month": "Dec",
+            "year": 2018,
+            "text": "Dec 2018"
+          },
+          "description": "Scheduled kitchen deliveries.",
+          "duration": "4 yrs 7 mos"
+        }
+      ],
+      "emails": [
+        "dana.okafor@personal.example"
+      ],
+      "education": [
+        {
+          "schoolName": "Ohio State University",
+          "schoolLinkedinUrl": "https://www.linkedin.com/school/ohio-state-university-example/",
+          "degree": "MBA",
+          "fieldOfStudy": "Supply Chain Management",
+          "period": "2016 - 2018",
+          "startDate": {
+            "year": 2016,
+            "text": "2016"
+          },
+          "endDate": {
+            "year": 2018,
+            "text": "2018"
+          }
+        },
+        {
+          "schoolName": "Wright State University",
+          "schoolLinkedinUrl": "https://www.linkedin.com/school/wright-state-university-example/",
+          "degree": "BS",
+          "fieldOfStudy": "Industrial Engineering",
+          "period": "2010 - 2014",
+          "startDate": {
+            "year": 2010,
+            "text": "2010"
+          },
+          "endDate": {
+            "year": 2014,
+            "text": "2014"
+          }
         }
       ]
     },
-    "query": {"publicIdentifier": "dana-okafor-nwf", "main": true, "short": true},
+    "query": {
+      "publicIdentifier": "dana-okafor-nwf",
+      "main": true,
+      "short": true
+    },
     "status": 200,
     "retries": 0,
     "cost": 0.0014,

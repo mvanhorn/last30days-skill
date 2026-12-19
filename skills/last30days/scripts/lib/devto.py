@@ -46,12 +46,7 @@ SEARCH_PER_PAGE = {"quick": 10, "default": 20, "deep": 30}
 TAG_PER_PAGE = 30
 ENRICH_LIMIT = 3
 MAX_COMMENTS = 5
-# Search hits below this token-overlap score are dropped. Same bar as the
-# keyless Reddit lane: it keeps "kubernetes" hits and drops the newest-posts
-# noise a loose multi-word query ("claude code") returns.
 SEARCH_RELEVANCE_FLOOR = 0.25
-# Total wall-clock cap per request. The socket timeout alone bounds each
-# read, so a response trickling in small chunks could otherwise run on.
 REQUEST_DEADLINE_SECONDS = 20.0
 # Forem's per_page ceiling. A busy term ("kubernetes") has ~4,000 search hits
 # over 78 days, about 2 MB and 4-5 s per full page.
@@ -61,8 +56,6 @@ HISTORICAL_BUDGET_SECONDS = 45.0
 ENRICH_WAIT_SECONDS = 25.0
 
 _TAG_RE = re.compile(r"[^a-z0-9]")
-# Bot comments on dev.to ("Official Platform Update ... tr.ee/dev-to") hide
-# phishing behind link shorteners; real discussion rarely needs one.
 _SHORTENER_RE = re.compile(
     r"\b(?:bit\.ly|tinyurl\.com|tr\.ee|shorturl\.at|t\.co|rb\.gy|cutt\.ly|is\.gd|ow\.ly|tiny\.cc)/",
     re.IGNORECASE,
@@ -106,8 +99,6 @@ def _window_days(from_date: str | None, to_date: str | None) -> int:
         return 30
 
 
-# The pipeline calls a source once per subquery, and the tag feed does not
-# depend on the subquery, so identical URLs are fetched once per process.
 _RESPONSE_CACHE: dict[str, list[dict[str, Any]]] = {}
 _URL_LOCKS: dict[str, threading.Lock] = {}
 _LOCKS_GUARD = threading.Lock()
@@ -122,8 +113,6 @@ def clear_cache() -> None:
 def _get_list(
     url: str, headers: dict[str, str] | None = None, deadline: float | None = None,
 ) -> list[dict[str, Any]]:
-    # Concurrent subquery streams can request the same URL; the per-URL lock
-    # makes the second caller wait for the first fetch instead of repeating it.
     with _LOCKS_GUARD:
         lock = _URL_LOCKS.setdefault(url, threading.Lock())
     with lock:
@@ -137,8 +126,6 @@ def _get_list(
                 owned_get=True,
             )
             if not isinstance(data, list):
-                # Forem list endpoints always return a JSON array; anything
-                # else is a changed or error response, not "no matches".
                 raise ValueError(f"unexpected dev.to response shape: {type(data).__name__}")
             _RESPONSE_CACHE[url] = [row for row in data if isinstance(row, dict)]
         return [dict(row) for row in _RESPONSE_CACHE[url]]
@@ -182,7 +169,6 @@ def _fetch_rows(
             _log(f"{detail}; keeping the {page - 1} pages fetched")
             return rows
         rows.extend(batch)
-        # top=N bounds the result set at from_date, so a short page is the end.
         if len(batch) < HISTORICAL_PER_PAGE:
             return rows
     _log(f"{label}: stopped at {HISTORICAL_MAX_PAGES} pages; older in-window articles may be missing")
@@ -284,8 +270,6 @@ def search_devto(
                 continue
             relevant.append(row)
         if historical:
-            # A current window keeps the newest page; a past one keeps the
-            # most-engaged in-window hits so the item count stays comparable.
             relevant = _top_engaged(relevant, per_page)
         for row in relevant:
             row.setdefault("_devto_match", "search")
@@ -298,8 +282,6 @@ def search_devto(
         result["partial_error"] = "; ".join(partial_errors + errors)
     attempted = len(resolved_tags) + (1 if query else 0)
     if attempted and len(errors) == attempted:
-        # Every endpoint failed: surface it so the run reports a source
-        # failure instead of a quiet empty result.
         result["error"] = "; ".join(errors)
     return result
 
@@ -355,7 +337,6 @@ def _fetch_comments(article_id: str, deadline: float | None = None) -> list[dict
     for row in rows:
         body_html = str(row.get("body_html") or "")
         text = _strip_html(body_html)
-        # Check the raw HTML too: a shortener can hide in an href.
         if not text or _SHORTENER_RE.search(html.unescape(body_html)):
             continue
         user = row.get("user") or {}
@@ -425,7 +406,6 @@ def enrich_source_items(
     except FuturesTimeout:
         _log("comment enrichment hit its time limit; keeping the comments that arrived")
     finally:
-        # Never block report finalization on a straggling comment fetch.
         executor.shutdown(wait=False, cancel_futures=True)
     attached = sum(1 for item in targets if item.metadata.get("top_comments"))
     _log(f"attached comments to {attached} of {len(targets)} top articles")

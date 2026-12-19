@@ -7,9 +7,6 @@ duplicated in tests/test_plugin_contract.py and tests/test_version_consistency.p
 import re
 from pathlib import Path
 
-# Matches `version: "x.y.z"`, `version: 'x.y.z'`, or `version: x.y.z` in YAML
-# frontmatter. Multiline so the pattern can be applied to a full SKILL.md text.
-# Three alternation groups — exactly one captures per successful match.
 _VERSION_RE = re.compile(
     r'''^version:\s*(?:"([^"]+)"|'([^']+)'|(\S+))\s*$''',
     re.MULTILINE,

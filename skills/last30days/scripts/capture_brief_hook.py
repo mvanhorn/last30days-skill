@@ -99,7 +99,7 @@ def _read_tail_text(path: Path, max_bytes: int) -> str:
     with path.open("rb") as handle:
         if size > max_bytes:
             handle.seek(size - max_bytes)
-            handle.readline()  # discard partial leading line
+            handle.readline()
         chunk = handle.read(max_bytes)
     return chunk.decode("utf-8", errors="replace")
 
@@ -129,7 +129,6 @@ def _assistant_text_from_jsonl_record(record: dict[str, object]) -> str:
             msg = pl.get("message")
             return msg if isinstance(msg, str) else ""
 
-    # Generic role-based JSONL fallback
     if record.get("role") in {"assistant", "model"}:
         return _flatten_content(record.get("content") or record.get("text"))
     return ""

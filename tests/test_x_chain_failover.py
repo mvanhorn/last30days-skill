@@ -140,13 +140,30 @@ def test_fabricated_response_is_still_retried(monkeypatch):
 
 
 def test_lanes_use_a_single_attempt(monkeypatch):
-    """Lane queries pass attempts=1: an empty lane is a legitimate outcome and
+    """Lane queries must not retry: an empty lane is a legitimate outcome and
     the shared budget is better spent on breadth than on repeats."""
-    import inspect
-    for fn in (grok_x.search_handles, grok_x.search_mentions, grok_x.search_name):
-        assert "attempts=1" in inspect.getsource(fn), (
-            f"{fn.__name__} should not retry lane queries"
-        )
+    import subprocess
+
+    monkeypatch.setattr(grok_x, "binary_path", lambda: "/usr/bin/grok")
+    fabricated = (
+        "id: 1956158892141441450\nhandle: steipete\n"
+        "created_at: Fri, 15 Aug 2025 00:59:58 GMT\nlikes: 10\ntext: recalled\n"
+    )
+    calls = {"n": 0}
+
+    def fake_run(cmd, **kwargs):
+        calls["n"] += 1
+        return subprocess.CompletedProcess(cmd, 0, fabricated, "")
+
+    monkeypatch.setattr(grok_x.subproc, "run_with_timeout", fake_run)
+    for call in (
+        lambda: grok_x.search_handles(["steipete"], "steipete", "2026-07-14", "2026-08-13"),
+        lambda: grok_x.search_mentions(["steipete"], "2026-07-14", "2026-08-13"),
+        lambda: grok_x.search_name("Peter Steinberger", "2026-07-14", "2026-08-13"),
+    ):
+        calls["n"] = 0
+        call()
+        assert calls["n"] == 1
 
 
 def test_every_empty_path_leaves_the_chain_free_to_continue(monkeypatch):

@@ -74,7 +74,6 @@ RETRY_DELAY = 2.0
 # (or the main thread) for. Past this bound the retry is not worth taking, so
 # the caller's own fallback backoff applies and the request fails fast.
 MAX_RETRY_DELAY_SECONDS = 60.0
-# A reset value this large is an absolute epoch timestamp, not delta-seconds.
 _EPOCH_RESET_THRESHOLD = 100_000_000.0
 _RFC850_DATE = re.compile(
     r"[A-Za-z]+, [0-9]{2}-[A-Za-z]{3}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT"
@@ -143,16 +142,11 @@ def retry_delay_from_headers(headers, fallback):
                 continue
         else:
             if value >= _EPOCH_RESET_THRESHOLD:
-                # GitHub-style absolute reset time.
                 value = value - time.time()
         if value > 0:
             return min(value, MAX_RETRY_DELAY_SECONDS)
     return fallback
 
-# DNS resolution failures (gaierror) are transient — typically resolved by a
-# brief backoff and retry. Use a dedicated minimum attempt count + exponential
-# delays (1s, 2s, 4s) so callers that pass a small `retries` value still get a
-# meaningful chance to recover from a transient resolution failure.
 MIN_DNS_RETRIES = 3
 USER_AGENT = "last30days-skill/3.0 (Assistant Skill)"
 
@@ -186,9 +180,6 @@ def _request_origin(url: str) -> tuple[str, str, int]:
     return scheme, host, port
 
 
-# A request may carry a check on where it is allowed to be redirected: a
-# caller that fetches an address from remote content (a sitemap) refuses a
-# redirect to a private network before it is followed, not after.
 _REDIRECT_GUARD_ATTR = "_last30days_redirect_guard"
 _PUBLIC_ONLY_ATTR = "_last30days_public_only"
 _LOCAL_BRIDGE_ONLY_ATTR = "_last30days_local_bridge_only"
@@ -762,9 +753,6 @@ _FIXTURE_SECRET_KEYS = frozenset(
         "password", "passwd", "passphrase", "credential", "bearer", "jwt",
     }
 )
-# Suffixes are matched on the normalized key, where camelCase collapses without
-# a separator ("accessJwt" -> "accessjwt"), so these are bare rather than
-# underscore-prefixed. "key" is deliberately absent: it would redact "monkey".
 _FIXTURE_SECRET_KEY_SUFFIXES = (
     "_api_key", "apikey", "_authorization", "_cookie", "_secret", "_token",
     "password", "passwd", "passphrase", "credential", "jwt",
@@ -823,8 +811,6 @@ def _collect_secret_values(value: Any, *, key: str = "") -> set[str]:
     if key and _is_secret_key(key) and value not in (None, ""):
         text = str(value)
         values.add(text)
-        # "Bearer <token>": the bare token is what a response body or an
-        # adapter error message echoes, so redact it on its own too.
         scheme = _AUTH_SCHEME_RE.match(text.strip())
         if scheme:
             values.add(scheme.group(1))
@@ -852,9 +838,6 @@ def _fixture_redactions(
         pass
     values.update(_collect_secret_values(headers))
     values.update(_collect_secret_values(json_data))
-    # Session-wide secret values (process env plus resolved config) so a
-    # bearer loaded from .env, Keychain, or pass is scrubbed at the HTTP
-    # seam even when this request carried it only in a header.
     with _fixture_lock:
         state = _fixture_state
         if state is not None and state.get("redactions"):
@@ -878,7 +861,6 @@ def config_secret_values(config: Dict[str, Any]) -> frozenset[str]:
         if not isinstance(value, str) or len(value) < 4:
             continue
         if "://" in value:
-            # An endpoint (e.g. an API base URL) is an address, not a credential.
             continue
         if key in secret_keys or _is_secret_key(key):
             values.add(value)
@@ -971,11 +953,6 @@ def recording_requests(path: str | Path):
             "path": target,
             "exchanges": [],
             "source_exchanges": [],
-            # Secret VALUES from the environment, so module-seam recordings
-            # scrub tokens echoed inside normal string fields (adapter error
-            # messages, parsed item text), not just secret-named keys. The
-            # resolved config's secrets join via add_fixture_redactions once
-            # env.get_config runs inside the session.
             "redactions": frozenset(
                 value
                 for key, value in os.environ.items()
@@ -997,15 +974,6 @@ def recording_requests(path: str | Path):
                 "exchanges": state["exchanges"],
                 "source_exchanges": state["source_exchanges"],
             }
-            # A recorded exchange is credential-adjacent by construction:
-            # redaction is key-name driven, so an unrecognized key name leaves
-            # a real value on disk. Create the temp file 0600 at open time
-            # rather than chmod-ing after the write, or the credentials sit in
-            # a world-readable file for the length of the write (the parent
-            # directory is caller-supplied and not guaranteed private).
-            # Mirrors last30days.save_output. Unlink first so a stale or
-            # pre-planted temp file cannot be reused with its own wider mode --
-            # O_CREAT does not alter the mode of an existing file.
             temporary = target.with_name(f".{target.name}.tmp")
             temporary.unlink(missing_ok=True)
             fd = os.open(
@@ -1112,14 +1080,9 @@ def _fixture_replay(request_data: dict[str, Any], *, return_headers: bool = Fals
             body=error.get("body"),
             outcome_state=error.get("outcome_state"),
         )
-        # Callers branch on this (a dead careers host is not asked for its
-        # second page), so a replay without it makes requests the live run
-        # never recorded.
         recorded_error.no_host = bool(error.get("no_host"))
         _raise(recorded_error)
     if return_headers:
-        # An exchange recorded by a request that did not ask for headers has
-        # none stored; it replays with an empty set.
         return response.get("value"), ResponseHeaders(response.get("headers") or {})
     return response.get("value")
 
@@ -1138,18 +1101,11 @@ def _fixture_record(
         state = _fixture_state
         if state is None or state["mode"] != "record":
             return
-        # Union the session's env-derived secret VALUES in, so a credential
-        # echoed back inside an ordinary response field is scrubbed on this
-        # path too, not only on the source-record path. Response scrubbing does
-        # not feed _fixture_key, so this cannot make a replay key
-        # machine-dependent.
         redactions = redactions | (state.get("redactions") or frozenset())
         response: dict[str, Any]
         if error is None:
             response = {"value": _scrub_fixture_value(value, redactions=redactions)}
             if headers is not None:
-                # Scrubbed like any other value: a secret-named header (a
-                # session token, Set-Cookie) is stored as "<redacted>".
                 response["headers"] = _scrub_fixture_value(
                     dict(headers), redactions=redactions
                 )
@@ -1259,12 +1215,12 @@ class HTTPError(Exception):
         status_code: Optional[int] = None,
         body: Optional[str] = None,
         outcome_state: Optional[str] = None,
+        headers: Optional[Any] = None,
     ):
         super().__init__(message)
         self.status_code = status_code
         self.body = body
-        # True when no host answered: the name did not resolve or the
-        # connection was refused. See ``expected_no_host``.
+        self.headers = headers
         self.no_host = False
         self.outcome_state = outcome_state or classify_failure(
             status_code=status_code,
@@ -1549,10 +1505,6 @@ def classify_failure(*, status_code: Optional[int] = None, message: str = "") ->
         marker in text for marker in ("http 429", "status 429", "rate limit", "too many requests")
     ):
         return health.RATE_LIMITED
-    # Credit exhaustion is checked before the auth branch: a 402 (or a body
-    # saying the account has no credits) asks the user to top up, not to
-    # re-authenticate. Markers stay narrow on purpose: the bare word "credits"
-    # is not one ("10,000 free credits" is onboarding copy, not a failure).
     if status_code == 402 or any(
         marker in text
         for marker in (
@@ -1714,13 +1666,6 @@ def request(
     headers = headers or {}
     headers.setdefault("User-Agent", USER_AGENT)
 
-    # A provider key bound for a plaintext loopback endpoint must not ride the
-    # ambient HTTP proxy. CONFIGURATION.md promises loopback provider overrides
-    # bypass proxy settings for the request, "keeping the token on the local
-    # connection" - `SCRAPECREATORS_BASE_URL` carries its key in `X-api-key`, not
-    # `Authorization`, so it needs the same rule as the bearer-based providers.
-    # Keyed on the credential header, not the URL alone: ordinary loopback
-    # traffic keeps whatever proxy route it was configured with.
     if not bypass_proxy and _is_loopback_http_url(url) and _carries_provider_credential(headers):
         bypass_proxy = True
 
@@ -1743,9 +1688,6 @@ def request(
         quote(parts.fragment, safe=safe),
     ))
 
-    # Proxy mode: a paid call backed by the proxy sentinel goes to the metered
-    # proxy instead (lib/proxy.py). Rewritten before fixture capture so the
-    # recorded request carries the proxy URL and the bearer key is redacted.
     orig_header_secrets = _collect_secret_values(headers)
     usage_url = url
     try:
@@ -1811,9 +1753,6 @@ def request(
 
     last_error = None
     rate_limit_count = 0
-    # DNS failures get a dedicated minimum attempt count + exponential backoff.
-    # `effective_retries` is the actual loop bound; we expand it on the first
-    # gaierror if the caller passed a smaller `retries` value than MIN_DNS_RETRIES.
     effective_retries = retries
     dns_attempts = 0
     attempt = 0
@@ -1886,8 +1825,6 @@ def request(
                     None,
                 )
         except urllib.error.HTTPError as error:
-            # Error bodies can stall just like successful bodies. Read both
-            # inside the same deadline-protected worker before classification.
             body = None
             try:
                 raw_error = _read_bounded(
@@ -1915,7 +1852,6 @@ def request(
             try:
                 owned_kwargs: Dict[str, Any] = {}
                 if routed is not None:
-                    # Only a proxied call needs the charge header back.
                     owned_kwargs["with_headers"] = True
                 if max_bytes is not None:
                     owned_kwargs["max_bytes"] = max_bytes
@@ -2026,7 +1962,6 @@ def request(
             try:
                 return future.result(timeout=min(remaining, 0.1))
             except TimeoutError:
-                # Preserve worker-side socket failures for transport classification.
                 if future.done():
                     return future.result()
 
@@ -2052,7 +1987,6 @@ def request(
             if attempt > 0 and on_retry is not None:
                 on_retry()
             if routed is not None:
-                # Another call may have turned this lane off while we waited.
                 try:
                     proxy.ensure_open(routed.provider)
                 except proxy.ProxyUnavailable as exc:
@@ -2108,32 +2042,25 @@ def request(
             if safe_body:
                 snippet = " ".join(safe_body.split())
                 log_request(f"Error body: {snippet[:200]}")
-            last_error = HTTPError(f"HTTP {e.code}: {safe_reason}", e.code, safe_body)
+            last_error = HTTPError(
+                f"HTTP {e.code}: {safe_reason}", e.code, safe_body, headers=getattr(e, "headers", None),
+            )
 
-            # A proxy error that ends the lane (out of credits, spend ceiling,
-            # provider off, duplicate call) is never retried. Pass the original
-            # body so JSON error codes survive secret-scrubbing truncation.
             if routed is not None and proxy.observe_error(
                 routed.provider, e.code, body, getattr(e, "headers", None), call_key,
             ):
                 raise_recorded(last_error)
 
-            # Don't retry client errors (4xx) except rate limits
             if 400 <= e.code < 500 and e.code != 429:
                 raise_recorded(last_error)
 
-            # Cap 429 retries separately to avoid wasting latency
             if e.code == 429:
                 rate_limit_count += 1
                 if rate_limit_count >= max_429_retries:
                     raise_recorded(last_error)
 
-            # HTTP errors respect the caller's original `retries`; only DNS
-            # failures get the widened `effective_retries` budget.
             if attempt < retries - 1:
                 if e.code == 429:
-                    # Respect Retry-After or x-ratelimit-reset (Reddit sends the
-                    # latter), falling back to exponential backoff: 3s, 5s, 9s...
                     delay = retry_delay_from_headers(
                         getattr(e, "headers", None),
                         RETRY_DELAY * (2 ** attempt) + 1,
@@ -2144,9 +2071,6 @@ def request(
                 if not sleep_before_retry(delay):
                     break
             else:
-                # Caller's original retry budget exhausted; an earlier DNS
-                # failure may have widened `effective_retries`, but that
-                # widening is DNS-only — don't grant extra HTTP attempts.
                 break
         except urllib.error.URLError as e:
             safe_reason = _scrub_error_text(str(e.reason)) or ""
@@ -2166,11 +2090,6 @@ def request(
             if isinstance(reason, public_host.NonPublicAddressError):
                 raise_recorded(last_error)
             if _is_dns_failure(e):
-                # DNS resolution failures are transient; expand the retry budget
-                # to MIN_DNS_RETRIES if the caller passed fewer, and use
-                # exponential backoff (1s, 2s, 4s, ...) instead of the linear
-                # default. Counts DNS attempts separately so other URLError
-                # causes don't bypass the regular retry budget.
                 dns_attempts += 1
                 if retry_dns and effective_retries < MIN_DNS_RETRIES:
                     log_request(
@@ -2179,7 +2098,7 @@ def request(
                     )
                     effective_retries = MIN_DNS_RETRIES
                 if attempt < effective_retries - 1:
-                    delay = 2 ** (dns_attempts - 1)  # 1s, 2s, 4s, 8s, ...
+                    delay = 2 ** (dns_attempts - 1)
                     log_request(
                         f"DNS resolution failure (attempt {dns_attempts}); "
                         f"retrying in {delay:.1f}s"
@@ -2187,14 +2106,9 @@ def request(
                     if not sleep_before_retry(delay):
                         break
             elif attempt < retries - 1:
-                # Non-DNS URLError (e.g. ConnectionRefused) respects the
-                # caller's original retry budget, not the DNS-widened bound.
                 if not sleep_before_retry(RETRY_DELAY * (attempt + 1)):
                     break
             else:
-                # Caller's original retry budget exhausted; an earlier DNS
-                # failure widening `effective_retries` does not carry over
-                # to non-DNS error paths.
                 break
         except json.JSONDecodeError as e:
             safe_err = _scrub_error_text(str(e)) or ""
@@ -2217,11 +2131,9 @@ def request(
             )
             last_error.no_host = _is_no_host(e)
             if attempt < retries - 1:
-                # Socket errors respect the caller's original retry budget.
                 if not sleep_before_retry(RETRY_DELAY * (attempt + 1)):
                     break
             else:
-                # Original budget exhausted; DNS widening doesn't apply here.
                 break
 
         attempt += 1
@@ -2315,7 +2227,6 @@ def get_text(
     }
     if headers:
         merged.update(headers)
-    # Passed only when set, so the plain call stays what it always was.
     bounds: Dict[str, Any] = {}
     if deadline_monotonic is not None:
         bounds["deadline_monotonic"] = deadline_monotonic
@@ -2373,14 +2284,11 @@ class RateLimiter:
         sleep: Callable[[float], None] | None = None,
     ):
         self.rate = rate_per_sec
-        # Injectable so tests never sleep (#1342); None means time.sleep.
         self._sleep = sleep
         self.capacity = burst if burst is not None else max(1, int(rate_per_sec))
         self._tokens = float(self.capacity)
         self._last = time.monotonic()
         self._lock = threading.Lock()
-        # Threads currently blocked in acquire(). Callers that wait on a batch
-        # of throttled futures size their timeouts from this queue depth.
         self._waiting = 0
 
     @property
@@ -2403,8 +2311,6 @@ class RateLimiter:
                     raise DeadlineExceeded()
                 with self._lock:
                     now = time.monotonic()
-                    # Clamp elapsed to >= 0: a backward clock reading must never
-                    # drive tokens negative (which would spin this loop forever).
                     elapsed = max(0.0, now - self._last)
                     self._tokens = min(self.capacity, self._tokens + elapsed * self.rate)
                     self._last = now
@@ -2437,11 +2343,6 @@ class RateLimiter:
                     self._waiting -= 1
 
 
-# Shared across all keyless Reddit tiers (site search, listing, shreddit) so their
-# combined fan-out is throttled as one family. Burst lets the parallel
-# enrichment workers proceed; sustained rate caps the stampede.
-# 1 req/sec is slow enough that home IPs survive search + listing + shreddit
-# fan-out; raise LAST30DAYS_REDDIT_KEYLESS_RATE to trade 429s for wall-clock.
 REDDIT_KEYLESS_RATE_ENV = "LAST30DAYS_REDDIT_KEYLESS_RATE"
 DEFAULT_REDDIT_KEYLESS_RATE = 1.0
 DEFAULT_REDDIT_KEYLESS_BURST = 2
@@ -2498,26 +2399,12 @@ def _sleep_reddit_429_retry() -> None:
     )
 
 
-# Run-scoped memo for keyless Reddit GETs. Subreddit listing partials, site
-# search pages, arctic supplements, and shreddit comment pages depend only on
-# the subreddit, sort, or raw topic, and the Reddit lane is dispatched with the
-# raw topic for every subquery, so a four-subquery run requested each of them
-# four times.
-# Memoizing successful bodies for the life of one command turns ~184 requests
-# into ~50 on the measured 2026-08-31 run shape. Concurrent requesters for the
-# same URL wait on the first fetch instead of issuing their own (all four
-# subquery streams start at once, so a result-only cache would miss).
 REDDIT_KEYLESS_MEMO_MAX = 512
 _REDDIT_KEYLESS_MEMO: "OrderedDict[str, str]" = OrderedDict()
 _REDDIT_KEYLESS_INFLIGHT: Dict[str, threading.Event] = {}
 _REDDIT_KEYLESS_MEMO_LOCK = threading.Lock()
 
 
-# Queue depth only counts threads already blocked in acquire(). The other
-# lanes' workers submit their requests as they go, so a batch's last fetch can
-# start well after the depth seen at wait time. This flat allowance covers
-# that (the 2026-08-31 smoke lost three feeds at ~35s with the depth term
-# alone; a full run's ~50 distinct keyless requests take ~50s at 1 req/s).
 REDDIT_KEYLESS_CONTENTION_SECONDS = 45.0
 
 
@@ -2591,9 +2478,6 @@ def reddit_keyless_get_text(
     if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
         _record_failure(DeadlineExceeded())
         return None
-    # Elect one owner per URL. A waiter whose owner failed re-enters the
-    # election rather than fetching un-gated, so a failed fetch costs one
-    # retry for the whole group, not one per waiter.
     for _round in range(3):
         with _REDDIT_KEYLESS_MEMO_LOCK:
             cached = _REDDIT_KEYLESS_MEMO.get(url)
@@ -2609,8 +2493,6 @@ def reddit_keyless_get_text(
                 _REDDIT_KEYLESS_INFLIGHT[url] = gate
         if owner:
             break
-        # The owner may itself be queued in the shared bucket; wait for that
-        # queue, not just for one socket timeout.
         wait_timeout = timeout * max(1, retries) + reddit_keyless_wait_allowance(1)
         if deadline_monotonic is not None:
             remaining = deadline_monotonic - time.monotonic()
@@ -2626,7 +2508,6 @@ def reddit_keyless_get_text(
             _record_failure(DeadlineExceeded())
             return None
     else:
-        # Three failed owners in a row: give up quietly rather than pile on.
         return None
     try:
         _sync_reddit_keyless_rate()
@@ -2692,12 +2573,6 @@ def reddit_keyless_get_text_retry_429(
     the bucket. ``validate`` is passed through to
     :func:`reddit_keyless_get_text`; a rejected body is a non-429 miss.
     """
-    # retries=1 on purpose: letting request() sleep out a 42-60s
-    # x-ratelimit-reset inside a lane worker starves the whole batch (the
-    # 2026-08-31 smoke lost 14 feeds to future timeouts with retries=2 versus
-    # 6 with 1). A keyless 429 fails fast, the lane retries once after a short
-    # jittered pause through the bucket, and the memo keeps the other streams
-    # from re-requesting the same URL.
     req_timeout: float = timeout
     if deadline_monotonic is not None:
         remaining = deadline_monotonic - time.monotonic()
@@ -2748,14 +2623,6 @@ def reddit_keyless_get_text_retry_429(
     return None, str(err) if err is not None else "no response"
 
 
-# --- Logged-in Reddit session transport ----------------------------------
-#
-# The opt-in session (lib/reddit_session.py) is kept apart from the keyless
-# family: its own limiter (so a keyless stampede never spends the account's
-# pacing, and the reverse), and its own memo, so a page fetched with the
-# cookie is never served to a logged-out caller and a logged-out page never
-# to the session. Failures stay out of the stream's failure sink: one Reddit
-# layer failing is a detail note, not the source's outcome.
 REDDIT_SESSION_RATE = 1.0
 REDDIT_SESSION_BURST = 2
 REDDIT_SESSION_LIMITER = RateLimiter(REDDIT_SESSION_RATE, burst=REDDIT_SESSION_BURST)
@@ -2918,8 +2785,6 @@ def reddit_session_get(
         except HTTPError as error:
             if error.status_code == 403 and os.environ.get(REDDIT_CURL_FALLBACK_VAR) == "1":
                 if on_extra_request is not None and not on_extra_request():
-                    # Budget exhaustion is not a dead login. A None status
-                    # keeps this page at ERROR and avoids a six-hour session block.
                     return None, None, False
                 (limiter or REDDIT_SESSION_LIMITER).acquire()
                 fallback_status, fallback_body = _reddit_session_get_curl(
@@ -2962,11 +2827,9 @@ def get_reddit_json(path: str, timeout: int = DEFAULT_TIMEOUT, retries: int = MA
     Returns:
         Parsed JSON response
     """
-    # Ensure path starts with /
     if not path.startswith('/'):
         path = '/' + path
 
-    # Remove trailing slash and add .json
     path = path.rstrip('/')
     if not path.endswith('.json'):
         path = path + '.json'

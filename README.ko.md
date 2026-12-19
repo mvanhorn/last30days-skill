@@ -10,6 +10,9 @@
   <a href="https://github.com/mvanhorn/last30days-skill">
     <img src="https://img.shields.io/badge/%231-Repository%20Of%20The%20Day-6f42c1?style=for-the-badge&logo=github&label=GITHUB%20TRENDING" alt="GitHub Trending #1 Repository Of The Day" />
   </a>
+  <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
+    <img src="https://img.shields.io/github/stars/mvanhorn/last30days-skill?style=for-the-badge&logo=github&label=STARS&color=f59e0b" alt="GitHub Stars" />
+  </a>
   <br/>
   <a href="https://trendshift.io/repositories/21997" target="_blank">
     <img src="https://trendshift.io/api/badge/repositories/21997" alt="mvanhorn/last30days-skill | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/>
@@ -22,7 +25,7 @@
 
 **1위 에이전트형 소셜 검색 엔진 — 편집자가 아니라 추천 수, 좋아요, 조회수, 그리고 실제로 걸린 돈이 순위를 정합니다.**
 
-이 README는 현재 v4 파이프라인을 기준으로 설명합니다. 실행 시 스킬이 따르는 명세는 [skills/last30days/SKILL.md](skills/last30days/SKILL.md)에 있으며, 최신 명령어와 설정 방법은 이 문서를 기준으로 삼으세요.
+이 README는 현재 v5 파이프라인을 기준으로 설명합니다. 실행 시 스킬이 따르는 명세는 [skills/last30days/SKILL.md](skills/last30days/SKILL.md)에 있으며, 최신 명령어와 설정 방법은 이 문서를 기준으로 삼으세요.
 
 **Claude Code (권장 — 마켓플레이스를 통해 자동 업데이트):**
 ```
@@ -80,7 +83,7 @@ CEO를 만나기 전에 그 사람의 최근 30일 치 트윗과 YouTube 영상 
 | **arXiv** | 화제의 배경이 되는 논문. 기간 내 새로 나온 연구를 API 키 없이 무료로 가져옵니다. `arxiv-pp-cli`가 PATH에 있으면 자동으로 활성화됩니다(첫 실행 설정에서 설치). |
 | **Techmeme** | 편집자가 고른 테크 뉴스를 최근 30일 범위로 가져옵니다. 무료, API 키 없음. `techmeme-pp-cli`가 PATH에 있으면 자동으로 활성화됩니다(첫 실행 설정에서 설치). |
 | **Yahoo Finance** | 기업에 대한 시장의 평가. 최근 30일간의 주가 흐름을 보여 주고, 미국 상장사는 S&P 500과 비교해 줍니다. 무료, API 키 없음. 주제가 상장 기업이거나 그 기업을 이끄는 인물이고 `yahoo-finance-pp-cli`가 PATH에 있을 때 표시됩니다(첫 실행 설정에서 설치). |
-| **LinkedIn** | 업계 사람들의 목소리. 게시물과 아티클을 가져오며, 아티클에 더 높은 가중치를 둡니다. |
+| **LinkedIn** | 업계 사람들의 목소리. 게시물과 아티클을 가져오며, 아티클에 더 높은 가중치를 둡니다. treg 키가 있으면 기본으로 켜집니다. |
 | **Meta Ads** | 브랜드가 돈을 내고 하는 말. 이번 달에 시작해 지금도 게재 중인 Meta 광고 소재를 문구, 프로모션 코드, 광고 속 음성을 옮긴 텍스트와 함께 가져옵니다. |
 | **StockTwits** | 트레이더들의 심리. 주제가 종목 티커나 암호화폐일 때 자동으로 켜집니다. |
 | **Threads** | 트위터 이후 등장한 텍스트 중심 SNS. 크리에이터와 브랜드의 대화를 가져옵니다. |
@@ -94,7 +97,7 @@ CEO를 만나기 전에 그 사람의 최근 30일 치 트윗과 YouTube 영상 
 | **Truth Social** | `TRUTHSOCIAL_TOKEN`으로 게시물을 검색합니다. 인증되어 있을 때만 쓸 수 있습니다. |
 | **Telegram** | 지정한 채널의 공개 게시물. 기본으로 꺼져 있으며 `SCRAPECREATORS_API_KEY`와 채널 목록이 필요합니다. 키워드로 채널을 찾는 기능은 없습니다. |
 | **Trustpilot** | 기업의 TrustScore, 리뷰 수, 고객 피드백 AI 요약. 기본으로 꺼져 있으며 PATH에 있는 `trustpilot-pp-cli`와 유효한 세션이 필요합니다. |
-| **Amazon** | 제품 평점, 가격, 고객 리뷰. 기본으로 꺼져 있으며 인증된 `brightdata` CLI가 필요하고, Bright Data 크레딧이 차감됩니다. |
+| **Amazon** | 제품 평점, 가격, 고객 리뷰. treg 키가 있으면 제품과 쇼핑 질문에서 amazon.com을 조회합니다. 다른 스토어는 인증된 `brightdata` CLI가 필요하고, Bright Data 크레딧이 차감됩니다. |
 | **DripStack** | 키 없이 쓰는 공개 API로 금융 뉴스레터와 애널리스트 리포트를 가져옵니다. `--search dripstack` 또는 `INCLUDE_SOURCES=dripstack`으로 켤 수 있습니다. |
 | **Jobs / careers pages** | 기업이 어떤 사람을 뽑고 있는지 그 기업의 채용 페이지(Workday, Apple, Amazon, Google, Microsoft, Netflix, Oracle 등)에서 직접 읽어 옵니다. 기업을 조사하면 자동으로 읽고, 아직 발표하지 않은 무언가를 암시하는 직무는 Jobs Page Secret Signal로 표시합니다. `--hiring-signals`, `--search jobs`, 또는 리서치 계획으로도 선택됩니다. |
 | **Patents** | 기업이 새로 낸 미국 특허 출원. 출시 전에 무엇을 만들고 있는지 보여 주는 단서입니다. 무료, API 키 없음. 주제가 기업일 때 표시됩니다. 평소 그 기업의 행보와 다르거나 아직 출시·발표하지 않은 것을 다루는 출원만 Patent Secret Signal로 표시합니다. |
@@ -126,6 +129,15 @@ CEO를 만나기 전에 그 사람의 최근 30일 치 트윗과 YouTube 영상 
 **무언가를 빨리 배우려고.** `/last30days Nano Banana Pro prompting` - 키워드만 나열하던 프롬프트 대신 JSON 구조의 프롬프트가 대세가 되고 있습니다. @pictsbyai의 중첩 형식은 "개념 번짐"(서로 다른 요소의 특징이 의도치 않게 섞이는 현상)을 막아 줍니다. 처음부터 다시 생성하기보다 기존 이미지를 편집하는 방식이 더 낫습니다. 그리고 커뮤니티가 효과를 본 바로 그 방법으로 실전용 프롬프트까지 써 줍니다.
 
 ## 새로운 기능
+
+v5는 두 가지 일을 위해 만들었습니다. 사기 전에 제품을 확인하는 일, 그리고 만나기 전에 상대와 그 회사를 알아보는 일입니다. 새로 더해지는 근거는 Amazon 리뷰와 LinkedIn이며, treg를 통해 읽습니다:
+
+- 사기 전에: 제품을 물어보면 Reddit, YouTube, TikTok의 반응에 더해 Amazon(amazon.com)의 평점, 가격, 리뷰 본문이 리포트에 들어갑니다.
+- 만나기 전에: 인물 조사(`--employer`, `--linkedin`, `--email`)는 그 사람의 LinkedIn 프로필, 경력, 최근 게시물을 회사의 최근 움직임과 함께 읽어 옵니다.
+- 로그인은 한 번: 첫 설정에서 ScrapeCreators 단계 바로 다음에 `treg login --github --source last30days`(GitHub 로그인)를 제안합니다. 이 키가 있으면 LinkedIn은 기본으로 켜지고, Amazon은 제품과 쇼핑 질문에서만 실행됩니다.
+- 비용: 호출은 treg 팀 잔액에서 청구됩니다. 카탈로그 가격으로 대략 LinkedIn 인물 조회 1회 $0.001-0.004, LinkedIn 게시물 검색 1회 $0.002-0.004, Amazon 제품 검색 1회 $0.0135, 리뷰 가져오기 1회 $0.00015입니다. $10이면 인물 조회 약 2,500회, 또는 기본 깊이의 Amazon 조회(검색 1회와 리뷰 가져오기 3회) 650-700회 정도입니다.
+- 이미 treg 키가 있다면: v5를 처음 실행할 때 한 번 묻습니다. 답은 `~/.config/last30days/.env`에 `TREG_DISCLOSURE`(`accepted` 또는 `declined`)로 저장되며, 그 줄을 고치면 바꿀 수 있습니다. 거절하면 v4 동작이 유지됩니다.
+- 업그레이드 전에: `EXCLUDE_SOURCES=linkedin`은 이제 Deepline 조회를 포함해 인물에 대한 모든 LinkedIn 읽기를 멈춥니다.
 
 v4는 기업이 발표하기 전에 무엇을 준비하는지 읽어 내고, 리포트를 훨씬 인용하기 쉽게 만들었습니다:
 
@@ -293,6 +305,7 @@ Reddit(댓글 포함), Hacker News, Polymarket, GitHub는 바로 쓸 수 있고,
 | YouTube | `brew install yt-dlp` | 무료 |
 | Bluesky | bsky.app의 앱 비밀번호 | 무료 |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + YouTube 댓글 | ScrapeCreators 키 | 10,000회 무료 호출, 이후 사용한 만큼 과금 |
+| LinkedIn(게시물과 인물) + Amazon 리뷰(amazon.com) | treg 키: 첫 설정에서 `treg login --github --source last30days`를 제안 | 호출마다 treg 팀 잔액에서 청구: LinkedIn 조회·검색 1회 약 $0.001-0.004, Amazon 검색 1회 $0.0135, 리뷰 가져오기 1회 $0.00015 |
 | 키 없이 TikTok (Instagram은 가능한 범위에서) | ScrapeCreators 키가 없을 때 `yt-dlp` 사용; 결과가 적고 댓글 없음 | 무료 |
 | Xiaohongshu (RED) | 로그인된 x-mcp 브라우저 플러그인이나 `xiaohongshu-mcp` 서비스를 실행하고, 실행할 때마다 `--search xhs`를 붙이거나 `.env`에 `INCLUDE_SOURCES=xiaohongshu`를 넣어 켬; last30days가 `http://localhost:18060`, 그다음 `http://host.docker.internal:18060`을 자동으로 확인하며, 사용자 지정 URL은 `XIAOHONGSHU_API_BASE`로 지정 | last30days API 키 불필요; 로컬 브라우저 세션 서비스에 의존 |
 | DripStack (프리미엄 금융 뉴스레터) | 직접 켜야 함: 실행할 때마다 `--search dripstack`, 또는 `.env`에 `INCLUDE_SOURCES=dripstack` | 키 불필요; 무료 공개 검색 API |
@@ -377,11 +390,17 @@ PR을 열려면 [CONTRIBUTING.md](CONTRIBUTING.md)를, 커뮤니티 기여자 �
 
 기본적으로 스킬은 전부 내 컴퓨터에서 실행됩니다. 사용하는 검색 API(Reddit, ScrapeCreators 등)로 보내는 요청 외에는 어떤 데이터도 밖으로 나가지 않습니다.
 
+**treg.** treg 키가 있으면 treg(`treg.to`)는 검색어를 받고, 인물 조사에서는 이름, 소속 회사, LinkedIn 핸들도 받습니다. 호출은 treg 팀 잔액에서 청구됩니다. `~/.config/last30days/.env`에서 `TREG_DISCLOSURE=declined`로 두면 LinkedIn과 Amazon은 명시적으로 켰을 때만 실행되고, `EXCLUDE_SOURCES=linkedin,amazon`으로 둘 다 끌 수 있습니다.
+
 **결과 재정렬(리랭킹).** 기본 `auto` 모드에서 엔진은 쓸 수 있는 키를 보고 추론 모델 제공자를 고릅니다. 여기에는 셸 환경에 이미 있는 키(`OPENAI_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`, `GOOGLE_API_KEY`, `GEMINI_API_KEY`, 또는 `GOOGLE_GENAI_API_KEY`)도 포함되며, 다른 도구 때문에 설정해 둔 키도 해당됩니다. 제공자가 정해지면 엔진은 관련성 점수를 매기기 위해 리서치 주제와 추려 낸 발췌문을 그 제공자에게 보냅니다. 쓸 수 있는 제공자가 없으면 점수는 내 컴퓨터에서 매깁니다. 선택 순서와 리랭킹을 내 컴퓨터에서만 하도록 설정하는 방법은 [추론 모델 제공자 우선순위](CONFIGURATION.md#reasoning-provider-priority)를 참고하세요.
 
 **로컬 저장소.** `LAST30DAYS_STORE=1`이 설정되어 있으면 결과는 저장 디렉터리 안의 `research.db`라는 로컬 SQLite 데이터베이스에 저장됩니다(`--save-dir`이 `LAST30DAYS_MEMORY_DIR`보다 우선합니다). 저장 디렉터리가 지정되지 않았다면 데이터베이스는 `~/.local/share/last30days/research.db`에 만들어집니다. 저장 기능을 켜도 데이터베이스가 외부 서비스로 업로드되지는 않습니다. 보존 기간과 삭제 방법(삭제 전에 데이터베이스를 쓰는 프로세스를 먼저 종료하는 방법 포함)은 [CONFIGURATION.md](CONFIGURATION.md#--store-flag)를 참고하세요.
 
+**GitHub 스타 확인.** 조건에 맞는 대화형 실행은 첫 실행부터 `~/.config/last30days/star-prompt.json`에 로컬 카운터를 기록합니다. 2일 이상에 걸쳐 5회 이상 실행 시 `gh`가 개인 `github.com` 계정에 로그인되어 있으면 읽기 전용 `GET /user/starred/mvanhorn/last30days-skill`을 1회 확인해(주제나 데이터 전송 없음) 이미 스타를 누른 계정은 건너뛰며, 그렇지 않으면 저장소 링크를 1회 표시합니다. `--star-repo`는 명시적 동의 후에만 실행됩니다. `LAST30DAYS_NO_STAR_PROMPT=1`, `DO_NOT_TRACK=1` 또는 `--dismiss-star-prompt`로 비활성화할 수 있습니다.
+
 ## 스타 추이
+
+`/last30days`가 리서치 시간을 줄여 주었다면 <a href="https://github.com/mvanhorn/last30days-skill/stargazers">GitHub에서 스타를 눌러</a> 다른 개발자들도 찾을 수 있게 도와주세요.
 
 <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
   <picture>

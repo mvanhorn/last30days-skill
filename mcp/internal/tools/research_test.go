@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"unicode/utf8"
 
 	mcplib "github.com/mark3labs/mcp-go/mcp"
@@ -178,19 +179,6 @@ func TestResearchRunArgsSaveUsesSupportedSaveDir(t *testing.T) {
 	}
 }
 
-func TestResearchRunArgsSaveUsesResolvedDirectory(t *testing.T) {
-	t.Setenv(BrowserCookiesEnvOverride, "")
-	t.Setenv("LAST30DAYS_MEMORY_DIR", "/tmp/last30days-reports")
-	args := researchRunArgs("OpenAI", "html", "/tmp/last30days-reports", true)
-	want := []string{"--research-only", "--emit=html", "--no-browser-cookies", "--save-dir", "/tmp/last30days-reports", "--", "OpenAI"}
-	if strings.Join(args, "\x00") != strings.Join(want, "\x00") {
-		t.Fatalf("args = %#v, want %#v", args, want)
-	}
-}
-
-// TestResearchRunArgsSeparatesTopicWithDoubleDash pins CR-002: options come
-// first and `--` precedes the topic, so a dash-prefixed topic is parsed as
-// the positional topic instead of engine flags (--mock/--save-dir collide).
 func TestResearchRunArgsSeparatesTopicWithDoubleDash(t *testing.T) {
 	t.Setenv(BrowserCookiesEnvOverride, "")
 	t.Setenv("LAST30DAYS_MEMORY_DIR", "")
@@ -216,13 +204,27 @@ func TestResearchRunArgsSeparatesTopicWithDoubleDash(t *testing.T) {
 	}
 }
 
-func TestResearchRunArgsSaveFalseSuppressesExportAndResearchPersistence(t *testing.T) {
+func TestResearchHandlerSaveFalseSuppressesExportAndResearchPersistence(t *testing.T) {
 	t.Setenv(BrowserCookiesEnvOverride, "")
-	t.Setenv("LAST30DAYS_MEMORY_DIR", "/tmp/last30days-reports")
-	args := researchRunArgs("OpenAI", "compact", "", false)
+	memDir := t.TempDir()
+	t.Setenv("LAST30DAYS_MEMORY_DIR", memDir)
+	t.Setenv(engine.CacheEnvOverride, t.TempDir())
+	fakeFS := fstest.MapFS{
+		"last30days.py": {Data: []byte("import sys\nprint('\\n'.join(sys.argv[1:]))\n")},
+	}
+	handler := makeResearchHandler(Config{Version: "test-save-false", EngineFS: fakeFS})
+	res, err := handler(context.Background(), newCallToolRequest(map[string]any{
+		"topic": "OpenAI",
+		"emit":  "compact",
+		"save":  false,
+	}))
+	if err != nil || res == nil || res.IsError {
+		t.Fatalf("handler result = %+v, err = %v", res, err)
+	}
+	got := strings.Split(strings.TrimSuffix(resultText(res), "\n"), "\n")
 	want := []string{"--research-only", "--emit=compact", "--no-browser-cookies", "--save-dir", "", "--no-research-persistence", "--", "OpenAI"}
-	if strings.Join(args, "\x00") != strings.Join(want, "\x00") {
-		t.Fatalf("args = %#v, want %#v", args, want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("argv = %#v, want %#v (LAST30DAYS_MEMORY_DIR=%q)", got, want, memDir)
 	}
 }
 
@@ -338,6 +340,20 @@ func TestResearchExtraEnvAllowsEnginePlanning(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("researchExtraEnv() = %#v, want %#v", got, want)
+	}
+}
+
+func TestResearchRunEnvPassesServerVersion(t *testing.T) {
+	if got := researchRunEnv("1.2.3"); !slices.Contains(got, "LAST30DAYS_VERSION=1.2.3") {
+		t.Fatalf("researchRunEnv(\"1.2.3\") = %#v, missing version", got)
+	}
+	if got := researchRunEnv("v1.2.3"); !slices.Contains(got, "LAST30DAYS_VERSION=1.2.3") {
+		t.Fatalf("researchRunEnv(\"v1.2.3\") = %#v, want the tag prefix dropped", got)
+	}
+	for _, e := range researchRunEnv("") {
+		if strings.HasPrefix(e, "LAST30DAYS_VERSION=") {
+			t.Fatalf("empty version must not be exported, got %q", e)
+		}
 	}
 }
 

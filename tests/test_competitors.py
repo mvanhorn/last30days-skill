@@ -301,6 +301,8 @@ class CompetitorDiscoveryTests(unittest.TestCase):
             with self.subTest(url=url):
                 direct = {"title": "Acme vs Beacon", "url": url}
                 self.assertEqual(self._run([*unrelated, direct], "Acme", 3), ["Beacon"])
+                direct = {"title": "React VS Vue", "url": url}
+                self.assertEqual(self._run([*unrelated, direct], "React", 3), ["Vue"])
 
     def test_alternatives_for_an_audience_does_not_name_the_audience_as_a_peer(self):
         rows = [
