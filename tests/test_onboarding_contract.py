@@ -683,6 +683,15 @@ class TestOnboardingContract(unittest.TestCase):
         x_question = self.prose.split("Otherwise ask. Example:", 1)[1].split("**Wait for the answer.**", 1)[0]
         self.assertNotIn("reddit", x_question.lower())
 
+    def test_modal_summary_offers_reddit_after_either_x_answer(self):
+        """The flow summary matches the Skip X branch and reddit-session.md (#1927)."""
+        summary = self.step0.split("**Modal requirement:**", 1)[1].split("\n", 1)[0]
+        self.assertIn("Reddit session (X yes or skip)", summary)
+        self.assertNotIn("X yes only", self.step0)
+        self.assertIn("(yes or skip)", reference_text("reddit-session"))
+        skip_x = self.modal.split('"Skip X - just the CLIs"', 1)[1].split('"xAI API key for X instead"', 1)[0]
+        self.assertIn("take the root Reddit session offer route", skip_x)
+
     def test_grok_bot_flow_never_offers_the_reddit_session(self):
         self.assertNotIn("cookie", self.grok.lower())
         self.assertNotIn("reddit-session", self.grok)

@@ -198,7 +198,7 @@ Resolve every applicable flag before running the engine. Use the pre-engine isol
 | `--web-backend parallel-mcp` | Explicit user request only | Use only when the user asks to use Parallel Search MCP. This opts the run into sending its search objective and queries to `https://search.parallel.ai/mcp`; never select it automatically. Anonymous use sends no authorization header; an existing `PARALLEL_API_KEY` is sent as Bearer auth. |
 | `--auto-resolve` | Fallback | WebSearch is available but Step 0.55 could not resolve everything cleanly — use as belt-and-suspenders |
 
-**Checkpoint before running the engine:** your Bash command must include every flag from the checklist that applies to this topic. For a person who ships code (Peter Steinberger), that is MINIMUM `--x-handle` AND `--github-user` AND `--subreddits`, usually `--x-related` too. Only `--x-handle` on a person topic is a Step 0.5 regression.
+**Checkpoint before running the engine:** include every checklist flag that applies. For a person who ships code, that is MINIMUM `--subreddits` plus, above `--quick`, `--x-handle` AND `--github-user`, usually `--x-related` too; `--x-handle` alone there is a Step 0.5 regression. `--quick` skips both lookups: pass only handles the user gave.
 
 **Working person:** pass `--employer` (current, full name), `--linkedin`, `--email` only as the user gave them, never asked for. Name alone: `--person`; search `<name> linkedin`. A found profile URL goes in `--linkedin-candidate`. Never import handles or employers from an uncertain profile. A former employer goes in the plan: full-name anchor (`Weber Grills`, not `Weber`), a `former_company` subquery, labeled former; no Amazon for its products. Background keeps a page only when the full name and a verified anchor share a passage.
 
@@ -260,13 +260,13 @@ For a person who leads or founded a company, or a product of one, pass `--compan
 
 ### Step 0.5b: Resolve GitHub Username (if topic is a person) — MANDATORY FOR PERSON TOPICS
 
-**MANDATORY when the topic is a person (developer, creator, CEO, founder, engineer, researcher) and WebSearch is available.** Resolve GitHub independently of the X handle (a peer of Step 0.5). Without `--github-user={handle}`, GitHub search is a keyword match across all of GitHub (typically 5-10 thin unrelated items) instead of person mode scoped to `user:{handle}` (commits, PRs, releases, top-starred repos).
+**MANDATORY when the topic is a person (developer, creator, CEO, founder, engineer, researcher) and WebSearch is available.** Resolve GitHub independently of the X handle (a peer of Step 0.5). Without `--github-user={handle}`, GitHub search is a keyword match across all of GitHub (typically 5-10 thin unrelated items) instead of person mode scoped to `user:{handle}` (commits, PRs, releases, top-starred repos, READMEs).
 
 ```
 WebSearch("{TOPIC} github profile", allowed_domains: ["github.com"])
 ```
 
-Take the username from a `github.com/{username}` URL whose bio or pinned repos match the person (common names return several profiles), and pass `--github-user={username}` without @. Examples: Peter Steinberger is `steipete`, Matt Van Horn is `mvanhorn`, Garry Tan is `garrytan`. Person mode fetches what they ship: PR velocity, top repos, releases, and READMEs.
+Take the username from a `github.com/{username}` URL whose bio or pinned repos match the person (common names return several profiles), and pass `--github-user={username}` without @. Example: Peter Steinberger is `steipete`.
 
 **Skip this step if:**
 - TOPIC is clearly NOT a person (products, concepts, events)
@@ -276,7 +276,7 @@ Take the username from a `github.com/{username}` URL whose bio or pinned repos m
 
 Store: `RESOLVED_GITHUB_USER = {username or empty}`
 
-**Checkpoint for person topics:** before the Research Execution command you MUST have BOTH `RESOLVED_HANDLE` (from Step 0.5) AND `RESOLVED_GITHUB_USER` (from this step) OR an explicit "no X account" / "no GitHub profile" note. That command must include BOTH `--x-handle={handle}` AND `--github-user={handle}` when resolved. A person-topic run that shows only one of the two is a Step 0.5b regression.
+**Checkpoint for person topics above `--quick`:** before the Research Execution command you MUST have BOTH `RESOLVED_HANDLE` (Step 0.5) AND `RESOLVED_GITHUB_USER` (this step) OR an explicit "no X account" / "no GitHub profile" note. That command must include BOTH `--x-handle={handle}` AND `--github-user={handle}` when resolved. Showing only one is a Step 0.5b regression.
 
 ### Step 0.5c: Resolve GitHub Repos (if topic is a product/project)
 
@@ -604,7 +604,7 @@ Run in the foreground with a `300000` ms timeout for ordinary research. For `--d
 
 **For local engine research on hosts with web search, pass your QUERY_PLAN_JSON via the --plan flag.** This tells the Python script to use your plan instead of its internal planner. For local research without host web search, omit `--plan` and use `--auto-resolve`.
 
-**For local engine research, include `--x-handle={RESOLVED_HANDLE}` in the command. For comparison mode, use the single parallel comparison invocation in `comparison.md`, with outer targeting for the main entity and per-peer targeting in `--competitors-plan`. Also include the resolved Step 0.55 flags listed below.**
+**For local engine research, include `--x-handle={RESOLVED_HANDLE}` when Step 0.5 ran or the user gave a handle. For comparison mode, use the single parallel comparison invocation in `comparison.md`, with outer targeting for the main entity and per-peer targeting in `--competitors-plan`. Also include the resolved Step 0.55 flags listed below.**
 
 Put only the parsed topic in `{TOPIC}` and pass engine flags separately. Choose a quoted heredoc delimiter absent from the topic's lines. Never evaluate raw slash input or use shell `$ARGUMENTS`.
 
