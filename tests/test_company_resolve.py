@@ -446,6 +446,12 @@ def test_a_nickname_without_a_legal_designator_is_not_an_own_name(monkeypatch):
     assert "International Business Machines Corporation" in names
 
 
+def test_a_leading_the_is_not_a_legal_designator():
+    assert not company_resolve._carries_designator("The Trade Desk", "trade desk")
+    assert company_resolve._carries_designator("The Trade Desk, Inc.", "trade desk")
+    assert not company_resolve._carries_designator("McDonald’s", "mcdonalds")
+
+
 def test_at_most_twelve_subsidiary_names_are_kept(monkeypatch):
     """With a label that passes in GV's place Alphabet has thirteen."""
     longer_label = {"Q2591662": {"id": "Q2591662", "labels": {"en": {"language": "en", "value": "Example Ventures"}}}}
@@ -883,6 +889,37 @@ def test_exa_official_site_accepts_anthropic_dot_com(monkeypatch):
         "company_site": "https://anthropic.com/",
         "company_source": "exa",
     }
+
+
+@pytest.mark.parametrize("label", ["thetradedesk", "tradedesk"])
+def test_exa_official_site_accepts_a_domain_with_or_without_a_leading_the(label):
+    assert company_resolve._pick_exa_official_site(
+        "The Trade Desk", [{"url": f"https://www.{label}.com/"}],
+    ) == f"https://{label}.com/"
+
+
+def test_exa_official_site_keeps_the_leading_the_domain_when_wikidata_misses(monkeypatch):
+    monkeypatch.setattr(company_resolve, "_resolve", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(company_resolve.grounding, "exa_search", mock.Mock(return_value=([
+        {"title": "The Trade Desk", "url": "https://www.thetradedesk.com/"},
+    ], {})))
+
+    result = company_resolve.resolve_company("The Trade Desk", config={"EXA_API_KEY": "exa-key"})
+
+    assert result["company_site"] == "https://thetradedesk.com/"
+
+
+def test_exa_leading_the_exact_label_beats_a_trimmed_generic_word():
+    assert company_resolve._pick_exa_official_site("The Acme Labs", [
+        {"url": "https://acme.com/"},
+        {"url": "https://theacmelabs.com/"},
+    ]) == "https://theacmelabs.com/"
+
+
+def test_exa_official_site_does_not_add_the_to_a_name_without_it():
+    assert company_resolve._pick_exa_official_site(
+        "Trade Desk", [{"url": "https://thetradedesk.com/"}],
+    ) == ""
 
 
 def test_exa_is_not_called_when_wikidata_already_named_the_company(monkeypatch):

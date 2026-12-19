@@ -842,3 +842,189 @@ fn markdown_unicode_case_variants_from_your_files_are_redacted() {
         assert_eq!(redacted, "## Public\nVisible\n", "mismatch for {heading:?}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Ported from tests/test_library_badge_and_dates.py
+// ---------------------------------------------------------------------------
+
+fn finished_brief_meta(doc: &str) -> markdown::MarkdownFileMeta {
+    markdown::parse_markdown_meta(
+        doc,
+        "/tmp/brief.md",
+        "brief",
+        "finished-brief",
+        "2026-06-01",
+    )
+    .expect("finished brief has a topic")
+}
+
+#[test]
+fn markdown_badge_topic_keeps_separators_inside_the_topic() {
+    let cases = [
+        (
+            "🌐 last30days · US · China trade · Oct 22 to Nov 21, 2026 · v4.5.0",
+            "US · China trade",
+            "us-china-trade",
+        ),
+        (
+            "🌐 last30days · AI · agents · 2026 outlook · Oct 22 to Nov 21, 2026 · v4.5.0",
+            "AI · agents · 2026 outlook",
+            "ai-agents-2026-outlook",
+        ),
+        (
+            "🌐 last30days · US · China trade · Oct 22 to Nov 21, 2026 · v4.5.0 · cached",
+            "US · China trade",
+            "us-china-trade",
+        ),
+        (
+            "🌐 last30days · Anthropic · Oct 22 to Nov 21, 2026 · v4.5.0",
+            "Anthropic",
+            "anthropic",
+        ),
+        (
+            "🌐 last30days · C# · Oct 22 to Nov 21, 2026 · v4.5.0",
+            "C#",
+            "c",
+        ),
+        (
+            "🌐 last30days · Codex vs Cursor · Oct 22 to Nov 21, 2026 · v4.5.0",
+            "Codex vs Cursor",
+            "codex-vs-cursor",
+        ),
+    ];
+    for (badge, topic, slug) in cases {
+        let meta = finished_brief_meta(&format!("{badge}\n\nIntro paragraph.\n"));
+        assert_eq!(meta.topic, topic, "topic for {badge:?}");
+        assert_eq!(meta.slug, slug, "slug for {badge:?}");
+        assert_eq!(meta.published_date, "2026-11-21", "date for {badge:?}");
+    }
+}
+
+#[test]
+fn markdown_badge_with_unknown_version_keeps_topic_and_date() {
+    for badge in [
+        "🌐 last30days · Anthropic · Oct 22 to Nov 21, 2026 · v?",
+        "🌐 last30days · US · China trade · Oct 22 to Nov 21, 2026 · v?",
+    ] {
+        let meta = finished_brief_meta(&format!("{badge}\n\nIntro paragraph.\n"));
+        assert!(
+            !meta.topic.contains("v?") && !meta.topic.contains("Nov 21"),
+            "version or window leaked into topic for {badge:?}: {:?}",
+            meta.topic
+        );
+        assert_eq!(meta.published_date, "2026-11-21", "date for {badge:?}");
+    }
+    let meta = finished_brief_meta(
+        "🌐 last30days · US · China trade · Oct 22 to Nov 21, 2026 · v?\n\nIntro.\n",
+    );
+    assert_eq!(meta.topic, "US · China trade");
+}
+
+#[test]
+fn markdown_badge_without_topic_or_window_matches_python() {
+    let synced =
+        finished_brief_meta("🌐 last30days v3.32.0 · synced 2026-11-09\n\n# Rust\n\nBody.\n");
+    assert_eq!(
+        synced.topic, "Rust",
+        "synced badge has no topic; heading wins"
+    );
+    assert_eq!(synced.published_date, "2026-11-09");
+
+    let no_window = finished_brief_meta("🌐 last30days · Anthropic\n\nBody.\n");
+    assert_eq!(no_window.topic, "Anthropic");
+    assert_eq!(
+        no_window.published_date, "2026-06-01",
+        "falls back to the given date"
+    );
+
+    let impossible_window = finished_brief_meta(
+        "🌐 last30days · US · China trade · Feb 1 to Feb 30, 2026 · v4.5.0\n\nBody.\n",
+    );
+    assert_eq!(
+        impossible_window.topic, "US · China trade",
+        "a window with an off-calendar date is still the window"
+    );
+    assert_eq!(impossible_window.published_date, "2026-06-01");
+}
+
+#[test]
+fn markdown_invalid_iso_dates_fall_back_to_the_next_source() {
+    let doc = "# last30days v4.8.1: AI agents\n\n- Date range: 2026-01-01 to 2026-02-30\n";
+    let filename = markdown::parse_markdown_meta(
+        doc,
+        "/tmp/ai-agents-2026-03-04.md",
+        "ai-agents-2026-03-04",
+        "markdown",
+        "2026-07-10",
+    )
+    .unwrap();
+    assert_eq!(filename.published_date, "2026-03-04", "filename date used");
+
+    let mtime = markdown::parse_markdown_meta(
+        doc,
+        "/tmp/ai-agents-2026-02-30.md",
+        "ai-agents-2026-02-30",
+        "markdown",
+        "2026-07-10",
+    )
+    .unwrap();
+    assert_eq!(mtime.published_date, "2026-07-10", "mtime fallback used");
+}
+
+/// Python's `\s` (and so `library._markdown_summary`) accepts these around
+/// the Evidence bullet and the "What I learned" heading.
+const PYTHON_ONLY_AND_UNICODE_SPACES: [&str; 9] = [
+    "\u{00a0}", "\u{2003}", "\u{3000}", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x1f",
+];
+
+#[test]
+fn markdown_evidence_bullet_accepts_python_whitespace() {
+    for space in PYTHON_ONLY_AND_UNICODE_SPACES {
+        for doc in [
+            format!("# Topic\n\n{space}- Evidence: Anchored by unicode whitespace.\n"),
+            format!("# Topic\n\n-{space}Evidence:{space}Anchored by unicode whitespace.{space}\n"),
+        ] {
+            let meta = markdown::parse_markdown_meta(
+                &doc,
+                "/tmp/sample.md",
+                "sample",
+                "markdown",
+                "2026-11-26",
+            )
+            .unwrap();
+            assert_eq!(
+                meta.summary, "Anchored by unicode whitespace.",
+                "evidence summary for {space:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn markdown_learned_heading_accepts_python_whitespace() {
+    for space in PYTHON_ONLY_AND_UNICODE_SPACES {
+        for heading in [
+            format!("## What I learned{space}"),
+            format!("##{space}What I learned"),
+            format!("**What I learned:**{space}"),
+        ] {
+            // The introductory paragraph is what `brief_prose_summary` would
+            // return if the heading were missed, so a regression cannot hide
+            // behind the prose fallback.
+            let doc =
+                format!("# Topic\n\nIntroductory paragraph.\n\n{heading}\n\nLearned paragraph.\n");
+            let meta = markdown::parse_markdown_meta(
+                &doc,
+                "/tmp/sample.md",
+                "sample",
+                "markdown",
+                "2026-11-26",
+            )
+            .unwrap();
+            assert_eq!(
+                meta.summary, "Learned paragraph.",
+                "learned summary for {heading:?}"
+            );
+        }
+    }
+}

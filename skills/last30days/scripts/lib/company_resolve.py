@@ -57,7 +57,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from . import env, grounding, http, log, public_host
-from .company_names import name_key
+from .company_names import drop_leading_the, name_key, name_words
 
 WIKIDATA_API = "https://www.wikidata.org/w/api.php"
 TIMEOUT_SECONDS = 5
@@ -257,25 +257,33 @@ def _registrable_label(host: str) -> str:
     return _compact_name(name)
 
 
-def _compact_topic_keys(topic: str) -> tuple[str, ...]:
-    """Registrable-label keys for this topic: the compact name, then one trim.
+def _compact_topic_keys(topic: str, *, trim_generic: bool = True) -> tuple[str, ...]:
+    """Registrable-label keys for this topic: the exact names, then one trim.
 
-    After the full compact name fails, one trailing generic word (labs, ai,
-    hq, ...) may be dropped from the topic. The domain is never trimmed, and
-    a shared prefix is never a match.
+    A conventional leading "The" may be present or absent in the domain
+    (``The Trade Desk`` → ``tradedesk`` or ``thetradedesk``). After those
+    exact forms fail, one trailing generic word (labs, ai, hq, ...) may be
+    dropped from the topic. The domain is never trimmed, and a shared
+    prefix is never a match.
     """
     keys: list[str] = []
     seen: set[str] = set()
 
-    def add(text: str) -> None:
-        key = _compact_name(name_key(text)) or _compact_name(text)
+    def keep(key: str) -> None:
         if key and key not in seen:
             seen.add(key)
             keys.append(key)
 
+    def add(text: str) -> None:
+        key = _compact_name(name_key(text)) or _compact_name(text)
+        keep(key)
+        words = name_words(text)
+        if key and drop_leading_the(words) is not words:
+            keep("the" + key)
+
     add(topic)
     words = topic.split()
-    if len(words) >= 2:
+    if trim_generic and len(words) >= 2:
         last = re.sub(r"[^a-z0-9]+", "", words[-1].casefold())
         if last in _TRAILING_LABEL_WORDS:
             add(" ".join(words[:-1]))
@@ -314,17 +322,16 @@ def _pick_exa_official_site(topic: str, items: list[dict]) -> str:
     order. Homepages beat a host-root fallback within each of those
     tiers.
     """
-    keys = _compact_topic_keys(topic)
-    if not keys:
+    exact = _compact_topic_keys(topic, trim_generic=False)
+    if not exact:
         return ""
-    exact, *rest = keys
-    trimmed = rest[0] if rest else ""
+    trimmed = tuple(key for key in _compact_topic_keys(topic) if key not in exact)
 
-    def first_site(want: str) -> str:
+    def first_site(wanted: tuple[str, ...]) -> str:
         fallback = ""
         for item in items:
             hit = _exa_hit_site(str(item.get("url") or ""))
-            if not hit or hit[0] != want:
+            if not hit or hit[0] not in wanted:
                 continue
             homepage, host_root = hit[1], hit[2]
             if homepage:
@@ -663,7 +670,7 @@ def _subsidiary_names(entity: dict[str, Any]) -> list[str]:
 def _carries_designator(name: str, key: str) -> bool:
     """True when the name ends in a legal designator ("... Corporation"), which
     a nickname ("Big Blue") never does: the key is the name without one."""
-    plain = " ".join(re.sub(r"[^\w\s]", " ", name).casefold().split())
+    plain = " ".join(drop_leading_the(name_words(name)))
     return plain != key
 
 

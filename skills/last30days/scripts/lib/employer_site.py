@@ -136,8 +136,48 @@ def _text(node: _Node) -> str:
     return " ".join(text for text, _anchor in _segments(node))
 
 
+# Letters NFKD does not decompose to an ASCII base.
+_FOLD_LETTERS = {
+    "ß": "ss", "æ": "ae", "œ": "oe", "ø": "o", "ł": "l",
+    "đ": "d", "ð": "d", "þ": "th", "ı": "i",
+}
+
+
+def _fold_char(char: str) -> str:
+    """``char`` folded to ASCII: accents dropped ("é" -> "e"), a combining
+    mark removed, and any other non-ASCII character (curly quotes, dashes,
+    non-Latin scripts) made a word break, as ASCII punctuation is."""
+    if char.isascii():
+        return char
+    if unicodedata.combining(char):
+        return ""
+    lower = char.lower()
+    if lower in _FOLD_LETTERS:
+        return _FOLD_LETTERS[lower]
+    folded = unicodedata.normalize("NFKD", char).encode("ascii", "ignore").decode("ascii")
+    return folded or " "
+
+
+def _fold_with_offsets(text: str) -> tuple[str, list[int]]:
+    """``text`` folded to ASCII, and for each folded character the index of
+    the character in ``text`` it came from."""
+    pieces: list[str] = []
+    offsets: list[int] = []
+    for index, char in enumerate(text):
+        piece = _fold_char(char)
+        pieces.append(piece)
+        offsets.extend([index] * len(piece))
+    return "".join(pieces), offsets
+
+
+def _fold(text: str) -> str:
+    return "".join(_fold_char(char) for char in text)
+
+
 def _tokens(text: str) -> list[str]:
-    return linkedin._normalize_name(text).split()
+    """Name tokens with accents folded, so "José Álvarez" and "Jose Alvarez"
+    (and "O’Connor" and "O'Connor") tokenize the same."""
+    return linkedin._normalize_name(_fold(text)).split()
 
 
 def _has_name(node: _Node, name: list[str], memo: dict[int, bool]) -> bool:
@@ -244,11 +284,13 @@ def _fence(text: str) -> str:
 
 def _window(page_text: str, name: list[str]) -> str:
     """Page text around the first mention of the name."""
-    pattern = r"\W+".join(re.escape(token) for token in name)
-    match = re.search(rf"(?<![a-z0-9]){pattern}(?![a-z0-9])", page_text, re.I)
+    folded, offsets = _fold_with_offsets(page_text)
+    pattern = r"[^a-z0-9]+".join(re.escape(token) for token in name)
+    match = re.search(rf"(?<![a-z0-9]){pattern}(?![a-z0-9])", folded, re.I)
     if match is None:
         return page_text[: 2 * WINDOW_CHARS]
-    return page_text[max(0, match.start() - WINDOW_CHARS): match.end() + WINDOW_CHARS]
+    start, end = offsets[match.start()], offsets[match.end() - 1] + 1
+    return page_text[max(0, start - WINDOW_CHARS): end + WINDOW_CHARS]
 
 
 def _read_page(html: str, page_url: str, name: list[str], site_host: str) -> dict[str, Any] | None:

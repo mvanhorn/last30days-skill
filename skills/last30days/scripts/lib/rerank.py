@@ -924,6 +924,19 @@ def _entity_grounded(haystack: str, primary_entity: str) -> bool:
     return True if verdict is None else verdict
 
 
+# Letters and digits that continue an ASCII word: ASCII and Latin-script
+# letters. CJK and other scripts written without spaces are a boundary, so
+# "Stripe支付" still names Stripe while "striped" does not.
+_LATIN_WORD_CHAR = r"0-9a-z_\u00c0-\u024f\u1e00-\u1eff"
+
+
+def _contains_ascii_word(haystack: str, word: str) -> bool:
+    """True when ``word`` occurs in ``haystack`` as a whole Latin-script word."""
+    return re.search(
+        rf"(?<![{_LATIN_WORD_CHAR}]){re.escape(word)}(?![{_LATIN_WORD_CHAR}])", haystack,
+    ) is not None
+
+
 def _entity_grounding_verdict(haystack: str, primary_entity: str) -> bool | None:
     """_entity_grounded's test, with None where no safe anchor exists.
 
@@ -937,6 +950,8 @@ def _entity_grounding_verdict(haystack: str, primary_entity: str) -> bool | None
         return None
     head = tokens[0]
     if len(head) > 3 and head not in relevance.LOW_SIGNAL_QUERY_TOKENS:
+        if head.isascii():
+            return _contains_ascii_word(haystack, head)
         return head in haystack
 
     if len(tokens) < _GENERIC_GROUNDING_MIN_TOKENS:
