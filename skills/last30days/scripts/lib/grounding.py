@@ -160,6 +160,7 @@ def exa_search(
     category: str | None = None,
     objective: str | None = None,
     deadline_monotonic: float | None = None,
+    cancel: threading.Event | None = None,
     retries: int | None = None,
 ) -> tuple[list[dict], dict]:
     """Search Exa. ``date_range`` is omitted for entity lookups and for
@@ -168,6 +169,8 @@ def exa_search(
     limits: dict = {}
     if deadline_monotonic is not None:
         limits["deadline_monotonic"] = deadline_monotonic
+    if cancel is not None:
+        limits["cancel"] = cancel
     if retries is not None:
         limits["retries"] = retries
     data = http.request(
@@ -241,6 +244,8 @@ def exa_people_search(
 def serper_search(
     query: str, date_range: tuple[str, str], api_key: str, count: int = 5,
     *, include_news: bool = False,
+    deadline_monotonic: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> tuple[list[dict], dict]:
     data = http.request(
         "POST", "https://google.serper.dev/search",
@@ -251,6 +256,7 @@ def serper_search(
             "tbs": f"cdr:1,cd_min:{_serper_date_param(date_range[0])},cd_max:{_serper_date_param(date_range[1])}",
         },
         timeout=15,
+        deadline_monotonic=deadline_monotonic, cancel=cancel,
     )
     items = []
     organic = _result_rows(data.get("organic"))
@@ -546,26 +552,31 @@ def _web_search_with(
         else config.get("_enrich_cancel")
     )
     news_options = {"include_news": True} if include_news else {}
+    limits = {}
+    if effective_deadline is not None:
+        limits["deadline_monotonic"] = effective_deadline
+    if effective_cancel is not None:
+        limits["cancel"] = effective_cancel
     if backend == "brave":
         key = config.get("BRAVE_API_KEY")
         if not key:
             raise RuntimeError("BRAVE_API_KEY is required when web_backend='brave'")
-        items, artifact = brave_search(query, date_range, key, **news_options)
+        items, artifact = brave_search(query, date_range, key, **news_options, **limits)
     elif backend == "exa":
         key = config.get("EXA_API_KEY")
         if not key:
             raise RuntimeError("EXA_API_KEY is required when web_backend='exa'")
-        items, artifact = exa_search(query, date_range, key)
+        items, artifact = exa_search(query, date_range, key, **limits)
     elif backend == "serper":
         key = config.get("SERPER_API_KEY")
         if not key:
             raise RuntimeError("SERPER_API_KEY is required when web_backend='serper'")
-        items, artifact = serper_search(query, date_range, key, **news_options)
+        items, artifact = serper_search(query, date_range, key, **news_options, **limits)
     elif backend == "parallel":
         key = config.get("PARALLEL_API_KEY")
         if not key:
             raise RuntimeError("PARALLEL_API_KEY is required when web_backend='parallel'")
-        items, artifact = parallel_search(query, date_range, key)
+        items, artifact = parallel_search(query, date_range, key, **limits)
     elif backend == "parallel-mcp":
         mcp_kwargs: dict = {}
         if effective_deadline is not None:
