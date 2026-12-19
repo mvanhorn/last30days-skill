@@ -84,18 +84,6 @@ jobs:
           fi
 
           if [ "${changed_changelog}" -eq 1 ]; then
-            # One-time towncrier adoption: replacing ## [Unreleased] with the
-            # start marker / notice is allowed. Adding release-note bullets
-            # (+### sections) is not.
-            cl_diff="$(git diff "${BASE_SHA}...${HEAD_SHA}" -- CHANGELOG.md || true)"
-            if printf '%s\n' "${cl_diff}" | grep -q 'towncrier release notes start' \
-              && ! printf '%s\n' "${cl_diff}" | grep -qE '^\+### '; then
-              echo "Allowing towncrier bootstrap CHANGELOG.md header change."
-              changed_changelog=0
-            fi
-          fi
-
-          if [ "${changed_changelog}" -eq 1 ]; then
             echo "::error::Do not edit CHANGELOG.md in feature PRs."
             echo "Add changelog.d/<n>.<type>.md instead (see changelog.d/README.md)."
             echo "Release PRs created via Actions → Prepare release use the 'release' label."
@@ -114,18 +102,7 @@ jobs:
               | python3 .github/scripts/read_manifest_version.py "${path}"
           }
 
-          VERSION_PATHS=(
-            pyproject.toml
-            uv.lock
-            skills/last30days/SKILL.md
-            .claude-plugin/plugin.json
-            .claude-plugin/marketplace.json
-            .codex-plugin/plugin.json
-            .grok-plugin/plugin.json
-            .grok-plugin/marketplace.json
-            gemini-extension.json
-            mcp/manifest.json
-          )
+          mapfile -t VERSION_PATHS < <(python3 .github/scripts/read_manifest_version.py --list-paths)
 
           bumps=()
           for path in "${VERSION_PATHS[@]}"; do
@@ -165,7 +142,7 @@ jobs:
           touches_engine=0
           for path in "${CHANGED[@]}"; do
             case "${path}" in
-              skills/last30days/scripts/*|skills/last30days/SKILL.md|skills/last30days/references/*|mcp/*)
+              skills/last30days/scripts/*|skills/last30days/SKILL.md|skills/last30days/references/*|mcp/*|rust/*|scripts/build_skill.py)
                 touches_engine=1
                 ;;
             esac

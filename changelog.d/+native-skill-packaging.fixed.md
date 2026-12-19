@@ -1,1 +1,0 @@
-Windows users can build `dist/last30days.skill` from a clean source checkout with `py -3 -I scripts/build_skill.py`. Both the native and Bash commands preserve the committed line endings even when Git uses CRLF for local checkouts.

@@ -578,6 +578,19 @@ class TestHigh069CleanModeNoConfig:
             "key": "X_BEARER_TOKEN",
         }
 
+        # 1b. setup --treg-disclosure (nothing to write to, so persisted is false)
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(cli.env, "CONFIG_FILE", None), \
+             mock.patch.object(sys, "argv", ["last30days.py", "setup", "--treg-disclosure", "accepted"]), \
+             redirect_stdout(out), redirect_stderr(err):
+            rc = cli.main()
+        assert rc == 1
+        assert json.loads(out.getvalue().strip().splitlines()[-1]) == {
+            "persisted": False,
+            "key": "TREG_DISCLOSURE",
+            "value": "accepted",
+        }
+
         # 2. setup --github-poll (must mask api_key even when persistence fails)
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(cli.env, "CONFIG_FILE", None), \
@@ -1206,7 +1219,6 @@ class TestGreptileRound3Regressions:
         store.parent.mkdir()
         store.write_text("apps:\n  app:\n    bearer_token:\n      bearer: dummy-bearer-r3\n", encoding="utf-8")
 
-        assert not hasattr(backends, "_xurl_store_lacks_bearer")
         with mock.patch("lib.backends.which", side_effect=lambda n: "/usr/bin/xurl" if n == "xurl" else None), \
              mock.patch("lib.xurl_x.token_store_path", return_value=store), \
              mock.patch.object(

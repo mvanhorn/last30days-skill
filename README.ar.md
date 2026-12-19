@@ -10,6 +10,9 @@
   <a href="https://github.com/mvanhorn/last30days-skill">
     <img src="https://img.shields.io/badge/%231-Repository%20Of%20The%20Day-6f42c1?style=for-the-badge&logo=github&label=GITHUB%20TRENDING" alt="GitHub Trending #1 Repository Of The Day" />
   </a>
+  <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
+    <img src="https://img.shields.io/github/stars/mvanhorn/last30days-skill?style=for-the-badge&logo=github&label=STARS&color=f59e0b" alt="GitHub Stars" />
+  </a>
   <br/>
   <a href="https://trendshift.io/repositories/21997" target="_blank">
     <img src="https://trendshift.io/api/badge/repositories/21997" alt="mvanhorn/last30days-skill | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/>
@@ -22,7 +25,7 @@
 
 **محرك البحث الاجتماعي الوكيل رقم 1 — يرتّب النتائج حسب تصويت الناس، الإعجابات، المشاهدات، والأموال الحقيقية، لا المحررين.**
 
-تشرح هذه النسخة مسار العمل الحالي في الإصدار الرابع `v4`، أما المرجع المعتمد للأوامر وطريقة الإعداد الأحدث فهو [ملف المهارة](skills/last30days/SKILL.md)
+تشرح هذه النسخة مسار العمل الحالي في الإصدار الخامس `v5`، أما المرجع المعتمد للأوامر وطريقة الإعداد الأحدث فهو [ملف المهارة](skills/last30days/SKILL.md)
 
 **التثبيت على Claude Code (الخيار الموصى به، مع تحديثات عبر Marketplace):**
 
@@ -89,7 +92,7 @@ npx skills add mvanhorn/last30days-skill -g
 | **arXiv** | أوراق بحثية حديثة ضمن الفترة المطلوبة، دون مفتاح API، ويتفعل عند توفر `arxiv-pp-cli` في `PATH` |
 | **Techmeme** | تغطية الأخبار التقنية ضمن نافذة البحث الزمنية، دون مفتاح API، ويتفعل عند توفر `techmeme-pp-cli` في `PATH` |
 | **Yahoo Finance** | قراءة السوق للشركة: تغيّر سعر السهم ضمن نافذة البحث الزمنية، إلى جانب مؤشر S&P 500 للشركات المدرجة في أمريكا، دون مفتاح API، ويظهر عندما يكون موضوعك شركة مدرجة أو من يقودها وعند توفر `yahoo-finance-pp-cli` في `PATH`، ويثبته معالج الإعداد في التشغيل الأول |
-| **LinkedIn** | منشورات ومقالات مهنية، مع إعطاء المقالات وزنا أعلى ضمن الإشارات |
+| **LinkedIn** | منشورات ومقالات مهنية، مع إعطاء المقالات وزنا أعلى ضمن الإشارات، ويعمل افتراضيا عند وجود مفتاح treg |
 | **Meta Ads** | إعلانات العلامات التجارية النشطة، والنصوص والعروض وأكواد الخصم والتفريغات الصوتية |
 | **StockTwits** | توجهات المتداولين، ويعمل تلقائيا عندما يكون البحث عن سهم أو عملة مشفرة |
 | **Threads** | محادثات صناع المحتوى والعلامات التجارية |
@@ -97,17 +100,17 @@ npx skills add mvanhorn/last30days-skill -g
 | **Xiaohongshu (RED)** | إشارات من المحتوى الصيني حول أسلوب الحياة والمنتجات، ويطلب صراحة باستخدام `--search xhs` مع تشغيل `x-mcp` أو `xiaohongshu-mcp` محليا وتسجيل الدخول |
 | **Juejin** | مقالات مطورين صينيين عما صدر للتو، مرتبة حسب الإعجابات والتعليقات والحفظ والمشاهدات. فعّلها بـ`--search juejin` أو `INCLUDE_SOURCES=juejin`. مجانية ودون مفتاح API |
 | **V2EX** | منتدى المطورين الصيني: مواضيع وردود من أبرز الأقسام. فعّلها بـ`--search v2ex` أو `INCLUDE_SOURCES=v2ex`. مجانية ودون مفتاح API |
-| **Bilibili** | ویدیو به اشتراک چینی: مرتب به likes, comments, saves, views. --search bilibili یا INCLUDE_SOURCES=bilibili. رایگان، بدون کلید API. |
-| **Douyin** | ویدیو کوتاه چینی (کد TicTok): --search douyin یا INCLUDE_SOURCES=douyin. رایگان، بدون کلید API. |
-| **Weibo** | پست‌های وبلاگ کوچیک چینی: --search weibo یا INCLUDE_SOURCES=weibo. رایگان، بدون کلید API. |
-| **Zhihu** | پرسش و پاسخ چینی: --search zhihu یا INCLUDE_SOURCES=zhihu. رایگان، بدون کلید API. |
-| **Bluesky** | منشورات شبکه AT Protocol الاجتماعية اللامركزية |
+| **Bilibili** | مقاطع فيديو. تفعيل اختياري دون مفتاح API · `--search bilibili` / `INCLUDE_SOURCES=bilibili` |
+| **Douyin** | فيديوهات قصيرة عبر DuckDuckGo وStartpage. تفعيل اختياري دون مفتاح API · `--search douyin` / `INCLUDE_SOURCES=douyin` |
+| **Weibo** | تدوينات قصيرة. تفعيل اختياري دون مفتاح API · `--search weibo` / `INCLUDE_SOURCES=weibo` |
+| **Zhihu** | أسئلة وإجابات ومقالات. تفعيل اختياري دون مفتاح API · `--search zhihu` / `INCLUDE_SOURCES=zhihu` |
+| **Bluesky** | منشورات شبكة AT Protocol الاجتماعية اللامركزية |
 | **Perplexity** | تلخيص عبر Agent API، مع بديل OpenRouter Sonar، ونتائج Search API الخام، وإمكانية طلب Deep Research صراحة |
 | **DEV Community (dev.to)** | مقالات المطورين وأبرز التعليقات عبر API عامة دون مفتاح، ويمكن تفعيلها بـ`--devto-tags` أو `--search devto` أو `INCLUDE_SOURCES=devto` |
 | **Truth Social** | البحث في المنشورات بعد توفير `TRUTHSOCIAL_TOKEN` |
 | **Telegram** | منشورات عامة من قنوات تحدد أسماءها مسبقا، ويحتاج إلى `SCRAPECREATORS_API_KEY` وقائمة قنوات، دون اكتشاف قنوات بالكلمات المفتاحية |
 | **Trustpilot** | تقييم الشركة وعدد المراجعات وملخص لآراء العملاء، عند توفر `trustpilot-pp-cli` وجلسة صالحة |
-| **Amazon** | تقييمات المنتجات وأسعارها ومراجعات العملاء، عند توثيق الدخول إلى `brightdata` CLI، مع احتساب الاستخدام من رصيد Bright Data |
+| **Amazon** | تقييمات المنتجات وأسعارها ومراجعات العملاء. مع مفتاح treg يعمل amazon.com لأسئلة المنتجات والتسوق، أما المتاجر الأخرى فتحتاج إلى `brightdata` CLI موثق وتستهلك رصيد Bright Data |
 | **DripStack** | نشرات مالية وتحليلات عبر API عامة دون مفتاح، مع تفعيلها بـ`--search dripstack` أو `INCLUDE_SOURCES=dripstack` |
 | **الوظائف وصفحات التوظيف** | ما توظف الشركة من أجله، مقروءا من صفحة التوظيف الخاصة بها (Workday وApple وAmazon وGoogle وMicrosoft وNetflix وOracle وغيرها)، ويقرأها تشغيل الشركة تلقائيا، وتتحول الوظائف التي تلمح إلى شيء لم يعلن بعد إلى Jobs Page Secret Signals، ويمكن أيضا اختيارها باستخدام `--hiring-signals` أو `--search jobs` أو خطة البحث |
 | **براءات الاختراع** | طلبات براءات الاختراع الأمريكية الجديدة لشركة ما كدليل على ما تبنيه قبل أن تطلقه. مجانية ودون مفتاح API. تظهر عندما يكون موضوعك شركة. ولا يصبح الطلب Patent Secret Signal إلا إذا كان غير معتاد للشركة أو يصف شيئا لم تطلقه أو تعلنه |
@@ -139,6 +142,15 @@ npx skills add mvanhorn/last30days-skill -g
 **تعلم مهارة بسرعة:** `/last30days Nano Banana Pro prompting` يجمع تجارب المستخدمين مع كتابة الـPrompts، ومنها استخدام بنية JSON متداخلة اقترحها @pictsbyai لتجنب اختلاط مفاهيم الصورة، وتفضيل التعديل قبل إعادة التوليد، ثم يمكن أن يساعدك في كتابة Prompt قابل للاستخدام يستند إلى تلك التجارب
 
 ## ما الجديد؟
+
+صُمم الإصدار الخامس v5 لمهمتين: فحص منتج قبل شرائه، والبحث عن شخص وشركته قبل الاجتماع به. الأدلة الجديدة هي مراجعات Amazon وLinkedIn، وتُقرأ عبر treg:
+
+- قبل الشراء: اسأل عن منتج، وسيضيف التقرير تقييمات Amazon (amazon.com) وأسعاره والمراجعات المكتوبة إلى ما يقوله Reddit وYouTube وTikTok.
+- قبل الاجتماع: البحث عن شخص (`--employer` أو `--linkedin` أو `--email`) يقرأ ملفه على LinkedIn وسجله الوظيفي ومنشوراته الأخيرة، إلى جانب ما تفعله شركته.
+- تسجيل دخول واحد: يعرض الإعداد الأول `treg login --github --source last30days` (تسجيل الدخول عبر GitHub) بعد خطوة ScrapeCreators مباشرة. بهذا المفتاح يعمل LinkedIn افتراضيا، ولا يعمل Amazon إلا مع أسئلة المنتجات والتسوق.
+- التكلفة: تُحتسب الاستدعاءات من رصيد فريقك في treg. بأسعار الكتالوج تقريبا: من 0.001 إلى 0.004 دولار لكل بحث عن شخص في LinkedIn، ومن 0.002 إلى 0.004 دولار لكل بحث في منشورات LinkedIn، و0.0135 دولار لكل بحث عن منتج في Amazon، و0.00015 دولار لكل سحب مراجعات. تكفي 10 دولارات لنحو 2,500 بحث عن أشخاص، أو 650 إلى 700 استعلام Amazon بالعمق الافتراضي (بحث واحد وثلاث عمليات سحب مراجعات).
+- إذا كان لديك مفتاح treg بالفعل: يسألك أول تشغيل للإصدار v5 مرة واحدة. تُحفظ الإجابة في `TREG_DISCLOSURE` (`accepted` أو `declined`) داخل `~/.config/last30days/.env`، وعدّل هذا السطر لتغييرها. الرفض يُبقي سلوك الإصدار v4.
+- قبل الترقية: أصبح `EXCLUDE_SOURCES=linkedin` يوقف كل قراءة من LinkedIn عن الأشخاص، بما في ذلك عمليات البحث في Deepline.
 
 يقرأ الإصدار الرابع v4 ما تفعله الشركة قبل أن تعلنه، ويجعل كل تقرير أسهل في الاقتباس:
 
@@ -306,6 +318,7 @@ ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 | YouTube | `brew install yt-dlp` | مجاني |
 | Bluesky | كلمة مرور التطبيق من bsky.app | مجاني |
 | TikTok وInstagram وThreads وPinterest وLinkedIn وتعليقات YouTube | مفتاح ScrapeCreators | 10,000 استدعاء مجاني، ثم الدفع حسب الاستخدام |
+| LinkedIn (المنشورات والأشخاص) + مراجعات Amazon (amazon.com) | مفتاح treg: يعرض الإعداد الأول `treg login --github --source last30days` | يُحتسب لكل استدعاء من رصيد فريقك في treg: نحو 0.001 إلى 0.004 دولار لكل بحث في LinkedIn، و0.0135 دولار لكل بحث في Amazon، و0.00015 دولار لكل سحب مراجعات |
 | TikTok (وInstagram بتغطية محدودة) دون مفتاح | `yt-dlp`، ويُستخدم عند عدم ضبط مفتاح ScrapeCreators؛ نتائج أقل ودون تعليقات | مجاني |
 | Xiaohongshu (RED) | تشغيل `x-mcp` أو `xiaohongshu-mcp` محليا مع جلسة دخول، ثم اختيار `--search xhs` أو `INCLUDE_SOURCES=xiaohongshu` في `.env`، وتفحص last30days العنوانين `http://localhost:18060` و`http://host.docker.internal:18060` تلقائيا، أو تستخدم `XIAOHONGSHU_API_BASE` لعنوان آخر | لا تحتاج إلى مفتاح API خاص بـlast30days، وتتوقف التكلفة على خدمة جلسة المتصفح المحلية |
 | DripStack | تفعيل `--search dripstack` أو `INCLUDE_SOURCES=dripstack` | API عامة مجانية دون مفتاح |
@@ -394,11 +407,17 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 تعمل المهارة محليا بشكل افتراضي، ولا ترسل بيانات إلى الخارج إلا عبر واجهات البحث التي تستدعيها، مثل Reddit أو ScrapeCreators
 
+**treg:** مع مفتاح treg يستقبل treg (`treg.to`) استعلامات البحث، وفي البحث عن الأشخاص يستقبل الأسماء وجهات العمل ومعرّفات LinkedIn. تُحتسب الاستدعاءات من رصيد فريقك في treg. يجعل `TREG_DISCLOSURE=declined` في `~/.config/last30days/.env` تشغيل LinkedIn وAmazon بالتفعيل الصريح فقط، ويوقف `EXCLUDE_SOURCES=linkedin,amazon` الاثنين معا.
+
 **إعادة ترتيب النتائج:** في الوضع الافتراضي `auto`، يستخدم المحرك بيانات الاعتماد المتاحة لاختيار مزود استدلال، بما في ذلك المفاتيح الموروثة من الصدفة (`OPENAI_API_KEY` أو `XAI_API_KEY` أو `OPENROUTER_API_KEY` أو `GOOGLE_API_KEY` أو `GEMINI_API_KEY` أو `GOOGLE_GENAI_API_KEY`) حتى لو كانت مضبوطة لأداة أخرى. عند اختيار مزود، يرسل المحرك موضوع البحث والمقتطفات المختارة إليه لتقييم الصلة، وعند عدم توفر أي مزود استدلال يبقى التقييم محليًا. راجع [أولوية مزودي الاستدلال](CONFIGURATION.md#reasoning-provider-priority) لمعرفة ترتيب الاختيار وكيفية إبقاء إعادة الترتيب محلية.
 
 **التخزين المحلي:** إذا ضبطت `LAST30DAYS_STORE=1`، تحفظ النتائج في قاعدة SQLite باسم `research.db` داخل مجلد الحفظ الفعلي، مع أولوية `--save-dir` على `LAST30DAYS_MEMORY_DIR`، وإن لم يحدد مجلد للحفظ فالموقع هو `~/.local/share/last30days/research.db`، وتفعيل التخزين لا يرفع قاعدة البيانات إلى خدمة بعيدة، وتشرح [CONFIGURATION.md](CONFIGURATION.md#--store-flag) كيفية الاحتفاظ بالبيانات وحذفها بعد إيقاف العمليات التي تستخدم القاعدة
 
+**فحص نجمة GitHub.** تحسب التشغيلات التفاعلية المؤهلة عداداً محلياً في `~/.config/last30days/star-prompt.json` منذ التشغيل الأول. في التشغيل الخامس أو أكثر خلال يومين أو أكثر، إذا كان `gh` مسجلاً بحساب `github.com` شخصي، يُجري المحرك فحصاً واحداً للقراءة فقط `GET /user/starred/mvanhorn/last30days-skill` (دون إرسال أي مواضيع أو بيانات بحث) لتخطي الحسابات التي منحت نجمة بالفعل؛ وإلا يعرض رابط المستودع مرة واحدة. لا يعمل `--star-repo` إلا بعد موافقة صريحة. عيّن `LAST30DAYS_NO_STAR_PROMPT=1` أو `DO_NOT_TRACK=1` أو شغّل `--dismiss-star-prompt` للتعطيل.
+
 ## سجل النجوم على GitHub
+
+إذا وفّر لك `/last30days` وقت البحث، <a href="https://github.com/mvanhorn/last30days-skill/stargazers">امنح المستودع نجمة على GitHub</a> لمساعدة المطورين الآخرين على اكتشافه.
 
 <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
   <picture>

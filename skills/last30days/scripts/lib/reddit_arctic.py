@@ -32,26 +32,15 @@ _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}\Z")
 API = "https://arctic-shift.photon-reddit.com/api/posts/ids"
 SEARCH_API = "https://arctic-shift.photon-reddit.com/api/posts/search"
 COMMENTS_TREE_API = "https://arctic-shift.photon-reddit.com/api/comments/tree"
-BATCH = 50          # ids per request
+BATCH = 50
 IDS_BATCH = 100     # ids per hydration request; the archive documents a 500-id limit
 TIMEOUT = 15
-MAX_BATCHES = 3     # cap total requests per run (bounds latency + rate-limit risk)
+MAX_BATCHES = 3
 PACE_SECONDS = 0.4  # gap between batches; arctic-shift answers 422 "slow down"
-CACHE_MAX = 4096    # hard size bound so the in-run memo can never grow unbounded
-# Listing-lane knobs. Base limits mirror reddit_listing's DEPTH_LIMITS so callers
-# get the same per-depth volume. The supplement multiplier is applied when the
-# caller requested multiple sorts (top/hot/new) — arctic-shift has no sort lanes
-# (only asc/desc), so we fetch more posts to increase the chance of covering
-# what the failed shreddit lanes would have returned. Windowed runs
-# (from_date/to_date) instead slice the window and keep the highest-scored
-# posts, which recovers window-top engagement without sort lanes.
-#
+CACHE_MAX = 4096
 _LISTING_DEPTH_LIMITS = {"quick": 10, "default": 25, "deep": 50}
-_LISTING_SUPPLEMENT_MULTIPLIER = 2  # fetch 2x posts when supplementing multi-sort requests
-# Total deadline for listing fetches to prevent unbounded stalls when many
-# subreddits are requested and arctic is slow/unreachable.
-_LISTING_DEADLINE_SECONDS = 45  # ~3 subs at 15s timeout each
-# Comment tree rows read by hydration (fetch_comment_tree).
+_LISTING_SUPPLEMENT_MULTIPLIER = 2
+_LISTING_DEADLINE_SECONDS = 45
 MAX_COMMENT_ROWS = 100
 # Comment fallback (fetch_post_comments) rows. The archive's comment search
 # sorts only by created_utc, so a capped search slice of a busy thread held only
@@ -59,10 +48,6 @@ MAX_COMMENT_ROWS = 100
 # comment tree instead and ranks by score client-side; on a 628-reply thread a
 # 500-row tree kept the same top replies as an uncapped one (#1467).
 FALLBACK_COMMENT_ROWS = 500
-# In-run memo: base36 id -> {score, num_comments}. Module-level so repeated
-# fetch_scores calls within one `/last30days` run (e.g. across subqueries) reuse
-# results, but capped at CACHE_MAX entries (never reached in a normal CLI run).
-# Tests clear it via reddit_arctic._cache.clear().
 _cache: Dict[str, Dict[str, int]] = {}
 
 
@@ -141,12 +126,8 @@ def _fetch_search(url: str, deadline: float, retry_422: bool = True) -> Any:
         remaining = deadline - now
         if remaining <= 0:
             raise http.DeadlineExceeded()
-        # A 422 that the retry recovers is not a lost request, so it is kept
-        # out of the pipeline's failure sink unless the retry fails too.
         with http.capture_failures() as failures:
             try:
-                # DNS recovery may retry even with retries=1. Bound the whole
-                # request so those retries cannot consume other callers' time.
                 return http.get(
                     url,
                     headers={"User-Agent": http.BROWSER_USER_AGENT},
@@ -369,8 +350,6 @@ def fetch_scores(
                     _log(f"lookup stopped at its deadline; {len(todo)} ids left unscored")
                     stop_fetching = True
                 else:
-                    # Claim one batch at a time so an owner that expires after
-                    # batch 1 never blocks waiting callers from fetching batch 2.
                     batch = todo[:BATCH]
                     slot = _ScoreSlot()
                     for pid in batch:
@@ -401,7 +380,7 @@ def fetch_scores(
                             headers={"User-Agent": http.BROWSER_USER_AGENT},
                             **bound,
                         )
-                    except Exception as e:  # network error / non-200 — degrade, never raise
+                    except Exception as e:
                         _log(f"lookup failed ({e}); {len(batch)} ids left unscored")
                         stop_fetching = True
                     else:
@@ -619,7 +598,6 @@ def fetch_listings(
             slices = []
             cursor = win_start
             while cursor < end:
-                # Near date.max the next step can overflow; clamp it to end.
                 if (end - cursor).days <= step:
                     nxt = end
                 else:
@@ -635,10 +613,6 @@ def fetch_listings(
     if not posts_by_sub:
         return []
     seen_by_sub = {sub: set() for sub in posts_by_sub}
-    # Give every subreddit a slice before spending the shared budget on more
-    # slices for any one subreddit.
-    # Newest slice first: when the shared deadline cuts the walk short, the
-    # week that is dropped is the oldest one, not the one the run is about.
     requests = (
         (sub, span_pair)
         for span_pair in (list(reversed(slices)) if slices else [None])
@@ -677,10 +651,6 @@ def fetch_listings(
                 seen_by_sub[sub].add(post["url"])
                 posts_by_sub[sub].append(post)
 
-    # Two passes under the one deadline. The first asks for every (subreddit,
-    # slice) once and sets aside what the archive refuses with 422; the second
-    # asks for those again, so a refusal neither stalls the walk nor loses the
-    # slice while budget remains.
     first_pass = [(sub, url_for(sub, span_pair), None) for sub, span_pair in requests]
     refused: List[tuple] = []
     paced = False
@@ -695,7 +665,6 @@ def fetch_listings(
                 continue
             with _memo_lock:
                 memoized = url in _memo
-            # Pace requests that reach the archive; a memoized answer costs nothing.
             if paced and not memoized:
                 time.sleep(min(PACE_SECONDS, max(0, deadline - time.monotonic())))
             if deadline - time.monotonic() <= 0:
@@ -711,7 +680,7 @@ def fetch_listings(
             fetched_count += 1
             try:
                 data = _search_once(url, deadline, retry_422=False)
-            except Exception as e:  # network error / non-200 — degrade, never raise
+            except Exception as e:
                 if not retrying and _is_slow_down(e):
                     refused.append((sub, url, e))
                     continue
@@ -785,7 +754,6 @@ def fetch_posts_by_ids(
         batch = todo[start:start + IDS_BATCH]
         if end - time.monotonic() <= 0:
             _log(f"post lookup stopped at its deadline; {len(todo) - start} ids left")
-            # Unasked ids are not an archive answer: never report them as ok.
             if state == "ok":
                 state = "down"
             break
@@ -808,7 +776,7 @@ def fetch_posts_by_ids(
             _log(f"post lookup batch timed out ({exc}); {len(batch)} ids left")
             state = "down"
             continue
-        except Exception as exc:  # network error / non-200 — degrade, never raise
+        except Exception as exc:
             if _is_slow_down(exc):
                 _log(f"post lookup throttled (422 twice); {len(todo) - start} ids left")
                 return out, "throttled"
@@ -885,7 +853,7 @@ def _fetch_comment_tree_with_status(
     try:
         query = urlencode({"link_id": f"t3_{pid}", "limit": MAX_COMMENT_ROWS})
         data = _archive_get(f"{COMMENTS_TREE_API}?{query}", end)
-    except Exception as exc:  # network error / non-200 — degrade, never raise
+    except Exception as exc:
         throttled = _is_slow_down(exc) or getattr(exc, "status_code", None) == 429
         _set_thread_tree_throttled(throttled)
         _log(f"comment tree failed t3_{pid}: {exc}")
@@ -971,7 +939,7 @@ def fetch_post_comments(
     try:
         query = urlencode({"link_id": f"t3_{pid}", "limit": FALLBACK_COMMENT_ROWS})
         data = _search_once(f"{COMMENTS_TREE_API}?{query}", end)
-    except Exception as e:  # network error / non-200 — degrade, never raise
+    except Exception as e:
         _log(f"comments lookup failed t3_{pid}: {e}")
         return []
     rows = data.get("data") if isinstance(data, dict) else None

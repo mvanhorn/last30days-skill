@@ -921,3 +921,34 @@ Confidential Q4 contract negotiation token ZEBRA99 woven into prose.
     )
 
 
+def test_sync_repopulates_when_fts_rows_deleted_with_documents_intact(tmp_path, monkeypatch):
+    monkeypatch.setattr(library_index.rust_accel, "engine_mode", lambda: "python")
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    _write_report(
+        memory,
+        name="quantum-raw.md",
+        topic="Quantum",
+        date="2026-07-01",
+        headline="Quantum widgets land",
+        evidence="Quantum widgets are now indexed.",
+    )
+    db_path = tmp_path / "library.db"
+    first = library_index.sync_library(memory, tmp_path / "briefs", db_path=db_path)
+    assert first.indexed == 1
+
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("DELETE FROM library_fts")
+        conn.commit()
+        assert conn.execute("SELECT count(*) FROM library_documents").fetchone()[0] == 1
+        assert conn.execute("SELECT count(*) FROM library_fts").fetchone()[0] == 0
+
+    resynced = library_index.sync_library(memory, tmp_path / "briefs", db_path=db_path)
+    assert resynced.indexed == 1
+    assert resynced.unchanged == 0
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT count(*) FROM library_fts").fetchone()[0] == 1
+    matches = library_index.search("quantum", db_path=db_path, store_db_path=tmp_path / "none.db")
+    assert [m.topic for m in matches] == ["Quantum"]
+
+

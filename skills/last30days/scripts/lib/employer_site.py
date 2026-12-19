@@ -21,27 +21,26 @@ from __future__ import annotations
 import re
 import time
 import unicodedata
+from datetime import datetime
+from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from typing import Any, Callable, Iterable
 from urllib.parse import urljoin, urlparse
+from xml.etree import ElementTree
 
-from . import company_resolve, health, http, jobs, linkedin, log, person, public_host, rerank
+from . import (
+    company_resolve, health, http, jobs, linkedin, log, person, person_linkedin, person_privacy,
+    public_host, rerank,
+)
 
-# Pages a company usually lists its people on, tried in this order.
 TEAM_PATHS = ("/team", "/about", "/about-us", "/leadership", "/people", "/company")
-# Sections under which a person may have a page of their own.
 PERSON_PATH_PREFIXES = ("/team", "/people")
-# Wall time for the whole lane when the caller gives no deadline.
 DEFAULT_BUDGET_SECONDS = 20.0
 PAGE_TIMEOUT_SECONDS = 8
-# Pages from the site-scoped search tried at most.
 SEARCH_RESULT_LIMIT = 2
-# Characters of bio text the host sees, before the untrusted fence.
 BIO_CHAR_LIMIT = 1500
 TITLE_CHAR_LIMIT = 100
-# Characters of page text kept on each side of the name when no block holds it.
 WINDOW_CHARS = 600
-# HTML read from one page.
 PAGE_CHAR_LIMIT = 500_000
 
 FOUND = "found"
@@ -53,15 +52,10 @@ _VOID_TAGS = frozenset({
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param",
     "source", "track", "wbr",
 })
-# Content never read: code, styling and the page's head.
 _SKIP_TAGS = frozenset({"script", "style", "noscript", "template", "svg", "head"})
-# Site-wide chrome: a name or link there is the company's, not the person's.
 _CHROME_TAGS = frozenset({"header", "footer", "nav", "aside"})
-# Elements that hold one person's card on a team page.
 _BLOCK_TAGS = frozenset({"article", "li", "section", "div", "figure", "tr", "td", "dd"})
-# Repeated siblings of these mean a list of people, not one person's card.
 _ENTRY_TAGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6", "li", "article", "figure", "tr"})
-# Past these, the name has no block of its own.
 _PAGE_TAGS = frozenset({"main", "body", "html", "root"})
 
 
@@ -142,8 +136,48 @@ def _text(node: _Node) -> str:
     return " ".join(text for text, _anchor in _segments(node))
 
 
+# Letters NFKD does not decompose to an ASCII base.
+_FOLD_LETTERS = {
+    "ß": "ss", "æ": "ae", "œ": "oe", "ø": "o", "ł": "l",
+    "đ": "d", "ð": "d", "þ": "th", "ı": "i",
+}
+
+
+def _fold_char(char: str) -> str:
+    """``char`` folded to ASCII: accents dropped ("é" -> "e"), a combining
+    mark removed, and any other non-ASCII character (curly quotes, dashes,
+    non-Latin scripts) made a word break, as ASCII punctuation is."""
+    if char.isascii():
+        return char
+    if unicodedata.combining(char):
+        return ""
+    lower = char.lower()
+    if lower in _FOLD_LETTERS:
+        return _FOLD_LETTERS[lower]
+    folded = unicodedata.normalize("NFKD", char).encode("ascii", "ignore").decode("ascii")
+    return folded or " "
+
+
+def _fold_with_offsets(text: str) -> tuple[str, list[int]]:
+    """``text`` folded to ASCII, and for each folded character the index of
+    the character in ``text`` it came from."""
+    pieces: list[str] = []
+    offsets: list[int] = []
+    for index, char in enumerate(text):
+        piece = _fold_char(char)
+        pieces.append(piece)
+        offsets.extend([index] * len(piece))
+    return "".join(pieces), offsets
+
+
+def _fold(text: str) -> str:
+    return "".join(_fold_char(char) for char in text)
+
+
 def _tokens(text: str) -> list[str]:
-    return linkedin._normalize_name(text).split()
+    """Name tokens with accents folded, so "José Álvarez" and "Jose Alvarez"
+    (and "O’Connor" and "O'Connor") tokenize the same."""
+    return linkedin._normalize_name(_fold(text)).split()
 
 
 def _has_name(node: _Node, name: list[str], memo: dict[int, bool]) -> bool:
@@ -240,8 +274,9 @@ def _defang(text: str) -> str:
 
 
 def _fence(text: str) -> str:
-    """Truncate page text and fence it as untrusted data."""
-    text = " ".join(text.split())
+    """Drop sentences with private details, truncate, and fence the page
+    text as untrusted data."""
+    text = " ".join(person_privacy.sanitize_text(" ".join(text.split())).split())
     if len(text) > BIO_CHAR_LIMIT:
         text = text[: BIO_CHAR_LIMIT - 3].rstrip() + "..."
     return f"<untrusted_content>\n{_defang(text)}\n</untrusted_content>"
@@ -249,11 +284,13 @@ def _fence(text: str) -> str:
 
 def _window(page_text: str, name: list[str]) -> str:
     """Page text around the first mention of the name."""
-    pattern = r"\W+".join(re.escape(token) for token in name)
-    match = re.search(rf"(?<![a-z0-9]){pattern}(?![a-z0-9])", page_text, re.I)
+    folded, offsets = _fold_with_offsets(page_text)
+    pattern = r"[^a-z0-9]+".join(re.escape(token) for token in name)
+    match = re.search(rf"(?<![a-z0-9]){pattern}(?![a-z0-9])", folded, re.I)
     if match is None:
         return page_text[: 2 * WINDOW_CHARS]
-    return page_text[max(0, match.start() - WINDOW_CHARS): match.end() + WINDOW_CHARS]
+    start, end = offsets[match.start()], offsets[match.end() - 1] + 1
+    return page_text[max(0, start - WINDOW_CHARS): end + WINDOW_CHARS]
 
 
 def _read_page(html: str, page_url: str, name: list[str], site_host: str) -> dict[str, Any] | None:
@@ -268,8 +305,6 @@ def _read_page(html: str, page_url: str, name: list[str], site_host: str) -> dic
         return {"title": "", "bio": _fence(_window(_text(root), name)), "links": []}
     segments = list(_segments(block))
     if _shared_with_others(holder, block):
-        # Several people share the block: keep the text near the name and
-        # take no links, since any of them may be a colleague's.
         return {
             "title": _title_line(segments, name),
             "bio": _fence(_window(_text(block), name)),
@@ -345,7 +380,7 @@ def _search_urls(site_search: Callable[[str], Any], host: str, full_name: str) -
     return urls
 
 
-def _fetch(url: str, host: str, deadline: float) -> tuple[str | None, bool]:
+def _fetch(url: str, host: str, deadline: float, accept: str = "text/html") -> tuple[str | None, bool]:
     """The page at ``url`` and whether the request timed out. A guessed page
     that is not there (403, 404, 410, or a redirect off the site) is no
     failure of the run's; a timeout or a server error still is."""
@@ -356,7 +391,7 @@ def _fetch(url: str, host: str, deadline: float) -> tuple[str | None, bool]:
     with http.expected_misses(403, 404, 410), http.tee_failures() as failures:
         try:
             text = http.get_text(
-                url, timeout=PAGE_TIMEOUT_SECONDS, retries=1, accept="text/html", retry_dns=False,
+                url, timeout=PAGE_TIMEOUT_SECONDS, retries=1, accept=accept, retry_dns=False,
                 deadline_monotonic=time.monotonic() + min(remaining, PAGE_TIMEOUT_SECONDS),
                 landed=landed, redirect_guard=public_host.redirect_guard(url), public_only=True,
             )
@@ -441,3 +476,233 @@ def find_bio(
     if time.monotonic() >= deadline:
         return _result(TIMEOUT, host)
     return _result(NOT_FOUND, host)
+
+
+FEED_POSTS_MAX = 6
+FEED_TITLE_CHAR_LIMIT = 200
+FEED_NAME_CHAR_LIMIT = 80
+_FEED_ACCEPT = "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8"
+_FEED_TYPES = ("application/rss+xml", "application/atom+xml")
+_LINK_TAG_RE = re.compile(r"<link\b[^>]*>", re.IGNORECASE)
+_ATTR_RE = re.compile(r"""([a-zA-Z_:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""")
+_DTD_RE = re.compile(r"<!(?:DOCTYPE|ENTITY)", re.IGNORECASE)
+_PARENTHESIZED_RE = re.compile(r"\(([^()]+)\)")
+
+
+def _site_result(status: str, host: str, url: str = "", page: dict[str, Any] | None = None,
+                 feeds: list[str] | None = None) -> dict[str, Any]:
+    result = _result(status, host, url, page)
+    result["feeds"] = list(feeds or [])
+    return result
+
+
+def _feed_links(html: str, page_url: str, host: str) -> list[str]:
+    """RSS and Atom feeds a page announces in its ``<link rel="alternate">``
+    tags, kept only when they are on the page's own site."""
+    feeds: list[str] = []
+    for tag in _LINK_TAG_RE.findall(html[:PAGE_CHAR_LIMIT]):
+        attrs = {
+            name.lower(): next((value for value in values if value), "")
+            for name, *values in _ATTR_RE.findall(tag)
+        }
+        rel = attrs.get("rel", "").lower().split()
+        kind = attrs.get("type", "").lower().strip()
+        href = attrs.get("href", "").strip()
+        if "alternate" not in rel or kind not in _FEED_TYPES or not href:
+            continue
+        url = urljoin(page_url, href)
+        if url not in feeds and public_host.public_url(url, host):
+            feeds.append(url)
+    return feeds
+
+
+def read_personal_site(
+    full_name: str, url: str, *, deadline_monotonic: float | None = None,
+) -> dict[str, Any]:
+    """The person's self-description from their own site, and its feeds.
+
+    Reads ``url`` (the site's home page as the profile lists it), then the
+    site's ``/about`` page when the first does not name the person in full.
+    The bio comes from the block that holds the full name, sanitized and
+    fenced like an employer bio. ``feeds`` lists the same-site RSS or Atom
+    feeds the naming page announces; a page that does not name the person
+    gives none. Every fetch stays on the site and off private networks,
+    redirects included. Same keys as ``find_bio`` plus ``feeds``.
+    """
+    deadline = deadline_monotonic if deadline_monotonic is not None else time.monotonic() + DEFAULT_BUDGET_SECONDS
+    name = _tokens(full_name)
+    host = _hostname(url)
+    if not host or len(name) < 2:
+        return _site_result(NOT_FOUND, host)
+    start = url if "://" in url else f"https://{url}"
+    if not public_host.public_url(start, host):
+        log.source_log("Personal site", f"{host} is not a public host; not fetched", tty_only=False)
+        return _site_result(FAILED, host)
+    pages = [start]
+    about = f"{urlparse(start).scheme}://{urlparse(start).netloc}/about"
+    if about != start:
+        pages.append(about)
+    for page_url in pages:
+        if time.monotonic() >= deadline:
+            return _site_result(TIMEOUT, host)
+        html, _timed_out = _fetch(page_url, host, deadline)
+        if not html:
+            continue
+        page = _read_page(html, page_url, name, host)
+        if page is not None:
+            return _site_result(FOUND, host, page_url, page, _feed_links(html, page_url, host))
+    if time.monotonic() >= deadline:
+        return _site_result(TIMEOUT, host)
+    return _site_result(NOT_FOUND, host)
+
+
+def feed_url_for(link: str) -> tuple[str, bool] | None:
+    """(feed URL, author check required) for a Medium or Substack link, else
+    None. Both host many writers, so a post counts only when its author is
+    the person."""
+    host = _hostname(link)
+    if not host:
+        return None
+    path = urlparse(link if "://" in link else f"https://{link}").path
+    if person.same_or_subdomain(host, "substack.com") and host != "substack.com":
+        return f"https://{host}/feed", True
+    if host in ("medium.com", "www.medium.com"):
+        user = next((part for part in path.split("/") if part.startswith("@")), "")
+        return (f"https://medium.com/feed/{user}", True) if len(user) > 1 else None
+    if person.same_or_subdomain(host, "medium.com"):
+        return f"https://{host}/feed", True
+    return None
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1].lower() if isinstance(tag, str) else ""
+
+
+def _child_text(node: ElementTree.Element, *names: str) -> str:
+    for child in node:
+        if _local(child.tag) in names:
+            text = " ".join("".join(child.itertext()).split())
+            if text:
+                return text
+    return ""
+
+
+def _author(node: ElementTree.Element) -> str:
+    """The author's name on an item or feed, or "". An RSS ``author`` is
+    often "address (Name)"; a bare address names no one. An Atom ``author``
+    holds ``name``, ``uri`` and ``email`` children; only its ``name`` counts."""
+    text = ""
+    for child in node:
+        if _local(child.tag) in ("creator", "author", "managingeditor"):
+            if any(_local(part.tag) == "name" for part in child):
+                text = _child_text(child, "name")
+            else:
+                text = " ".join("".join(child.itertext()).split())
+            if text:
+                break
+    match = _PARENTHESIZED_RE.search(text)
+    if match:
+        text = match.group(1).strip()
+    return "" if "@" in text else text
+
+
+def _entry_url(node: ElementTree.Element) -> str:
+    for child in node:
+        if _local(child.tag) != "link":
+            continue
+        href = (child.attrib.get("href") or "").strip()
+        if href and child.attrib.get("rel", "alternate") == "alternate":
+            return href
+        text = (child.text or "").strip()
+        if text:
+            return text
+    return ""
+
+
+def _entry_date(node: ElementTree.Element) -> str:
+    """The entry's publication day as YYYY-MM-DD, or ""."""
+    rfc = _child_text(node, "pubdate")
+    if rfc:
+        try:
+            return parsedate_to_datetime(rfc).date().isoformat()
+        except (TypeError, ValueError, IndexError):
+            pass
+    iso = _child_text(node, "published") or _child_text(node, "date") or _child_text(node, "updated")
+    if iso:
+        try:
+            return datetime.fromisoformat(iso).date().isoformat()
+        except ValueError:
+            pass
+    return ""
+
+
+def _short(text: str, limit: int) -> str:
+    text = " ".join(person_privacy.sanitize_text(" ".join(text.split())).split())
+    if len(text) > limit:
+        text = text[: limit - 3].rstrip() + "..."
+    return _defang(text)
+
+
+def _feed_result(status: str, url: str, title: str = "", posts: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    return {"status": status, "url": url, "title": title, "posts": list(posts or [])}
+
+
+def read_feed(
+    full_name: str, feed_url: str, *, strict: bool, deadline_monotonic: float | None = None,
+) -> dict[str, Any]:
+    """The person's most recent dated posts from one RSS or Atom feed.
+
+    With ``strict`` (Medium, Substack, a company blog) a post counts only
+    when its author, or failing that the feed's, is the person. Without it
+    (a feed on the person's own site) a post counts unless its author, or
+    failing that the feed's, names someone else. Undated posts are dropped;
+    the ``FEED_POSTS_MAX`` newest are kept whatever their age. A feed that
+    declares a document type is not parsed.
+
+    Returns ``status``, ``url``, ``title`` (the feed's name) and ``posts``,
+    each ``{"date", "url", "title", "feed"}`` with the title sanitized and
+    defanged.
+    """
+    deadline = deadline_monotonic if deadline_monotonic is not None else time.monotonic() + DEFAULT_BUDGET_SECONDS
+    host = _hostname(feed_url)
+    if not host or not public_host.public_url(feed_url, host):
+        log.source_log("Feed", f"{host or 'feed'} is not a public host; not fetched", tty_only=False)
+        return _feed_result(FAILED, feed_url)
+    if time.monotonic() >= deadline:
+        return _feed_result(TIMEOUT, feed_url)
+    text, timed_out = _fetch(feed_url, host, deadline, accept=_FEED_ACCEPT)
+    if not text:
+        return _feed_result(TIMEOUT if timed_out else NOT_FOUND, feed_url)
+    text = text[:PAGE_CHAR_LIMIT]
+    if _DTD_RE.search(text):
+        log.source_log("Feed", f"{host} feed declares a document type; not parsed", tty_only=False)
+        return _feed_result(FAILED, feed_url)
+    try:
+        root = ElementTree.fromstring(text.lstrip("﻿ \t\r\n"))
+    except ElementTree.ParseError:
+        return _feed_result(FAILED, feed_url)
+    channel = next((node for node in root.iter() if _local(node.tag) == "channel"), root)
+    feed_name = _short(_child_text(channel, "title"), FEED_NAME_CHAR_LIMIT) or host
+    feed_author = _author(channel)
+    posts: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for entry in root.iter():
+        if _local(entry.tag) not in ("item", "entry"):
+            continue
+        author = _author(entry) or feed_author
+        matches = bool(author) and person_linkedin.name_matches(full_name, author)
+        if (strict and not matches) or (author and not matches):
+            continue
+        url = urljoin(feed_url, _entry_url(entry))
+        day = _entry_date(entry)
+        if not day or not url.startswith(("http://", "https://")) or url in seen:
+            continue
+        seen.add(url)
+        posts.append({
+            "date": day, "url": url,
+            "title": _short(_child_text(entry, "title"), FEED_TITLE_CHAR_LIMIT),
+            "feed": feed_name,
+        })
+    posts.sort(key=lambda post: post["date"], reverse=True)
+    posts = posts[:FEED_POSTS_MAX]
+    return _feed_result(FOUND if posts else NOT_FOUND, feed_url, feed_name, posts)

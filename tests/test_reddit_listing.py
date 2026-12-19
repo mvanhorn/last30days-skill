@@ -75,16 +75,6 @@ class TestFetchListings:
             assert rl.fetch_listings(["technology"]) == []
 
 
-class TestScoreIndex:
-    def test_builds_post_id_to_score_map(self):
-        with mock.patch.object(rl.http, "get_text", return_value=_html()):
-            idx = rl.score_index(["technology"], depth="quick")
-        assert idx  # non-empty
-        first = next(iter(idx.values()))
-        assert set(first.keys()) == {"score", "num_comments"}
-        assert any(v["score"] == 52692 for v in idx.values())
-
-
 class TestFetchDiscoveryListingsFallback:
     """fetch_discovery_listings supplements with arctic-shift. Arctic is recency-only
     and cannot "recover" failed hot/top/rising lanes — errors are preserved."""

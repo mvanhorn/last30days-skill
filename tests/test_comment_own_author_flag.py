@@ -21,7 +21,7 @@ def _ytdlp(comments, **video):
     result = SubprocResult(returncode=0, stdout=json.dumps(payload), stderr="")
     with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
          mock.patch.object(youtube_yt.subproc, "run_with_timeout", return_value=result):
-        return youtube_yt._fetch_video_comments_ytdlp("abc123", max_comments=5)
+        return youtube_yt._ytdlp_comments_result("abc123", max_comments=5)[0]
 
 
 def test_ytdlp_comment_keeps_the_uploader_flag_it_carries():

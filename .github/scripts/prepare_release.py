@@ -39,6 +39,17 @@ MARKETPLACE_FILES = (
 )
 
 _VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+FRAGMENT_TYPES: tuple[str, ...] = (
+    "security",
+    "removed",
+    "deprecated",
+    "added",
+    "changed",
+    "fixed",
+)
+_FRAGMENT_RE = re.compile(
+    r"\.(security|removed|deprecated|added|changed|fixed)(?:\.[^.]+)?$"
+)
 _PYPROJECT_VERSION_RE = re.compile(
     r'^(version\s*=\s*")([^"]+)(")\s*$', re.MULTILINE
 )
@@ -134,6 +145,55 @@ def bump_uv_lock(version: str) -> None:
     UV_LOCK.write_text(updated, encoding="utf-8")
 
 
+def _changelog_entries(changelog_dir: Path | None = None) -> list[Path]:
+    target = changelog_dir if changelog_dir is not None else ROOT / "changelog.d"
+    if not target.is_dir():
+        return []
+    return sorted(
+        path
+        for path in target.iterdir()
+        if path.is_file() and not path.name.startswith(".") and path.name != "README.md"
+    )
+
+
+def pending_fragments(changelog_dir: Path | None = None) -> list[Path]:
+    """Return recognized changelog.d/ fragment files."""
+    return [
+        path for path in _changelog_entries(changelog_dir) if _FRAGMENT_RE.search(path.name)
+    ]
+
+
+def unrecognized_changelog_files(changelog_dir: Path | None = None) -> list[Path]:
+    """Return non-dot, non-README files in changelog.d/ with invalid suffixes."""
+    return [
+        path
+        for path in _changelog_entries(changelog_dir)
+        if not _FRAGMENT_RE.search(path.name)
+    ]
+
+
+def extract_changelog_section(version: str, changelog_path: Path | None = None) -> str:
+    """Return the rendered body for ``## [version]`` from CHANGELOG.md."""
+    _parse_version(version)
+    path = changelog_path if changelog_path is not None else ROOT / "CHANGELOG.md"
+    text = path.read_text(encoding="utf-8")
+    heading_re = re.compile(
+        rf"^## \[{re.escape(version)}\](?:\s+-\s+.*)?\s*$", re.MULTILINE
+    )
+    match = heading_re.search(text)
+    if not match:
+        raise SystemExit(f"Could not find ## [{version}] section in {path}")
+    next_heading = re.search(r"^## \[", text[match.end() :], re.MULTILINE)
+    if next_heading:
+        body = text[match.end() : match.end() + next_heading.start()]
+    else:
+        body = text[match.end() :]
+    body = body.strip()
+    if not body:
+        raise SystemExit(f"Section ## [{version}] in {path} is empty")
+    return body
+
+
 def run_towncrier(version: str, *, dry_run: bool) -> None:
     cmd = [
         sys.executable,
@@ -171,6 +231,11 @@ def main(argv: list[str] | None = None) -> int:
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--bump", choices=("major", "minor", "patch"))
     group.add_argument("--version", help="Explicit X.Y.Z to set")
+    group.add_argument(
+        "--extract-notes",
+        metavar="VERSION",
+        help="Print the CHANGELOG.md section for VERSION and exit",
+    )
     parser.add_argument(
         "--dry-run",
         action="store_true",
@@ -181,7 +246,16 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Only bump version surfaces (changelog already prepared)",
     )
+    parser.add_argument(
+        "--allow-empty",
+        action="store_true",
+        help="Allow cutting a release even when changelog.d/ has no fragments",
+    )
     args = parser.parse_args(argv)
+
+    if args.extract_notes:
+        print(extract_changelog_section(args.extract_notes))
+        return 0
 
     current = read_current_version()
     version = args.version or next_version(current, args.bump)
@@ -196,6 +270,27 @@ def main(argv: list[str] | None = None) -> int:
                 f"Refusing to re-release {current}; pass --bump or a newer --version "
                 "(use --dry-run to preview towncrier output for the current version)"
             )
+
+    if not args.skip_towncrier:
+        unrecognized = unrecognized_changelog_files()
+        if unrecognized:
+            names = ", ".join(path.name for path in unrecognized)
+            valid = ", ".join(FRAGMENT_TYPES)
+            raise SystemExit(
+                f"Unrecognized file(s) in changelog.d/: {names} "
+                f"(expected suffix in: {valid})"
+            )
+        fragments = pending_fragments()
+        if not fragments and not args.allow_empty:
+            if args.dry_run:
+                print(
+                    "WARNING: No pending changelog.d/ fragments found; "
+                    "a non-dry-run release will fail unless --allow-empty is passed."
+                )
+            else:
+                raise SystemExit(
+                    "No pending changelog.d/ fragments found; add a fragment or pass --allow-empty."
+                )
 
     print(f"Current version: {current}")
     print(f"Next version:    {version}")

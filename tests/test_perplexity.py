@@ -380,6 +380,28 @@ class PerplexityAgentTests(unittest.TestCase):
         self.assertEqual("openrouter", artifact["provider"])
         self.assertEqual("sonar", artifact["mode"])
 
+    def test_openrouter_sonar_ignores_invalid_search_type(self):
+        response = {
+            "id": "openrouter-3",
+            "model": "perplexity/sonar-pro",
+            "choices": [{"message": {"content": "Sonar synthesis despite invalid search type"}}],
+        }
+        with patch("lib.perplexity.http.post", return_value=response) as post:
+            items, artifact = perplexity.search(
+                "test topic",
+                ("2026-05-01", "2026-06-01"),
+                {
+                    "OPENROUTER_API_KEY": "or-test",
+                    "LAST30DAYS_PERPLEXITY_SEARCH_TYPE": "invalid",
+                },
+            )
+
+        post.assert_called_once()
+        self.assertEqual(perplexity.OPENROUTER_URL, post.call_args.args[0])
+        self.assertEqual("openrouter", artifact["provider"])
+        self.assertEqual("sonar", artifact["mode"])
+        self.assertEqual("Sonar synthesis despite invalid search type", items[0]["snippet"])
+
     def test_openrouter_deep_research_keeps_synchronous_legacy_fallback(self):
         response = {
             "id": "openrouter-deep-1",

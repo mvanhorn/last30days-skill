@@ -481,7 +481,7 @@ class WorkdayTenantSitesTests(unittest.TestCase):
             errors_by_source={}, artifacts={"jobs": artifact},
         )
         roles_line = next(
-            line for line in render._render_jobs_digest(report) if line.startswith("- Roles listed:")
+            line for line in render._jobs_digest_block(report)[0] if line.startswith("- Roles listed:")
         )
         self.assertIn("Read from 3 Workday sites: nke2 (2 roles), nke (3 roles), nke4 (1 role).", roles_line)
 

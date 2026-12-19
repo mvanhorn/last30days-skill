@@ -9,7 +9,9 @@ fabrication as it is parsing.
 import json
 import os
 import re
+import socket
 import subprocess
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -366,15 +368,21 @@ def test_non_execution_is_retried(monkeypatch):
 
 # --- auth surfaces ---------------------------------------------------------
 
-def test_stored_auth_status_makes_no_subprocess_or_network(monkeypatch):
-    """This is the doctor path; the whole-doctor test patches these to raise."""
+def test_stored_auth_status_makes_no_subprocess_or_network(monkeypatch, tmp_path):
+    """This is the doctor path; neither subprocess nor network APIs may fire."""
     def boom(*a, **k):
         raise AssertionError("doctor path must not spawn a process or hit the network")
 
+    monkeypatch.setattr(grok_x, "token_store_path", lambda: tmp_path / "missing.json")
     monkeypatch.setattr(grok_x.subprocess, "run", boom)
     monkeypatch.setattr(grok_x.subproc, "run_with_timeout", boom)
     monkeypatch.setattr(grok_x.subprocess, "Popen", boom)
-    grok_x.stored_auth_status()
+    monkeypatch.setattr(socket, "create_connection", boom)
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    status, detail, expires_at = grok_x.stored_auth_status()
+    assert status == grok_x.AUTH_MISSING
+    assert "missing.json" in detail
+    assert expires_at is None
 
 
 def test_stored_auth_status_reports_missing_store(monkeypatch, tmp_path):

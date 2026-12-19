@@ -312,7 +312,7 @@ class HtmlRenderBehaviorTests(unittest.TestCase):
             "└─ 🌐 Web: 1 result\n"
             "<!-- END PASS-THROUGH FOOTER -->"
         )
-        body = html_render._wrap_engine_footer(html_render._markdown_to_html(md))
+        body = html_render._markdown_to_html(md)
         self.assertIn('<div class="engine-footer"><pre>✅ All agents reported back!', body)
         self.assertIn("├─ 🔵 X: 2 posts", body)
         self.assertIn("└─ 🌐 Web: 1 result", body)
@@ -327,7 +327,7 @@ class HtmlRenderBehaviorTests(unittest.TestCase):
             "---\n"
             "```"
         )
-        body = html_render._wrap_engine_footer(html_render._markdown_to_html(md))
+        body = html_render._markdown_to_html(md)
         self.assertIn('<div class="engine-footer"><pre>---\n✅ All agents reported back!', body)
         self.assertIn("├─ 🔵 X: 2 posts", body)
         self.assertIn("└─ 🌐 Web: 1 result", body)
@@ -351,6 +351,14 @@ class HtmlRenderBehaviorTests(unittest.TestCase):
         rendered = html_render.render_html(_report("AI agent frameworks", []))
         self.assertIn("topic: AI agent frameworks", rendered)
         self.assertIn("/last30days AI agent frameworks", rendered)
+        self.assertIn('href="https://github.com/mvanhorn/last30days-skill"', rendered)
+        # Ensure publishable digit scrubbing leaves the static attribution link intact
+        # while still scrubbing long social post IDs in body content.
+        scrubbed = html_render.scrub_publishable_digit_runs(
+            rendered + '<a href="https://x.com/user/status/1234567890123456789">post</a>'
+        )
+        self.assertIn('href="https://github.com/mvanhorn/last30days-skill"', scrubbed)
+        self.assertNotIn("1234567890123456789", scrubbed)
 
     def test_parseability(self):
         _assert_parses(self, html_render.render_html(_report("parse me", ["One"])))
@@ -420,7 +428,6 @@ class HtmlRenderBehaviorTests(unittest.TestCase):
         """
         md = "intro\n\n<!-- META: <img src=x onerror=alert(1)> -->\n\nmore"
         body = html_render._markdown_to_html(md)
-        body = html_render._wrap_engine_footer(body)
         body = html_render._promote_meta_marker(body)
         self.assertNotIn("<img", body)
         self.assertIn("&lt;img src=x onerror=alert(1)&gt;", body)

@@ -977,3 +977,43 @@ def test_keep_preferred_breaks_same_microsecond_ties_by_nanoseconds():
     library._keep_preferred(entries, newer)
 
     assert entries[older.entry_id] is newer
+
+
+def test_library_entry_identity_hash_includes_source_stem():
+    base = dict(
+        slug="ai-agents",
+        topic="AI agents",
+        published_date=date(2026, 7, 10),
+        headline="headline",
+        summary="summary",
+        content="content",
+        source_updated_at=datetime(2026, 7, 10, 0, 0, tzinfo=timezone.utc),
+    )
+    default_run = library.LibraryEntry(source_path=Path("/tmp/ai-agents-raw.md"), **base)
+    client_run = library.LibraryEntry(source_path=Path("/tmp/ai-agents-raw-clienta.md"), **base)
+
+    assert default_run.identity_hash != client_run.identity_hash
+    assert default_run.entry_id != client_run.entry_id
+
+
+def test_parse_markdown_file_finished_brief_prefers_badge_topic_over_headings(tmp_path):
+    comp_path = tmp_path / "codex-vs-cursor-2026-11-21.md"
+    comp_path.write_text(COMPARISON_FINISHED_BRIEF, encoding="utf-8")
+
+    comp_entry = library.parse_markdown_file(comp_path, source_format="finished-brief")
+    assert comp_entry.topic == "Codex vs Cursor"
+    assert comp_entry.slug == "codex-vs-cursor"
+
+    # Even when the H1 matches _REPORT_TITLE, a finished brief keeps the badge topic
+    # while a raw markdown report prefers the report heading.
+    both_path = tmp_path / "codex-vs-cursor-report-2026-11-21.md"
+    both_path.write_text(
+        "🌐 last30days · Codex vs Cursor · Oct 22 to Nov 21, 2026 · v4.5.0\n\n"
+        "# last30days v4.5.0: Codex vs Cursor Display Heading\n\n"
+        "Body paragraph.\n",
+        encoding="utf-8",
+    )
+    finished_entry = library.parse_markdown_file(both_path, source_format="finished-brief")
+    raw_entry = library.parse_markdown_file(both_path, source_format="markdown")
+    assert finished_entry.topic == "Codex vs Cursor"
+    assert raw_entry.topic == "Codex vs Cursor Display Heading"

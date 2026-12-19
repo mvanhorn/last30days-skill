@@ -25,6 +25,7 @@ ROUTES = {
     "Grok Bot X lane": ("grok-bot-x",),
     "OpenCode browse lane": ("opencode-browse-lane",),
     "Follow-up on existing research": ("followups",),
+    "Engine emits STAR_OFFER": ("followups",),
     "HTML/export intent": ("save-html-brief",),
 }
 STANDARD_CONDITIONS = (

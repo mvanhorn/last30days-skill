@@ -17,28 +17,15 @@ from . import hiring_signals, jobs_teams
 from .job_boilerplate import BOILERPLATE_MIN_ROLES  # noqa: F401 (re-exported)
 from .job_boilerplate import key as _key
 from .job_boilerplate import role_sentences, shared_sentence_counts
-# Roles in the digest, and role-unique characters kept for each.
 DIGEST_MAX_ROLES = 40
-# Of those, how many may go to roles the run itself ranked highest (its ranked
-# job postings and the roles its hiring themes name) when the rarity pick left
-# them out. The rest stay with the rarest roles.
 ENGINE_ROLE_SLOTS = 10
-# Of the rest, how many go first to roles matching the run's story terms,
-# shared evenly by the terms that matched (at least two each).
 STORY_ROLE_SLOTS = 8
 STORY_TERM_MIN_SLOTS = 2
-# On a board with more open roles than this, a place or a title word only one
-# role has is common enough to say nothing, and earns no score.
 RARITY_MAX_OPEN_ROLES = 500
-# A title tail shared by this many roles, on a large board, is a team cluster;
-# the upper bound grows to 1% of the board.
 CLUSTER_MIN_ROLES = 3
 CLUSTER_MAX_ROLES = 20
 DIGEST_ROLE_CHARS = 600
-# Ceiling for the whole rendered digest section: room for every role at its
-# full text plus about 300 characters of title, department, location and URL.
 DIGEST_MAX_CHARS = 36_000
-# Locations named on one entry before the rest are counted.
 DIGEST_ENTRY_LOCATIONS = 3
 
 def unreadable_job_site_line(name: str) -> str:
@@ -89,7 +76,6 @@ def distinct_roles(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if item.get("story_term") and not role.get("story_term"):
             role["story_term"] = str(item["story_term"])
             role["story_rank"] = item.get("story_rank")
-        # A row a reader already merged across locations names them all itself.
         for place in item.get("locations") or [item.get("location")]:
             location = str(place or "").strip()
             if location and location not in role["locations"]:
@@ -126,8 +112,6 @@ def select_roles(
     rarity = (len(items) if open_roles is None else open_roles) <= RARITY_MAX_OPEN_ROLES
     groups = {_group(role["item"]) for role in roles}
     departments = Counter(department for _title, department in groups if department)
-    # Counted from the same places a role is shown with, so a place that is
-    # one role's first and several others' extra is not taken for rare.
     locations = Counter(
         _key(place) for item in items
         for place in item.get("locations") or [item.get("location")] if _key(place)
@@ -142,8 +126,6 @@ def select_roles(
         for place in item.get("locations") or [item.get("location")] if _key(place)
     }
 
-    # On a board too large for one-offs to mean anything, a small team named
-    # in several titles ("..., Air Manufacturing Innovation") is the signal.
     tails = Counter() if rarity else Counter(
         tail.lower() for tail in (
             hiring_signals._specialization(title, places=places)
@@ -250,7 +232,6 @@ def _story_picks(roles: list[dict[str, Any]], slots: int) -> list[int]:
     for term, queue in queues.items():
         counts[term] = min(share, len(queue), left)
         left -= counts[term]
-    # Unused shares, one slot at a time to each term with roles left.
     while left > 0 and any(counts[term] < len(queue) for term, queue in queues.items()):
         for term, queue in queues.items():
             if left > 0 and counts[term] < len(queue):
@@ -305,7 +286,6 @@ def add_engine_roles(
     added = build_digest(items, picked)["roles"] if picked else []
     for entry in added:
         entry["engine"] = True
-    # The unreserved rarity picks give up places from their end.
     spare = max(0, limit - len(added) - sum(1 for entry in entries if entry.get("engine")))
     kept = []
     for entry in entries:
@@ -319,8 +299,6 @@ def add_engine_roles(
         "roles": [*added, *kept][:limit],
         "engine_roles": reserved,
     }
-    # A board that gives a role's text one call at a time (Workday) was asked
-    # only for the rarity picks, before anything was ranked.
     bare = sum(1 for entry in added if not entry["text"])
     if bare:
         note = (
@@ -366,7 +344,6 @@ def build_digest(
             "location": "; ".join(named) + (f"; +{more} more" if more > 0 else ""),
             "posted": str(item.get("date") or "") if item.get("posted_date_true") else "",
             "url": str(item.get("url") or "").strip(),
-            # Every posting the entry stands for (one per location it merged).
             "urls": list(role.get("urls") or []),
             "text": unique,
         })

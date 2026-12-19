@@ -60,7 +60,6 @@ def _resolve_token(token: Optional[str] = None) -> Optional[str]:
     env_token = env.read_secret_env("GITHUB_TOKEN")
     if env_token:
         return env_token
-    # Fallback: try gh CLI
     try:
         result = subprocess.run(
             ["gh", "auth", "token"],
@@ -170,12 +169,6 @@ def _compute_relevance(
     return round(relevance, 2)
 
 
-# Issue search matches body text, so an off-topic query still returns a full
-# page: keyword-stuffed spam issues and passing mentions in unrelated repos.
-# Their search rank is as good as a real hit's, so the blended score above
-# cannot separate them. A keyword result is kept only when its title names the
-# topic or its repo is named for it. 0.25 sits just above the 0.24 cap that
-# token_overlap_relevance gives a match on generic words alone.
 TOPICAL_FLOOR = 0.25
 
 
@@ -225,12 +218,6 @@ _QUALIFIER_RE = re.compile(
     re.IGNORECASE,
 )
 
-# A qualifier fully wrapped in a single pair of parens/brackets/quotes. The
-# wrapper pair is consumed with the qualifier, so stripping leaves no residue.
-# Optional leading +/- negation before the wrapper (e.g. `-(is:public)`,
-# `-"is:public"`) is consumed when bounded by whitespace/punctuation.
-# An unbalanced quote (e.g. `label:"bug`) is not a wrapper shape and is left
-# to _QUALIFIER_RE, which strips the qualifier as before.
 _WRAPPED_QUALIFIER_RE = re.compile(
     r"(?:(?:(?<=[\s,;(\)\[\]\"'])|^)[-+]+)?[\(\[\"'][-+]*(?:"
     + _QUALIFIER_KEYS_ALT
@@ -386,17 +373,10 @@ def search_github(
     resolved_token = _resolve_token(token)
     authed = bool(resolved_token)
     if not authed:
-        # Fall back to the unauthenticated REST tier instead of returning nothing.
-        # It is rate-limited, so cap the request volume.
         count = min(count, UNAUTH_COUNT_CAP)
         _log("No GitHub token; using the unauthenticated REST tier (low rate limit)")
     _log(f"Searching for '{core}' (raw: '{topic}', since {from_date}, count={count})")
 
-    # Only results whose title names the topic survive the topical floor, so
-    # search titles first: a body search fills the page with popular issues that
-    # merely mention the topic, and the floor then drops all of them. Callers
-    # pass title_only=False as a fallback when planner-expanded queries yield
-    # no title matches.
     base_q = f"is:public {core} created:{from_date}..{to_date}"
     if title_only:
         base_q += " in:title"
@@ -458,8 +438,6 @@ def search_github(
                     continue
                 seen_ids.add(item_id)
                 merged.append(item)
-        # Keep both pages in reaction order. The parser applies the depth
-        # limit once it knows which results match the topic and date window.
         merged.sort(key=lambda i: (i.get("reactions") or {}).get("total_count", 0),
                     reverse=True)
         data = {"items": merged} if merged else None
@@ -488,9 +466,6 @@ def search_github(
             # clean no-results outcome (issue #384).
             envelope["error"] = f"GitHub API request failed: {fetch_failures[-1]}"
         elif not authed:
-            # Could be the anon rate limit (403) or an unprocessable query (422)
-            # -- _fetch_json maps both to None. Don't over-claim which; suggest a
-            # token since that fixes the common (rate-limit) case.
             envelope["error"] = (
                 "GitHub unauthenticated request returned no data (anon rate limit "
                 "or unprocessable query; set GITHUB_TOKEN or run gh auth login)"
@@ -534,17 +509,15 @@ def _search_outcome(item: dict, cutoff: str) -> dict[str, str]:
         if pr["merged_at"] is None:
             if closed_on:
                 return {"state": "closed_unmerged", "date": closed_on}
-            # A null describes the response. It cannot predict a future merge
-            # or establish whether the PR was open before a close/reopen.
             return {"state": "no_merge_recorded"}
     return {"state": "pull_request"}
 
 
 _SEARCH_BODY_PREAMBLE = re.compile(
-    r"[ \t]*\r?\n"  # Blank separator.
-    r"| {0,3}<!--[\s\S]*?-->"  # Complete HTML comment.
+    r"[ \t]*\r?\n"
+    r"| {0,3}<!--[\s\S]*?-->"
     r"| {0,3}(?:!\[[^\]\r\n]*\]\([^()\s]+\)|<img(?=[\s/>])[^<>]*>)"
-    r"[ \t]*(?:\r?\n|\Z)",  # Image on its own line.
+    r"[ \t]*(?:\r?\n|\Z)",
     re.IGNORECASE,
 )
 _BODY_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+([^\r\n]+)\r?\n", re.MULTILINE)
@@ -564,8 +537,6 @@ def _search_body_preview(body: str) -> str:
     if not rest.strip():
         return excerpt
 
-    # When the old excerpt showed only markup, prefer the author's description
-    # over an opening reference list. Keep references that were already visible.
     first = _BODY_HEADING.match(rest) if pos >= len(excerpt) else None
     if first and re.search(r"\breferences\b", first.group(1), re.IGNORECASE):
         following = _BODY_HEADING.search(rest, first.end(), len(excerpt))
@@ -575,9 +546,7 @@ def _search_body_preview(body: str) -> str:
             and not re.search(r"(?m)^ {0,3}(?:`{3}|~{3})", rest[:following.start()])
         ):
             rest = rest[following.end():].lstrip("\r\n") or rest
-    recovered = rest[:400]  # The existing normalized GitHub snippet budget.
-    # Another comment can close a generated review block or introduce more
-    # template instructions. That mixed block is not a plain source excerpt.
+    recovered = rest[:400]
     return excerpt if "<!--" in recovered else recovered
 
 
@@ -818,7 +787,6 @@ def _rank_issue_comments(data: Any, max_comments: int, as_of: Optional[str]) -> 
             comment["url"] = c["html_url"]
         comments.append(comment)
 
-    # Python's sort is stable, preserving API order for reaction-count ties.
     comments.sort(key=lambda comment: comment["score"], reverse=True)
     return comments[:max_comments]
 
@@ -959,10 +927,6 @@ def _is_bot_user(user: Any) -> bool:
     )
 
 
-# ---------------------------------------------------------------------------
-# Person-mode search: author-scoped queries, star enrichment, release notes
-# ---------------------------------------------------------------------------
-
 PERSON_DEPTH_LIMITS = {
     "quick": {"pr_pages": 1, "own_repos": 3, "external_repos": 5},
     "default": {"pr_pages": 1, "own_repos": 5, "external_repos": 10},
@@ -990,7 +954,6 @@ def _fetch_readme_snippet(repo: str, max_chars: int = 500) -> Optional[str]:
 
     if not raw:
         return None
-    # Try to break at a paragraph boundary
     if len(raw) <= max_chars:
         return raw
     cut = raw[:max_chars]
@@ -1052,7 +1015,6 @@ def _add_repo_details(
         preview = f" - {release['body'][:150]}" if release.get("body") else ""
         versions.append(f"  {release_label}: {release['name']} ({release['date']}){preview}")
     if as_of:
-        # Normalized snippets are truncated. Keep dated evidence ahead of a long live README.
         note = "  Descriptions, README and issue status are current at retrieval."
         observed = dates.parse_date(counts_observed_at)
         if observed:
@@ -1067,53 +1029,40 @@ def _add_repo_details(
 
 def _fetch_top_issues(
     repo: str, token: str, as_of: Optional[str] = None, *, failure_out: Optional[List[str]] = None,
-) -> Dict[str, Any]:
-    """Fetch top feature request (by reactions) and top complaint (by comments)."""
-    result: Dict[str, Any] = {}
-
-    # Top feature request: issues with enhancement label, sorted by reactions
-    issue_query = f"is:public repo:{repo} is:issue is:open"
+) -> list[str]:
+    """Describe each leading open issue once, using only its label and sort order."""
+    query = f"is:public repo:{repo} is:issue is:open"
     if as_of:
-        issue_query += f" created:<={as_of}"
-    feat_q = urllib.parse.quote(f"{issue_query} label:enhancement")
-    feat_url = f"{SEARCH_URL}?q={feat_q}&sort=reactions&order=desc&per_page=1"
-    feat_data = _fetch_json(feat_url, token=token, timeout=10, failure_out=failure_out)
-    if feat_data and feat_data.get("items"):
-        item = feat_data["items"][0]
-        result["top_feature_request"] = {
-            "title": item.get("title", ""),
-            "reactions": item.get("reactions", {}).get("total_count", 0) if isinstance(item.get("reactions"), dict) else 0,
-            "comments": item.get("comments") or 0,
-            "url": item.get("html_url", ""),
-        }
-    elif feat_data and feat_data.get("total_count", 0) == 0:
-        # No enhancement label; fall back to top issue by reactions
-        fallback_q = urllib.parse.quote(issue_query)
-        fallback_url = f"{SEARCH_URL}?q={fallback_q}&sort=reactions&order=desc&per_page=1"
-        fallback_data = _fetch_json(fallback_url, token=token, timeout=10, failure_out=failure_out)
-        if fallback_data and fallback_data.get("items"):
-            item = fallback_data["items"][0]
-            result["top_feature_request"] = {
-                "title": item.get("title", ""),
-                "reactions": item.get("reactions", {}).get("total_count", 0) if isinstance(item.get("reactions"), dict) else 0,
-                "comments": item.get("comments") or 0,
-                "url": item.get("html_url", ""),
-            }
+        query += f" created:<={as_of}"
 
-    # Top complaint: most-discussed open issue (by comments)
-    bug_q = urllib.parse.quote(issue_query)
-    bug_url = f"{SEARCH_URL}?q={bug_q}&sort=comments&order=desc&per_page=1"
-    bug_data = _fetch_json(bug_url, token=token, timeout=10, failure_out=failure_out)
-    if bug_data and bug_data.get("items"):
-        item = bug_data["items"][0]
-        result["top_complaint"] = {
-            "title": item.get("title", ""),
-            "reactions": item.get("reactions", {}).get("total_count", 0) if isinstance(item.get("reactions"), dict) else 0,
-            "comments": item.get("comments") or 0,
-            "url": item.get("html_url", ""),
-        }
+    def search(sort: str, qualifier: str = ""):
+        encoded = urllib.parse.quote(query + qualifier)
+        url = f"{SEARCH_URL}?q={encoded}&sort={sort}&order=desc&per_page=1"
+        return _fetch_json(url, token=token, timeout=10, failure_out=failure_out)
 
-    return result
+    reacted = search("reactions", " label:enhancement")
+    label = "enhancement, by reactions"
+    if _search_count(reacted) == 0:
+        reacted = search("reactions")
+        label = "by reactions"
+
+    lines = []
+    seen = set()
+    for basis, result in ((label, reacted), ("by comments", search("comments"))):
+        if not result or not result.get("items"):
+            continue
+        issue = result["items"][0]
+        key = issue.get("html_url") or issue.get("id")
+        if key and key in seen:
+            continue
+        seen.add(key)
+        reactions = issue.get("reactions")
+        count = reactions.get("total_count", 0) if isinstance(reactions, dict) else 0
+        lines.append(
+            f'  Open issue ({basis}): "{issue.get("title", "")}" '
+            f"({count} reactions, {issue.get('comments') or 0} comments)"
+        )
+    return lines
 
 
 def _is_public_repo(data: Any) -> bool:
@@ -1158,7 +1107,7 @@ def _fetch_repo_info(repo: str, token: str, *, failure_out: Optional[List[str]] 
 
 def _format_stars(n: int) -> str:
     """Format star count as human-readable (e.g., 349K, 2.9K, 42)."""
-    if n >= 999_500:  # rounds to 1000K otherwise
+    if n >= 999_500:
         return f"{n / 1_000_000:.1f}M"
     if n >= 1_000:
         return f"{n / 1_000:.0f}K" if n >= 10_000 else f"{n / 1_000:.1f}K"
@@ -1296,7 +1245,6 @@ def search_github_person(
     limits = PERSON_DEPTH_LIMITS.get(depth, PERSON_DEPTH_LIMITS["default"])
     _log(f"Person-mode search for @{username} (since {from_date})")
 
-    # Phase 1: PR velocity via search API
     as_of = dates.historical_cutoff(to_date)
     author_query = f"is:public author:{username} type:pr created:{from_date}..{to_date}"
     total_q = urllib.parse.quote(author_query)
@@ -1342,10 +1290,8 @@ def search_github_person(
     open_data = _fetch_json(f"{SEARCH_URL}?q={open_q}&per_page=1", token=resolved_token, timeout=20)
     open_count = _search_count(open_data)
 
-    # Sort repos by PR count (most active first)
     sorted_repos = sorted(repo_merges.items(), key=lambda x: x[1].count, reverse=True)
 
-    # Repository search supports sorting by stars before the per-page limit.
     repo_query = f"is:public user:{username}"
     if as_of:
         repo_query += f" created:<={as_of}"
@@ -1368,18 +1314,15 @@ def search_github_person(
                     **_repo_metadata(r, observed_at),
                 })
 
-    # Separate external repos from own repos
     external_repos = [
         (repo, group) for repo, group in sorted_repos
         if repo.split("/", 1)[0].casefold() != username.casefold()
     ]
     external_repos = external_repos[:limits["external_repos"]]
 
-    # Phase 4: Parallel enrichment (star counts, releases, READMEs, top issues)
     items: List[Dict[str, Any]] = []
     idx = 0
 
-    # Build velocity summary
     submitted_line = f"{total_prs} total PRs submitted" if total_prs is not None else ""
     if total_prs is not None and open_count is not None and open_count <= total_prs:
         submitted_line += f", {open_count} still open"
@@ -1428,21 +1371,17 @@ def search_github_person(
         },
     })
 
-    # Phase 5: Enrich external repos (parallel: star counts + releases)
     _log(f"Enriching {len(external_repos)} external repos + {len(own_repos_info)} own repos")
 
     with ThreadPoolExecutor(max_workers=8) as executor:
-        # External repo enrichment: stars + releases
         ext_futures = {}
         for repo, group in external_repos:
             ext_futures[executor.submit(_enrich_external_repo, repo, resolved_token, as_of)] = (repo, group)
 
-        # Own repo enrichment: README + releases + top issues
         own_futures = {}
         for own_repo in own_repos_info:
             own_futures[executor.submit(_enrich_own_repo, own_repo["full_name"], resolved_token, as_of)] = own_repo
 
-        # Collect external repo results
         for future in as_completed(ext_futures):
             repo, group = ext_futures[future]
             pr_count = group.count
@@ -1504,7 +1443,6 @@ def search_github_person(
                 },
             })
 
-        # Collect own repo results
         for future in as_completed(own_futures):
             own_repo = own_futures[future]
             try:
@@ -1521,18 +1459,12 @@ def search_github_person(
 
             readme = enrichment.get("readme")
             releases = enrichment.get("releases", [])
-            top_issues = enrichment.get("top_issues", {})
 
             snippet_parts = [f"Own project: {repo_name} ({stars_label}, {issues_label})"]
             if desc:
                 snippet_parts.append(f"  {desc}")
             _add_repo_details(snippet_parts, releases, readme, as_of=as_of, counts_observed_at=observed_at)
-            feat = top_issues.get("top_feature_request")
-            if feat:
-                snippet_parts.append(f"  Top feature request: \"{feat['title']}\" ({feat['reactions']} reactions, {feat['comments']} comments)")
-            complaint = top_issues.get("top_complaint")
-            if complaint:
-                snippet_parts.append(f"  Top complaint: \"{complaint['title']}\" ({complaint['comments']} comments)")
+            snippet_parts.extend(enrichment.get("top_issues", []))
 
             idx += 1
             items.append({
@@ -1559,8 +1491,6 @@ def search_github_person(
                 },
             })
 
-    # Popular projects often reach the same relevance cap. Worker completion
-    # order must not decide which project leads or displace the profile summary.
     items.sort(key=lambda item: (
         -item["relevance"],
         "velocity" not in item["metadata"]["labels"],
@@ -1748,10 +1678,6 @@ def _enrich_own_repo(
     return {"readme": readme, "releases": releases, "top_issues": top_issues}
 
 
-# ---------------------------------------------------------------------------
-# Project-mode search: fetch comprehensive data for specific repos
-# ---------------------------------------------------------------------------
-
 def _snapshot_date(releases: List[Dict[str, Any]], from_date: str, to_date: str) -> str:
     """Date for a live repo snapshot item (stars, issues, PRs read now).
 
@@ -1835,7 +1761,6 @@ def search_github_project(
 
             readme = enrichment.get("readme")
             releases = enrichment.get("releases", [])
-            top_issues = enrichment.get("top_issues", {})
 
             counts, stars_label, issues_label = _repo_card_counts(info)
             stars = counts.get("stars")
@@ -1850,12 +1775,7 @@ def search_github_project(
                 snippet_parts.append(f"  {desc}")
             _add_repo_details(snippet_parts, releases, readme, as_of=as_of,
                               counts_observed_at=observed_at, readme_limit=400)
-            feat = top_issues.get("top_feature_request")
-            if feat:
-                snippet_parts.append(f"  Top feature request: \"{feat['title']}\" ({feat['reactions']} reactions, {feat['comments']} comments)")
-            complaint = top_issues.get("top_complaint")
-            if complaint:
-                snippet_parts.append(f"  Top complaint: \"{complaint['title']}\" ({complaint['comments']} comments)")
+            snippet_parts.extend(enrichment.get("top_issues", []))
 
             items.append({
                 "id": f"GH{idx + 1}",
@@ -1898,10 +1818,6 @@ def _enrich_project_repo(repo: str, token: str, as_of: Optional[str] = None) -> 
     return {"info": info, **details, "failures": failures}
 
 
-# ---------------------------------------------------------------------------
-# Post-rerank star enrichment: annotate candidates with live star counts
-# ---------------------------------------------------------------------------
-
 _REPO_URL_PATTERN = re.compile(r"github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)")
 _SKIP_PATHS = {"topics", "search", "orgs", "settings", "features", "about", "pricing", "enterprise", "explore", "marketplace", "sponsors"}
 
@@ -1923,7 +1839,6 @@ def extract_repo_refs(candidates: List[Any]) -> List[str]:
             getattr(c, "url", "") or "",
             getattr(c, "title", "") or "",
         ]
-        # Also check evidence snippets if available
         evidence = getattr(c, "evidence", None)
         if evidence:
             texts.append(str(evidence))
@@ -1938,7 +1853,7 @@ def extract_repo_refs(candidates: List[Any]) -> List[str]:
                     continue
                 if repo not in seen:
                     seen.add(repo)
-                    repos.append(slug)  # preserve original case
+                    repos.append(slug)
     return repos
 
 
@@ -1970,7 +1885,6 @@ def enrich_candidates_with_stars(
 
     _log(f"Star enrichment: fetching {len(to_fetch)} repos")
 
-    # Parallel fetch star counts
     snapshots: dict[str, dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=min(8, len(to_fetch))) as executor:
         futures = {executor.submit(_fetch_repo_info, repo, resolved_token): repo for repo in to_fetch}
@@ -1999,7 +1913,6 @@ def apply_star_map(candidates: List[Any], star_map: Dict[str, Any]) -> int:
     """
     if not star_map:
         return 0
-    # Annotate candidates
     enriched_count = 0
     for c in candidates:
         texts = [getattr(c, "url", "") or "", getattr(c, "title", "") or ""]
@@ -2028,7 +1941,7 @@ def apply_star_map(candidates: List[Any], star_map: Dict[str, Any]) -> int:
             if hasattr(c, "evidence") and c.evidence and "(live:" not in c.evidence:
                 c.evidence = c.evidence + f" (live: {_format_stars(stars)} stars)"
             enriched_count += 1
-            break  # one annotation per candidate
+            break
 
     _log(f"Star enrichment: annotated {enriched_count} candidates")
     return enriched_count

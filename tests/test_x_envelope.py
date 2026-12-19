@@ -470,9 +470,7 @@ class TestRendering:
         assert "onerror" in md, "the text itself is preserved as evidence"
         assert "](javascript:" not in md
         assert "<!-- META:" not in md
-        html = html_render._promote_meta_marker(
-            html_render._wrap_engine_footer(html_render._markdown_to_html(md))
-        )
+        html = html_render._promote_meta_marker(html_render._markdown_to_html(md))
         assert "<img" not in html
         assert 'href="javascript:' not in html
         assert "&lt;img src=x onerror=alert(1)&gt;" in html

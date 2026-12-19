@@ -1,1 +1,0 @@
-Stop a short query token that appears mid-word in a hashtag (e.g. `ai` in `#mountains`) from being scored as a relevance match; concatenated hashtags like `#claudecode` still match by prefix or suffix.

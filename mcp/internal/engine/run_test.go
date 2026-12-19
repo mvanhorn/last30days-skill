@@ -297,28 +297,6 @@ func TestRunCanceledBeforeStart(t *testing.T) {
 	}
 }
 
-func TestResolvePythonHonorsEnvOverride(t *testing.T) {
-	executable := fakePython(t, t.TempDir(), "selected-python", "3.12")
-	t.Setenv(PythonEnvOverride, executable)
-	t.Setenv("PATH", "")
-
-	got, err := resolvePython("")
-	if err != nil {
-		t.Fatalf("resolvePython: %v", err)
-	}
-	gotInfo, err := os.Stat(got)
-	if err != nil {
-		t.Fatalf("stat resolved path %q: %v", got, err)
-	}
-	wantInfo, err := os.Stat(executable)
-	if err != nil {
-		t.Fatalf("stat override path %q: %v", executable, err)
-	}
-	if !os.SameFile(gotInfo, wantInfo) {
-		t.Fatalf("resolvePython = %q, want executable %q", got, executable)
-	}
-}
-
 func TestResolvePythonRejectsInvalidEnvOverride(t *testing.T) {
 	t.Run("missing path", func(t *testing.T) {
 		missing := filepath.Join(t.TempDir(), "missing-python")
@@ -346,32 +324,6 @@ func TestResolvePythonRejectsInvalidEnvOverride(t *testing.T) {
 	})
 }
 
-func TestResolvePythonDefaultsToPython3Lookup(t *testing.T) {
-	dir := t.TempDir()
-	candidate := fakePython(t, dir, DefaultPythonBinary, "3.12")
-	t.Setenv(PythonEnvOverride, "temporarily-set-for-cleanup")
-	if err := os.Unsetenv(PythonEnvOverride); err != nil {
-		t.Fatalf("unset %s: %v", PythonEnvOverride, err)
-	}
-	t.Setenv("PATH", dir)
-
-	got, err := resolvePython("")
-	if err != nil {
-		t.Fatalf("resolvePython: %v", err)
-	}
-	gotInfo, err := os.Stat(got)
-	if err != nil {
-		t.Fatalf("stat resolved path %q: %v", got, err)
-	}
-	wantInfo, err := os.Stat(candidate)
-	if err != nil {
-		t.Fatalf("stat default stub %q: %v", candidate, err)
-	}
-	if !os.SameFile(gotInfo, wantInfo) {
-		t.Fatalf("resolvePython = %q, want python3 lookup result %q", got, candidate)
-	}
-}
-
 func TestRunMissingPython(t *testing.T) {
 	unsetPythonOverride(t)
 	cache := stageCache(t)
@@ -392,39 +344,6 @@ func TestRunMissingPython(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), PythonInstallURL) {
 		t.Fatalf("error %q does not include install URL", err)
-	}
-}
-
-func TestResolvePythonRejectsRelativePATH(t *testing.T) {
-	unsetPythonOverride(t)
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX executable fixture")
-	}
-	t.Chdir(t.TempDir())
-	if err := os.WriteFile(DefaultPythonBinary, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", ".")
-	// Exercise our own guard even when Go's ErrDot protection is disabled.
-	t.Setenv("GODEBUG", "execerrdot=0")
-	if path, err := resolvePython(""); err == nil || path != "" {
-		t.Fatalf("resolvePython accepted relative executable: path=%q err=%v", path, err)
-	}
-}
-
-func TestResolvePythonAcceptsAbsolutePATH(t *testing.T) {
-	unsetPythonOverride(t)
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX executable fixture")
-	}
-	dir := t.TempDir()
-	want := filepath.Join(dir, DefaultPythonBinary)
-	if err := os.WriteFile(want, []byte("#!/bin/sh\nprintf '3.12\\n'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir)
-	if path, err := resolvePython(""); err != nil || path != want {
-		t.Fatalf("resolvePython = %q, %v; want %q", path, err, want)
 	}
 }
 

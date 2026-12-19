@@ -10,6 +10,9 @@
   <a href="https://github.com/mvanhorn/last30days-skill">
     <img src="https://img.shields.io/badge/%231-Repository%20Of%20The%20Day-6f42c1?style=for-the-badge&logo=github&label=GITHUB%20TRENDING" alt="GitHub Trending 单日排名第一的仓库" />
   </a>
+  <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
+    <img src="https://img.shields.io/github/stars/mvanhorn/last30days-skill?style=for-the-badge&logo=github&label=STARS&color=f59e0b" alt="GitHub Stars" />
+  </a>
   <br/>
   <a href="https://trendshift.io/repositories/21997" target="_blank">
     <img src="https://trendshift.io/api/badge/repositories/21997" alt="mvanhorn/last30days-skill | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/>
@@ -22,7 +25,7 @@
 
 **排名第一的智能体社交搜索引擎 — 按赞同票、点赞、播放量和真金白银评分，而不是由编辑决定。**
 
-本文档对应当前的 v4 流水线。运行时 Skill 规范位于 [skills/last30days/SKILL.md](skills/last30days/SKILL.md)，最新命令与配置行为以该文件为准。
+本文档对应当前的 v5 流水线。运行时 Skill 规范位于 [skills/last30days/SKILL.md](skills/last30days/SKILL.md)，最新命令与配置行为以该文件为准。
 
 **Claude Code（推荐——通过 marketplace 自动更新）：**
 
@@ -83,7 +86,7 @@ Google 聚合编辑选出的内容，`/last30days` 搜索真实的人。
 | **arXiv** | 热点背后的论文。免费查找时间窗口内的新研究，无需 API 密钥。当 PATH 中存在 `arxiv-pp-cli` 时自动启用（首次配置会安装）。 |
 | **Techmeme** | 科技新闻的编辑视角，并按你设定的 30 天窗口筛选。免费且无需 API 密钥。当 PATH 中存在 `techmeme-pp-cli` 时自动启用（首次配置会安装）。 |
 | **Yahoo Finance** | 市场对一家公司的看法。显示 30 天窗口内的股价涨跌，美股上市公司还会对比标普 500。免费且无需 API 密钥。当主题是上市公司或其掌舵人，且 PATH 中存在 `yahoo-finance-pp-cli` 时显示（首次配置会安装）。 |
-| **LinkedIn** | 职业领域的信号。搜索帖子和文章，其中文章被视为高价值信号。 |
+| **LinkedIn** | 职业领域的信号。搜索帖子和文章，其中文章被视为高价值信号。有 treg 密钥时默认开启。 |
 | **Meta Ads** | 品牌花钱在说什么。本月新投放的 Meta 广告创意，包含文案、优惠码和语音转写。 |
 | **StockTwits** | 交易者情绪。当主题是股票代码或加密货币时自动启用。 |
 | **Threads** | 后 Twitter 时代的文字内容层，汇集创作者和品牌的讨论。 |
@@ -91,17 +94,17 @@ Google 聚合编辑选出的内容，`/last30days` 搜索真实的人。
 | **小红书（RED）** | 来自中国生活方式、产品和创作者的信号。当本机运行已登录的 x-mcp 浏览器插件或 `xiaohongshu-mcp` 服务时，通过 `--search xhs` 显式启用。 |
 | **Juejin** | 稀土掘金上关于新发布内容的中文开发者文章，按点赞、评论、收藏和浏览量排序。通过 `--search juejin` 或 `INCLUDE_SOURCES=juejin` 按需启用。免费，无需 API 密钥。 |
 | **V2EX** | 中文开发者论坛：热门节点中的主题与回复。通过 `--search v2ex` 或 `INCLUDE_SOURCES=v2ex` 按需启用。免费，无需 API 密钥。 |
-| **Bilibili** | 哔哩哔哩视频分享平台。按点赞、评论、收藏和浏览量排序，免费无需 API 密钥。启用 `--search bilibili` 或 `INCLUDE_SOURCES=bilibili`。 |
-| **Douyin** | 抖音短视频平台（抖音）。搜索短视频，免费无需 API 密钥。启用 `--search douyin` 或 `INCLUDE_SOURCES=douyin`。 |
-| **Weibo** | 微博微博客平台。搜索微博帖子，免费无需 API 密钥。启用 `--search weibo` 或 `INCLUDE_SOURCES=weibo`。 |
-| **Zhihu** | 知乎问答平台。搜索问题、文章和回答，免费无需 API 密钥。启用 `--search zhihu` 或 `INCLUDE_SOURCES=zhihu`。 |
+| **Bilibili** | 视频. 按需启用，无需 API 密钥 · `--search bilibili` / `INCLUDE_SOURCES=bilibili` |
+| **Douyin** | 通过 DuckDuckGo 和 Startpage 搜索短视频. 按需启用，无需 API 密钥 · `--search douyin` / `INCLUDE_SOURCES=douyin` |
+| **Weibo** | 微博帖子. 按需启用，无需 API 密钥 · `--search weibo` / `INCLUDE_SOURCES=weibo` |
+| **Zhihu** | 问题、回答和文章. 按需启用，无需 API 密钥 · `--search zhihu` / `INCLUDE_SOURCES=zhihu` |
 | **Bluesky** | 去中心化的社交内容层，搜索 Twitter 用户迁移后产生的 AT Protocol 帖子。 |
 | **Perplexity** | 受控 Agent API 综合结果、OpenRouter Sonar 回退、原始 Search API 数据和显式 Deep Research。 |
 | **DEV Community（dev.to）** | 通过无需密钥的公共 API 搜索开发者文章和热门评论。通过 `--devto-tags`、`--search devto` 或 `INCLUDE_SOURCES=devto` 按需启用。 |
 | **Truth Social** | 使用 `TRUTHSOCIAL_TOKEN` 搜索帖子；配置认证信息后可用。 |
 | **Telegram** | 指定公开频道的帖子。按需启用，需要 `SCRAPECREATORS_API_KEY` 和频道列表。不提供关键词发现。 |
 | **Trustpilot** | 企业 TrustScore、评价数量和客户反馈的 AI 摘要。按需启用，需要 PATH 中的 `trustpilot-pp-cli` 和可用会话。 |
-| **Amazon** | 商品评分、价格和客户评价。按需启用，需要已认证的 `brightdata` CLI，并消耗你的 Bright Data 额度。 |
+| **Amazon** | 商品评分、价格和客户评价。有 treg 密钥时，商品和购物类问题会查询 amazon.com；其他站点需要已认证的 `brightdata` CLI，并消耗你的 Bright Data 额度。 |
 | **DripStack** | 通过无需密钥的公共 API 搜索金融通讯和分析师文章。通过 `--search dripstack` 或 `INCLUDE_SOURCES=dripstack` 按需启用。 |
 | **招聘 / 职位页面** | 公司正在招聘什么，直接读取其自己的招聘页面（Workday、Apple、Amazon、Google、Microsoft、Netflix、Oracle 等）。公司类研究会自动读取，暗示尚未公布内容的职位会成为 Jobs Page Secret Signals。也可通过 `--hiring-signals`、`--search jobs` 或研究计划选择。 |
 | **专利** | 公司新公布的美国专利申请，作为它在产品发布前正在做什么的证据。免费，无需 API 密钥。当你的主题是一家公司时出现。只有当某项申请不符合该公司一贯风格，或描述了它尚未发布或公布的东西时，才会成为 Patent Secret Signal。 |
@@ -133,6 +136,15 @@ Google 聚合编辑选出的内容，`/last30days` 搜索真实的人。
 **快速学习。** `/last30days Nano Banana Pro prompting`——JSON 结构化提示词正在取代标签堆砌；@pictsbyai 的嵌套格式能避免“概念串色”；以编辑为先的工作流优于反复重新生成。随后，它会严格依据社区验证有效的方法，为你写出一条可用于生产的提示词。
 
 ## 最近更新
+
+v5 为两件事而做：买东西之前先查清这个商品，开会之前先了解对方和他的公司。新增的证据来自 Amazon 评价和 LinkedIn，通过 treg 读取：
+
+- 买之前：问一个商品，报告会在 Reddit、YouTube 和 TikTok 的讨论之外，加上 Amazon (amazon.com) 的评分、价格和文字评价。
+- 开会之前：人物调研（`--employer`、`--linkedin` 或 `--email`）会读取此人的 LinkedIn 资料、任职经历和近期帖子，并和其公司的动态放在一起。
+- 只需登录一次：首次设置会在 ScrapeCreators 步骤之后提供 `treg login --github --source last30days`（用 GitHub 登录）。有了这个密钥，LinkedIn 默认开启，Amazon 只在商品和购物类问题上运行。
+- 费用：调用从你的 treg 团队余额中扣费。按目录价格大约为：LinkedIn 人物查找每次 $0.001-0.004，LinkedIn 帖子搜索每次 $0.002-0.004，Amazon 商品搜索每次 $0.0135，评价拉取每次 $0.00015。$10 大约够 2,500 次人物查找，或 650-700 次默认深度的 Amazon 查询（一次搜索加三次评价拉取）。
+- 已经有 treg 密钥：v5 第一次运行时会询问一次。答案以 `TREG_DISCLOSURE`（`accepted` 或 `declined`）保存在 `~/.config/last30days/.env` 中，改这一行即可更改。拒绝则保持 v4 的行为。
+- 升级之前：`EXCLUDE_SOURCES=linkedin` 现在会停止所有关于人物的 LinkedIn 读取，包括 Deepline 查找。
 
 v4 能在公司公布之前读出它在做什么，也让每份报告更便于引用：
 
@@ -296,6 +308,7 @@ Reddit（含评论）、Hacker News、Polymarket 和 GitHub 无需任何配置�
 | YouTube | `brew install yt-dlp` | 免费 |
 | Bluesky | 来自 bsky.app 的应用密码 | 免费 |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + YouTube 评论 | ScrapeCreators 密钥 | 前 10,000 次调用免费，之后按量付费 |
+| LinkedIn（帖子和人物）+ Amazon 评价（amazon.com） | treg 密钥：首次设置会提供 `treg login --github --source last30days` | 按次从你的 treg 团队余额扣费：LinkedIn 查找或搜索每次约 $0.001-0.004，Amazon 搜索每次 $0.0135，评价拉取每次 $0.00015 |
 | 无密钥的 TikTok（Instagram 覆盖有限） | `yt-dlp`，未设置 ScrapeCreators 密钥时使用；结果较少，不含评论 | 免费 |
 | 小红书（RED） | 运行已登录的 x-mcp 浏览器插件或 `xiaohongshu-mcp` 服务，并在单次运行中通过 `--search xhs` 启用，或在 `.env` 中设置 `INCLUDE_SOURCES=xiaohongshu`；last30days 会依次自动探测 `http://localhost:18060` 和 `http://host.docker.internal:18060`，也可通过 `XIAOHONGSHU_API_BASE` 指定自定义地址 | last30days 不需要 API 密钥；依赖本地浏览器会话服务 |
 | DripStack（付费金融通讯） | 每次运行通过 `--search dripstack` 启用，或在 `.env` 中设置 `INCLUDE_SOURCES=dripstack` | 无需密钥；公共搜索 API 免费 |
@@ -380,11 +393,17 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 默认情况下，工具完全在本机运行——除了你调用的搜索 API（Reddit、ScrapeCreators 等），不会向外部发送任何数据。
 
+**treg。** 有 treg 密钥时，treg（`treg.to`）会收到你的搜索查询，人物调研时还会收到人名、雇主和 LinkedIn 账号名。调用从你的 treg 团队余额中扣费。在 `~/.config/last30days/.env` 中设置 `TREG_DISCLOSURE=declined` 后，LinkedIn 和 Amazon 只在明确启用时运行；`EXCLUDE_SOURCES=linkedin,amazon` 可以同时关闭两者。
+
 **重排序（Reranking）。** 在默认的 `auto` 模式下，引擎会使用可用的凭据选择推理提供商。这包括从 shell 继承的密钥（`OPENAI_API_KEY`、`XAI_API_KEY`、`OPENROUTER_API_KEY`、`GOOGLE_API_KEY`、`GEMINI_API_KEY` 或 `GOOGLE_GENAI_API_KEY`），即使这些密钥是为其他工具设置的。如果选中了某个提供商，引擎会将您的研究主题和初筛后的内容片段发送给该提供商进行相关性评分。当没有可用的推理提供商时，评分会保留在本地。有关选择顺序以及如何保持本地重排序的方法，请参阅 [推理提供商优先级](CONFIGURATION.md#reasoning-provider-priority)。
 
 **本地存储。** 设置 `LAST30DAYS_STORE=1` 后，研究结果会保存到实际使用的保存目录内名为 `research.db` 的本地 SQLite 数据库中（`--save-dir` 优先于 `LAST30DAYS_MEMORY_DIR`）。如果没有使用保存目录，数据库位于 `~/.local/share/last30days/research.db`。启用存储不会将该数据库上传到远程服务。保留期限与清理方法详见 [CONFIGURATION.md](CONFIGURATION.md#--store-flag)，其中包括删除前停止所有使用该数据库的进程。
 
+**GitHub Star 检查。** 符合条件的交互运行会从首次运行起在 `~/.config/last30days/star-prompt.json` 中记录本地计数。在跨 2 天以上达到第 5 次及以上运行时，如果 `gh` 已登录个人 `github.com` 账号，引擎会执行一次只读 `GET /user/starred/mvanhorn/last30days-skill` 检查（不发送任何主题或研究数据）以跳过已点 Star 的账号；否则仅显示一次仓库链接。通过 `--star-repo` 点 Star 仅在用户明确确认后执行。设置 `LAST30DAYS_NO_STAR_PROMPT=1`、`DO_NOT_TRACK=1` 或运行 `--dismiss-star-prompt` 可完全关闭。
+
 ## Star 历史
+
+如果 `/last30days` 帮你省下了大量调研时间，欢迎在 <a href="https://github.com/mvanhorn/last30days-skill/stargazers">GitHub 上点个 Star</a>，让更多开发者发现它。
 
 <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
   <picture>

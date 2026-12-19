@@ -50,13 +50,10 @@ from . import log
 
 X_COOKIE_NAMES = ("auth_token", "ct0")
 _BASE_DEBUG_PORT = 9222
-# The last30days extras NUX convention port: the agent launches the throwaway
-# login Chrome with SAND_CHROME_REMOTE_DEBUG_PORT=18800 so this lookup finds it.
-# NOT box-chrome's built-in default (which is 9222 + the X display number).
 _BOX_CHROME_PORT = 18800
 
-_HTTP_TIMEOUT = 1.5      # /json and /json/version fetches
-_WS_TIMEOUT = 3.0        # websocket exchange
+_HTTP_TIMEOUT = 1.5
+_WS_TIMEOUT = 3.0
 _MAX_HTTP_JSON_BYTES = 4 * 1024 * 1024
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 _WS_TARGET_RE = re.compile(r"/[A-Za-z0-9._~:/?\[\]@!$&'()*+,;=%-]+")
@@ -295,9 +292,6 @@ class _WSConn:
 
     @classmethod
     def connect(cls, ws_url: str, timeout: float) -> Optional["_WSConn"]:
-        # Plaintext loopback ws:// only. A wss:// URL would need real TLS;
-        # refuse non-ws, non-loopback, malformed, or control-char URLs before
-        # opening any socket.
         parsed = _parse_cdp_url(ws_url, allowed_schemes=("ws",), allow_implicit_http=False)
         if parsed is None:
             return None
@@ -341,7 +335,7 @@ class _WSConn:
                 return None
             self._buf += chunk
         head, _, rest = self._buf.partition(b"\r\n\r\n")
-        self._buf = rest  # any bytes after the header belong to the frame stream
+        self._buf = rest
         return head
 
     def send_text(self, payload: bytes) -> bool:
@@ -436,9 +430,6 @@ def _get_all_cookies(ws_url: str) -> Optional[List[Dict[str, Any]]]:
         conn.close()
 
 
-# Registrable X hosts we accept cookies from, in preference order. Matched
-# EXACTLY after stripping a single leading dot (never endswith), so a lookalike
-# like ``notx.com`` is not treated as x.com and cannot contribute a cookie.
 _ALLOWED_X_HOSTS = ("x.com", "twitter.com")
 
 
@@ -485,7 +476,6 @@ def _pair_from_cookies(cookies: List[Dict[str, Any]]) -> Dict[str, str]:
     pair, a single scope's partial is returned for the caller's incomplete-pair
     log — never a cross-scope mix.
     """
-    # scopes[host][(path, partition)] -> {name: value}
     scopes: Dict[str, Dict[tuple, Dict[str, str]]] = {host: {} for host in _ALLOWED_X_HOSTS}
     for cookie in cookies:
         if not isinstance(cookie, dict):
@@ -502,12 +492,10 @@ def _pair_from_cookies(cookies: List[Dict[str, Any]]) -> Dict[str, str]:
             path = "/"
         scope_key = (path, _canonical_partition(cookie.get("partitionKey")))
         jar = scopes[host].setdefault(scope_key, {})
-        # First value WITHIN this scope only — never across scopes.
         jar.setdefault(name, value)
 
     def _scope_rank(item: tuple) -> tuple:
         (path, partition), _jar = item
-        # unpartitioned (None) before partitioned; path "/" before others.
         return (partition is not None, path != "/", path)
 
     for host in _ALLOWED_X_HOSTS:
@@ -560,9 +548,6 @@ def read_x_cookies(config: Optional[Dict[str, Any]] = None) -> Optional[Dict[str
         return None
 
     for base in candidate_endpoints(config):
-        # Plaintext loopback http:// and ws:// only. Defense in depth even if
-        # candidate_endpoints is overridden: refuse TLS, remote hosts, userinfo,
-        # fragments, invalid ports, or control characters before any network I/O.
         parsed = _parse_cdp_url(
             base,
             allowed_schemes=("http", "ws"),
@@ -574,8 +559,6 @@ def read_x_cookies(config: Optional[Dict[str, Any]] = None) -> Optional[Dict[str
             continue
         scheme, host, port, target = parsed
         netloc = _format_netloc(host, port)
-        # ws:// endpoints (rare, explicit) connect directly; http bases are
-        # validated as Chrome and asked for a page target.
         if scheme == "ws":
             ws_url = f"ws://{netloc}{target}"
         else:

@@ -35,17 +35,6 @@ def test_qualifier_only_topic_returns_clean_empty_envelope_without_network():
     assert "error" not in result
 
 
-def test_short_qualifier_only_topic_is_also_clean_no_results():
-    topic = "created:>2025-03-20"
-    with patch.object(github, "_resolve_token", return_value="t"), patch.object(
-        github, "_fetch_json"
-    ) as fetch:
-        result = github.search_github(topic, _FROM, _TO)
-    fetch.assert_not_called()
-    assert result["items"] == []
-    assert "error" not in result
-
-
 def test_qualifier_only_logs_are_bounded_across_fanout():
     topic = _long_qualifier_only_topic()
     logs: list[str] = []

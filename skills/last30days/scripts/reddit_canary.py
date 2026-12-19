@@ -53,15 +53,13 @@ import urllib.request
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterable, Optional
+from typing import Any, Callable, Iterable, Literal, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lib import env, http, reddit_arctic, reddit_discover, reddit_health, reddit_hydrate, web_search_keyless  # noqa: E402
 from lib.reddit_refs import ARCTIC, ARCTIC_PENDING, ThreadRef, canonical_thread  # noqa: E402
 
-# The canary measures the free floor only: no config file (so no saved key,
-# Reddit consent or browser setting), no Keychain key, no session, no SC key.
 CLEAN_ENV = {
     "LAST30DAYS_CONFIG_DIR": "",
     "LAST30DAYS_SKIP_KEYCHAIN": "1",
@@ -76,22 +74,14 @@ def clean_environment() -> None:
     os.environ.update(CLEAN_ENV)
     for key in DROPPED_ENV:
         os.environ.pop(key, None)
-    # env resolved its config dir at import; no config file from here on, so
-    # the path-health cache is not read or written either.
-    env.CONFIG_DIR = None
-    env.CONFIG_FILE = None
+    env.disable_config_files()
 
 TOPICS = ("Claude Code", "Steam Deck")
-# Settled threads the archive has held for a long time. A lookup that finds
-# none of them means the archive or its answer shape changed.
 KNOWN_THREAD_IDS = (reddit_health.PROBE_THREAD_ID, "1j1y38t", "1j1w6ar", "1j1oqnu")
 RUNGS = web_search_keyless.RUNGS
 RESULTS_PER_PAGE = reddit_discover.RESULTS_PER_QUERY
 FRESHNESS = "month"
-# A run more than this long after the previous one starts a fresh streak.
 CONSECUTIVE_WINDOW_HOURS = 48
-# A no-rung-served streak this old spans two daily runs: the canary fails.
-# Same-day reruns (workflow_dispatch) never reach it.
 STREAK_FAIL_HOURS = 20
 REQUEST_TIMEOUT = 20
 PAUSE_SECONDS = 2.0
@@ -101,11 +91,7 @@ CHALLENGED = "challenged"
 PARSER_BROKE = "parser-broke"
 DOWN = "down"
 
-# Generic captcha wording a results page has only when it is a challenge. The
-# engine's per-rung challenge markers are checked first.
 _GENERIC_CHALLENGE_MARKERS = ("captcha",)
-# A rung's own "nothing found" page: parsed fine, just no results. DuckDuckGo
-# serves it for many month-filtered site: queries.
 _NO_RESULTS_MARKERS = {"ddg": ("no-results__message",)}
 
 Fetch = Callable[[str, str], tuple[Optional[int], str]]
@@ -115,7 +101,7 @@ HydrateFn = Callable[..., Any]
 @dataclass
 class Check:
     name: str
-    kind: str  # "rung", "hydrate" or "arctic"
+    kind: Literal["rung", "hydrate", "arctic"]
     state: str
     status: Optional[int] = None
     results: int = 0
@@ -194,7 +180,7 @@ def check_rung(rung: str, topic: str, fetch: Fetch) -> Check:
     if status is not None and 200 <= status < 300:
         try:
             items = web_search_keyless.parse_rung(rung, text, RESULTS_PER_PAGE)
-        except Exception as exc:  # a parser crash is a parser break
+        except Exception as exc:
             return Check(f"{rung}: {topic}", "rung", PARSER_BROKE, status, 0, f"parser raised {type(exc).__name__}")
     refs: dict[str, ThreadRef] = {}
     for item in items:
@@ -228,14 +214,8 @@ def check_hydration(topic: str, refs: list[ThreadRef], hydrate: HydrateFn) -> Op
     failures = getattr(result, "comment_failures", 0)
     throttles = getattr(result, "comment_throttles", 0)
     if state == OK and failures and not getattr(result, "comment_fills", 0):
-        # Post lookups worked but every comment-tree request failed. All of
-        # them slow-downs is a challenge; any other failure means the comments
-        # endpoint is out. An empty tree is not a failure.
         state = CHALLENGED if throttles >= failures else DOWN
     if state == OK and filled == 0:
-        # Discovery found recent threads but Arctic Shift hydrated none of
-        # them (e.g. an ingestion stall returning empty data while old
-        # KNOWN_THREAD_IDS still resolve). Treat total recent miss as down.
         state = DOWN
     note = f"{filled} of {len(refs)} threads from arctic, {comments} comments"
     if failures:

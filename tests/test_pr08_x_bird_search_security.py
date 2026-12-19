@@ -152,9 +152,7 @@ class TestHigh140EnvelopeAndNormalizeSanitization:
             )
         md = render.render_compact(report)
         assert "<!-- META: spoofed" not in md
-        promoted = html_render._promote_meta_marker(
-            html_render._wrap_engine_footer(html_render._markdown_to_html(md))
-        )
+        promoted = html_render._promote_meta_marker(html_render._markdown_to_html(md))
         assert '<div class="meta">spoofed</div>' not in promoted
 
     @pytest.mark.parametrize(

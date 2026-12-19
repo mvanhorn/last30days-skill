@@ -859,3 +859,80 @@ def test_preflight_discloses_native_core_auto_install_when_missing(tmp_path: Pat
     assert cli.main() == 0
     py_payload = json.loads(capsys.readouterr().out)
     assert not any(w.get("kind") == "native_core_on_first_run" for w in py_payload["conditional_writes"])
+
+
+def test_shutdown_kills_worker_without_deadlocking_when_lock_held(monkeypatch):
+    import threading
+
+    rust_accel.shutdown()
+    fake_proc = mock.MagicMock()
+    terminated: list[tuple[object, bool]] = []
+    monkeypatch.setattr(
+        rust_accel._POOL,
+        "_terminate_proc",
+        lambda proc, *, force=False: terminated.append((proc, force)),
+    )
+
+    locked = threading.Event()
+    release = threading.Event()
+
+    def hold_lock() -> None:
+        with rust_accel._POOL._lock:
+            locked.set()
+            release.wait(timeout=5.0)
+
+    rust_accel._POOL._proc = fake_proc
+    holder = threading.Thread(target=hold_lock)
+    holder.start()
+    try:
+        assert locked.wait(timeout=2.0)
+        start = time.monotonic()
+        rust_accel.shutdown()
+        elapsed = time.monotonic() - start
+        assert elapsed < 1.5
+        assert terminated == [(fake_proc, True)]
+    finally:
+        release.set()
+        holder.join(timeout=2.0)
+        rust_accel._POOL._proc = None
+
+
+def test_ensure_started_locked_drops_parent_handle_after_fork_without_terminating(monkeypatch):
+    import subprocess
+
+    pool = rust_accel._WorkerPool()
+    parent_proc = mock.MagicMock()
+    parent_pid = pool._pid
+    pool._proc = parent_proc
+    pool._bin_path = "/fake/last30days-core"
+    pool._disabled_for_bin = "/fake/last30days-core"
+    pool._verified_bin = "/fake/last30days-core"
+    pool._last_error = "stale"
+    pool._read_buf.extend(b"buffered")
+
+    terminated: list[object] = []
+    monkeypatch.setattr(
+        pool,
+        "_terminate_proc",
+        lambda proc, *, force=False: terminated.append(proc),
+    )
+    monkeypatch.setattr(os, "getpid", lambda: parent_pid + 1)
+    monkeypatch.setattr(
+        subprocess,
+        "Popen",
+        mock.MagicMock(side_effect=RuntimeError("stop-before-spawn")),
+    )
+
+    with pytest.raises(RuntimeError, match="stop-before-spawn"):
+        pool._ensure_started_locked("/fake/last30days-core", timeout=1.0)
+
+    assert parent_proc not in terminated
+    parent_proc.terminate.assert_not_called()
+    parent_proc.kill.assert_not_called()
+    assert pool._proc is None
+    assert pool._pid == parent_pid + 1
+    assert pool._bin_path is None
+    assert pool._disabled_for_bin is None
+    assert pool._verified_bin is None
+    assert pool._last_error is None
+    assert pool._read_buf == bytearray()
