@@ -73,6 +73,22 @@ TIER_BY_STATUS = {
 }
 
 
+def test_remote_yt_dlp_route_does_not_require_a_local_probe(monkeypatch):
+    key = "LAST30DAYS_YOUTUBE_SSH_HOST"
+    monkeypatch.delenv(key, raising=False)
+    config = {key: "remote-media"}
+    monkeypatch.setattr(doctor, "_probeable_sources", lambda: ("youtube", "podcasts"))
+    with mock.patch.object(health, "probe_dependency", side_effect=_probe_dep()) as probe:
+        record = doctor._youtube_record(config)
+        assert record["status"] == health.OK
+        assert "remote-media" in record["note"]
+        assert "unverified" in record["note"]
+        assert doctor._probe_sources(config, 1) == {}
+        probe.assert_not_called()
+        assert doctor._config_fingerprint(config) != doctor._config_fingerprint({})
+        assert doctor._youtube_record({key: "-invalid"})["status"] != health.OK
+
+
 def _probe_dep(status_map=None, default_status=health.MISSING):
     """Fake health.probe_dependency honoring a per-name status map."""
     status_map = status_map or {}

@@ -1991,6 +1991,12 @@ def x_pending_browser_auth(config: dict[str, Any], local_only: bool = False) -> 
     return False
 
 
+def youtube_ssh_host(config: dict[str, Any]) -> str | None:
+    from . import youtube_yt
+    with youtube_yt.ssh_host_scope(config.get("LAST30DAYS_YOUTUBE_SSH_HOST")):
+        return youtube_yt._ytdlp_ssh_host()
+
+
 def is_ytdlp_available() -> bool:
     """Check if yt-dlp is installed for YouTube search."""
     from . import youtube_yt
@@ -2015,7 +2021,7 @@ def is_youtube_comments_available(
     if 'youtube_comments' in _parse_exclude_sources(config):
         return False
     if ytdlp_installed is None:
-        ytdlp_installed = is_ytdlp_available()
+        ytdlp_installed = bool(youtube_ssh_host(config)) or is_ytdlp_available()
     if ytdlp_installed:
         return True
     if not is_youtube_sc_available(config):

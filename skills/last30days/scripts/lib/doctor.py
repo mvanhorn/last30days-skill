@@ -747,6 +747,9 @@ def _youtube_record(config):
     if record["status"] != health.OK:
         return record
     notes: List[str] = []
+    ssh_host = env.youtube_ssh_host(config)
+    if ssh_host:
+        notes.append(f"via SSH host {ssh_host} (remote availability unverified)")
     if not env.is_youtube_comments_available(config) and not _is_excluded(
         "youtube_comments", env.exclude_sources(config)
     ):
@@ -770,18 +773,14 @@ def _youtube_record(config):
 
 def _podcasts_record(config):
     """Long-form YouTube podcast search (strictly yt-dlp, no ScrapeCreators fallback)."""
-    from . import youtube_yt
-
     requires = "yt-dlp on the agent-subprocess PATH (or LAST30DAYS_YOUTUBE_SSH_HOST)"
-    raw_ssh = (config or {}).get("LAST30DAYS_YOUTUBE_SSH_HOST")
-    with youtube_yt.ssh_host_scope(raw_ssh):
-        ssh_host = youtube_yt._ytdlp_ssh_host()
+    ssh_host = env.youtube_ssh_host(config)
     if ssh_host:
         return _record(
             status=health.OK,
             detail=f"via SSH host {ssh_host}",
             requires=requires,
-            note="long-form YouTube podcast search via remote yt-dlp",
+            note="long-form YouTube podcast search via remote yt-dlp (remote availability unverified)",
         )
     probe = health.probe_dependency("yt-dlp")
     if probe.ok:
@@ -1079,6 +1078,8 @@ def _cli_not_needed(source: str, config) -> bool:
     a required-CLI record nor a probe that would read the source as broken.
     That holds too while treg waits only on consent.
     """
+    if source in {"youtube", "podcasts"}:
+        return bool(env.youtube_ssh_host(config))
     if source != "amazon":
         return False
     if _amazon_on_treg(config):
@@ -2557,6 +2558,7 @@ def _config_fingerprint(config: Dict[str, Any]) -> str:
         "threads_country": _cfg_or_env("LAST30DAYS_THREADS_TRENDS_COUNTRY"),
         "trustpilot_no_browser": _cfg_or_env(trustpilot.NO_BROWSER_ENV),
         "telegram_sources": _cfg_or_env("TELEGRAM_SOURCES"),
+        "youtube_ssh_host": env.youtube_ssh_host(config),
         "xiaohongshu_api_base": str(config.get("XIAOHONGSHU_API_BASE") or ""),
         "native_search": _cfg_or_env("LAST30DAYS_NATIVE_SEARCH"),
         "claudecode": _cfg_or_env("CLAUDECODE"),
