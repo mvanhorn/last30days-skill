@@ -1,1 +1,0 @@
-Set `LAST30DAYS_SEARXNG_FIRST=1` to try your SearXNG instance first in keyless web search. The engine now uses publication dates when available and omits relative time filters for historical searches.

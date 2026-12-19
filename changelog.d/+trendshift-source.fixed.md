@@ -1,1 +1,0 @@
-Trendshift now fetches the current listing for ordinary research windows, reports unavailable snapshots and fetch failures as source failures, and does not mislabel live rankings as historical evidence.

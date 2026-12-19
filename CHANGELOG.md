@@ -9,6 +9,56 @@ This project uses [towncrier](https://towncrier.readthedocs.io/). Upcoming notes
 
 <!-- towncrier release notes start -->
 
+## [5.1.0] - 2026-12-19
+
+### Added
+
+- Track current GitHub repository momentum in research and discovery with `--search trendshift` or `INCLUDE_SOURCES=trendshift`. No key is required. Default and deep runs include the configured source when a host plan leaves it unnamed, unless explicitly excluded. ([#861](https://github.com/mvanhorn/last30days-skill/issues/861))
+- Opt into Bilibili, Douyin, Weibo, and Zhihu by name with `INCLUDE_SOURCES` or `--search`. Douyin uses DuckDuckGo and Startpage and skips undated videos for historical requests. ([#1841](https://github.com/mvanhorn/last30days-skill/issues/1841))
+- Set `DATAFORTOK_API_KEY` to send discovered TikTok video URLs to DataForTok for metered reads before local extraction. Preflight shows the optional reader. Unusable replies fall back to `yt-dlp`. ([#1954](https://github.com/mvanhorn/last30days-skill/issues/1954))
+- Add a one-time post-value GitHub star prompt (after 5+ interactive runs across 2+ days, with a read-only `gh` pre-check, explicit-consent `--star-repo` / `--dismiss-star-prompt` commands, and `LAST30DAYS_NO_STAR_PROMPT=1` opt-out), static repository attribution links in exported HTML and library briefs, and live GitHub Stars badges across all localized READMEs.
+- Added FXMacroData as an opt-in source for currency, central-bank and economy topics. With `INCLUDE_SOURCES=fxmacrodata`, a topic such as "Fed rate cut" or "Japan inflation" adds the official releases published in the last 30 days and the headline releases scheduled next. USD works without a key; other currencies use `FXMACRODATA_API_KEY`.
+
+  Preserve distinct macro releases during text deduplication, detect lowercase currency pairs after ordinary words, and honor source opt-in in host-generated plans.
+- Set `LAST30DAYS_SEARXNG_FIRST=1` to try your SearXNG instance first in keyless web search. The engine now uses publication dates when available and omits relative time filters for historical searches.
+- Without a ScrapeCreators key, Threads can also use the official Threads API when you hold Meta tokens: `THREADS_ACCESS_TOKEN` adds Graph `keyword_search` results within the research window (merged with the browser search, whose copies keep like and reply counts), and `THREADS_APP_TOKEN` reports a matching US or JP trending topic and, with advanced access, its posts. Both are optional; the keyless browser search remains the default.
+
+### Changed
+
+- Threads keeps using ScrapeCreators when configured. Otherwise, install Chrome or Chromium to search without a key. A headless browser (Playwright, run through `uv run --with playwright` when the interpreter lacks it) reads the public, logged-out threads.com search page, both the fresh and the top result lists. It stays opt-in (`INCLUDE_SOURCES=threads` or `--search threads`); `LAST30DAYS_THREADS_BROWSER=off` turns it off and `LAST30DAYS_THREADS_PYTHON` picks the interpreter. Queries are capped at three words with shorter fallbacks, since Threads answers "No results." to longer ones.
+
+### Fixed
+
+- Entity grounding now matches an ASCII name only as a whole word, so "Stripe" no longer grounds on "striped", while a name next to Chinese or Japanese text and non-ASCII names still match. ([#1676](https://github.com/mvanhorn/last30days-skill/issues/1676))
+- The Rust core now accepts the same whitespace as the Python parser around "- Evidence:" and "What I learned" (non-breaking spaces, form feeds and other Unicode spaces), so both engines index the same summary. ([#1729](https://github.com/mvanhorn/last30days-skill/issues/1729))
+- The library no longer skips a saved report whose Date range or file name holds an impossible date such as 2026-02-30; it uses the next date source (file name, then modification time), as the Rust core already did. ([#1730](https://github.com/mvanhorn/last30days-skill/issues/1730))
+- Saved reports and finished briefs whose topic contains " · " (for example "US · China trade") keep their full topic and slug in the library instead of the first fragment, in both the Python parser and the Rust core, including badges that end in `v?`. ([#1742](https://github.com/mvanhorn/last30days-skill/issues/1742))
+- DripStack keeps usable articles when other rows have malformed fields and recognizes numeric publication dates during search. ([#1746](https://github.com/mvanhorn/last30days-skill/issues/1746))
+- Pinterest now filters pins by their creation date in UTC and keeps undated pins. ([#1748](https://github.com/mvanhorn/last30days-skill/issues/1748))
+- The employer-site lane now matches a person's name across accents and apostrophe styles ("José Álvarez" and "Jose Alvarez", "O’Connor" and "O'Connor"), and the bio comes from the text around that person on long team pages. ([#1754](https://github.com/mvanhorn/last30days-skill/issues/1754))
+- Instagram keyword searches keep reels with unreadable timestamps alongside dated matches and use the UTC day for valid timestamps. ([#1755](https://github.com/mvanhorn/last30days-skill/issues/1755))
+- Threads now counts replies, reposts and quotes from nested post data. An explicit zero on the post still takes precedence. ([#1789](https://github.com/mvanhorn/last30days-skill/issues/1789))
+- GitHub account and repository lookups now ignore platform links such as Apps, Marketplace, Sponsors and Notifications. ([#1793](https://github.com/mvanhorn/last30days-skill/issues/1793))
+- Job board searches limit how far they read ahead while a page is slow and stop requesting later pages when a request or parser fails. ([#1885](https://github.com/mvanhorn/last30days-skill/issues/1885))
+- Patent applicants and company names now match when one spells a leading "The" and the other omits it ("The Boeing Company" and "Boeing"), and the official-site lookup accepts the domain with or without the article. ([#1886](https://github.com/mvanhorn/last30days-skill/issues/1886))
+- The setup wizard's Grok Bot X summary now matches `grok-bot-x.md`: it lists the envelope's `schema` and `provider` fields, allows one `topic` call per planned X query (at most 2), limits `related` calls to handles the user passed, and points to the recipe file. The modal flow summary now makes the Reddit session offer after either X answer, as the Skip X branch already did. ([#1927](https://github.com/mvanhorn/last30days-skill/issues/1927))
+- Person topics at `--quick` depth no longer get contradictory instructions: the runbook checkpoints and the root report check now require `--x-handle` and `--github-user` only above `--quick`, matching the lookup skips and the engine's own exemption. `--subreddits` stays required at every depth, and a skipped lookup is not reported as a missing account. ([#1928](https://github.com/mvanhorn/last30days-skill/issues/1928))
+- The runbook now lists `PROMPTING` among the stored `QUERY_TYPE` values in place of the undefined `HOW-TO`, so prompting topics follow the prompting status line, report body, follow-up searches and invitation. ([#1929](https://github.com/mvanhorn/last30days-skill/issues/1929))
+- Avoid counting carried-over podcast caption lines as separate topic mentions, so a single mention cannot admit an unrelated episode. A new line after that carried prefix is still counted, even when it repeats a word from the line that was removed.
+- Competitor discovery can find Vue from a single “React VS Vue” headline when researching React.
+- Count a YouTube privacy-enhanced embed and the corresponding watch link as one video when combining podcast and YouTube results.
+- FXMacroData now refreshes releases and calendars for each research run, even when multiple runs share a Python process.
+- Fixed the watchlist examples in the configuration guide to run from the repository root.
+- Hyphenated hiring departments and titles such as `Machine-Learning` and `Data-Center` now match the same theme keywords as their space-separated forms, so they land under AI and infrastructure instead of a literal department theme or data and analytics.
+- Keep undated search results when a provider returns a long numeric ID whose first ten digits resemble a Unix timestamp.
+- The MCP server's report badge now shows the version the server was built with instead of `v?`.
+- The Rust core now treats combining marks (Devanagari, Hebrew, Arabic, and Thai vowel signs and diacritics) and circled letters as separators, as the Python engine does, so near-duplicate dedupe, relevance tokens, and clustering give the same result whichever engine handles a run.
+- The offline test suite can reach its local test servers when a contributor's environment configures an HTTP proxy.
+- The planner and web search instructions now tell agents to keep guesses about prices, sentiment, or winners out of queries while preserving constraints you specify.
+- Threads now reports partial coverage when a search fails but another search returns posts.
+- Trendshift now fetches the current listing for ordinary research windows, reports unavailable snapshots and fetch failures as source failures, and does not mislabel live rankings as historical evidence.
+
+
 ## [5.0.1] - 2026-12-18
 
 ### Fixed
