@@ -48,11 +48,46 @@ def test_failed_version_write_rolls_back_schema_and_retry_succeeds(legacy_store)
     store.init_db()
     conn = store._connect()
     try:
-        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 5
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 6
         assert "cost_unknown" in {row[1] for row in conn.execute("PRAGMA table_info(research_runs)")}
         assert {row[1] for row in conn.execute("PRAGMA table_info(removed_run_usage)")} == {
             "run_id", "run_day", "token_cost", "cost_unknown",
         }
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("legacy_store", [5], indirect=True)
+def test_event_identity_upgrade_rolls_back_with_existing_findings(legacy_store):
+    conn = store._connect()
+    try:
+        topic_id = conn.execute("INSERT INTO topics (name) VALUES ('FX')").lastrowid
+        run_id = conn.execute(
+            "INSERT INTO research_runs (topic_id, run_date) VALUES (?, datetime('now'))", (topic_id,),
+        ).lastrowid
+        conn.execute(
+            """INSERT INTO findings (run_id, topic_id, source, source_url, source_title)
+               VALUES (?, ?, 'fxmacrodata', 'https://example.test/calendar', 'Inflation')""",
+            (run_id, topic_id),
+        )
+        conn.commit()
+
+        def deny_marker(action, table, *unused):
+            if action == sqlite3.SQLITE_INSERT and table == "schema_version":
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        conn.set_authorizer(deny_marker)
+        with pytest.raises(sqlite3.DatabaseError, match="authorized"):
+            store._run_migrations(conn)
+        conn.set_authorizer(None)
+        assert conn.execute("SELECT max(version) FROM schema_version").fetchone()[0] == 5
+        assert "event_identity" not in {row[1] for row in conn.execute("PRAGMA table_info(findings)")}
+        assert conn.execute("SELECT source_url FROM findings").fetchone()[0] == "https://example.test/calendar"
+        store._run_migrations(conn)
+        assert tuple(conn.execute("SELECT source_url, event_identity FROM findings").fetchone()) == (
+            "https://example.test/calendar", None,
+        )
     finally:
         conn.close()
 
@@ -69,7 +104,7 @@ def test_concurrent_initialization_applies_each_version_once(legacy_store):
         assert list(executor.map(initialize, range(8))) == [path] * 8
     conn = store._connect()
     try:
-        assert [row[0] for row in conn.execute("SELECT version FROM schema_version ORDER BY version")] == [1, 2, 3, 4, 5]
+        assert [row[0] for row in conn.execute("SELECT version FROM schema_version ORDER BY version")] == [1, 2, 3, 4, 5, 6]
     finally:
         conn.close()
 
@@ -86,7 +121,7 @@ def test_current_schema_check_succeeds_while_another_connection_holds_writer(leg
         store._run_migrations(reader)
 
         assert not reader.in_transaction
-        assert reader.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 5
+        assert reader.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 6
         assert reader.execute("SELECT value FROM settings WHERE key = 'held-writer'").fetchone() is None
     finally:
         writer.rollback()
@@ -103,7 +138,7 @@ def test_pending_migration_after_committed_default_seeding(legacy_store):
 
         store._run_migrations(conn)
 
-        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 5
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 6
         assert conn.execute("SELECT value FROM settings WHERE key = 'daily_budget'").fetchone()[0] == "9.25"
         assert "cost_unknown" in {row[1] for row in conn.execute("PRAGMA table_info(research_runs)")}
     finally:
@@ -113,7 +148,7 @@ def test_pending_migration_after_committed_default_seeding(legacy_store):
 def test_migration_retains_trigger_body_and_quoted_semicolons(legacy_store, monkeypatch):
     monkeypatch.setattr(store, "MIGRATIONS", {
         **store.MIGRATIONS,
-        6: """
+        7: """
 CREATE TABLE migration_probe (value TEXT);
 CREATE TRIGGER migration_probe_insert AFTER INSERT ON migration_probe BEGIN
     INSERT INTO settings(key, value) VALUES ('trigger-one', 'value;one');
