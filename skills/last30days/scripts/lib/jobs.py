@@ -896,17 +896,6 @@ def _read_found_board(
     ``reason`` says why nothing was read: ``unanswered`` for a board that did
     not answer (a retry may read it), or the words the footer gives.
     """
-    entry = company_board or {"board": board}
-    listing = _listing_url(provider, entry)
-    if listing and board_robots.disallowed(
-        listing, deadline_monotonic=time.monotonic() + max(0.0, budget.remaining()),
-    ):
-        attempted.append(f"robots-disallowed:{provider}:{board}")
-        log.source_log(
-            "Jobs", f"{company}: the {provider} board {board} is not read: {ROBOTS_REASON} "
-            f"({board_robots.RESPECT_ROBOTS_VAR} is set)", tty_only=False,
-        )
-        return None, ROBOTS_REASON
     found = _read_board(
         company, provider, board, date_range,
         attempted=attempted, explicit=explicit, budget=budget,
@@ -914,6 +903,8 @@ def _read_found_board(
     )
     if found is not None:
         return found, ""
+    if attempted and attempted[-1] == f"robots-disallowed:{provider}:{board}":
+        return None, ROBOTS_REASON
     if budget.has_unanswered(f"the {provider} board {board} did not answer"):
         return None, "unanswered"
     return None, f"its {provider} board answered with an error or with no roles the lane could read"
@@ -1115,6 +1106,16 @@ def _read_board(
     site of its tenant: those its host's robots.txt lists and those of
     ``named_boards`` (the boards the careers page names) on the same tenant.
     """
+    listing = _listing_url(provider, company_board or {"board": slug})
+    if listing and board_robots.disallowed(
+        listing, deadline_monotonic=time.monotonic() + max(0.0, budget.remaining()),
+    ):
+        attempted.append(f"robots-disallowed:{provider}:{slug}")
+        log.source_log(
+            "Jobs", f"{company}: the {provider} board {slug} is not read: {ROBOTS_REASON} "
+            f"({board_robots.RESPECT_ROBOTS_VAR} is set)", tty_only=False,
+        )
+        return None
     if full:
         budget.limit_discovery(None)
     board: dict[str, Any] = dict(probed_board or {})
