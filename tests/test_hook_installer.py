@@ -238,6 +238,37 @@ def test_marker_failure_restores_host_settings(tmp_path, existing, monkeypatch):
         assert path.read_bytes() == existing
 
 
+@pytest.mark.parametrize("when", ["before_read", "after_replace"])
+def test_marker_failure_preserves_concurrent_edit(tmp_path, monkeypatch, when):
+    path = tmp_path / ".claude" / "settings.json"
+    path.parent.mkdir()
+    path.write_text("{}", encoding="utf-8")
+    edited = b'{"theme":"light"}'
+    install = hook_installer._install_one
+    replace = os.replace
+
+    def edit_before_read(*args, **kwargs):
+        if when == "before_read":
+            path.write_bytes(edited)
+        return install(*args, **kwargs)
+
+    def edit_after_replace(src, dst):
+        replace(src, dst)
+        if dst == path and when == "after_replace":
+            monkeypatch.setattr(os, "replace", replace)
+            newer = tmp_path / "new.json"
+            newer.write_bytes(edited)
+            replace(newer, path)
+
+    monkeypatch.setattr(hook_installer, "_install_one", edit_before_read)
+    monkeypatch.setattr(os, "replace", edit_after_replace)
+    marker = hook_installer._custom_hook_path(path)
+    marker.mkdir(parents=True)
+    with pytest.raises(OSError):
+        hook_installer.install_hooks("claude", home=tmp_path, script_path=tmp_path / "custom.py")
+    assert path.read_bytes() == edited
+
+
 def test_custom_script_survives_a_new_process(tmp_path):
     (tmp_path / ".codex").mkdir()
     script = tmp_path / "custom install" / "capture_brief_hook.py"

@@ -82,9 +82,11 @@ def _command_string(script: Path, harness: str = "") -> str:
 
 
 def _read_json_object(path: Path) -> dict[str, Any]:
-    if not path.is_file():
-        return {}
-    raw = path.read_text(encoding="utf-8").strip()
+    return _parse_json_object(path, path.read_bytes()) if path.is_file() else {}
+
+
+def _parse_json_object(path: Path, content: bytes) -> dict[str, Any]:
+    raw = content.decode("utf-8").strip()
     if not raw:
         return {}
     data = json.loads(raw)
@@ -97,7 +99,7 @@ def _write_json_atomic(path: Path, data: dict[str, Any]) -> None:
     _write_bytes_atomic(path, (json.dumps(data, indent=2) + "\n").encode("utf-8"))
 
 
-def _write_bytes_atomic(path: Path, rendered: bytes) -> None:
+def _write_bytes_atomic(path: Path, rendered: bytes) -> os.stat_result:
     path.parent.mkdir(parents=True, exist_ok=True)
     staged = tempfile.NamedTemporaryFile(
         mode="wb",
@@ -108,7 +110,9 @@ def _write_bytes_atomic(path: Path, rendered: bytes) -> None:
     try:
         with staged:
             staged.write(rendered)
+        written = Path(staged.name).stat()
         os.replace(staged.name, path)
+        return written
     finally:
         Path(staged.name).unlink(missing_ok=True)
 
@@ -162,9 +166,36 @@ def _install_grouped_event(
     new_handler: dict[str, Any],
     new_group: dict[str, Any] | None = None,
     extra_top: dict[str, Any] | None = None,
+    script: Path | None = None,
 ) -> str:
     """Install or update ONLY the matching handler while preserving sibling handlers and group settings."""
-    data = _read_json_object(path)
+    previous = path.read_bytes() if path.is_file() else None
+    data = _parse_json_object(path, previous or b"")
+
+    def save(status: str) -> str:
+        written = None
+        if status != "already-installed":
+            rendered = (json.dumps(data, indent=2) + "\n").encode("utf-8")
+            written = _write_bytes_atomic(path, rendered)
+        if script is None:
+            return status
+        marker = _custom_hook_path(path)
+        try:
+            if script != hook_script_path():
+                _write_json_atomic(marker, {"script": str(script)})
+            else:
+                marker.unlink(missing_ok=True)
+        except OSError:
+            # Restore only the exact file we staged, never a later host edit.
+            if (written is not None and path.is_file()
+                    and path.read_bytes() == rendered and os.path.samestat(path.stat(), written)):
+                if previous is None:
+                    path.unlink()
+                else:
+                    _write_bytes_atomic(path, previous)
+            raise
+        return status
+
     if extra_top:
         for key, value in extra_top.items():
             data.setdefault(key, value)
@@ -180,23 +211,20 @@ def _install_grouped_event(
     for idx, existing in enumerate(groups):
         if existing == new_handler or _handler_has_marker(existing, path):
             if existing == new_handler:
-                return "already-installed"
+                return save("already-installed")
             groups[idx] = new_handler
-            _write_json_atomic(path, data)
-            return "updated"
+            return save("updated")
         if isinstance(existing, dict) and isinstance(existing.get("hooks"), list):
             child_hooks = existing["hooks"]
             for h_idx, handler in enumerate(child_hooks):
                 if handler == new_handler or _handler_has_marker(handler, path):
                     if handler == new_handler:
-                        return "already-installed"
+                        return save("already-installed")
                     child_hooks[h_idx] = new_handler
-                    _write_json_atomic(path, data)
-                    return "updated"
+                    return save("updated")
 
     groups.append(new_group if new_group is not None else new_handler)
-    _write_json_atomic(path, data)
-    return "installed"
+    return save("installed")
 
 
 def _uninstall_grouped_event(path: Path, *, event: str) -> str:
@@ -244,7 +272,7 @@ def _install_one(harness: str, home: Path, script: Path) -> dict[str, Any]:
     if harness in {"claude", "codex"}:
         handler = {"type": "command", "command": command, "timeout": 5}
         group = {"hooks": [handler]}
-        status = _install_grouped_event(path, event="Stop", new_handler=handler, new_group=group)
+        status = _install_grouped_event(path, event="Stop", new_handler=handler, new_group=group, script=script)
         if harness == "codex":
             note = "Run /hooks inside Codex CLI to trust the newly installed hook."
     elif harness == "gemini":
@@ -261,6 +289,7 @@ def _install_one(harness: str, home: Path, script: Path) -> dict[str, Any]:
         status = _install_grouped_event(
             path,
             event="afterAgentResponse",
+            script=script,
             new_handler=handler,
             new_group=None,
             extra_top={"version": 1},
@@ -366,29 +395,7 @@ def install_hooks(
     base = _home_dir(home)
     targets = _resolve_targets(target, base)
     script = (script_path or hook_script_path()).resolve()
-    results = {}
-    for name in targets:
-        if name not in {"claude", "codex", "cursor"}:
-            results[name] = _install_one(name, base, script)
-            continue
-        path = _config_path(name, base)
-        marker = _custom_hook_path(path)
-        previous = path.read_bytes() if path.is_file() else None
-        results[name] = _install_one(name, base, script)
-        installed = path.stat()
-        try:
-            if script != hook_script_path():
-                _write_json_atomic(marker, {"script": str(script)})
-            else:
-                marker.unlink(missing_ok=True)
-        except OSError:
-            # Avoid undoing a concurrent edit while restoring this host.
-            if results[name]["status"] != "already-installed" and path.stat() == installed:
-                if previous is None:
-                    path.unlink()
-                else:
-                    _write_bytes_atomic(path, previous)
-            raise
+    results = {name: _install_one(name, base, script) for name in targets}
     return {"ok": True, "script": str(script), "results": results}
 
 
