@@ -74,6 +74,20 @@ class TestKeylessSearch:
         assert items[0]["url"] == "https://searxng.example/a"
         assert artifact["keyless_backend"] == "searxng"
 
+    def test_undated_html_does_not_block_historical_searxng(self):
+        window = ("2020-02-25", "2020-03-26")
+        cfg = {"LAST30DAYS_SEARXNG_URL": "https://sx.example"}
+        payload = {"results": [{"title": "In range", "url": "https://example.org/story",
+                                "publishedDate": "2020-03-01"}]}
+        with mock.patch.object(http, "get_text", return_value=_DDG_HTML), \
+             mock.patch.object(http, "get", return_value=payload) as get:
+            items, artifact = grounding.web_search("topic", window, cfg, backend="keyless")
+        get.assert_called_once()
+        assert artifact["keyless_backend"] == "searxng"
+        assert artifact["keyless_rungs"]["ddg"] == "empty"
+        kept = normalize.normalize_source_items("grounding", items, *window)
+        assert [item.url for item in kept] == ["https://example.org/story"]
+
     def test_searxng_first_historical_window_requires_dates(self):
         window = ("2020-02-25", "2020-03-26")
         payload = {"results": [
