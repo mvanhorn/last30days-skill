@@ -10,6 +10,9 @@
   <a href="https://github.com/mvanhorn/last30days-skill">
     <img src="https://img.shields.io/badge/%231-Repository%20Of%20The%20Day-6f42c1?style=for-the-badge&logo=github&label=GITHUB%20TRENDING" alt="GitHub Trending #1 Repository Of The Day" />
   </a>
+  <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
+    <img src="https://img.shields.io/github/stars/mvanhorn/last30days-skill?style=for-the-badge&logo=github&label=STARS&color=f59e0b" alt="GitHub Stars" />
+  </a>
   <br/>
   <a href="https://trendshift.io/repositories/21997" target="_blank">
     <img src="https://trendshift.io/api/badge/repositories/21997" alt="mvanhorn/last30days-skill | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/>
@@ -393,7 +396,11 @@ Beceri varsayılan olarak tamamen bilgisayarınızda çalışır; çağırdığ�
 
 **Yerel depo.** `LAST30DAYS_STORE=1` olduğunda bulgular etkin kayıt dizinindeki `research.db` SQLite veritabanında tutulur (`--save-dir`, `LAST30DAYS_MEMORY_DIR` değerinden önceliklidir). Etkin kayıt dizini yoksa `~/.local/share/last30days/research.db` kullanılır. Depoyu etkinleştirmek veritabanını uzak hizmete yüklemez. Saklama ve silme ayrıntıları, silmeden önce veritabanını kullananları durdurma dahil, [CONFIGURATION.md](CONFIGURATION.md#--store-flag) içindedir.
 
+**GitHub yıldız kontrolü.** Uygun etkileşimli çalıştırmalar ilk çalıştırmadan itibaren `~/.config/last30days/star-prompt.json` içinde yerel bir sayaç tutar. 2+ güne yayılan 5. ve sonraki çalıştırmalarda `gh` kişisel bir `github.com` hesabıyla oturum açmışsa, zaten yıldız vermiş hesapları atlamak için tek seferlik salt okunur `GET /user/starred/mvanhorn/last30days-skill` kontrolü yapılır (konu veya veri gönderilmez); aksi halde tek seferlik bağlantı gösterilir. `--star-repo` yalnızca açık onaydan sonra çalışır. `LAST30DAYS_NO_STAR_PROMPT=1`, `DO_NOT_TRACK=1` veya `--dismiss-star-prompt` ile kapatılır.
+
 ## Yıldız geçmişi
+
+`/last30days` araştırma zamanından tasarruf etmeni sağladıysa, diğer geliştiricilerin de bulması için <a href="https://github.com/mvanhorn/last30days-skill/stargazers">GitHub'da yıldız ver</a>.
 
 <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
   <picture>

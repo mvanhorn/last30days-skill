@@ -10,6 +10,9 @@
   <a href="https://github.com/mvanhorn/last30days-skill">
     <img src="https://img.shields.io/badge/%231-Repository%20Of%20The%20Day-6f42c1?style=for-the-badge&logo=github&label=GITHUB%20TRENDING" alt="GitHub Trending #1 Repository Of The Day" />
   </a>
+  <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
+    <img src="https://img.shields.io/github/stars/mvanhorn/last30days-skill?style=for-the-badge&logo=github&label=STARS&color=f59e0b" alt="GitHub Stars" />
+  </a>
   <br/>
   <a href="https://trendshift.io/repositories/21997" target="_blank">
     <img src="https://trendshift.io/api/badge/repositories/21997" alt="mvanhorn/last30days-skill | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/>
@@ -394,7 +397,11 @@ Por padrão, a ferramenta roda inteiramente na sua máquina — nenhum dado sai 
 
 **Armazenamento local.** Com `LAST30DAYS_STORE=1`, os resultados são salvos em um banco de dados SQLite local chamado `research.db`, dentro do diretório de salvamento usado (`--save-dir` tem prioridade sobre `LAST30DAYS_MEMORY_DIR`). Se nenhum diretório de salvamento estiver em uso, o banco fica em `~/.local/share/last30days/research.db`. Ativar o armazenamento não envia seu banco de dados a um serviço remoto. Consulte [CONFIGURATION.md](CONFIGURATION.md#--store-flag) para detalhes de retenção e instruções de limpeza, incluindo parar os processos que usam o banco antes de excluí-lo.
 
+**Verificação de estrela no GitHub.** Execuções interativas qualificadas registram um contador local em `~/.config/last30days/star-prompt.json` desde a primeira execução. Na 5ª+ execução em 2+ dias, se o `gh` estiver autenticado em uma conta pessoal do `github.com`, o mecanismo faz uma consulta somente leitura `GET /user/starred/mvanhorn/last30days-skill` (sem enviar tópicos ou dados) para pular contas que já deram estrela; caso contrário, mostra um link uma única vez. `--star-repo` só executa após confirmação explícita. Defina `LAST30DAYS_NO_STAR_PROMPT=1`, `DO_NOT_TRACK=1` ou execute `--dismiss-star-prompt` para desativar.
+
 ## Histórico de estrelas
+
+Se o `/last30days` economizou seu tempo de pesquisa, <a href="https://github.com/mvanhorn/last30days-skill/stargazers">dê uma estrela no GitHub</a> para ajudar outros desenvolvedores a encontrá-lo.
 
 <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
   <picture>

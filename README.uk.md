@@ -10,6 +10,9 @@
   <a href="https://github.com/mvanhorn/last30days-skill">
     <img src="https://img.shields.io/badge/%231-Repository%20Of%20The%20Day-6f42c1?style=for-the-badge&logo=github&label=GITHUB%20TRENDING" alt="GitHub Trending: репозиторій дня №1" />
   </a>
+  <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
+    <img src="https://img.shields.io/github/stars/mvanhorn/last30days-skill?style=for-the-badge&logo=github&label=STARS&color=f59e0b" alt="GitHub Stars" />
+  </a>
   <br/>
   <a href="https://trendshift.io/repositories/21997" target="_blank">
     <img src="https://trendshift.io/api/badge/repositories/21997" alt="mvanhorn/last30days-skill | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/>
@@ -389,7 +392,11 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 **Локальне сховище.** Коли задано `LAST30DAYS_STORE=1`, знахідки зберігаються в локальну базу даних SQLite з назвою `research.db` у чинній директорії збереження (`--save-dir` має пріоритет над `LAST30DAYS_MEMORY_DIR`). Якщо директорію збереження не задано, база розміщується в `~/.local/share/last30days/research.db`. Увімкнення сховища не завантажує базу даних на жоден віддалений сервіс. Дивіться [CONFIGURATION.md](CONFIGURATION.md#--store-flag) щодо терміну зберігання та інструкцій з очищення, включно із зупинкою процесів, що використовують базу, перед видаленням.
 
+**Перевірка зірки на GitHub.** Відповідні інтерактивні запуски ведуть локальний лічильник у `~/.config/last30days/star-prompt.json` починаючи з першого запуску. На 5-му та наступних запусках за 2+ дні, якщо `gh` авторизовано в особистому акаунті `github.com`, рушій виконує один запит лише на читання `GET /user/starred/mvanhorn/last30days-skill` (тема й дані не надсилаються), щоб пропустити тих, хто вже поставив зірку; інакше показує посилання один раз. `--star-repo` запускається лише після явної згоди. Вимикається через `LAST30DAYS_NO_STAR_PROMPT=1`, `DO_NOT_TRACK=1` або `--dismiss-star-prompt`.
+
 ## Star History
+
+Якщо `/last30days` заощадив вам час на дослідження, <a href="https://github.com/mvanhorn/last30days-skill/stargazers">поставте зірку на GitHub</a>, щоб інші розробники знайшли проєкт.
 
 <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
   <picture>

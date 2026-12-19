@@ -10,6 +10,9 @@
   <a href="https://github.com/mvanhorn/last30days-skill">
     <img src="https://img.shields.io/badge/%231-Repository%20Of%20The%20Day-6f42c1?style=for-the-badge&logo=github&label=GITHUB%20TRENDING" alt="GitHub Trending #1 Repository Of The Day" />
   </a>
+  <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
+    <img src="https://img.shields.io/github/stars/mvanhorn/last30days-skill?style=for-the-badge&logo=github&label=STARS&color=f59e0b" alt="GitHub Stars" />
+  </a>
   <br/>
   <a href="https://trendshift.io/repositories/21997" target="_blank">
     <img src="https://trendshift.io/api/badge/repositories/21997" alt="mvanhorn/last30days-skill | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/>
@@ -393,13 +396,17 @@ Theo mặc định skill chạy hoàn toàn trên máy của bạn — không d�
 
 **Kho lưu cục bộ.** Khi `LAST30DAYS_STORE=1` được đặt, các phát hiện được lưu vào một cơ sở dữ liệu SQLite cục bộ tên `research.db` bên trong thư mục lưu hiệu lực (`--save-dir` được ưu tiên hơn `LAST30DAYS_MEMORY_DIR`). Nếu không có thư mục lưu nào hiệu lực, cơ sở dữ liệu là `~/.local/share/last30days/research.db`. Bật store không tải cơ sở dữ liệu của nó lên một dịch vụ từ xa. Xem [CONFIGURATION.md](CONFIGURATION.md#--store-flag) để biết chi tiết lưu giữ và hướng dẫn xóa, bao gồm dừng người dùng cơ sở dữ liệu trước khi xóa.
 
+**Kiểm tra star GitHub.** Các lượt chạy tương tác hợp lệ lưu bộ đếm cục bộ trong `~/.config/last30days/star-prompt.json` ngay từ lượt đầu tiên. Từ lượt thứ 5 trở lên trong 2+ ngày, nếu `gh` đã đăng nhập tài khoản `github.com` cá nhân, engine chạy một lần kiểm tra chỉ đọc `GET /user/starred/mvanhorn/last30days-skill` (không gửi chủ đề hay dữ liệu) để bỏ qua tài khoản đã gắn sao; nếu không sẽ hiện liên kết kho một lần. `--star-repo` chỉ chạy khi bạn đồng ý rõ ràng. Đặt `LAST30DAYS_NO_STAR_PROMPT=1`, `DO_NOT_TRACK=1` hoặc chạy `--dismiss-star-prompt` để tắt.
+
 ## Lịch sử Star
 
-<a href="https://star-history.dera.page/#mvanhorn/last30days-skill&Date">
+Nếu `/last30days` giúp bạn tiết kiệm thời gian nghiên cứu, hãy <a href="https://github.com/mvanhorn/last30days-skill/stargazers">gắn sao trên GitHub</a> để giúp các lập trình viên khác biết tới dự án.
+
+<a href="https://github.com/mvanhorn/last30days-skill/stargazers">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://star-history.dera.page/svg?repos=mvanhorn/last30days-skill&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://star-history.dera.page/svg?repos=mvanhorn/last30days-skill&type=Date" />
-    <img alt="Star History Chart" src="https://star-history.dera.page/svg?repos=mvanhorn/last30days-skill&type=Date" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mvanhorn/last30days-skill/star-history-assets/star-history-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/mvanhorn/last30days-skill/star-history-assets/star-history-light.svg" />
+    <img alt="Star History Chart" src="https://raw.githubusercontent.com/mvanhorn/last30days-skill/star-history-assets/star-history-light.svg" />
   </picture>
 </a>
 

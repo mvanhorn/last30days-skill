@@ -10,6 +10,9 @@
   <a href="https://github.com/mvanhorn/last30days-skill">
     <img src="https://img.shields.io/badge/%231-Repository%20Of%20The%20Day-6f42c1?style=for-the-badge&logo=github&label=GITHUB%20TRENDING" alt="GitHub Trending: репозиторий дня №1" />
   </a>
+  <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
+    <img src="https://img.shields.io/github/stars/mvanhorn/last30days-skill?style=for-the-badge&logo=github&label=STARS&color=f59e0b" alt="GitHub Stars" />
+  </a>
   <br/>
   <a href="https://trendshift.io/repositories/21997" target="_blank">
     <img src="https://trendshift.io/api/badge/repositories/21997" alt="mvanhorn/last30days-skill | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/>
@@ -393,7 +396,11 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 **Локальное хранилище.** Если задано `LAST30DAYS_STORE=1`, находки попадают в локальную базу SQLite `research.db` в текущей папке сохранения (`--save-dir` приоритетнее `LAST30DAYS_MEMORY_DIR`). Если папка сохранения не задана, база лежит в `~/.local/share/last30days/research.db`. Включённое хранилище не выгружает базу на удалённый сервис. Сроки хранения и очистка описаны в [CONFIGURATION.md](CONFIGURATION.md#--store-flag). Там же сказано, что перед удалением базы нужно остановить все процессы, которые её используют.
 
+**Проверка звезды на GitHub.** Подходящие интерактивные запуски ведут локальный счетчик в `~/.config/last30days/star-prompt.json` начиная с первого запуска. На 5-м и последующих запусках за 2+ дня, если `gh` авторизован в личном аккаунте `github.com`, движок выполняет один запрос только на чтение `GET /user/starred/mvanhorn/last30days-skill` (тема и данные не отправляются), чтобы пропустить уже поставивших звезду; иначе показывает ссылку один раз. `--star-repo` выполняется только после явного согласия. Отключается через `LAST30DAYS_NO_STAR_PROMPT=1`, `DO_NOT_TRACK=1` или `--dismiss-star-prompt`.
+
 ## История звёзд
+
+Если `/last30days` сэкономил вам время на поиск, <a href="https://github.com/mvanhorn/last30days-skill/stargazers">поставьте звезду на GitHub</a>, чтобы другие разработчики нашли проект.
 
 <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
   <picture>

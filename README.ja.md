@@ -10,6 +10,9 @@
   <a href="https://github.com/mvanhorn/last30days-skill">
     <img src="https://img.shields.io/badge/%231-Repository%20Of%20The%20Day-6f42c1?style=for-the-badge&logo=github&label=GITHUB%20TRENDING" alt="GitHub Trending #1 Repository Of The Day" />
   </a>
+  <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
+    <img src="https://img.shields.io/github/stars/mvanhorn/last30days-skill?style=for-the-badge&logo=github&label=STARS&color=f59e0b" alt="GitHub Stars" />
+  </a>
   <br/>
   <a href="https://trendshift.io/repositories/21997" target="_blank">
     <img src="https://trendshift.io/api/badge/repositories/21997" alt="mvanhorn/last30days-skill | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/>
@@ -393,7 +396,11 @@ PRの出し方は [CONTRIBUTING.md](CONTRIBUTING.md)、コミュニティの貢�
 
 **ローカルストレージ。** `LAST30DAYS_STORE=1` を設定すると、結果は使用する保存先ディレクトリ内の `research.db` というローカル SQLite データベースに保存されます（`--save-dir` は `LAST30DAYS_MEMORY_DIR` より優先されます）。保存先ディレクトリを使用しない場合、データベースは `~/.local/share/last30days/research.db` に保存されます。ストレージを有効にしても、そのデータベースがリモートサービスにアップロードされることはありません。保存期間と削除方法、および削除前にデータベースを使用するプロセスを停止する手順は [CONFIGURATION.md](CONFIGURATION.md#--store-flag) を参照してください。
 
+**GitHub スター確認。** 対象の対話実行は初回から `~/.config/last30days/star-prompt.json` にローカルカウンターを記録します。2日以上にわたり5回目以降の実行時、`gh` が個人の `github.com` アカウントにサインイン済みであれば、読み取り専用の `GET /user/starred/mvanhorn/last30days-skill` を1回確認し（トピックや調査データは送信しません）、スター済みアカウントをスキップします。未認証の場合はリンクを1回表示します。`--star-repo` は明示的な同意後にのみ実行されます。`LAST30DAYS_NO_STAR_PROMPT=1`、`DO_NOT_TRACK=1`、または `--dismiss-star-prompt` で無効化できます。
+
 ## スター数の推移
+
+`/last30days` で調査時間を短縮できたなら、<a href="https://github.com/mvanhorn/last30days-skill/stargazers">GitHub でスターを付けて</a>他の開発者にも広めてください。
 
 <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
   <picture>

@@ -731,6 +731,13 @@ def _add_preflight_research_writes(
             research_writes.append({
                 "kind": "corpus_cache" + kind_suffix, "path": str(env.CONFIG_DIR / corpus.CACHE_FILENAME),
             })
+        if not mcp_preflight:
+            from lib import quality_nudge
+            if quality_nudge.would_write_star_prompt_state(config, args=args, is_preflight=True):
+                preflight["conditional_writes"].append({
+                    "kind": "star_prompt_state",
+                    "path": str(env.CONFIG_DIR / quality_nudge.STAR_PROMPT_FILENAME),
+                })
     _add_preflight_library_writes(preflight, args, config)
     if not _research_store_enabled(args, config):
         return
@@ -910,6 +917,18 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Print a safe human-readable permission preflight")
     parser.add_argument("--welcome", action="store_true",
                         help="Print the first-run welcome text (engine-owned; relay verbatim)")
+    parser.add_argument(
+        "--dismiss-star-prompt", action="store_true",
+        help="Permanently dismiss the one-time GitHub star offer and exit without research",
+    )
+    parser.add_argument(
+        "--star-repo", action="store_true",
+        help="Star mvanhorn/last30days-skill via authenticated gh after explicit user consent",
+    )
+    parser.add_argument(
+        "--expected-login", metavar="LOGIN",
+        help="With --star-repo, require active github.com gh login to match LOGIN before starring",
+    )
     parser.add_argument("--preflight-report-on-save-dir", help=argparse.SUPPRESS)
     parser.add_argument("--preflight-engine-cache-dir", help=argparse.SUPPRESS)
     parser.add_argument("--no-browser-cookies", action="store_true",
@@ -4774,6 +4793,9 @@ def main() -> int:
         action.dest for action in parser._actions
         if any(option in option_tokens for option in action.option_strings)
     }
+    star_cmd_rc = _handle_exclusive_star_command(args, extra_argv, option_argv)
+    if star_cmd_rc is not None:
+        return star_cmd_rc
     if args.no_research_persistence:
         if (
             not args.research_only or not args.topic or args.discover is not None
@@ -4805,6 +4827,107 @@ def _report_proxy_session() -> None:
             f"credits across {calls} paid call{'' if calls == 1 else 's'}\n"
         )
         sys.stderr.flush()
+
+
+def _handle_exclusive_star_command(
+    args: argparse.Namespace,
+    extra_argv: list[str],
+    option_argv: list[str],
+) -> int | None:
+    """Dispatch exclusive --dismiss-star-prompt / --star-repo commands before config/probes."""
+    if args.expected_login is not None and not args.star_repo:
+        sys.stderr.write("[last30days] --expected-login requires --star-repo.\n")
+        return 2
+    if not args.dismiss_star_prompt and not args.star_repo:
+        return None
+    if args.dismiss_star_prompt and args.star_repo:
+        sys.stderr.write(
+            "[last30days] pass --dismiss-star-prompt or --star-repo, not both.\n"
+        )
+        return 2
+
+    flag_name = "--dismiss-star-prompt" if args.dismiss_star_prompt else "--star-repo"
+    allowed_dests = (
+        {"dismiss_star_prompt"}
+        if args.dismiss_star_prompt
+        else {"star_repo", "expected_login"}
+    )
+    disallowed = sorted(args._explicit_options - allowed_dests)
+    if disallowed or bool(args.topic) or extra_argv or "--" in sys.argv[1:]:
+        sys.stderr.write(
+            f"[last30days] {flag_name} must be run alone without topics or other flags.\n"
+        )
+        return 2
+
+    # Reject repeated occurrences of the flag or --expected-login.
+    seen_counts: dict[str, int] = {}
+    for token in option_argv:
+        name = token.split("=", 1)[0]
+        if name in {"--dismiss-star-prompt", "--star-repo", "--expected-login"}:
+            seen_counts[name] = seen_counts.get(name, 0) + 1
+            if seen_counts[name] > 1:
+                sys.stderr.write(f"[last30days] {name} may only be specified once.\n")
+                return 2
+
+    from lib import quality_nudge
+
+    if args.dismiss_star_prompt:
+        ok, message = quality_nudge.dismiss_star_prompt()
+        stream = sys.stdout if ok else sys.stderr
+        stream.write(f"[last30days] {message}\n")
+        stream.flush()
+        return 0 if ok else 1
+
+    rc, message = quality_nudge.star_repo_via_gh(expected_login=args.expected_login)
+    stream = sys.stdout if rc == 0 else sys.stderr
+    stream.write(f"[last30days] {message}\n")
+    stream.flush()
+    return rc
+
+
+def _star_prompt_report_metrics(
+    report: schema.Report,
+    entity_reports: list[tuple[str, schema.Report]] | None,
+) -> tuple[int, int]:
+    reports = [item for _, item in entity_reports] if entity_reports else [report]
+    active_sources: set[str] = set()
+    total_items = 0
+    for current in reports:
+        for src, items in (current.items_by_source or {}).items():
+            if items:
+                active_sources.add(src)
+                total_items += len(items)
+    return len(active_sources), total_items
+
+
+def _emit_star_prompt_after_render(
+    args: argparse.Namespace,
+    config: dict[str, object],
+    *,
+    report: schema.Report,
+    entity_reports: list[tuple[str, schema.Report]] | None,
+    exit_code: int,
+    today: object = None,
+) -> None:
+    try:
+        from lib import quality_nudge
+        active_sources_count, total_items = _star_prompt_report_metrics(report, entity_reports)
+        star_offer = quality_nudge.evaluate_star_prompt(
+            args,
+            config,
+            exit_code=exit_code,
+            active_sources_count=active_sources_count,
+            total_items=total_items,
+            today=today,
+        )
+        if star_offer:
+            try:
+                sys.stderr.write(f"\n{star_offer}\n")
+                sys.stderr.flush()
+            except OSError:
+                pass
+    except Exception:
+        pass
 
 
 def _quality_research_results(report, diag, yt_fetch_stats):
@@ -6538,6 +6661,13 @@ def _main(
         if x_omission:
             sys.stderr.write(f"\n{x_omission}\n")
             sys.stderr.flush()
+    _emit_star_prompt_after_render(
+        args,
+        config,
+        report=report,
+        entity_reports=entity_reports,
+        exit_code=exit_code,
+    )
     return exit_code
 
 

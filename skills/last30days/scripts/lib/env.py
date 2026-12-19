@@ -744,6 +744,8 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         ('LAST30DAYS_LIBRARY_OWNER', None),
         ('LAST30DAYS_LIBRARY_CONTEXT', 'on'),
         ('LAST30DAYS_AUTO_CAPTURE', 'on'),
+        (NO_STAR_PROMPT_VAR, None),
+        ('DO_NOT_TRACK', None),
         ('LAST30DAYS_HOOK_DEBUG', None),
         ('LAST30DAYS_PUBLISH_PASSWORD', None),
         ('OPENAI_MODEL_PIN', None),
@@ -940,6 +942,11 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
                 config[key] = default
         else:
             config[key] = os.environ.get(key) or merged_env.get(key, default)
+
+    # Global star-prompt opt-out cannot be undone by a project .env file.
+    for opt_out_key in (NO_STAR_PROMPT_VAR, 'DO_NOT_TRACK'):
+        if _truthy(file_env.get(opt_out_key)) and not os.environ.get(opt_out_key):
+            config[opt_out_key] = file_env.get(opt_out_key)
 
     # Backward-compat: ScrapeCreators' own examples and tutorials use the
     # SCRAPE_CREATORS_API_KEY spelling (with underscore between SCRAPE and
@@ -1683,6 +1690,26 @@ def report_checklist_disabled(environ: Any = None) -> bool:
     """True when ``LAST30DAYS_NO_REPORT_CHECKLIST`` asks for no checklist."""
     source = os.environ if environ is None else environ
     return _truthy(source.get(NO_REPORT_CHECKLIST_VAR))
+
+
+NO_STAR_PROMPT_VAR = 'LAST30DAYS_NO_STAR_PROMPT'
+
+
+def star_prompt_disabled(config: dict[str, Any] | None = None, environ: Any = None) -> bool:
+    """True when the one-time GitHub star prompt is disabled by env, config, or DO_NOT_TRACK."""
+    source = os.environ if environ is None else environ
+    if _truthy(source.get(NO_STAR_PROMPT_VAR)) or _truthy(source.get('DO_NOT_TRACK')):
+        return True
+    if config and (_truthy(config.get(NO_STAR_PROMPT_VAR)) or _truthy(config.get('DO_NOT_TRACK'))):
+        return True
+    return False
+
+
+def is_grok_bot_host(config: dict[str, Any] | None = None, environ: Any = None) -> bool:
+    """True when LAST30DAYS_HOST identifies a hosted Grok Bot surface."""
+    source = os.environ if environ is None else environ
+    host = (source.get(X_HOST_VAR) or (config or {}).get(X_HOST_VAR) or '').strip().lower()
+    return host == GROK_BOT_HOST
 
 
 X_API_OPT_IN_VAR = 'LAST30DAYS_X_API_OPT_IN'

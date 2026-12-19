@@ -10,6 +10,9 @@
   <a href="https://github.com/mvanhorn/last30days-skill">
     <img src="https://img.shields.io/badge/%231-Repository%20Of%20The%20Day-6f42c1?style=for-the-badge&logo=github&label=GITHUB%20TRENDING" alt="GitHub Trending #1 Repository Of The Day" />
   </a>
+  <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
+    <img src="https://img.shields.io/github/stars/mvanhorn/last30days-skill?style=for-the-badge&logo=github&label=STARS&color=f59e0b" alt="GitHub Stars" />
+  </a>
   <br/>
   <a href="https://trendshift.io/repositories/21997" target="_blank">
     <img src="https://trendshift.io/api/badge/repositories/21997" alt="mvanhorn/last30days-skill | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/>
@@ -389,7 +392,11 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 **ذخیره‌سازی محلی.** زمانی که `LAST30DAYS_STORE=1` تنظیم شده باشد، یافته‌ها در یک پایگاه داده محلی SQLite به نام `research.db` در داخل دایرکتوری ذخیره‌سازی مؤثر پایدار می‌شوند (پرچم `--save-dir` بر `LAST30DAYS_MEMORY_DIR` اولویت دارد). اگر هیچ دایرکتوری ذخیره‌ای فعال نباشد، پایگاه داده در مسیر `~/.local/share/last30days/research.db` خواهد بود. فعال کردن ذخیره‌سازی پایگاه داده را در یک سرویس راه دور آپلود نمی‌کند. برای جزئیات نگهداری و دستورالعمل‌های پاک‌سازی، از جمله توقف کاربران پایگاه داده قبل از حذف، به [CONFIGURATION.md](CONFIGURATION.md#--store-flag) مراجعه کنید.
 
+**بررسی ستاره GitHub.** اجراهای تعاملی واجد شرایط از اولین اجرا شمارنده محلی را در `~/.config/last30days/star-prompt.json` ثبت می‌کنند. در پنجمین اجرا یا بیشتر طی 2+ روز، اگر `gh` به حساب شخصی `github.com` وارد شده باشد، موتور یک بررسی فقط‌خواندنی `GET /user/starred/mvanhorn/last30days-skill` انجام می‌دهد (هیچ موضوع یا داده پژوهشی ارسال نمی‌شود) تا حساب‌هایی که قبلاً ستاره داده‌اند رد شوند؛ در غیر این صورت فقط یک بار لینک مخزن را نمایش می‌دهد. `--star-repo` فقط پس از تأیید صریح اجرا می‌شود. با `LAST30DAYS_NO_STAR_PROMPT=1`، `DO_NOT_TRACK=1` یا `--dismiss-star-prompt` غیرفعال می‌شود.
+
 ## تاریخچه ستاره‌های گیت‌هاب
+
+اگر `/last30days` در زمان تحقیق شما صرفه‌جویی کرد، <a href="https://github.com/mvanhorn/last30days-skill/stargazers">به مخزن در GitHub ستاره بدهید</a> تا توسعه‌دهندگان دیگر آن را پیدا کنند.
 
 <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
   <picture>

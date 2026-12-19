@@ -10,6 +10,9 @@
   <a href="https://github.com/mvanhorn/last30days-skill">
     <img src="https://img.shields.io/badge/%231-Repository%20Of%20The%20Day-6f42c1?style=for-the-badge&logo=github&label=GITHUB%20TRENDING" alt="GitHub Trending #1 Repository Of The Day" />
   </a>
+  <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
+    <img src="https://img.shields.io/github/stars/mvanhorn/last30days-skill?style=for-the-badge&logo=github&label=STARS&color=f59e0b" alt="GitHub Stars" />
+  </a>
   <br/>
   <a href="https://trendshift.io/repositories/21997" target="_blank">
     <img src="https://trendshift.io/api/badge/repositories/21997" alt="mvanhorn/last30days-skill | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/>
@@ -389,7 +392,11 @@ Secara default skill berjalan sepenuhnya di mesin Anda — tidak ada data yang k
 
 **Store lokal.** Jika `LAST30DAYS_STORE=1` diatur, temuan disimpan ke database SQLite lokal bernama `research.db` di dalam direktori penyimpanan yang berlaku (`--save-dir` lebih diutamakan daripada `LAST30DAYS_MEMORY_DIR`). Jika tidak ada direktori penyimpanan yang berlaku, database-nya adalah `~/.local/share/last30days/research.db`. Mengaktifkan store tidak mengunggah database-nya ke layanan remote. Lihat [CONFIGURATION.md](CONFIGURATION.md#--store-flag) untuk detail retensi dan instruksi penghapusan, termasuk menghentikan pengguna database sebelum penghapusan.
 
+**Pemeriksaan bintang GitHub.** Eksekusi interaktif yang memenuhi syarat mencatat penghitung lokal di `~/.config/last30days/star-prompt.json` sejak eksekusi pertama. Pada eksekusi ke-5+ selama 2+ hari, jika `gh` masuk ke akun `github.com` pribadi, engine menjalankan satu pemeriksaan baca-saja `GET /user/starred/mvanhorn/last30days-skill` (tanpa mengirim topik atau data) untuk melewati akun yang sudah memberi bintang; jika tidak, menampilkan tautan repo satu kali. `--star-repo` hanya berjalan setelah konfirmasi eksplisit. Setel `LAST30DAYS_NO_STAR_PROMPT=1`, `DO_NOT_TRACK=1`, atau jalankan `--dismiss-star-prompt` untuk menonaktifkan.
+
 ## Star History
+
+Jika `/last30days` menghemat waktu riset Anda, <a href="https://github.com/mvanhorn/last30days-skill/stargazers">beri bintang di GitHub</a> agar developer lain ikut menemukannya.
 
 <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
   <picture>
