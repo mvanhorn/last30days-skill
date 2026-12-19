@@ -10,6 +10,9 @@ English | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](READM
   <a href="https://github.com/mvanhorn/last30days-skill">
     <img src="https://img.shields.io/badge/%231-Repository%20Of%20The%20Day-6f42c1?style=for-the-badge&logo=github&label=GITHUB%20TRENDING" alt="GitHub Trending #1 Repository Of The Day" />
   </a>
+  <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
+    <img src="https://img.shields.io/github/stars/mvanhorn/last30days-skill?style=for-the-badge&logo=github&label=STARS&color=f59e0b" alt="GitHub Stars" />
+  </a>
   <br/>
   <a href="https://trendshift.io/repositories/21997" target="_blank">
     <img src="https://trendshift.io/api/badge/repositories/21997" alt="mvanhorn/last30days-skill | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/>
@@ -393,7 +396,11 @@ By default the skill runs entirely on your machine — no data leaves except to 
 
 **Local store.** When `LAST30DAYS_STORE=1` is set, findings are persisted to a local SQLite database named `research.db` inside the effective save directory (`--save-dir` takes precedence over `LAST30DAYS_MEMORY_DIR`). If no save directory is in effect, the database is `~/.local/share/last30days/research.db`. Enabling the store does not upload its database to a remote service. See [CONFIGURATION.md](CONFIGURATION.md#--store-flag) for retention details and purge instructions, including stopping database users before deletion.
 
+**GitHub star check.** After 5+ interactive runs across 2+ days, the engine tracks a local counter in `~/.config/last30days/star-prompt.json` and, if `gh` is signed into a personal `github.com` account, runs one read-only `GET /user/starred/mvanhorn/last30days-skill` check (no topic or research data is sent) so already-starred users are never asked. Starring via `--star-repo` runs only after explicit confirmation. Set `LAST30DAYS_NO_STAR_PROMPT=1` or run `--dismiss-star-prompt` to disable.
+
 ## Star History
+
+If `/last30days` saved you research time, <a href="https://github.com/mvanhorn/last30days-skill/stargazers">star the repo on GitHub</a> to help other builders find it.
 
 <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
   <picture>

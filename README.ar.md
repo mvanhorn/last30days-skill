@@ -10,6 +10,9 @@
   <a href="https://github.com/mvanhorn/last30days-skill">
     <img src="https://img.shields.io/badge/%231-Repository%20Of%20The%20Day-6f42c1?style=for-the-badge&logo=github&label=GITHUB%20TRENDING" alt="GitHub Trending #1 Repository Of The Day" />
   </a>
+  <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
+    <img src="https://img.shields.io/github/stars/mvanhorn/last30days-skill?style=for-the-badge&logo=github&label=STARS&color=f59e0b" alt="GitHub Stars" />
+  </a>
   <br/>
   <a href="https://trendshift.io/repositories/21997" target="_blank">
     <img src="https://trendshift.io/api/badge/repositories/21997" alt="mvanhorn/last30days-skill | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/>
@@ -406,7 +409,11 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 **التخزين المحلي:** إذا ضبطت `LAST30DAYS_STORE=1`، تحفظ النتائج في قاعدة SQLite باسم `research.db` داخل مجلد الحفظ الفعلي، مع أولوية `--save-dir` على `LAST30DAYS_MEMORY_DIR`، وإن لم يحدد مجلد للحفظ فالموقع هو `~/.local/share/last30days/research.db`، وتفعيل التخزين لا يرفع قاعدة البيانات إلى خدمة بعيدة، وتشرح [CONFIGURATION.md](CONFIGURATION.md#--store-flag) كيفية الاحتفاظ بالبيانات وحذفها بعد إيقاف العمليات التي تستخدم القاعدة
 
+**فحص نجمة GitHub.** بعد 5+ تشغيلات تفاعلية خلال يومين أو أكثر، يحتفظ المحرك بعداد محلي في `~/.config/last30days/star-prompt.json`، وإذا كان `gh` مسجلاً بحساب `github.com` شخصي، يُجري فحصاً واحداً للقراءة فقط `GET /user/starred/mvanhorn/last30days-skill` (دون إرسال أي مواضيع أو بيانات بحث) لعدم سؤال من منحوا نجمة بالفعل. لا يتم التنفيذ عبر `--star-repo` إلا بعد موافقة صريحة. عيّن `LAST30DAYS_NO_STAR_PROMPT=1` أو شغّل `--dismiss-star-prompt` للتعطيل.
+
 ## سجل النجوم على GitHub
+
+إذا وفّر لك `/last30days` وقت البحث، <a href="https://github.com/mvanhorn/last30days-skill/stargazers">امنح المستودع نجمة على GitHub</a> لمساعدة المطورين الآخرين على اكتشافه.
 
 <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
   <picture>

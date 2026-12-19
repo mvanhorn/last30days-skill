@@ -351,6 +351,14 @@ class HtmlRenderBehaviorTests(unittest.TestCase):
         rendered = html_render.render_html(_report("AI agent frameworks", []))
         self.assertIn("topic: AI agent frameworks", rendered)
         self.assertIn("/last30days AI agent frameworks", rendered)
+        self.assertIn('href="https://github.com/mvanhorn/last30days-skill"', rendered)
+        # Ensure publishable digit scrubbing leaves the static attribution link intact
+        # while still scrubbing long social post IDs in body content.
+        scrubbed = html_render.scrub_publishable_digit_runs(
+            rendered + '<a href="https://x.com/user/status/1234567890123456789">post</a>'
+        )
+        self.assertIn('href="https://github.com/mvanhorn/last30days-skill"', scrubbed)
+        self.assertNotIn("1234567890123456789", scrubbed)
 
     def test_parseability(self):
         _assert_parses(self, html_render.render_html(_report("parse me", ["One"])))

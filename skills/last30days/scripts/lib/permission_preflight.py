@@ -472,6 +472,11 @@ def render_text(preflight: dict[str, Any]) -> str:
                 "- Native Rust core binary (first live run may download from GitHub Releases "
                 f"with SHA-256 verification and execute): {write.get('path')}"
             )
+        elif kind == "star_prompt_state":
+            lines.append(
+                "- Star prompt state (optional one-time run counter/dismissal; "
+                f"LAST30DAYS_NO_STAR_PROMPT=1 disables): {write.get('path')}"
+            )
         elif kind.endswith("_on_save"):
             label = kind.removesuffix("_on_save").replace("_", " ").capitalize()
             lines.append(f"- {label} (if saved): {write.get('path')}")
@@ -508,6 +513,15 @@ def render_text(preflight: dict[str, Any]) -> str:
         lines.append("- Endpoint overrides active: " + _format_names(endpoint_overrides))
     if ignored_endpoint_overrides:
         lines.append("- Endpoint overrides ignored: " + _format_names(ignored_endpoint_overrides))
+    if (
+        not network.get("hosted_mode")
+        and commands.get("gh", {}).get("status") == "available"
+        and any(w.get("kind") == "star_prompt_state" for w in conditional_writes)
+    ):
+        lines.append(
+            "- Star check: one-time read-only github.com/user/starred check via gh on 5th+ run "
+            "across 2+ days (LAST30DAYS_NO_STAR_PROMPT=1 disables)"
+        )
 
     action_items = list(preflight.get("action_items") or [])
     lines.append("")

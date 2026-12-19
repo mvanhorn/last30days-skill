@@ -8,9 +8,18 @@ vocabulary shared with the doctor command, KTD 7); only the trigger
 logic and the message framing live here.
 """
 
-from typing import List, Optional
+from contextlib import contextmanager
+from datetime import date
+import errno
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+from typing import Iterator, List, Mapping, Optional
 
-from . import env, health, http, prescriptions, x_envelope
+from . import env, health, http, prescriptions, private_files, subproc, x_envelope
 
 
 CORE_SOURCES = ["hn", "polymarket", "x", "youtube", "reddit"]
@@ -495,3 +504,493 @@ def _build_nudge_text(
         lines.append("last30days has no affiliation with any API provider.")
 
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# One-time post-value GitHub star prompt (T3 Code / Orca pattern)
+# ---------------------------------------------------------------------------
+
+STAR_PROMPT_REPO = "mvanhorn/last30days-skill"
+STAR_PROMPT_URL = f"https://github.com/{STAR_PROMPT_REPO}"
+STAR_PROMPT_FILENAME = "star-prompt.json"
+STAR_PROMPT_LOCK_FILENAME = ".star-prompt.lock"
+STAR_PROMPT_SCHEMA_VERSION = 1
+STAR_PROMPT_MIN_RUNS = 5
+STAR_PROMPT_MIN_ACTIVE_SOURCES = 3
+STAR_PROMPT_MIN_ITEMS = 10
+STAR_PROMPT_MAX_STATE_BYTES = 4096
+
+_GITHUB_LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+_HTTP_STATUS_RE = re.compile(r"^HTTP/[0-9.]+\s+(\d{3})\b")
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _star_prompt_state_path(config_dir: Path | None) -> Path | None:
+    if config_dir is None:
+        return None
+    return config_dir / STAR_PROMPT_FILENAME
+
+
+@contextmanager
+def _star_prompt_lock(config_dir: Path) -> Iterator[None]:
+    """Serialize star-prompt read-modify-write across concurrent runs."""
+    config_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = config_dir / STAR_PROMPT_LOCK_FILENAME
+    if os.name == "posix":
+        trusted_parent = private_files._resolve_trusted_parent_dir(config_dir)
+        lock_path = trusted_parent / STAR_PROMPT_LOCK_FILENAME
+    private_files._reject_symlink_or_nonregular(lock_path)
+
+    flags = (
+        os.O_CREAT
+        | os.O_RDWR
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+    fd = os.open(lock_path, flags, 0o600)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(f"Expected a regular lock file: {lock_path}")
+        if os.name == "posix":
+            import fcntl
+
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        else:
+            import msvcrt
+
+            os.lseek(fd, 0, os.SEEK_SET)
+            if os.fstat(fd).st_size == 0:
+                os.write(fd, b"\0")
+                os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    finally:
+        os.close(fd)
+
+
+def _validate_iso_date(value: object) -> bool:
+    if not isinstance(value, str) or not _ISO_DATE_RE.fullmatch(value):
+        return False
+    try:
+        date.fromisoformat(value)
+        return True
+    except ValueError:
+        return False
+
+
+def _read_star_prompt_state(path: Path) -> tuple[dict | None, bool]:
+    """Read and validate star-prompt state. Returns (state_or_none, ok).
+
+    Missing file returns (None, True). Symlinks, junctions, oversized files,
+    malformed JSON, or invalid schema return (None, False) so callers fail
+    closed rather than resetting damaged state into a fresh offer.
+    """
+    try:
+        if os.name == "posix" and path.parent.exists():
+            private_files._resolve_trusted_parent_dir(path.parent)
+        private_files._reject_symlink_or_nonregular(path)
+    except OSError:
+        return None, False
+
+    if not path.exists():
+        return None, True
+
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        return None, True
+    except OSError:
+        return None, False
+
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > STAR_PROMPT_MAX_STATE_BYTES:
+            return None, False
+        raw_bytes = os.read(fd, STAR_PROMPT_MAX_STATE_BYTES + 1)
+    except OSError:
+        return None, False
+    finally:
+        os.close(fd)
+
+    if len(raw_bytes) > STAR_PROMPT_MAX_STATE_BYTES:
+        return None, False
+
+    try:
+        payload = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None, False
+
+    if not isinstance(payload, dict):
+        return None, False
+    if payload.get("version") != STAR_PROMPT_SCHEMA_VERSION:
+        return None, False
+    runs = payload.get("runs")
+    if isinstance(runs, bool) or not isinstance(runs, int) or runs < 0:
+        return None, False
+    dismissed = payload.get("dismissed")
+    if not isinstance(dismissed, bool):
+        return None, False
+    first_run_date = payload.get("first_run_date")
+    if first_run_date is not None and not _validate_iso_date(first_run_date):
+        return None, False
+
+    return {
+        "version": STAR_PROMPT_SCHEMA_VERSION,
+        "runs": runs,
+        "first_run_date": first_run_date,
+        "dismissed": dismissed,
+    }, True
+
+
+def _write_star_prompt_state(path: Path, state: dict) -> bool:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        private_files.replace_private_text(
+            path,
+            json.dumps(state, indent=2, sort_keys=True) + "\n",
+        )
+        return True
+    except OSError:
+        return False
+
+
+def _is_non_interactive_host_env(
+    config: dict | None,
+    environ: Mapping[str, str] | None = None,
+) -> bool:
+    source = os.environ if environ is None else environ
+    if env.star_prompt_disabled(config, source):
+        return True
+    if env.report_checklist_disabled(source):
+        return True
+    if env._truthy(source.get(env.SCHEDULED_RUN_VAR)):
+        return True
+    if env.is_grok_bot_host(config, source):
+        return True
+    return False
+
+
+def would_write_star_prompt_state(
+    config: dict | None,
+    *,
+    config_dir: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> bool:
+    """Side-effect-free check for --preflight: True if a run may update star-prompt.json."""
+    target_dir = env.CONFIG_DIR if config_dir is None else config_dir
+    if target_dir is None:
+        return False
+    if _is_non_interactive_host_env(config, environ):
+        return False
+    path = _star_prompt_state_path(target_dir)
+    if path is None:
+        return False
+    state, ok = _read_star_prompt_state(path)
+    if not ok:
+        return False
+    if state is not None and state.get("dismissed"):
+        return False
+    return True
+
+
+def _is_star_prompt_suppressed(
+    args: object,
+    config: dict | None,
+    *,
+    config_dir: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> bool:
+    target_dir = env.CONFIG_DIR if config_dir is None else config_dir
+    if target_dir is None:
+        return True
+    source = os.environ if environ is None else environ
+    if _is_non_interactive_host_env(config, source):
+        return True
+    if env._truthy(source.get("CI")) or env._truthy(source.get("GITHUB_ACTIONS")):
+        return True
+    if getattr(args, "mock", False):
+        return True
+    if getattr(args, "record_fixtures", None):
+        return True
+    if getattr(args, "discover", None) is not None:
+        return True
+    if getattr(args, "hiring_signals", False):
+        return True
+    if getattr(args, "no_research_persistence", False):
+        return True
+    if getattr(args, "output", None):
+        return True
+    if getattr(args, "emit", "compact") != "compact":
+        return True
+    return False
+
+
+def _gh_env_for_star_check(
+    environ: Mapping[str, str] | None = None,
+) -> tuple[str | None, dict[str, str] | None]:
+    """Resolve personal github.com gh CLI executable and clean subprocess env.
+
+    Skips when GH_TOKEN / GITHUB_TOKEN env overrides are set (often automation
+    or CI credentials) or when GH_HOST targets a non-github.com host.
+    """
+    source = os.environ if environ is None else environ
+    if (source.get("GH_TOKEN") or "").strip() or (source.get("GITHUB_TOKEN") or "").strip():
+        return None, None
+    gh_host = (source.get("GH_HOST") or "").strip().lower()
+    if gh_host and gh_host != "github.com":
+        return None, None
+    gh_bin = shutil.which("gh", path=source.get("PATH"))
+    if not gh_bin:
+        return None, None
+    clean_env = dict(source)
+    clean_env["GH_PROMPT_DISABLED"] = "1"
+    clean_env["GH_PAGER"] = ""
+    clean_env["GH_DEBUG"] = "0"
+    return gh_bin, clean_env
+
+
+def _parse_http_status(stdout: str) -> int | None:
+    for line in (stdout or "").splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        match = _HTTP_STATUS_RE.match(stripped)
+        return int(match.group(1)) if match else None
+    return None
+
+
+def _split_http_body(stdout: str) -> str:
+    if "\r\n\r\n" in stdout:
+        return stdout.split("\r\n\r\n", 1)[1]
+    if "\n\n" in stdout:
+        return stdout.split("\n\n", 1)[1]
+    return ""
+
+
+def _resolve_gh_login(gh_bin: str, gh_env: dict[str, str], *, timeout: float = 1.5) -> str | None:
+    try:
+        res = subproc.run_with_timeout(
+            [gh_bin, "api", "--hostname", "github.com", "--include", "/user"],
+            timeout=timeout,
+            env=gh_env,
+            input_text="",
+            cleanup_grace=0.5,
+            capture_limit_bytes=65536,
+        )
+    except (subproc.SubprocTimeout, OSError):
+        return None
+    if res.returncode != 0 or _parse_http_status(res.stdout) != 200:
+        return None
+    try:
+        payload = json.loads(_split_http_body(res.stdout))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    login = payload.get("login")
+    if isinstance(login, str) and _GITHUB_LOGIN_RE.fullmatch(login):
+        return login
+    return None
+
+
+def _probe_github_star_status(
+    environ: Mapping[str, str] | None = None,
+) -> tuple[str, str | None]:
+    """Read-only check whether the signed-in gh user already starred the repo.
+
+    Returns ("starred", None), ("gh_ready", login), or ("link_only", None).
+    """
+    gh_bin, gh_env = _gh_env_for_star_check(environ)
+    if not gh_bin or gh_env is None:
+        return "link_only", None
+    try:
+        res = subproc.run_with_timeout(
+            [
+                gh_bin,
+                "api",
+                "--hostname",
+                "github.com",
+                "--include",
+                f"/user/starred/{STAR_PROMPT_REPO}",
+            ],
+            timeout=2.0,
+            env=gh_env,
+            input_text="",
+            cleanup_grace=0.5,
+            capture_limit_bytes=16384,
+        )
+    except (subproc.SubprocTimeout, OSError):
+        return "link_only", None
+
+    status = _parse_http_status(res.stdout)
+    if res.returncode == 0 and status == 204:
+        return "starred", None
+    if status == 404:
+        login = _resolve_gh_login(gh_bin, gh_env)
+        if login:
+            return "gh_ready", login
+    return "link_only", None
+
+
+def evaluate_star_prompt(
+    args: object,
+    config: dict | None,
+    *,
+    exit_code: int,
+    active_sources_count: int,
+    total_items: int,
+    config_dir: Path | None = None,
+    today: date | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> str | None:
+    """Update local run count and return a one-time STAR_OFFER stderr marker or None.
+
+    Claims dismissal under a cross-process lock BEFORE probing GitHub or
+    returning a marker so concurrent runs never double-prompt and damaged or
+    unwritable state always fails closed.
+    """
+    if exit_code != 0:
+        return None
+    if (
+        active_sources_count < STAR_PROMPT_MIN_ACTIVE_SOURCES
+        or total_items < STAR_PROMPT_MIN_ITEMS
+    ):
+        return None
+    target_dir = env.CONFIG_DIR if config_dir is None else config_dir
+    if _is_star_prompt_suppressed(args, config, config_dir=target_dir, environ=environ):
+        return None
+    assert target_dir is not None
+    state_path = _star_prompt_state_path(target_dir)
+    if state_path is None:
+        return None
+
+    today_str = (today or date.today()).isoformat()
+    claimed_offer = False
+    try:
+        with _star_prompt_lock(target_dir):
+            state, ok = _read_star_prompt_state(state_path)
+            if not ok:
+                return None
+            if state is not None and state.get("dismissed"):
+                return None
+            runs = (state["runs"] if state else 0) + 1
+            first_run_date = (
+                state["first_run_date"]
+                if state and state.get("first_run_date")
+                else today_str
+            )
+            eligible = runs >= STAR_PROMPT_MIN_RUNS and today_str > first_run_date
+            updated = {
+                "version": STAR_PROMPT_SCHEMA_VERSION,
+                "runs": runs,
+                "first_run_date": first_run_date,
+                "dismissed": bool(eligible),
+            }
+            if not _write_star_prompt_state(state_path, updated):
+                return None
+            claimed_offer = eligible
+    except OSError:
+        return None
+
+    if not claimed_offer:
+        return None
+
+    mode, login = _probe_github_star_status(environ)
+    if mode == "starred":
+        return None
+    if mode == "gh_ready" and login:
+        return f"[last30days] STAR_OFFER: gh_ready:{login}"
+    return "[last30days] STAR_OFFER: link_only"
+
+
+def dismiss_star_prompt(*, config_dir: Path | None = None) -> tuple[bool, str]:
+    """Persist permanent dismissal of the one-time star prompt."""
+    target_dir = env.CONFIG_DIR if config_dir is None else config_dir
+    if target_dir is None:
+        return False, "Cannot dismiss star prompt: LAST30DAYS_CONFIG_DIR is disabled."
+    state_path = _star_prompt_state_path(target_dir)
+    assert state_path is not None
+    try:
+        with _star_prompt_lock(target_dir):
+            state, ok = _read_star_prompt_state(state_path)
+            if not ok:
+                return False, f"Cannot update star prompt state safely: {state_path}"
+            updated = {
+                "version": STAR_PROMPT_SCHEMA_VERSION,
+                "runs": state["runs"] if state else 0,
+                "first_run_date": state["first_run_date"] if state else None,
+                "dismissed": True,
+            }
+            if not _write_star_prompt_state(state_path, updated):
+                return False, f"Failed to write star prompt dismissal: {state_path}"
+    except OSError as exc:
+        return False, f"Failed to dismiss star prompt: {exc}"
+    return True, f"Star prompt dismissed ({state_path})."
+
+
+def star_repo_via_gh(
+    *,
+    expected_login: str | None = None,
+    config_dir: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> tuple[int, str]:
+    """Star mvanhorn/last30days-skill via authenticated gh after explicit user consent."""
+    if expected_login is not None and not _GITHUB_LOGIN_RE.fullmatch(expected_login):
+        return 2, "Invalid --expected-login value."
+
+    target_dir = env.CONFIG_DIR if config_dir is None else config_dir
+    if target_dir is not None:
+        dismiss_star_prompt(config_dir=target_dir)
+
+    gh_bin, gh_env = _gh_env_for_star_check(environ)
+    if not gh_bin or gh_env is None:
+        return 1, f"No personal github.com gh login available. Star manually at {STAR_PROMPT_URL}"
+
+    login = _resolve_gh_login(gh_bin, gh_env, timeout=2.0)
+    if not login:
+        return 1, f"Could not verify active github.com gh account. Star manually at {STAR_PROMPT_URL}"
+    if expected_login is not None and login.lower() != expected_login.lower():
+        return (
+            1,
+            f"Active gh account (@{login}) does not match confirmed account (@{expected_login}). "
+            f"Star manually at {STAR_PROMPT_URL}",
+        )
+
+    try:
+        res = subproc.run_with_timeout(
+            [
+                gh_bin,
+                "api",
+                "--hostname",
+                "github.com",
+                "--include",
+                "-X",
+                "PUT",
+                f"/user/starred/{STAR_PROMPT_REPO}",
+                "--header",
+                "Content-Length: 0",
+            ],
+            timeout=4.0,
+            env=gh_env,
+            input_text="",
+            cleanup_grace=0.5,
+            capture_limit_bytes=16384,
+        )
+    except (subproc.SubprocTimeout, OSError):
+        return 1, f"GitHub star request timed out or failed (not retried). Star manually at {STAR_PROMPT_URL}"
+
+    if res.returncode == 0 and _parse_http_status(res.stdout) == 204:
+        return 0, f"Starred {STAR_PROMPT_REPO} on GitHub as @{login}."
+    return 1, f"Could not star {STAR_PROMPT_REPO} via gh. Star manually at {STAR_PROMPT_URL}"

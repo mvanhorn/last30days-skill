@@ -19,6 +19,8 @@ PROSE_LABELS = [
     ("KEY PATTERNS from the research:", "Key patterns from the research"),
 ]
 
+REPO_URL = "https://github.com/mvanhorn/last30days-skill"
+
 INVITATION_PATTERN = re.compile(
     r"^(?:---\nI'm now an expert|I've compared [^\n]*\. Some things you could ask:)"
     r".*?(?:Just ask\.$|\Z)",
@@ -478,7 +480,8 @@ def render_library_brief(entry: LibraryEntry, *, include_private: bool = True) -
     colophon = (
         '<footer class="colophon">'
         f"Saved research · {html.escape(entry.published_date.isoformat())} · "
-        f"{html.escape(entry.topic)}"
+        f"{html.escape(entry.topic)} · "
+        f'<a href="{REPO_URL}" rel="noopener noreferrer" target="_blank">/last30days</a>'
         "</footer>"
     )
     rendered = scrub_publishable_digit_runs(
@@ -546,7 +549,11 @@ def render_library_index(
                 '</article>',
             ])
         parts.append('</section>')
-    colophon = '<footer class="colophon">Generated locally by <strong>last30days</strong>.</footer>'
+    colophon = (
+        '<footer class="colophon">'
+        'Generated locally by <strong>last30days</strong> · github.com/mvanhorn/last30days-skill.'
+        "</footer>"
+    )
     rendered = _wrap_in_template("\n".join(parts), colophon, "Research library")
     return scrub_publishable_digit_runs(rendered)
 
@@ -1170,7 +1177,8 @@ def _build_colophon(report: schema.Report, *, topic: str | None = None) -> str:
     rerun = html.escape(f"/last30days {display_topic}")
     return (
         '<div class="colophon">\n'
-        f"  Generated {generated} by /last30days v{html.escape(version)} · topic: {escaped_topic}<br>\n"
+        f"  Generated {generated} by /last30days v{html.escape(version)} · topic: {escaped_topic} · "
+        f'<a href="{REPO_URL}" rel="noopener noreferrer" target="_blank">github.com/mvanhorn/last30days-skill</a><br>\n'
         f'  Re-run for fresh data: <span class="rerun">{rerun}</span>\n'
         "</div>"
     )

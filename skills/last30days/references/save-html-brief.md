@@ -13,6 +13,7 @@ The contract has two modes:
 - For HTML-as-deliverable mode: after you have drafted the synthesis that will go into the HTML, before emitting the final chat response.
 - BEFORE the closing invitation and wait for the user's response.
 - ONLY if the user asked. Do NOT save HTML when the user didn't ask for it.
+- Export `LAST30DAYS_NO_STAR_PROMPT=1` on HTML-export research runs and never attach a star offer to HTML deliverables.
 
 ## How to fire it
 

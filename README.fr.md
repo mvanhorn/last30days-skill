@@ -10,6 +10,9 @@
   <a href="https://github.com/mvanhorn/last30days-skill">
     <img src="https://img.shields.io/badge/%231-Repository%20Of%20The%20Day-6f42c1?style=for-the-badge&logo=github&label=GITHUB%20TRENDING" alt="GitHub Trending #1 Repository Of The Day" />
   </a>
+  <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
+    <img src="https://img.shields.io/github/stars/mvanhorn/last30days-skill?style=for-the-badge&logo=github&label=STARS&color=f59e0b" alt="GitHub Stars" />
+  </a>
   <br/>
   <a href="https://trendshift.io/repositories/21997" target="_blank">
     <img src="https://trendshift.io/api/badge/repositories/21997" alt="mvanhorn/last30days-skill | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/>
@@ -394,7 +397,11 @@ Par défaut, l'outil fonctionne entièrement sur votre machine — aucune donné
 
 **Stockage local.** Avec `LAST30DAYS_STORE=1`, les résultats sont enregistrés dans une base SQLite locale nommée `research.db`, dans le répertoire de sauvegarde utilisé (`--save-dir` prend le pas sur `LAST30DAYS_MEMORY_DIR`). Si aucun répertoire de sauvegarde n'est utilisé, la base se trouve dans `~/.local/share/last30days/research.db`. Activer le stockage n'envoie pas sa base de données à un service distant. Consultez [CONFIGURATION.md](CONFIGURATION.md#--store-flag) pour les détails de conservation et les instructions de purge, notamment l'arrêt des processus qui utilisent la base avant sa suppression.
 
+**Vérification d'étoile GitHub.** Après 5+ exécutions interactives sur 2+ jours, le moteur conserve un compteur local dans `~/.config/last30days/star-prompt.json` et, si `gh` est connecté à un compte personnel `github.com`, effectue une unique vérification en lecture seule `GET /user/starred/mvanhorn/last30days-skill` (aucun sujet ni donnée de recherche n'est envoyé) afin de ne jamais solliciter les utilisateurs ayant déjà mis une étoile. L'ajout d'étoile via `--star-repo` ne s'exécute qu'après confirmation explicite. Définissez `LAST30DAYS_NO_STAR_PROMPT=1` ou exécutez `--dismiss-star-prompt` pour désactiver.
+
 ## Évolution des étoiles
+
+Si `/last30days` vous a fait gagner du temps, <a href="https://github.com/mvanhorn/last30days-skill/stargazers">ajoutez une étoile sur GitHub</a> pour aider d'autres développeurs à le découvrir.
 
 <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
   <picture>
