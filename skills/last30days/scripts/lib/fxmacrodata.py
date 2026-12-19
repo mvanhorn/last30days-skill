@@ -383,7 +383,7 @@ def search_fxmacrodata(
             result["skipped"].append(ccy)
             _log(f"{ccy} needs FXMACRODATA_API_KEY; skipped (USD works without a key)")
             continue
-        attempted += 1
+        attempted += 2
         code = ccy.lower()
         request_key = None if ccy in KEYLESS_CURRENCIES else api_key
         try:
@@ -392,7 +392,7 @@ def search_fxmacrodata(
             failed += 1
             result["errors"].append(f"{ccy} latest: {exc}")
             _log(f"{ccy} latest failed: {exc}")
-            continue
+            latest = {}
         calendar_rows: list[dict[str, Any]] = []
         params = urllib.parse.urlencode({"start_date": from_date, "end_date": calendar_end})
         try:
@@ -401,6 +401,7 @@ def search_fxmacrodata(
         except Exception as exc:
             # Releases stand without the calendar; only tiers and the
             # upcoming list are lost.
+            failed += 1
             result["errors"].append(f"{ccy} calendar: {exc}")
             _log(f"{ccy} calendar failed: {exc}")
 
@@ -445,7 +446,7 @@ def search_fxmacrodata(
         _log(f"{ccy}: {kept} releases in window, {len(next_release)} scheduled")
 
     if attempted and failed == attempted:
-        # Every currency failed: report a source failure, not a quiet empty run.
+        # Both endpoints failed for every requested currency.
         result["error"] = "; ".join(result["errors"])
     return result
 
@@ -604,4 +605,10 @@ def parse_fxmacrodata_response(response: dict[str, Any], query: str = "") -> lis
         _scheduled_item(row, score)
         for score, _, row in upcoming[: UPCOMING_LIMITS.get(depth, UPCOMING_LIMITS["default"])]
     )
+    currencies = resolve_currencies(query)
+    for item in items:
+        meta = item["metadata"]
+        # A resolved alias such as Powell need not occur in a policy-rate release.
+        if meta["currency"] in currencies and _matches(meta["indicator"], prefixes):
+            meta["grounding_exempt"] = True
     return items

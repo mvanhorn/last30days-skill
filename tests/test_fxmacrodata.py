@@ -392,8 +392,19 @@ def test_calendar_failure_keeps_the_releases(monkeypatch):
     assert any("calendar" in e for e in result["errors"])
 
 
+def test_latest_failure_keeps_calendar_and_reports_partial(monkeypatch):
+    api = _install(monkeypatch, FakeApi(fail={"latest"}))
+    search = fxmacrodata.search_fxmacrodata
+    monkeypatch.setattr(fxmacrodata, "search_fxmacrodata", lambda *a, **kw: search(*a, now=NOW, **kw))
+    items, artifact = _stream("US inflation")
+    assert len(api.calls) == 2
+    assert items and all(item["metadata"]["kind"] == "scheduled" for item in items)
+    assert artifact["_source_outcome"]["state"] == pipeline.schema.PARTIAL
+    assert "USD latest" in artifact["_source_outcome"]["detail"]
+
+
 def test_total_failure_is_reported(monkeypatch):
-    _install(monkeypatch, FakeApi(fail={"latest"}))
+    _install(monkeypatch, FakeApi(fail={"latest", "calendar"}))
     result = _search("US inflation")
     assert result["releases"] == []
     assert "FXMacroData request failed" in result["error"]
@@ -434,7 +445,9 @@ def test_malformed_payload_is_an_error_and_not_cached(monkeypatch, payload, mess
     assert "unexpected FXMacroData response shape" in result["error"]
     assert message in result["error"]
     _search("US inflation")
-    assert len(calls) == 2  # the bad response was not cached
+    assert len(calls) == 4
+    assert sum("/announcements/" in url for url in calls) == 2
+    assert sum("/calendar/" in url for url in calls) == 2
 
 
 # --- parsing and ranking -----------------------------------------------------
@@ -443,6 +456,25 @@ def test_malformed_payload_is_an_error_and_not_cached(monkeypatch, payload, mess
 def _parsed(monkeypatch, topic, **kwargs):
     _install(monkeypatch, FakeApi())
     return fxmacrodata.parse_fxmacrodata_response(_search(topic, **kwargs), query=topic)
+
+
+def test_currency_and_indicator_match_survives_fallback_report(monkeypatch):
+    from lib import render
+
+    _install(monkeypatch, FakeApi())
+    report = pipeline.run(
+        topic="Powell speech", config={}, depth="quick", requested_sources=["fxmacrodata"],
+        as_of_date=TO, web_backend="none",
+    )
+    assert any("Fed Funds Target Rate" in c.title for c in report.ranked_candidates)
+    assert "Fed Funds Target Rate" in render.render_compact(report)
+    assert all("Housing Starts" not in c.title for c in report.ranked_candidates)
+
+
+def test_indicator_alone_does_not_ground_another_currency(monkeypatch):
+    _install(monkeypatch, FakeApi())
+    items = fxmacrodata.parse_fxmacrodata_response(_search("US inflation"), query="Japan inflation")
+    assert items and not any(item["metadata"].get("grounding_exempt") for item in items)
 
 
 def test_topic_match_ranks_first(monkeypatch):
