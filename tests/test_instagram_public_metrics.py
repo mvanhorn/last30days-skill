@@ -28,6 +28,17 @@ def batch(monkeypatch):
     return calls, run
 
 
+def test_config_cannot_authorize_post_sharing(batch, monkeypatch):
+    calls, _ = batch
+    monkeypatch.setattr(oss, "_enrich_batch", lambda *args: '{"id":"Post123"}')
+    item, = oss.enrich_urls(
+        "instagram", ["https://www.instagram.com/reel/Post123/"], "topic",
+        config={"LAST30DAYS_INSTAGRAM_METRICS": "tensorust"},
+    )
+    assert item["engagement"]["likes"] is None
+    assert not calls
+
+
 def test_default_off_and_known_fields_untouched(batch, monkeypatch):
     calls, run = batch
     item, = run([{"id": "Post123"}], {})
