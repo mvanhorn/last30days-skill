@@ -1161,32 +1161,37 @@ fn parse_badge_line(content: &str) -> (String, Option<String>) {
         .map(str::trim)
         .filter(|p| !p.is_empty())
         .collect();
-    let mut topic = String::new();
-    let mut published: Option<String> = None;
     if let Some(caps) = BADGE_SYNCED_DATE_RE.captures(line) {
         if crate::signals::parse_ymd_days(&caps[1]).is_ok() {
-            published = Some(caps[1].to_owned());
+            return (String::new(), Some(caps[1].to_owned()));
         }
-    } else {
-        for &segment in parts.iter().skip(1) {
-            if published.is_none() {
-                if let Some(parsed) = parse_badge_date(segment) {
-                    published = Some(parsed);
-                    continue;
-                }
-            }
-            if topic.is_empty()
-                && !BADGE_VERSION_RE.is_match(segment)
-                && !matches!(
-                    segment.to_ascii_lowercase().as_str(),
-                    "quick" | "default" | "deep" | "cached"
-                )
-            {
-                segment.clone_into(&mut topic);
-            }
+        return (String::new(), None);
+    }
+    // Read the line right to left: trailing version/depth segments, then the
+    // window. Whatever is left is the topic, rejoined with its own separator,
+    // so topics that contain "·" round-trip instead of being cut at the first
+    // separator ("US · China trade" must stay one topic, not "US").
+    let mut body: Vec<&str> = parts.iter().skip(1).copied().collect();
+    while let Some(last) = body.last() {
+        if BADGE_VERSION_RE.is_match(last)
+            || matches!(
+                last.to_ascii_lowercase().as_str(),
+                "quick" | "default" | "deep" | "cached"
+            )
+        {
+            body.pop();
+        } else {
+            break;
         }
     }
-    (topic, published)
+    let mut published: Option<String> = None;
+    if let Some(last) = body.last() {
+        if let Some(parsed) = parse_badge_date(last) {
+            published = Some(parsed);
+            body.pop();
+        }
+    }
+    (body.join(" · "), published)
 }
 
 /// Strips inline Markdown emphasis/code/links and collapses whitespace (`library._clean_inline`).
