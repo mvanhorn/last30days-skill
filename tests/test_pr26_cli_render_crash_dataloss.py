@@ -314,7 +314,8 @@ def test_high011_comparison_run_persists_all_entities_to_sqlite_store(
     err = capsys.readouterr().err
     assert "[last30days] Stored 6 new, 0 updated findings" in err
 
-    db_path = tmp_path / "research.db"
+    assert not (tmp_path / "research.db").exists()
+    db_path = tmp_path / "mock-research.db"
     assert db_path.exists()
     with sqlite3.connect(db_path) as conn:
         topics = {row[0] for row in conn.execute("SELECT name FROM topics").fetchall()}

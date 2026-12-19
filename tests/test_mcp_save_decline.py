@@ -66,10 +66,13 @@ class McpSaveDeclineTests(unittest.TestCase):
 
     def assert_research_persisted(self, store_path: Path) -> None:
         for name in ("last-run.json", "last-report.json"):
-            state = json.loads((self.config / name).read_text(encoding="utf-8"))
+            self.assertFalse((self.config / name).exists())
+            state = json.loads((self.config / ("mock-" + name)).read_text(encoding="utf-8"))
             self.assertEqual(state["topic"], "OpenAI")
         corpus_cache = (self.config / "corpus-cache.json").read_text(encoding="utf-8")
         self.assertIn("improvements to the OpenAI platform", corpus_cache)
+        self.assertFalse(store_path.exists())
+        store_path = store_path.with_name("mock-research.db")
         self.assertTrue(store_path.is_file())
         with closing(sqlite3.connect(store_path)) as connection:
             self.assertEqual(connection.execute("SELECT name FROM topics").fetchall(), [("OpenAI",)])
@@ -80,6 +83,7 @@ class McpSaveDeclineTests(unittest.TestCase):
         self.assertEqual(list(self.memory.iterdir()), [])
         self.assertEqual(sorted(path.name for path in self.config.iterdir()), [".env"])
         self.assertFalse(self.global_store.exists())
+        self.assertFalse(self.global_store.with_name("mock-research.db").exists())
 
     def test_save_dir_alone_only_controls_document_export(self) -> None:
         self.run_research("")
