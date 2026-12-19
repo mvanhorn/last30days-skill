@@ -103,14 +103,29 @@ fn serve_replies_to_each_line_before_stdin_closes() {
         }
     });
 
-    for (request, expected) in [("not json", "error"), (r#"{"op":"ping"}"#, "ok")] {
-        writeln!(stdin, "{request}").expect("write request");
+    let ping = b"{\"op\":\"ping\"}\n".as_slice();
+    let invalid_utf8 = b"{\"op\":\"extract_entities\",\"text\":\"\xff\"}\n";
+    for (request, expected) in [
+        (b"not json\n".as_slice(), "error"),
+        (ping, "ok"),
+        (invalid_utf8, "error"),
+        (ping, "ok"),
+    ] {
+        stdin.write_all(request).expect("write request");
         stdin.flush().expect("flush request");
         let line = rx
             .recv_timeout(Duration::from_secs(10))
             .expect("worker replies while stdin is still open");
         let resp: Value = serde_json::from_str(&line).expect("reply is JSON");
-        assert_eq!(resp["status"], expected, "reply to {request}: {resp}");
+        assert_eq!(resp["status"], expected, "reply to {request:?}: {resp}");
+        if expected == "ok" {
+            assert_eq!(resp["protocol"], 1, "ping reply: {resp}");
+        } else {
+            assert!(
+                resp["message"].as_str().is_some_and(|m| !m.is_empty()),
+                "error reply lacks a message: {resp}"
+            );
+        }
     }
 
     drop(stdin);

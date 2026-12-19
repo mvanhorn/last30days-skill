@@ -210,17 +210,16 @@ fn run_serve_loop() -> Result<()> {
     let stdout = io::stdout();
     let mut writer = BufWriter::new(stdout.lock());
 
-    for line_result in stdin.lock().lines() {
+    // Frame before decoding so invalid UTF-8 fails only the current request.
+    for line_result in stdin.lock().split(b'\n') {
         let line = line_result.context("reading request line from stdin")?;
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let response = match serde_json::from_str::<Request>(trimmed) {
-            Ok(req) => handle_request(req),
-            Err(err) => Response::Error {
-                message: format!("invalid request JSON: {err}"),
+        let response = match std::str::from_utf8(&line).map(str::trim) {
+            Ok("") => continue,
+            Ok(trimmed) => match serde_json::from_str::<Request>(trimmed) {
+                Ok(req) => handle_request(req),
+                Err(err) => err_msg(format!("invalid request JSON: {err}")),
             },
+            Err(err) => err_msg(format!("invalid request UTF-8: {err}")),
         };
         serde_json::to_writer(&mut writer, &response).context("serializing response JSON")?;
         writer.write_all(b"\n").context("writing newline")?;
