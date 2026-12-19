@@ -61,6 +61,7 @@ _ANCHOR_STOPWORDS = frozenset(ENTITY_STOPWORDS) | frozenset({
 })
 
 _EDGE_CHARS = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~–—…"
+_LANGUAGE_EDGE_CHARS = _EDGE_CHARS.replace("+", "").replace("#", "")
 _TRAILING_JUNK = ".,;:!?…'\"`- "
 
 _POSSESSIVE_RE = re.compile(r"(?<=\w)'s\b", re.IGNORECASE)
@@ -232,7 +233,11 @@ def _tokenize(text: str) -> List[_Token]:
     """Split into display tokens, tagging entity anchors and clause boundaries."""
     tokens: List[_Token] = []
     for raw in text.split():
-        display = raw.strip(_EDGE_CHARS)
+        # Keep suffixes only when the entire token names the language.
+        display = raw.strip(_LANGUAGE_EDGE_CHARS)
+        is_language = display.lower() in {"c++", "c#"}
+        if not is_language:
+            display = raw.strip(_EDGE_CHARS)
         if not display:
             if tokens:
                 tokens[-1] = tokens[-1]._replace(breaks_after=True)
@@ -240,7 +245,7 @@ def _tokenize(text: str) -> List[_Token]:
         tokens.append(_Token(
             display=display,
             lower=display.lower(),
-            is_anchor=_is_anchor(display),
+            is_anchor=is_language or _is_anchor(display),
             breaks_after=bool(_SENTENCE_END_RE.search(raw)),
         ))
     return tokens
