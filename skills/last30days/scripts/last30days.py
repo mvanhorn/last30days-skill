@@ -6114,6 +6114,9 @@ def _main(
             )
 
         if args.auto_resolve and not external_plan:
+            if args.mock:
+                sys.stderr.write("[AutoResolve] --auto-resolve requires live search. Omit it for --mock.\n")
+                return 2
             from lib import resolve
             resolution = resolve.auto_resolve(auto_resolve_topic, config, date_range=requested_window)
             if resolution.get("subreddits") and not subreddits:
@@ -6361,7 +6364,10 @@ def _main(
             if comp_explicit:
                 discovered = comp_explicit
             else:
-                if not resolve_mod._has_backend(config) and not args.mock:
+                if args.mock:
+                    sys.stderr.write("[Competitors] For --mock, supply peers with --competitors-list or a vs-topic.\n")
+                    return 2
+                if not resolve_mod._has_backend(config):
                     sys.stderr.write(
                         "[Competitors] Cannot auto-discover peers without help.\n"
                         "\n"
