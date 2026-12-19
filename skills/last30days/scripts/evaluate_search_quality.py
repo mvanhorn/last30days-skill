@@ -93,7 +93,6 @@ V2_SOURCE_KEYS = [
 
 
 def build_ranked_items(report: dict[str, Any], limit: int) -> list[dict[str, Any]]:
-    # v3 format: ranked_candidates list
     if report.get("ranked_candidates"):
         ranked = []
         for row in report["ranked_candidates"][:limit]:
@@ -109,7 +108,6 @@ def build_ranked_items(report: dict[str, Any], limit: int) -> list[dict[str, Any
             })
         return ranked
 
-    # v2 format: per-source lists (reddit, x, youtube, etc.)
     all_items = []
     for source_key, text_field in V2_SOURCE_KEYS:
         for item in report.get(source_key) or []:
@@ -317,8 +315,6 @@ def create_eval_env(load_credentials: bool = True) -> dict[str, str]:
         "PYTHONUTF8": "1",
         "LAST30DAYS_CONFIG_DIR": "",
     }
-    # Without load_credentials there is no config load at all, so no .env
-    # read and no Keychain lookup; only keys already in the process env pass.
     config = envlib.get_config() if load_credentials else {}
     for key in EVAL_CREDENTIAL_ENV_KEYS:
         value = os.environ.get(key) or config.get(key)
@@ -327,10 +323,6 @@ def create_eval_env(load_credentials: bool = True) -> dict[str, str]:
     return passthrough
 
 
-# --reddit-coverage measures the keyless Reddit floor only, so runs stay
-# comparable across machines and users: no ScrapeCreators key, no Keychain
-# key, no logged-in Reddit session (its consent off and every browser read
-# vetoed), and no host --reddit-threads envelope.
 REDDIT_COVERAGE_DROPPED_ENV = ("SCRAPECREATORS_API_KEY", "REDDIT_SESSION_COOKIE")
 REDDIT_COVERAGE_ENV = {
     "REDDIT_BROWSER_CONSENT": "false",
@@ -340,9 +332,6 @@ REDDIT_COVERAGE_ENV = {
 REDDIT_COVERAGE_SEARCH = "reddit"
 NO_BASELINE = ("", "none")
 
-# Run inside the candidate tree's scripts dir: the same title check judges
-# baseline and candidate output, so an engine without a topic bar is not
-# credited for the threads it kept. Reads {"topic", "titles"} on stdin.
 _TITLE_JUDGE_SNIPPET = (
     "import json, sys\n"
     "from lib import rerank\n"
@@ -557,8 +546,6 @@ def run_reddit_coverage(args: argparse.Namespace) -> int:
     return 1 if failures else 0
 
 
-# Top-level administrative/subcommand names dispatched by last30days.py when
-# --research-only is unavailable on older checked-out revisions.
 _RESERVED_ADMIN_COMMANDS = frozenset({
     "setup",
     "doctor",
@@ -592,14 +579,8 @@ def run_last30days(repo_dir: Path, topic: str, *, search: str, timeout_seconds: 
                 f"{repo_dir.name} without --research-only support."
             )
     cmd = [sys.executable, str(engine), "--emit=json"]
-    # Prevent topics like "setup" or "library ..." from invoking administrative
-    # subcommands whenever the checked-out engine supports --research-only.
     if supports_research_only:
         cmd.append("--research-only")
-    # Current engines default to the stable agent export, while older revisions
-    # used by the evaluator implicitly emit the raw report and do not recognize
-    # --json-profile. Request raw explicitly whenever the checked-out engine
-    # supports the selector.
     if engine_text is None or "--json-profile" in engine_text:
         cmd.append("--json-profile=raw")
     if search:
@@ -621,9 +602,6 @@ def run_last30days(repo_dir: Path, topic: str, *, search: str, timeout_seconds: 
     if result.returncode != 0:
         raise RuntimeError(f"{repo_dir.name} failed for '{topic}' with exit {result.returncode}\n{result.stderr.strip()}")
     payload = json.loads(result.stdout)
-    # Shape guard: the evaluator compares raw Report fields. If the engine
-    # emitted the agent profile anyway (flag detection missed a future
-    # spelling), fail loudly instead of scoring empty ranked_candidates.
     if "schema_version" in payload and "ranked_candidates" not in payload:
         raise RuntimeError(
             f"{repo_dir.name} emitted the agent JSON profile; the evaluator "

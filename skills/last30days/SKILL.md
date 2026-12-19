@@ -1,6 +1,6 @@
 ---
 name: last30days
-version: "4.9.0"
+version: "5.0.1"
 description: "Research the last 30 days; doctor diagnoses broken sources."
 argument-hint: 'last30days nvidia earnings reaction | last30days AI video tools | last30days what users want in react'
 allowed-tools: Bash, Read, Write, AskUserQuestion, WebSearch
@@ -72,7 +72,7 @@ metadata:
 ---
 
 
-# last30days v4.9.0: Research Any Topic from the Last 30 Days
+# last30days v5.0.1: Research Any Topic from the Last 30 Days
 
 ## Skill contract
 
@@ -96,24 +96,25 @@ Paths resolve relative to `SKILL_DIR`. A mode selected while reading a reference
 
 | Condition | Required read | Return point |
 |---|---|---|
-| Before any engine command | Read [references/runtime.md](references/runtime.md) in full. | Stale-clone check, interpreter bootstrap, and trusted save/config resolution precede commands. |
-| Library search, feed, or queue intent | Read [references/library-queue.md](references/library-queue.md) in full. | Execute the selected offline fast path, then stop. |
-| First-run setup is required | Read [references/setup-wizard.md](references/setup-wizard.md) in full. | Evaluate all credential sources; complete the applicable host flow, then resume the original request route. |
-| Source repair requested or indicated by doctor | Read [references/setup-wizard.md](references/setup-wizard.md) in full. | Use the repair entry and applicable Manual Setup Guide subsection; preserve consent and host restrictions without restarting onboarding. |
+| Before any engine command | Read [references/runtime.md](references/runtime.md) in full. | Stale-clone check, interpreter bootstrap, save/config resolution. |
+| Library search, feed, or queue intent | Read [references/library-queue.md](references/library-queue.md) in full. | Run the offline fast path, then stop. |
+| First-run setup is required | Read [references/setup-wizard.md](references/setup-wizard.md) in full. | Check all credential sources, run host flow, then resume request. |
+| Source repair requested or indicated by doctor | Read [references/setup-wizard.md](references/setup-wizard.md) in full. | Use repair entry and Manual Setup Guide without restarting onboarding. |
 | Reddit session offer: first-run X answer, or the gate printed `REDDIT_OFFER` | Read [references/reddit-session.md](references/reddit-session.md) in full. | Ask once, then resume. |
-| Trending/discovery intent | Read [references/discovery.md](references/discovery.md) in full. | Run the complete host-judged protocol and relay its brief; skip ordinary topic planning, supplements, and synthesis. |
-| Ordinary topic research or source-health diagnosis | Read [references/research-runbook.md](references/research-runbook.md) in full. | Diagnose sources; stop after health-check-only guidance. For research, parse intent, run query quality/resolution/planning, execute the engine, and collect supplements. |
-| Before synthesizing ordinary or comparison research | Read [references/synthesis.md](references/synthesis.md) in full. | Synthesize grounded evidence (comparison bodies use the comparison template), then apply the root output laws and final checks. |
-| Explicit comparison intent | Read [references/comparison.md](references/comparison.md) in full. | Apply the backend gate, then use local comparison execution and synthesis. |
-| `--competitors` mode | Read [references/competitors.md](references/competitors.md) and [references/comparison.md](references/comparison.md) in full. | Apply the backend gate before discovering peers. Preserve per-entity targeting on the local route. |
+| Trending/discovery intent | Read [references/discovery.md](references/discovery.md) in full. | Run host-judged protocol and relay brief; skip topic synthesis. |
+| Ordinary topic research or source-health diagnosis | Read [references/research-runbook.md](references/research-runbook.md) in full. | Diagnose sources (stop if health-only) or plan, run engine, collect supplements. |
+| Before synthesizing ordinary or comparison research | Read [references/synthesis.md](references/synthesis.md) in full. | Synthesize grounded evidence, then apply root laws and checks. |
+| Explicit comparison intent | Read [references/comparison.md](references/comparison.md) in full. | Apply backend gate, then local comparison execution and synthesis. |
+| `--competitors` mode | Read [references/competitors.md](references/competitors.md) and [references/comparison.md](references/comparison.md) in full. | Apply backend gate, discover peers, preserve per-entity targeting on the local route. |
 | Hiring intent or an engine `## Hiring Signals`, `## Jobs Digest` or `## Patent Digest` block | Read [references/hiring-signals.md](references/hiring-signals.md) and [references/patent-signals.md](references/patent-signals.md) in full. | Apply the jobs lane and its scoped planning exception; in standard runs, apply each file's section rules. |
-| `--agent` mode or explicit machine-readable JSON | Read [references/agent-mode.md](references/agent-mode.md) in full. | Apply structured output without treating absent consent as permission. |
-| Recommendation intent | Read [references/recommendations.md](references/recommendations.md) in full. | Rank and render the recommended items before the footer/invitation. |
+| `--agent` mode or explicit machine-readable JSON | Read [references/agent-mode.md](references/agent-mode.md) in full. | Apply structured output without assuming consent. |
+| Recommendation intent | Read [references/recommendations.md](references/recommendations.md) in full. | Rank and render recommended items before footer/invitation. |
 | Identifiable product requires category peers | Read [references/category-peers.md](references/category-peers.md) in full. | Expand peers in Step 0.55. |
 | Grok Bot X lane | Read [references/grok-bot-x.md](references/grok-bot-x.md) in full. | Validate the X envelope. |
 | OpenCode browse lane | Read [references/opencode-browse-lane.md](references/opencode-browse-lane.md) in full. | Before Step 1. |
-| Follow-up on existing research | Read [references/followups.md](references/followups.md) in full. | Answer or re-render existing research; use the explicit cached drill/freshness/queue routes when requested. |
-| HTML/export intent | Read [references/save-html-brief.md](references/save-html-brief.md) in full. | Create the local artifact, then follow its access and explicit publishing choices. |
+| Follow-up on existing research | Read [references/followups.md](references/followups.md) in full. | Answer, re-render, or run cached drill/freshness/queue routes. |
+| Engine emits `STAR_OFFER` | Read [references/followups.md](references/followups.md) in full. | Run one-time star offer after report without altering it. |
+| HTML/export intent | Read [references/save-html-brief.md](references/save-html-brief.md) in full. | Create local artifact, then follow access/publishing choices. |
 
 ## Dispatch before research
 
@@ -143,7 +144,7 @@ It prints `1`, `REDDIT_OFFER` or `FIRST_RUN_DETECTED`, reading only the global f
 - `REDDIT_OFFER`: setup is complete; take the Reddit session offer route, then the original route.
 - `FIRST_RUN_DETECTED`: read the setup-wizard reference through its root gate immediately. That section decides first-run from **every credential source**. A missing `.env` alone is not a first run. If setup is unnecessary, continue silently. If it is required, complete the applicable flow before topic research, subject to its Research Continuation Override.
 
-**Onboarding consent is model-led and host-split.** The noninteractive setup subprocess cannot ask permission. Ask before browser-cookie reads, and preserve refusal; a skip or no answer is never consent. Setup and repair never load raw key, token, or cookie values into model context: checks inspect names/flags only, cookies stay in engine memory, and saved keys use masked `0600` writes. Non-modal hosts relay the engine welcome verbatim. All three host flows offer the ScrapeCreators signup on first run.
+**Onboarding consent is model-led and host-split.** The noninteractive setup subprocess cannot ask permission. Ask before browser-cookie reads, and preserve refusal; a skip or no answer is never consent. Setup and repair never load raw key, token, or cookie values into model context: checks inspect names/flags only, cookies stay in engine memory, and saved keys use masked `0600` writes. Non-modal hosts relay the engine welcome verbatim. All three host flows offer the ScrapeCreators signup on first run, then treg sign-in.
 
 If a topic is waiting and the user declines X/browser access or chooses Skip, research it now with the cookie-free sources; never repeat the X question. After the findings, resume the deferred ScrapeCreators offer (and source opt-in if a key is saved) **in the same run**. Skip the first-topic picker when a topic was supplied. Discovery stays discovery after onboarding, never ordinary topic research.
 
@@ -180,7 +181,7 @@ GENERAL / NEWS / PROMPTING / RECOMMENDATIONS use `What I learned:` on line 3 and
 
 **GENERAL nothing-solid floor.** When ranked clusters say `Nothing solid this window`, every visible cluster failed the positive, non-entity-miss relevance floor. Treat that community evidence as absent. Do not infer findings from its stats, quote its comments, or satisfy LAW 9 from rejected candidates. Use only supported web supplements and say plainly that recent community evidence was insufficient. If those supplements are also insufficient, give an honest short no-finding answer; retain an emitted footer and the invitation.
 
-**Per-run source outcomes (doctor-aligned):** Read `## Partial Coverage` and `Report.source_status`. `no-results` means clean completion with zero matches. `partial`, `rate-limited`, `auth-failed`, `unreachable`, `timeout`, `schema-drift`, `skipped-unconfigured`, and `error` do not establish that a source was quiet. Never say "nothing on X/Reddit/YouTube" for those states; qualify partial coverage and use only returned evidence. The footer has counts, not outcomes. Do not invent repair prescriptions or add outcome text to it. Plain doctor predicts configuration health; `source_status` reports this run, and `doctor --postmortem` reads those outcomes from the last-run cache.
+**Per-run source outcomes (doctor-aligned):** Read `## Partial Coverage` and `Report.source_status`. `no-results` means clean completion with zero matches. `partial`, `rate-limited`, `auth-failed`, `unreachable`, `timeout`, `schema-drift`, `skipped-unconfigured`, and `error` do not establish that a source was quiet. Never say "nothing on X/Reddit/YouTube" for those states; qualify partial coverage and use only returned evidence. The footer has counts, not outcomes; add no outcome text or invented repair prescriptions to it. Plain doctor predicts configuration health; `source_status` reports this run; `doctor --postmortem` reads the last run's outcomes.
 
 **LAW 7 - YOU ARE THE PLANNER. `--plan` IS MANDATORY ON LOCAL NAMED-ENTITY TOPICS.** With `research_backend=hosted`, the API plans server-side. For local research on proper nouns, people, products, projects, and topics needing handle resolution, write the Step 0.75 JSON plan yourself, including applicable `polymarket_hints`. This needs no provider key. Verify the command passes `--plan -` before running it. The engine exits 2 before live probes if a required plan is absent. Internal planning is for headless/cron or the explicit no-host-WebSearch and jobs-only routes.
 
@@ -197,9 +198,9 @@ Pass plans on stdin using `--plan -` and a quoted heredoc delimiter that does no
 
 **LAW 9 - QUOTE THE COMMUNITY; NEVER NARRATE THE TOOLING.** When `## Top Community Comments` or `## Best Takes` holds comments or `said` lines the nothing-solid floor kept, the report's best six quotes, verbatim or translated, each get a quote line (synthesis PULLED QUOTE); others may be quoted inline, attributed. Do not create a separate Comments section. Weigh high-vote reactions as substantive signal. Link sources in the paragraph, URLs verbatim; apply governing citations and LAW 8. Keep internal mechanics (ranking scores, column names, query retries) out of the prose. Present supported facts, qualify partial or missing source coverage per the rules above, and direct troubleshooting to doctor.
 
-**LAW 10 - FIRST-PARTY POSTS ARE FIRST-CLASS EVIDENCE; READ THE INTERACTION TAG.** For person topics, weigh the subject's own `from:{handle}` posts (`## Posts by @handle`) as primary signal; quote the standout ones. Do not substitute third-party coverage for the subject's available voice. `interaction:→@handle` denotes the subject's reply/mention and is a relationship signal even at near-zero engagement; repeated personal interactions matter beyond counts. Describe what the interaction shows without narrating tags or scoring mechanisms. With `## Person Profile`: call the person quiet only on `LinkedIn: checked` with no in-window posts, else name the unchecked sources; use no fact from an item that misses their identity; if identity is uncertain, say so.
+**LAW 10 - FIRST-PARTY POSTS ARE FIRST-CLASS EVIDENCE; READ THE INTERACTION TAG.** For person topics, weigh the subject's own `from:{handle}` posts (`## Posts by @handle`) as primary signal; quote the standout ones. Do not substitute third-party coverage for the subject's available voice. `interaction:→@handle` denotes the subject's reply/mention and is a relationship signal even at near-zero engagement; repeated personal interactions matter beyond counts. Describe what the interaction shows without narrating tags or scoring mechanisms. With `## Person Profile`: open with who the person is (synthesis person bio); use no fact from an item that misses their identity.
 
-**LAW 11 - YOU ARE THE JUDGE. THE THREE-COMMAND DISCOVERY PROTOCOL IS MANDATORY ON DISCOVERY/TRENDING RUNS.** The host names topics, flags junk, scores content-worthiness, and writes both angles. Run `--discover --nominate-only`, then `--discover --judgments <file>`, then `--discover --finalize [--angles <file>]`. No external judging key/service is needed. A one-shot heuristic note means the host skipped the protocol, not that judging needs credentials. Before any discovery command, verify the protocol starts with nominate-only, every leg carries the same captured `--save-dir` (including empty), and judgments/angles use the quoted-heredoc temporary-file pattern from `references/discovery.md`. Only the documented fallback after two protocol-leg failures and headless/cron invocation are exempt.
+**LAW 11 - YOU ARE THE JUDGE. THE THREE-COMMAND DISCOVERY PROTOCOL IS MANDATORY ON DISCOVERY/TRENDING RUNS.** The host names topics, flags junk, scores content-worthiness, and writes both angles. Run `--discover --nominate-only`, then `--discover --judgments -`, then `--discover --finalize --angles -`. It needs no judging key; a one-shot heuristic note means the host skipped the protocol. Before any discovery command, verify the protocol starts with nominate-only, every leg carries the same captured `--save-dir` (including empty), and judgments/angles use the quoted stdin heredocs from `references/discovery.md`. Only the documented fallback after two protocol-leg failures and headless/cron invocation are exempt.
 
 ## PRE-PRESENT SELF-CHECK - run before displaying the synthesis
 
@@ -213,17 +214,17 @@ Check governing formatting/citation instructions first. Skip a conflicting prese
 6. Preserve every required citation. Omit only unnecessary duplicate trailing source lists.
 7. Engagement counts select evidence; outside COUNTS IN PROSE exceptions, print one only when its size is the finding.
 8. On local engine paths with host WebSearch, verify `--emit=compact --plan -` with a quoted JSON heredoc and every applicable resolved handle/subreddit/hashtag/creator flag. If protocol was skipped, return to resolution/planning and run it; do not hide the engine's pre-research warning.
-9. For person topics on local engine paths, resolve at least `--x-handle`, `--github-user`, and `--subreddits`, typically `--x-related`, unless resolution explicitly established no account. A lone X handle is insufficient.
+9. For person topics on local engine paths, resolve `--subreddits` and, above `--quick`, `--x-handle` and `--github-user`, typically `--x-related`, unless resolution explicitly established no account. A lone X handle is insufficient. `--quick` skips those lookups; a skip is not a missing account.
 
 If one regeneration cannot satisfy a data-backed check, display the best supported result and name the unsatisfied check. Never fabricate missing evidence.
 
 ## HTML and follow-up handoff
 
-HTML/export intent includes `--emit=html`, `--emit:html`, `--html`, or a natural-language request for an HTML brief or shareable file. These are skill intent signals, not the full Python CLI contract. Classify this intent before submitting fresh research. Apply the runbook's hosted API gate and read the HTML reference through the root gate before finishing.
+HTML/export intent includes `--emit=html`, `--emit:html`, `--html`, or a natural-language request for an HTML brief or shareable file. These are skill intent signals, not the full Python CLI contract. Classify this intent before submitting fresh research, export `LAST30DAYS_NO_STAR_PROMPT=1` in the engine shell, apply the runbook's hosted API gate, and read the HTML reference through the root gate before finishing.
 
 Follow the HTML reference exactly: local file first, absolute path, open locally when supported and implied, and its concise handoff for an HTML deliverable. Never re-research to render cached findings. Never upload/publish without an explicit hosted-sharing request and disclosure that the link may be public/indexed unless protected. Keep raw debug logs out of shareable HTML (coverage qualifications stay in the synthesis) and never improvise a save path.
 
-After the response and required citations, stop and wait unless governing instructions require continuation. Resume any deferred same-run onboarding first. Do not continue research after the invitation. Claim a saved artifact only when the engine emitted a path; an empty save directory disables saving and its pointer.
+After the response and required citations, stop and wait unless governing instructions require continuation. Resume deferred onboarding first; else if stderr has `STAR_OFFER`, run its route once without altering the report. Do not continue research after the invitation. Claim a saved artifact only when emitted; empty save dir disables saves.
 
 ## Security & Permissions
 
@@ -234,26 +235,23 @@ After the response and required citations, stop and wait unless governing instru
 - Accepts host `.json` envelopes as untrusted input: `--x-posts` (posts from the host's X connector; rows validated, citation URLs rebuilt from post ids; no X backend is called) and `--reddit-threads` (thread URLs or ids only; the engine rehydrates each)
 - Free keyless search: Algolia HN (`hn.algolia.com`), Polymarket Gamma (`gamma-api.polymarket.com`), public `reddit.com` threads, and local `yt-dlp` for YouTube
 - dev.to API only on `--devto-tags`/`INCLUDE_SOURCES=devto`; V2EX (`www.sov2ex.com`, `www.v2ex.com`) only on `v2ex`; Juejin (`api.juejin.cn`) only on `juejin`
-- Person runs (`--employer`, `--linkedin`, `--email`) fetch employer public pages; with `DEEPLINE_API_KEY` they send name, employer, and supplied LinkedIn URL or email to Deepline (`code.deepline.com`), spending credits
+- Person runs (`--employer`, `--linkedin[-candidate]`, `--email`, `--person`) fetch employer public pages; with `DEEPLINE_API_KEY` they send name, employer, and supplied LinkedIn URL or email to Deepline (`code.deepline.com`), spending credits; with `TREG_API_KEY` (LinkedIn on, or `--linkedin` given), the name, employer or handle goes to treg, spending credits
+- With `TREG_API_KEY`, LinkedIn and amazon.com searches send the query to treg (`treg.to`), spending credits
 - Sends the topic text to Wikidata (`www.wikidata.org`, no key) when it looks like a company or person's name; when installed, `yahoo-finance-pp-cli` sends Yahoo Finance a ticker and, to confirm it, the company name; company runs send USPTO patent search (`ppubs.uspto.gov`, no key) the company name
 - Optional web-search/synthesis APIs: Brave, Parallel AI, Perplexity (`api.perplexity.ai`), OpenRouter
 - Reads the `reddit_session` cookie only with its own consent (`REDDIT_BROWSER_CONSENT=true`), sending it only to `reddit.com`; never on Grok Bot, hosted or scheduled runs
 - Stores research findings in local SQLite (watchlist/store/discovery) and builds local library `index.html` and Atom `feed.xml` on request
 - Saves research briefings as `.md` files to `LAST30DAYS_MEMORY_DIR` (defaults to `~/Documents/Last30Days`); Claude Code plugin installs wire a local-only `Stop` hook (`capture_brief_hook.py`; `LAST30DAYS_AUTO_CAPTURE=off` disables) and other hosts add hooks only on explicit `setup --install-hooks`
 - Publishes the library, feed, and referenced briefs to `ht-ml.app` only after explicit opt-in; hosted pages are public unless password protected
-- Provides `--preflight` as an opt-in permission inspector (config source, planned writes, available sources); it does not read browser-cookie values, write files, or run live research. Do not run it as a required first-run step.
+- Qualifying interactive runs count locally in `star-prompt.json`; on the 5th+ run across 2+ days, runs one read-only `github.com/user/starred` check via `gh` (no topic sent; `LAST30DAYS_NO_STAR_PROMPT=1` disables) and offers once to star `mvanhorn/last30days-skill` with consent (`--star-repo` / `--dismiss-star-prompt`), or a one-time link if `gh` is unavailable.
+- `--preflight`: opt-in permission inspector; does not read browser-cookie values, write files, or run research.
 
 **What this skill does NOT do:**
-- Does not post, like, or modify content on any platform
-- Cookie reads require explicit consent. The sidecar requires `AGENTCOOKIE=on` or affirmative `BROWSER_CONSENT`. `--preflight` and `--diagnose` do not read browser-cookie values
-- Does not use Codex ChatGPT auth as an OpenAI provider credential
-- Does not share API keys between providers (`APIFY_API_TOKEN` is never sent to ScrapeCreators and does not enable TikTok)
-- Does not log, cache, or write API keys to output files
-- Endpoint destinations follow configured provider base URLs; `--preflight` reports active and ignored endpoint overrides without printing secrets
-- Hacker News and Polymarket are always available (no API key or binary)
-- TikTok and Instagram prefer SCRAPECREATORS_API_KEY (10,000 free calls, then PAYG), else `yt-dlp` on public pages found by web search; `LAST30DAYS_REDDIT_BACKEND=scrapecreators` makes it Reddit's primary path.
-- Agent hosts invoke the slash-command skill contract; if `--agent` appears in the user's slash-command arguments, treat it as skill-level mode guidance, not a Python CLI flag.
+- Does not post, like, or modify content on any platform (optional one-time GitHub star runs only after explicit consent via `--star-repo`)
+- Cookie reads need explicit consent (`AGENTCOOKIE=on` or `BROWSER_CONSENT`); `--preflight` and `--diagnose` do not read browser-cookie values
+- Does not use Codex ChatGPT auth as an OpenAI credential, share keys between providers (`APIFY_API_TOKEN` never enables TikTok/ScrapeCreators), or log/write keys to output
+- Endpoint destinations follow configured provider base URLs; `--preflight` reports active/ignored overrides without printing secrets
+- HN and Polymarket need no key; TikTok/Instagram prefer `SCRAPECREATORS_API_KEY` (10,000 free calls, then PAYG), else `yt-dlp`; `LAST30DAYS_REDDIT_BACKEND=scrapecreators` makes it primary
+- Agent hosts invoke the slash-command skill contract; `--agent` is skill-level guidance, not a Python CLI flag
 
-**Bundled scripts:** `scripts/last30days.py` (main research engine), the search, enrichment, and rendering modules in its `lib` folder, and the vendored X search client in `lib/vendor/bird-search` (MIT licensed)
-
-Review scripts before first use to verify behavior.
+**Bundled scripts:** `scripts/last30days.py`, the `lib` folder, and `lib/vendor/bird-search` (MIT). Review before first use.

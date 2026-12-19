@@ -1,6 +1,7 @@
 """Juejin source: paged search, window and relevance gating, comments."""
 
 import datetime
+import time
 
 import pytest
 
@@ -149,6 +150,19 @@ def test_paging_stops_when_a_whole_page_predates_the_window(monkeypatch):
     assert [r["article_id"] for r in result["articles"]] == ["1"]
 
 
+def test_paging_does_not_treat_an_unknown_date_as_old(monkeypatch):
+    undated = _row(2, "Claude Code two", day="2026-07-01")
+    undated["result_model"]["article_info"]["ctime"] = "unknown"
+    pages = [
+        [_row(1, "Claude Code one", day="2026-07-01"), undated],
+        [_row(3, "Claude Code three", day="2026-11-21")],
+    ]
+    api = _install(monkeypatch, FakeApi(pages=pages))
+    result = juejin.search_juejin("claude code", "2026-10-28", "2026-11-27", depth="deep")
+    assert [b["cursor"] for b in _search_calls(api)] == ["0", "1"]
+    assert [r["article_id"] for r in result["articles"]] == ["3"]
+
+
 def test_window_relevance_dedupe_and_engagement_ranking(monkeypatch):
     pages = [
         [
@@ -256,10 +270,28 @@ def test_empty_query_makes_no_request(monkeypatch):
 
 
 def test_requests_carry_a_total_deadline(monkeypatch):
-    api = _install(monkeypatch, FakeApi())
-    juejin.search_juejin("claude code", "2026-10-28", "2026-11-27")
+    api = _install(monkeypatch, FakeApi(pages=[
+        [_row(1, "Claude Code one")],
+        [_row(2, "Claude Code two")],
+    ]))
+    before = time.monotonic()
+    juejin.search_juejin("claude code", "2026-10-28", "2026-11-27", depth="default")
+    after = time.monotonic()
     _url, _body, kwargs = api.calls[0]
-    assert kwargs["deadline_monotonic"] is not None
+    deadline = kwargs["deadline_monotonic"]
+    assert isinstance(deadline, float)
+    assert before < deadline <= after + juejin.REQUEST_DEADLINE_SECONDS
+
+    page2_calls = []
+
+    def stop_at_budget(url, body, **kwargs):
+        page2_calls.append((url, body, kwargs))
+        return {"err_no": 0, "data": [_row(1, "Claude Code one")], "has_more": True, "cursor": "20"}
+
+    monkeypatch.setattr(juejin.http, "request", lambda method, url, json_data=None, **kw: stop_at_budget(url, json_data, **kw))
+    monkeypatch.setattr(juejin, "SEARCH_BUDGET_SECONDS", 0.0)
+    juejin.search_juejin("claude code", "2026-10-28", "2026-11-27", depth="default")
+    assert len(page2_calls) == 1
 
 
 def test_parse_maps_article_fields():
@@ -437,27 +469,6 @@ def test_doctor_reports_juejin_as_opt_in_until_enabled():
     assert doctor._juejin_record({})["status"] == "opt-in"
     assert doctor._juejin_record({"INCLUDE_SOURCES": "juejin"})["status"] == "ok"
     assert "juejin" not in doctor._probeable_sources()
-
-
-def _plan(sources):
-    from lib import schema
-
-    return schema.QueryPlan(
-        intent="concept",
-        freshness_mode="balanced_recent",
-        cluster_mode="none",
-        raw_topic="claude code",
-        subqueries=[schema.SubQuery(label="primary", search_query="claude code",
-                                    ranking_query="q", sources=list(sources), weight=1.0)],
-        source_weights={source: 1.0 for source in sources},
-    )
-
-
-def test_activated_juejin_joins_a_plan_that_omits_it():
-    plan = _plan(["hackernews"])
-    pipeline._ensure_opt_in_source_in_plan(plan, ["hackernews", "juejin"], "juejin")
-    assert "juejin" in plan.subqueries[0].sources
-    assert "juejin" in plan.source_weights
 
 
 def test_retrieve_stream_runs_search_and_parse(monkeypatch):

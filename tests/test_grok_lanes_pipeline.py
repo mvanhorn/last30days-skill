@@ -16,68 +16,147 @@ import last30days as cli
 from lib import pipeline, schema
 
 
-def _supplements_source():
-    return inspect.getsource(pipeline._run_supplemental_searches)
+def _make_supplemental_args(chain_or_backend, monkeypatch, *, topic="Peter Steinberger", x_handle="steipete"):
+    import threading
+    from lib import bird_x, grok_x, x_api, xquik
 
-
-def test_grok_is_handle_lane_capable():
-    src = _supplements_source()
-    assert '("grok", "bird", "xapi", "xquik")' in src, (
-        "grok supports from:/@ natively; leaving it out of the capable set "
-        "silently drops all of Phase 2 for grok users, as it already does for "
-        "xai and xurl. xapi (X API v2 bearer) runs the same lanes, after "
-        "bird and before xquik (R7)."
+    chain = [chain_or_backend] if isinstance(chain_or_backend, str) else list(chain_or_backend)
+    monkeypatch.setattr(pipeline.env, "x_backend_chain", lambda _config: chain)
+    runtime = schema.ProviderRuntime(
+        reasoning_provider="local", planner_model="", rerank_model="",
+        x_search_backend=None,
     )
-
-
-def test_xapi_lane_branch_sits_between_bird_and_xquik():
-    src = _supplements_source()
-    grok = src.index('if primary == "grok":')
-    bird = src.index('elif primary == "bird":')
-    xapi = src.index('elif primary == "xapi":')
-    xquik = src.index('elif primary == "xquik":')
-    assert grok < bird < xapi < xquik
-    xapi_block = src[xapi:xquik]
-    assert "x_api.search_handles" in xapi_block
-    assert "x_api.search_mentions" in xapi_block
-
-
-def test_all_three_lanes_are_defined_for_grok():
-    src = _supplements_source()
-    grok_block = src[src.index('if primary == "grok":'):src.index('elif primary == "bird":')]
-    assert "_from_lane" in grok_block
-    assert "_about_lane" in grok_block
-    assert "_name_lane" in grok_block
-
-
-def test_name_lane_is_gated_and_defaults_off():
-    """Backends without phrase/negation support must not get a broken lane."""
-    src = _supplements_source()
-    assert "_name_lane = None" in src
-    assert "if _name_lane is not None:" in src
-
-
-def test_name_lane_items_reach_the_batch():
-    src = _supplements_source()
-    assert "from_items + about_items + name_items" in src, (
-        "name-lane results must join the batch, not be computed and dropped"
+    plan = schema.QueryPlan(
+        intent="person",
+        freshness_mode="balanced_recent",
+        cluster_mode="none",
+        raw_topic=topic,
+        subqueries=[schema.SubQuery(
+            label="primary", search_query=topic, ranking_query=topic,
+            sources=["x"], weight=1.0,
+        )],
+        source_weights={"x": 1.0},
     )
+    bundle = schema.RetrievalBundle()
+    return dict(
+        topic=topic,
+        bundle=bundle,
+        plan=plan,
+        config={"X_BEARER_TOKEN": "tok", "XQUIK_API_KEY": "qtok"},
+        depth="default",
+        date_range=("2026-07-15", "2026-08-14"),
+        runtime=runtime,
+        mock=False,
+        rate_limited_sources=set(),
+        rate_limit_lock=threading.Lock(),
+        x_handle=x_handle,
+    ), bundle, (grok_x, bird_x, x_api, xquik)
 
 
-def test_name_lane_excludes_the_subject_handles():
-    src = _supplements_source()
-    grok_block = src[src.index('if primary == "grok":'):src.index('elif primary == "bird":')]
-    assert "exclude_handles=hs" in grok_block, (
-        "the name lane must exclude the subject's own posts; those belong to "
-        "the by-lane and would otherwise double-count"
+def _x_post(post_id, author, text):
+    return {
+        "id": post_id,
+        "url": f"https://x.com/{author}/status/{post_id}",
+        "author_handle": author,
+        "text": text,
+        "date": "2026-08-12",
+        "relevance": 0.9,
+        "engagement": {"likes": 50, "reposts": 5, "replies": 2},
+    }
+
+
+def test_grok_runs_all_three_lanes_with_exclude_handles_and_reaches_batch(monkeypatch):
+    args, bundle, (grok_x, bird_x, x_api, xquik) = _make_supplemental_args(["grok"], monkeypatch)
+    seen = {}
+
+    def fake_from(handles, topic, from_date, to_date, **kwargs):
+        seen["from"] = handles
+        return [_x_post("1", "steipete", "Peter Steinberger built a tool.")], False
+
+    def fake_about(handles, from_date, to_date, **kwargs):
+        seen["about"] = handles
+        return [_x_post("2", "dev_a", "Nice release @steipete on Peter Steinberger")], False
+
+    def fake_name(subject, from_date, to_date, **kwargs):
+        seen["name"] = (subject, kwargs.get("exclude_handles"))
+        return [_x_post("3", "dev_b", "Peter Steinberger shipped something cool")], False
+
+    for mod in (bird_x, x_api, xquik):
+        monkeypatch.setattr(mod, "search_handles", lambda *a, **k: pytest.fail(f"{mod.__name__} called"))
+        monkeypatch.setattr(mod, "search_mentions", lambda *a, **k: pytest.fail(f"{mod.__name__} called"))
+    monkeypatch.setattr(grok_x, "search_handles", fake_from)
+    monkeypatch.setattr(grok_x, "search_mentions", fake_about)
+    monkeypatch.setattr(grok_x, "search_name", fake_name)
+
+    pipeline._run_supplemental_searches(**args)
+
+    assert seen["from"] == ["steipete"]
+    assert seen["about"] == ["steipete"]
+    assert seen["name"] == ("Peter Steinberger", ["steipete"])
+    assert {item.item_id for item in bundle.items_by_source["x"]} == {"1", "2", "3"}
+
+
+@pytest.mark.parametrize(
+    "chain,expected_idx",
+    [
+        (["bird", "xapi", "xquik"], 1),
+        (["xapi", "xquik"], 2),
+        (["xquik"], 3),
+    ],
+)
+def test_handle_lane_priority_and_name_lane_stays_grok_only(monkeypatch, chain, expected_idx):
+    args, bundle, mods = _make_supplemental_args(chain, monkeypatch)
+    called = []
+
+    def _make_stub(name, is_expected, *, is_grok=False):
+        def _stub(*_a, **_k):
+            called.append(name)
+            if not is_expected:
+                pytest.fail(f"unexpected backend called: {name}")
+            items = [_x_post(f"{name}-1", "steipete", f"Peter Steinberger {name}")]
+            return (items, False) if is_grok else items
+        return _stub
+
+    for idx, mod in enumerate(mods):
+        monkeypatch.setattr(mod, "search_handles", _make_stub(mod.__name__, idx == expected_idx, is_grok=(idx == 0)))
+        monkeypatch.setattr(mod, "search_mentions", _make_stub(f"{mod.__name__}.mentions", idx == expected_idx, is_grok=(idx == 0)))
+    monkeypatch.setattr(mods[0], "search_name", lambda *a, **k: pytest.fail("name lane must stay grok-only"))
+
+    pipeline._run_supplemental_searches(**args)
+
+    expected_name = mods[expected_idx].__name__
+    assert called == [expected_name, f"{expected_name}.mentions"]
+    assert len(bundle.items_by_source["x"]) >= 1
+
+
+def test_name_lane_failure_does_not_abort_the_run(monkeypatch):
+    args, bundle, (grok_x, _bird_x, _x_api, _xquik) = _make_supplemental_args(["grok"], monkeypatch)
+    monkeypatch.setattr(
+        grok_x, "search_handles",
+        lambda *a, **k: ([_x_post("1", "steipete", "Peter Steinberger update")], False),
     )
+    monkeypatch.setattr(grok_x, "search_mentions", lambda *a, **k: ([], False))
+    monkeypatch.setattr(grok_x, "search_name", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("name boom")))
+
+    pipeline._run_supplemental_searches(**args)
+
+    assert {item.item_id for item in bundle.items_by_source["x"]} == {"1"}
+    assert "NAME-lane" in (bundle.errors_by_source.get("x") or "")
 
 
-def test_name_lane_failure_does_not_abort_the_run():
-    src = _supplements_source()
-    block = src[src.index("if _name_lane is not None:"):]
-    assert "except Exception" in block
-    assert "NAME-lane" in block
+def test_name_lane_skips_when_subject_is_blank(monkeypatch):
+    args, bundle, (grok_x, _bird_x, _x_api, _xquik) = _make_supplemental_args(
+        ["grok"], monkeypatch, topic="   ", x_handle="steipete",
+    )
+    monkeypatch.setattr(
+        grok_x, "search_handles",
+        lambda *a, **k: ([_x_post("1", "steipete", "update")], False),
+    )
+    monkeypatch.setattr(grok_x, "search_mentions", lambda *a, **k: ([], False))
+    monkeypatch.setattr(grok_x, "search_name", lambda *a, **k: pytest.fail("blank subject should skip name lane"))
+
+    pipeline._run_supplemental_searches(**args)
+    assert {item.item_id for item in bundle.items_by_source["x"]} == {"1"}
 
 
 def test_by_lane_does_not_and_the_topic_by_default(monkeypatch):

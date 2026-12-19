@@ -1,6 +1,6 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | Türkçe | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md)
+[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | Türkçe | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
 
 <p align="center">
   <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - the #1 agentic social search engine that searches people, not editors" />
@@ -9,6 +9,9 @@
 <p align="center">
   <a href="https://github.com/mvanhorn/last30days-skill">
     <img src="https://img.shields.io/badge/%231-Repository%20Of%20The%20Day-6f42c1?style=for-the-badge&logo=github&label=GITHUB%20TRENDING" alt="GitHub Trending #1 Repository Of The Day" />
+  </a>
+  <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
+    <img src="https://img.shields.io/github/stars/mvanhorn/last30days-skill?style=for-the-badge&logo=github&label=STARS&color=f59e0b" alt="GitHub Stars" />
   </a>
   <br/>
   <a href="https://trendshift.io/repositories/21997" target="_blank">
@@ -22,7 +25,7 @@
 
 **1 numaralı ajantik sosyal arama motoru — editörlerin değil; artı oyların, beğenilerin, izlenmelerin ve gerçek paranın belirlediği arama.**
 
-Bu README güncel v4 işlem hattını anlatır. En güncel komut ve kurulum davranışı için esas kaynak olan çalışma zamanı beceri tanımı [skills/last30days/SKILL.md](skills/last30days/SKILL.md) dosyasındadır.
+Bu README güncel v5 işlem hattını anlatır. En güncel komut ve kurulum davranışı için esas kaynak olan çalışma zamanı beceri tanımı [skills/last30days/SKILL.md](skills/last30days/SKILL.md) dosyasındadır.
 
 **Claude Code (önerilen — pazar yeri üzerinden otomatik güncellenir):**
 ```
@@ -80,7 +83,7 @@ Bir CEO ile görüşecekseniz son 30 gündeki tüm gönderilerini ve YouTube dö
 | **arXiv** | Heyecanın arkasındaki makaleler. Seçilen zaman aralığındaki yeni araştırmalar; ücretsiz, anahtarsız. `arxiv-pp-cli` PATH üzerindeyse otomatik açılır (ilk kurulumda yüklenir). |
 | **Techmeme** | Son 30 güne göre filtrelenmiş teknoloji haberciliği. Ücretsiz, anahtarsız. `techmeme-pp-cli` PATH üzerindeyse otomatik açılır (ilk kurulumda yüklenir). |
 | **Yahoo Finance** | Piyasanın şirket hakkındaki görüşü. Son 30 günlük hisse hareketi; ABD'de işlem gören şirketler için S&P 500 karşılaştırması. Ücretsiz, anahtarsız. Konu halka açık bir şirket veya yöneticisiyse ve `yahoo-finance-pp-cli` PATH üzerindeyse gösterilir (ilk kurulumda yüklenir). |
-| **LinkedIn** | Profesyonel sinyaller. Gönderiler ve makaleler; makalelere daha yüksek ağırlık verilir. |
+| **LinkedIn** | Profesyonel sinyaller. Gönderiler ve makaleler; makalelere daha yüksek ağırlık verilir. treg anahtarıyla varsayılan olarak açıktır. |
 | **Meta Ads** | Markanın söylemek için para ödediği şeyler. Bu ay yayımlanan etkin reklamlar; metinler, promosyon kodları ve konuşma dökümleri. |
 | **StockTwits** | Yatırımcı duyarlılığı. Konu hisse kodu veya kriptoysa otomatik açılır. |
 | **Threads** | Twitter sonrası metin katmanı. İçerik üreticilerinin ve markaların konuşmaları. |
@@ -94,7 +97,7 @@ Bir CEO ile görüşecekseniz son 30 gündeki tüm gönderilerini ve YouTube dö
 | **Truth Social** | `TRUTHSOCIAL_TOKEN` ile aranan gönderiler; kimlik doğrulaması varsa kullanılabilir. |
 | **Telegram** | Belirtilen kanalların herkese açık gönderileri. İsteğe bağlıdır; `SCRAPECREATORS_API_KEY` ve kanal listesi gerekir. Anahtar sözcükle keşif yoktur. |
 | **Trustpilot** | Şirket TrustScore'u, yorum sayısı ve müşteri geri bildirimlerinin yapay zekâ özeti. İsteğe bağlıdır; PATH üzerinde `trustpilot-pp-cli` ve kullanılabilir oturum gerekir. |
-| **Amazon** | Ürün puanları, fiyatlar ve müşteri yorumları. İsteğe bağlıdır; giriş yapılmış `brightdata` CLI gerektirir ve Bright Data kredilerinizi kullanır. |
+| **Amazon** | Ürün puanları, fiyatlar ve müşteri yorumları. treg anahtarıyla ürün ve alışveriş sorularında amazon.com çalışır; diğer mağazalar giriş yapılmış `brightdata` CLI gerektirir ve Bright Data kredilerinizi kullanır. |
 | **DripStack** | Genel, anahtarsız API üzerinden finans bültenleri ve analist yazıları. `--search dripstack` veya `INCLUDE_SOURCES=dripstack` ile etkinleştirin. |
 | **İş ilanları / kariyer sayfaları** | Şirketin kendi kariyer sayfasından işe alım bilgileri (Workday, Apple, Amazon, Google, Microsoft, Netflix, Oracle vb.). Şirket araştırmasında otomatik okunur; duyurulmamış gelişmelere işaret eden roller, kariyer sayfası gizli sinyallerine dönüşür. `--hiring-signals`, `--search jobs` veya araştırma planıyla da seçilir. |
 | **Patentler** | Şirketin ürünü çıkmadan önce ne geliştirdiğine dair yeni ABD patent başvuruları. Ücretsiz, anahtarsız. Konu şirketse gösterilir. Yalnızca şirket için alışılmadık veya henüz piyasaya sürülmemiş ya da duyurulmamış bir şey anlatan başvurular patent gizli sinyali sayılır. |
@@ -127,6 +130,15 @@ Sentez, insanların gerçekten etkileşim kurduğu içeriklere göre sıralar. S
 
 ## Yenilikler
 
+v5 iki iş için yapıldı: bir ürünü satın almadan önce kontrol etmek ve bir toplantıdan önce kişiyi ve şirketini araştırmak. Yeni kanıtlar Amazon yorumları ve LinkedIn'den gelir; ikisi de treg üzerinden okunur:
+
+- Satın almadan önce: bir ürünü sorun, rapor Reddit, YouTube ve TikTok'un söylediklerine Amazon'un (amazon.com) puanlarını, fiyatlarını ve yazılı yorumlarını ekler.
+- Toplantıdan önce: kişi araştırması (`--employer`, `--linkedin` veya `--email`) kişinin LinkedIn profilini, görev geçmişini ve son gönderilerini, şirketinin yaptıklarıyla yan yana okur.
+- Tek giriş: ilk kurulum, ScrapeCreators adımının hemen ardından `treg login --github --source last30days` (GitHub ile giriş) önerir. Bu anahtarla LinkedIn varsayılan olarak açıktır, Amazon ise yalnızca ürün ve alışveriş sorularında çalışır.
+- Maliyet: çağrılar treg ekip bakiyenizden düşülür. Katalog fiyatlarıyla yaklaşık olarak LinkedIn kişi araması başına 0,001-0,004 $, LinkedIn gönderi araması başına 0,002-0,004 $, Amazon ürün araması başına 0,0135 $ ve yorum çekme başına 0,00015 $. 10 $ yaklaşık 2.500 kişi aramasına ya da varsayılan derinlikte 650-700 Amazon sorgusuna (bir arama artı üç yorum çekme) yeter.
+- Zaten bir treg anahtarınız varsa: ilk v5 çalıştırması bir kez sorar. Cevap `~/.config/last30days/.env` dosyasına `TREG_DISCLOSURE` (`accepted` veya `declined`) olarak kaydedilir; değiştirmek için o satırı düzenleyin. Reddetmek v4 davranışını korur.
+- Güncellemeden önce: `EXCLUDE_SOURCES=linkedin` artık Deepline aramaları dahil, kişiyle ilgili her LinkedIn okumasını durdurur.
+
 v4, şirketin ne yaptığını duyurmadan önce okur ve raporlardan alıntı yapmayı kolaylaştırır:
 
 - Patent gizli sinyalleri: Şirket araştırmasında o ayın ABD patent başvurularını anahtarsız okur; yalnızca alışılmadık veya duyurulmamış bir şeyi anlatanları işaretler.
@@ -153,6 +165,8 @@ Bu README güncel kaynak ağacını anlatır; kurulu sürümünüz farklı olabi
 | **claude.ai** (web) | [`last30days.skill` indirin](https://github.com/mvanhorn/last30days-skill/releases/latest/download/last30days.skill) ve claude.ai > Customize > Skills > + > Create skill > Upload a skill yoluyla yükleyin | Tekrar indirip yükleyin |
 | **Claude Desktop** | [Platformunuzun `.mcpb` dosyasını indirin](https://github.com/mvanhorn/last30days-skill/releases/latest) ve Settings > Extensions alanına sürükleyin | Yeni paketi indirip sürükleyin |
 | **OpenClaw** | `clawhub install last30days-official` | `clawhub update last30days-official` |
+
+Proje ekibi henüz [**ChatGPT Work**](CONFIGURATION.md#chatgpt-work) için bir kurulum yöntemi doğrulamadı. Bir kullanıcı, v3.31.0 sürümünün değiştirilmiş bir kopyasını yüklerken HTTP 422 (`skill did not pass the safety scan`) hatası aldığını bildirdi. Hatanın nedeni bilinmiyor. Yukarıdaki tablodan bir platform seçin.
 
 ### Claude Code (önerilen)
 
@@ -275,7 +289,7 @@ git clone https://github.com/mvanhorn/last30days-skill.git
 ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 ```
 
-Sembolik bağlantı, düzenleme sırasında kurulumu çalışma ağacıyla eş tutar; tekrar kopyalamak gerekmez. `claude.ai` için `.skill` dosyasını kaynaktan derleyin: `bash skills/last30days/scripts/build-skill.sh`, `dist/last30days.skill` üretir.
+Sembolik bağlantı, düzenleme sırasında kurulumu çalışma ağacıyla eş tutar; tekrar kopyalamak gerekmez. `claude.ai` için `.skill` dosyasını kaynaktan derleyin: `bash skills/last30days/scripts/build-skill.sh`, `dist/last30days.skill` üretir. Windows’ta PowerShell üzerinden `py -3 -I scripts/build_skill.py` komutunu çalıştırın.
 
 Reddit (yorumlarla), Hacker News, Polymarket ve GitHub hemen çalışır; şirket konularında patent başvuruları ve kariyer sayfaları da. Ayar gerekmez. `/last30days` komutunu bir kez çalıştırın; sihirbaz ücretsiz arXiv ve Techmeme CLI'leri dahil diğer kaynakları 30 saniyede açar.
 
@@ -291,6 +305,7 @@ Bu platformlar birbirine bağlı değil. X, Reddit'in ne düşündüğünü bilm
 | YouTube | `brew install yt-dlp` | Ücretsiz |
 | Bluesky | bsky.app uygulama parolası | Ücretsiz |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + YouTube yorumları | ScrapeCreators anahtarı | İlk 10.000 çağrı ücretsiz, sonra kullandıkça öde |
+| LinkedIn (gönderiler ve kişiler) + Amazon yorumları (amazon.com) | Bir treg anahtarı: ilk kurulum `treg login --github --source last30days` önerir | Çağrı başına treg ekip bakiyenizden: LinkedIn araması başına yaklaşık 0,001-0,004 $, Amazon araması başına 0,0135 $, yorum çekme başına 0,00015 $ |
 | Anahtarsız TikTok (Instagram sınırlı) | `yt-dlp`; ScrapeCreators anahtarı yoksa kullanılır; daha az sonuç, yorum yok | Ücretsiz |
 | Xiaohongshu (RED) | Giriş yapılmış x-mcp tarayıcı eklentisi veya `xiaohongshu-mcp` çalıştırıp her çalışmada `--search xhs` ya da `.env` içinde `INCLUDE_SOURCES=xiaohongshu` ile açın. last30days önce `http://localhost:18060`, sonra `http://host.docker.internal:18060` adresini dener; özel URL için `XIAOHONGSHU_API_BASE` kullanın | last30days API anahtarı gerekmez; yerel tarayıcı oturumu hizmetinize bağlıdır |
 | DripStack (ücretli finans bültenleri) | Her çalışmada `--search dripstack` veya `.env` içinde `INCLUDE_SOURCES=dripstack` ile açın | Anahtarsız, ücretsiz genel arama API'si |
@@ -375,11 +390,17 @@ PR açmak için [CONTRIBUTING.md](CONTRIBUTING.md), tüm topluluk katkıcıları
 
 Beceri varsayılan olarak tamamen bilgisayarınızda çalışır; çağırdığınız arama API'lerine (Reddit, ScrapeCreators vb.) gidenler dışında veri gönderilmez.
 
+**treg.** treg anahtarıyla treg (`treg.to`) arama sorgularınızı, kişi araştırmalarında ise isimleri, işverenleri ve LinkedIn kullanıcı adlarını alır. Çağrılar treg ekip bakiyenizden düşülür. `~/.config/last30days/.env` içindeki `TREG_DISCLOSURE=declined` LinkedIn ve Amazon'u yalnızca açıkça istendiğinde çalıştırır, `EXCLUDE_SOURCES=linkedin,amazon` ise ikisini de kapatır.
+
 **Yeniden sıralama.** Varsayılan `auto` modunda motor, bir akıl yürütme sağlayıcısı seçmek için mevcut kimlik bilgilerini kullanır. Buna başka bir araç için ayarladığınız anahtarlar da dahil olmak üzere kabuğunuzdan devralınan anahtarlar (`OPENAI_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`, `GOOGLE_API_KEY`, `GEMINI_API_KEY` veya `GOOGLE_GENAI_API_KEY`) dahildir. Bir sağlayıcı seçilirse motor, ilgi puanlaması için araştırma konunuzu ve ön elemeyi geçen içerik parçalarını o sağlayıcıya gönderir. Kullanılabilir akıl yürütme sağlayıcısı yoksa puanlama yerel kalır. Seçim sırası ve yeniden sıralamayı yerel tutma yöntemi için [akıl yürütme sağlayıcısı önceliği](CONFIGURATION.md#reasoning-provider-priority) bölümüne bakın.
 
 **Yerel depo.** `LAST30DAYS_STORE=1` olduğunda bulgular etkin kayıt dizinindeki `research.db` SQLite veritabanında tutulur (`--save-dir`, `LAST30DAYS_MEMORY_DIR` değerinden önceliklidir). Etkin kayıt dizini yoksa `~/.local/share/last30days/research.db` kullanılır. Depoyu etkinleştirmek veritabanını uzak hizmete yüklemez. Saklama ve silme ayrıntıları, silmeden önce veritabanını kullananları durdurma dahil, [CONFIGURATION.md](CONFIGURATION.md#--store-flag) içindedir.
 
+**GitHub yıldız kontrolü.** Uygun etkileşimli çalıştırmalar ilk çalıştırmadan itibaren `~/.config/last30days/star-prompt.json` içinde yerel bir sayaç tutar. 2+ güne yayılan 5. ve sonraki çalıştırmalarda `gh` kişisel bir `github.com` hesabıyla oturum açmışsa, zaten yıldız vermiş hesapları atlamak için tek seferlik salt okunur `GET /user/starred/mvanhorn/last30days-skill` kontrolü yapılır (konu veya veri gönderilmez); aksi halde tek seferlik bağlantı gösterilir. `--star-repo` yalnızca açık onaydan sonra çalışır. `LAST30DAYS_NO_STAR_PROMPT=1`, `DO_NOT_TRACK=1` veya `--dismiss-star-prompt` ile kapatılır.
+
 ## Yıldız geçmişi
+
+`/last30days` araştırma zamanından tasarruf etmeni sağladıysa, diğer geliştiricilerin de bulması için <a href="https://github.com/mvanhorn/last30days-skill/stargazers">GitHub'da yıldız ver</a>.
 
 <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
   <picture>

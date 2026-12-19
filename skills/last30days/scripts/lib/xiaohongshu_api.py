@@ -171,7 +171,6 @@ def _timestamp_to_date_ms(ts: Any) -> Optional[str]:
         iv = int(ts)
         if iv <= 0:
             return None
-        # API examples use milliseconds.
         dt = datetime.fromtimestamp(iv / 1000.0, tz=timezone.utc)
         return dt.strftime("%Y-%m-%d")
     except (TypeError, ValueError, OSError):
@@ -180,9 +179,7 @@ def _timestamp_to_date_ms(ts: Any) -> Optional[str]:
 
 def _relevance_from_interactions(likes: int, comments: int, favorites: int) -> float:
     """Heuristic relevance score from engagement metrics."""
-    # Weighted engagement with soft caps to [0, 1].
     weighted = (likes * 1.0) + (comments * 2.5) + (favorites * 1.5)
-    # 5000 weighted engagement ~= strong relevance.
     score = min(1.0, max(0.05, weighted / 5000.0))
     return round(score, 3)
 
@@ -217,7 +214,6 @@ def search_feeds(
     """Search Xiaohongshu feeds and normalize to web-item shape."""
     base, req_kwargs = _request_options(base_url)
 
-    # Quick login sanity check.
     login = http.get(f"{base}/api/v1/login/status", timeout=8, retries=1, **req_kwargs)
     login_data = login.get("data") if isinstance(login, dict) else None
     is_logged_in = (
@@ -227,7 +223,6 @@ def search_feeds(
     if not is_logged_in:
         raise http.HTTPError("Xiaohongshu API reachable but not logged in")
 
-    # API supports filters; use recency-oriented defaults.
     publish_time = "一天内" if depth == "quick" else "一周内" if depth == "default" else "半年内"
     payload = {
         "keyword": topic,
@@ -246,7 +241,6 @@ def search_feeds(
     if not isinstance(feeds, list):
         feeds = []
 
-    # Cap source volume similarly to other web sources.
     limit = {"quick": 8, "default": 15, "deep": 25}.get(depth, 15)
     items: List[Dict[str, Any]] = []
 
@@ -294,7 +288,6 @@ def search_feeds(
             "date_confidence": "high" if date_value else "low",
             "relevance": _relevance_from_interactions(likes, comments, favorites),
             "why_relevant": why,
-            # Keep raw engagement for debugging/possible future rendering.
             "engagement": {
                 "likes": likes,
                 "comments": comments,

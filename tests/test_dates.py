@@ -107,6 +107,11 @@ class TestDaysAgo(unittest.TestCase):
 
 
 class TestRecencyScore(unittest.TestCase):
+    def test_same_day_lookback_scores_the_end_date(self):
+        end = "2026-01-10"
+        self.assertEqual(100, dates.recency_score(end, max_days=0, reference_date=end))
+        self.assertEqual(0, dates.recency_score("2026-01-09", max_days=0, reference_date=end))
+
     def test_today_is_100(self):
         today = datetime.now(timezone.utc).date().isoformat()
         result = dates.recency_score(today)

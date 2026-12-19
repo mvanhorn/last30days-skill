@@ -193,7 +193,6 @@ class TikTokApifyTokenTests(unittest.TestCase):
         from lib import youtube_yt
         with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=False):
             self.assertFalse(env.is_tiktok_available({"APIFY_API_TOKEN": "legacy"}))
-            self.assertFalse(env.is_apify_available({"APIFY_API_TOKEN": "legacy"}))
         self.assertTrue(env.is_tiktok_available({"SCRAPECREATORS_API_KEY": "sc"}))
 
     def test_instagram_token_never_falls_back_to_apify(self):

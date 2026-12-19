@@ -137,7 +137,7 @@ def _candidate(
 
 class TestHigh097EngagementMonotonicity:
     def test_every_scored_source_has_explicit_engagement_formula(self):
-        custom_sources = {"reddit", "youtube", "tiktok", "instagram", "digg"}
+        custom_sources = {"reddit", "youtube", "podcasts", "tiktok", "instagram", "digg"}
         missing = [
             src for src in signals._ENGAGEMENT_LOG_REFERENCE
             if src not in custom_sources and src not in signals.ENGAGEMENT_WEIGHTS

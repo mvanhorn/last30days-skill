@@ -137,10 +137,8 @@ def test_normalizer_registered_and_maps_fields():
 
 # === Planner + pipeline gate ===
 
-def test_planner_capability_and_priority():
+def test_planner_capability():
     assert planner.SOURCE_CAPABILITIES["stocktwits"] == {"social", "market", "finance_social"}
-    assert "stocktwits" in planner.SOURCE_PRIORITY["breaking_news"]
-    assert "stocktwits" in planner.SOURCE_PRIORITY["prediction"]
 
 
 def test_pipeline_availability_is_gated_by_financial_flag():

@@ -149,3 +149,20 @@ def test_skill_md_avoids_failure_suppression_wording_and_states_setup_credential
     assert "internal failures in the deliverable" not in skill
     assert "Never add debug/data-quality warnings" not in skill
     assert "never load raw key, token, or cookie values into model context" in skill
+
+
+def test_chatgpt_work_compatibility_is_documented():
+    config = CONFIGURATION.read_text(encoding="utf-8")
+    section = config.split("### ChatGPT Work\n", 1)[1].split("\n##", 1)[0]
+    readme = README.read_text(encoding="utf-8")
+    note = next(line for line in readme.splitlines() if "ChatGPT Work" in line)
+
+    for text in (note, section):
+        assert "no verified installation method" in text
+        assert "modified copy of v3.31.0" in text
+        assert "HTTP 422" in text
+        assert "The cause is unknown" in text
+    assert "host from the table above" in note
+    assert "https://github.com/mvanhorn/last30days-skill/issues/1351" in section
+    assert "invalid push content: skill did not pass the safety scan" in section
+    assert "README.md#install" in section

@@ -37,17 +37,8 @@ AGENTCOOKIE_BIN = "agentcookie"
 X_COOKIE_DOMAIN = ".x.com"
 X_COOKIE_NAMES = ("auth_token", "ct0")
 
-# agentcookie writes its config (including its role: "source" or "sink") here.
-# A SINK receives cookies delivered from another machine; on Darwin, a sink is
-# an "extra host" that gets the extra cookie lookups even though it is not a
-# Mac mini. Reading this file is a plain filesystem read — NEVER a subprocess —
-# so a MacBook (source/unknown role) never spawns agentcookie just to be
-# classified (see the AE8 no-subprocess contract). Override the path for tests
-# or non-default installs with AGENTCOOKIE_CONFIG.
 _DEFAULT_CONFIG_PATH = Path.home() / ".config" / "agentcookie" / "config.json"
 
-# The sidecar read shells out to another process; keep it bounded so a hung
-# agentcookie never stalls config loading.
 _TIMEOUT_SECONDS = 10
 
 
@@ -69,7 +60,6 @@ def is_disabled(config: Optional[Dict[str, Any]] = None) -> bool:
         name: env.read_secret_env(name)
         for name in ("BROWSER_CONSENT", "FROM_BROWSER")
     }
-    # Explicit refusal in either config or process environment always vetoes the sidecar.
     if env.cookie_access_denied(env_consent):
         return True
     if config is not None and env.cookie_access_denied(config):
@@ -103,12 +93,8 @@ def is_disabled(config: Optional[Dict[str, Any]] = None) -> bool:
 
     if setting == "on":
         return False
-    # Do not auto-enable the sidecar ahead of an explicit browser pin unless
-    # the user explicitly opted into AGENTCOOKIE=on.
     if _has_pinned_browser_selection(from_browser):
         return True
-    # Host eligibility and binary presence are not permission to read cookies.
-    # Keep prediction and acquisition behind this same positive admission gate.
     return not env._truthy(consent)
 
 
@@ -219,7 +205,6 @@ def read_x_cookies(config: Optional[Dict[str, Any]] = None) -> Optional[Dict[str
         return None
 
     if result.returncode != 0:
-        # stderr may carry a reason; do not echo it (it can contain values).
         _log(f"exited {result.returncode}; skipping")
         return None
 

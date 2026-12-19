@@ -28,6 +28,10 @@ class Claim:
     datum_key: str
     original_value: Any
     datum_market_id: str | None = None
+    lead_market_id: str | None = None
+    lead_market_explicit: bool = False
+    has_matched_market: bool = False
+    has_outcome_market_ids: bool = False
 
 
 @dataclass(frozen=True)
@@ -38,6 +42,10 @@ class RefetchedDatum:
     values: dict[str, Any] | None = None
     legacy_values: dict[str, Any] | None = None
     market_values: dict[str, Any] | None = None
+    market_outcome_values: dict[str, dict[str, Any]] | None = None
+    market_non_binary: frozenset[str] = frozenset()
+    market_end_dates: dict[str, str] | None = None
+    parsed_empty: bool = False
     blocked_repeats: frozenset[str] = frozenset()
     legacy_blocked_repeats: frozenset[str] | None = None
 
@@ -95,6 +103,10 @@ def _claim(
     text: str,
     *,
     datum_market_id: str | None = None,
+    lead_market_id: str | None = None,
+    lead_market_explicit: bool = False,
+    has_matched_market: bool = False,
+    has_outcome_market_ids: bool = False,
 ) -> Claim:
     item = grounded.item
     timestamp = item.published_at
@@ -114,6 +126,10 @@ def _claim(
         datum_key=key,
         original_value=value,
         datum_market_id=datum_market_id,
+        lead_market_id=lead_market_id,
+        lead_market_explicit=lead_market_explicit,
+        has_matched_market=has_matched_market,
+        has_outcome_market_ids=has_outcome_market_ids,
     )
 
 
@@ -124,6 +140,9 @@ def extract_claims(report: schema.Report) -> list[Claim]:
     for grounded in grounding.claim_source_map(report).values():
         item = grounded.item
         if item.source == "polymarket":
+            lead_mid, lead_explicit, has_matched, has_outcome_mids = (
+                polymarket._saved_lead_market_info(item)
+            )
             outcome_pairs = item.metadata.get("outcome_prices") or []
             raw_market_ids = item.metadata.get("outcome_market_ids")
             aligned_market_ids = (
@@ -173,6 +192,10 @@ def extract_claims(report: schema.Report) -> list[Claim]:
                         numeric,
                         f"{item.title}: {key} is {numeric * 100:g}%",
                         datum_market_id=market_id,
+                        lead_market_id=lead_mid,
+                        lead_market_explicit=lead_explicit,
+                        has_matched_market=has_matched,
+                        has_outcome_market_ids=has_outcome_mids,
                     )
                 )
             end_date = item.metadata.get("end_date")
@@ -184,6 +207,10 @@ def extract_claims(report: schema.Report) -> list[Claim]:
                         "end_date",
                         end_date,
                         f"{item.title} closes {end_date}",
+                        lead_market_id=lead_mid,
+                        lead_market_explicit=lead_explicit,
+                        has_matched_market=has_matched,
+                        has_outcome_market_ids=has_outcome_mids,
                     )
                 )
         elif item.source == "github":
@@ -215,8 +242,6 @@ def extract_claims(report: schema.Report) -> list[Claim]:
                     )
                 )
 
-        # Status assertions are accepted only when a short, explicit subject +
-        # copula + status occurs in the exact candidate text tied above.
         status_text = " ".join(part for part in (grounded.title, grounded.summary) if part)
         match = _STATUS_PATTERN.search(status_text)
         if match:
@@ -308,6 +333,12 @@ def _coerce_blocked_repeats(raw: Any) -> frozenset[str]:
     return frozenset(str(name).strip().casefold() for name in raw if name and str(name).strip())
 
 
+def _coerce_non_binary_ids(raw: Any) -> frozenset[str]:
+    if not isinstance(raw, (list, tuple, set, frozenset)):
+        return frozenset()
+    return frozenset(str(mid).strip() for mid in raw if mid and str(mid).strip())
+
+
 def _coerce_refetched(value: RefetchedDatum | dict[str, Any] | Any, fallback_url: str) -> RefetchedDatum:
     if isinstance(value, RefetchedDatum):
         return value
@@ -328,6 +359,18 @@ def _coerce_refetched(value: RefetchedDatum | dict[str, Any] | Any, fallback_url
                 if isinstance(value.get("market_values"), dict)
                 else None
             ),
+            market_outcome_values=(
+                value.get("market_outcome_values")
+                if isinstance(value.get("market_outcome_values"), dict)
+                else None
+            ),
+            market_non_binary=_coerce_non_binary_ids(value.get("market_non_binary")),
+            market_end_dates=(
+                value.get("market_end_dates")
+                if isinstance(value.get("market_end_dates"), dict)
+                else None
+            ),
+            parsed_empty=bool(value.get("parsed_empty")),
             blocked_repeats=_coerce_blocked_repeats(value.get("blocked_repeats")),
             legacy_blocked_repeats=(
                 _coerce_blocked_repeats(raw_legacy_blocked)
@@ -489,6 +532,23 @@ def _normalize_datum_key(key: str) -> str:
     return key.strip().casefold()
 
 
+def _clone_cached_datum(cached_datum: RefetchedDatum, value: Any) -> RefetchedDatum:
+    return RefetchedDatum(
+        value=value,
+        url=cached_datum.url,
+        timestamp=cached_datum.timestamp,
+        values=cached_datum.values,
+        legacy_values=cached_datum.legacy_values,
+        market_values=cached_datum.market_values,
+        market_outcome_values=cached_datum.market_outcome_values,
+        market_non_binary=cached_datum.market_non_binary,
+        market_end_dates=cached_datum.market_end_dates,
+        parsed_empty=cached_datum.parsed_empty,
+        blocked_repeats=cached_datum.blocked_repeats,
+        legacy_blocked_repeats=cached_datum.legacy_blocked_repeats,
+    )
+
+
 def _lookup_cached_datum(
     cached: tuple[str | None, RefetchedDatum],
     claim: Claim,
@@ -501,21 +561,42 @@ def _lookup_cached_datum(
         and cached_datum.market_values is not None
     ):
         value = cached_datum.market_values.get(claim.datum_market_id)
-        if value is not None:
-            return RefetchedDatum(
-                value=value,
-                url=cached_datum.url,
-                timestamp=cached_datum.timestamp,
-                values=cached_datum.values,
-                legacy_values=cached_datum.legacy_values,
-                market_values=cached_datum.market_values,
-                blocked_repeats=cached_datum.blocked_repeats,
-                legacy_blocked_repeats=cached_datum.legacy_blocked_repeats,
+        return _clone_cached_datum(cached_datum, value) if value is not None else None
+    if (
+        claim.datum_kind == "polymarket_probability"
+        and not claim.datum_market_id
+        and claim.lead_market_id
+        and not claim.has_outcome_market_ids
+        and cached_datum.market_outcome_values is not None
+        and (claim.lead_market_explicit or claim.lead_market_id in cached_datum.market_non_binary)
+    ):
+        value = polymarket.resolve_snapshot_value(
+            cached_datum.market_outcome_values.get(claim.lead_market_id) or {},
+            claim.datum_key,
+            allow_occurrence_zero=True,
+        )
+        return _clone_cached_datum(cached_datum, value) if value is not None else None
+    if (
+        claim.datum_kind == "polymarket_end_date"
+        and claim.lead_market_id
+        and cached_datum.market_end_dates is not None
+    ):
+        if cached_datum.parsed_empty:
+            return None
+        if claim.lead_market_id in cached_datum.market_end_dates:
+            return _clone_cached_datum(
+                cached_datum, cached_datum.market_end_dates[claim.lead_market_id]
             )
-        return None
+        if claim.lead_market_explicit or claim.has_matched_market or not claim.has_outcome_market_ids:
+            return None
     values = cached_datum.values
     legacy_values = cached_datum.legacy_values
-    if values or legacy_values or cached_datum.market_values is not None:
+    if (
+        values
+        or legacy_values
+        or cached_datum.market_values is not None
+        or cached_datum.market_outcome_values is not None
+    ):
         value = polymarket.resolve_snapshot_value(
             values or {},
             claim.datum_key,
@@ -524,18 +605,7 @@ def _lookup_cached_datum(
             legacy_blocked_repeats=cached_datum.legacy_blocked_repeats,
             allow_occurrence_zero=(claim.datum_kind == "polymarket_probability"),
         )
-        if value is not None:
-            return RefetchedDatum(
-                value=value,
-                url=cached_datum.url,
-                timestamp=cached_datum.timestamp,
-                values=values,
-                legacy_values=legacy_values,
-                market_values=cached_datum.market_values,
-                blocked_repeats=cached_datum.blocked_repeats,
-                legacy_blocked_repeats=cached_datum.legacy_blocked_repeats,
-            )
-        return None
+        return _clone_cached_datum(cached_datum, value) if value is not None else None
     if cached_key is not None and _normalize_datum_key(cached_key) == _normalize_datum_key(claim.datum_key):
         return cached_datum if cached_datum.value is not None else None
     return None
@@ -609,13 +679,15 @@ def _unsupported(
         checked_at=checked_at,
         source_url=claim.source_url,
         source_timestamp=claim.source_timestamp,
-        # No fresh evidence was obtained; the original source stays on
-        # source_url/source_timestamp and the evidence fields stay empty.
         evidence_url="",
         evidence_timestamp=None,
         original_value=claim.original_value,
         detail=detail,
     )
+
+
+def _is_enrichment_star_claim(claim: Claim) -> bool:
+    return claim.datum_kind == "github_stars" and claim.datum_key != "stars"
 
 
 def verify_report(
@@ -677,11 +749,7 @@ def verify_report(
                 )
             continue
 
-        if claim.datum_kind == "github_stars" and claim.datum_key != "stars":
-            # Candidate-enrichment star claim: the repo slug in datum_key is
-            # the refetch subject. The datum came from post-rerank enrichment,
-            # not the github search source, so it bypasses the grounding-item
-            # lookup and the per-source outcome gate.
+        if _is_enrichment_star_claim(claim):
             refetcher = dispatch.get("github")
             if refetcher is None:
                 verdicts.append(
@@ -700,8 +768,6 @@ def verify_report(
             try:
                 cached = point_cache.get(cache_key)
                 if cached:
-                    # Any snapshot for this repo is the star count, whether an
-                    # item-level claim ("stars") or a repo-keyed one fetched it.
                     refreshed = cached[1]
                 else:
                     refreshed = _coerce_refetched(
@@ -709,7 +775,7 @@ def verify_report(
                     )
                     point_cache[cache_key] = (claim.datum_key, refreshed)
                 verdicts.append(_point_verdict(claim, checked, refreshed))
-            except Exception as exc:  # verifier failures degrade to a typed verdict
+            except Exception as exc:
                 detail = f"Re-check failed: {exc}"
                 point_errors[cache_key] = detail
                 verdicts.append(_unsupported(claim, checked, detail))
@@ -771,13 +837,11 @@ def verify_report(
                     continue
                 point_cache[cache_key] = (claim.datum_key, refreshed)
             verdicts.append(_point_verdict(claim, checked, refreshed))
-        except Exception as exc:  # verifier failures degrade to a typed verdict
+        except Exception as exc:
             detail = f"Re-check failed: {exc}"
-            # A miss on one datum says nothing of the snapshot's other data.
             if not getattr(exc, "datum_only", False):
                 point_errors[cache_key] = detail
             elif cache_key not in point_cache and getattr(exc, "snapshot", None):
-                # Keep the fetched snapshot so sibling claims reuse it.
                 snapshot = exc.snapshot
                 raw_legacy_blocked = snapshot.get("legacy_blocked_repeats")
                 point_cache[cache_key] = (
@@ -797,6 +861,18 @@ def verify_report(
                             if isinstance(snapshot.get("market_values"), dict)
                             else None
                         ),
+                        market_outcome_values=(
+                            dict(snapshot.get("market_outcome_values") or {})
+                            if isinstance(snapshot.get("market_outcome_values"), dict)
+                            else None
+                        ),
+                        market_non_binary=_coerce_non_binary_ids(snapshot.get("market_non_binary")),
+                        market_end_dates=(
+                            dict(snapshot.get("market_end_dates") or {})
+                            if isinstance(snapshot.get("market_end_dates"), dict)
+                            else None
+                        ),
+                        parsed_empty=bool(snapshot.get("parsed_empty")),
                         blocked_repeats=_coerce_blocked_repeats(snapshot.get("blocked_repeats")),
                         legacy_blocked_repeats=(
                             _coerce_blocked_repeats(raw_legacy_blocked)

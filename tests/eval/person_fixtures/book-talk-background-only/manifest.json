@@ -1,0 +1,58 @@
+{
+  "name": "book-talk-background-only",
+  "description": "The user gave her LinkedIn URL but no LinkedIn key is set, so no profile is read. Her book page and a conference talk, each naming her and her employer, are the whole bio. Everything here is hand-written and fictional.",
+  "topic": "Lenora Quist",
+  "as_of_date": "2026-07-10",
+  "lookback_days": 30,
+  "depth": "quick",
+  "fixture_sources": [
+    "grounding"
+  ],
+  "web_backend": "brave",
+  "config": {
+    "BRAVE_API_KEY": "fixture-key"
+  },
+  "person": {
+    "employer": "Tidewater Atlas:tidewater-atlas.example",
+    "linkedin": "https://www.linkedin.com/in/lenora-quist-fixture"
+  },
+  "public_hosts": [],
+  "plan": {
+    "intent": "general",
+    "freshness_mode": "balanced_recent",
+    "cluster_mode": "none",
+    "raw_topic": "Lenora Quist",
+    "subqueries": [
+      {
+        "label": "primary",
+        "search_query": "Lenora Quist",
+        "ranking_query": "What has Lenora Quist done lately?",
+        "sources": [
+          "grounding"
+        ],
+        "weight": 1
+      }
+    ],
+    "source_weights": {
+      "grounding": 1
+    },
+    "notes": [
+      "person-fixture-plan"
+    ]
+  },
+  "expect": {
+    "identity_status": "confirmed",
+    "linkedin_status": "no key",
+    "no_role": true,
+    "profile_contains": [
+      "- LinkedIn: not checked (no key); LinkedIn activity unknown.",
+      "- LinkedIn posts in the window: unknown, LinkedIn was not read.",
+      "- Older background, dated",
+      "2025-09-12",
+      "https://conf.example.org/2025/lenora-quist",
+      "- Older background, undated",
+      "https://books.example.org/harbor-maps"
+    ],
+    "forbidden": []
+  }
+}

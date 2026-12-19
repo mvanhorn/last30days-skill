@@ -42,3 +42,5 @@ Preflight lists configured research writes under the `save=true` condition. It l
 ## Versioning
 
 The MCPB `manifest.json` version is hand-bumped in the same PR that ships engine changes worth releasing. Release CI stamps the Go binary's `main.Version` from the tag.
+
+The research tool also sets `LAST30DAYS_VERSION` on the engine process to the server's version, so the report badge shows it (the embedded engine has no plugin manifest to read it from).

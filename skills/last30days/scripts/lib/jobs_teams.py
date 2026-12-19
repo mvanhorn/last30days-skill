@@ -20,12 +20,12 @@ import re
 from collections import Counter, defaultdict
 from typing import Any
 
-TEAM_LINE_LIMIT = 12      # teams named on the digest's Named teams line
-TEAM_ROLE_SLOTS = 8       # digest slots for one role of each top team
-LEAD_ROLE_SLOTS = 6       # digest slots for leads of a team no other title names
+TEAM_LINE_LIMIT = 12
+TEAM_ROLE_SLOTS = 8
+LEAD_ROLE_SLOTS = 6
 TEAM_MIN_ROLES = 3
-TEAM_MAX_ROLES = 60       # or 2% of the board, whichever is larger
-LEAD_MAX_TITLES = 3       # a lead's team phrase is in at most this many titles
+TEAM_MAX_ROLES = 60
+LEAD_MAX_TITLES = 3
 
 _SPLIT = re.compile(r"\s*(?:,|\s[-–|/]\s|\(|\)|:)\s*")
 _WORD = re.compile(r"[a-z][a-z&]+")
@@ -54,9 +54,6 @@ def _team_names(title: str, company: str, place_words: set[str]) -> list[str]:
     names = []
     for segment in _segments(title)[1:]:
         if company:
-            # Strip ampersands directly joined (or spaced-joined) to the removed
-            # company name so "Cloud&AI" and "Cloud& AI&Data" collapse cleanly
-            # without touching unrelated "&" in the segment.
             segment = re.sub(
                 rf"(?:&+\s*)?\b{re.escape(company)}\b(?:\s*&+)?", " ", segment, flags=re.I,
             )
@@ -72,6 +69,25 @@ def _team_names(title: str, company: str, place_words: set[str]) -> list[str]:
 
 def _posted(item: dict[str, Any]) -> str:
     return str(item.get("date") or "") if item.get("posted_date_true") else ""
+
+
+def _fold_small_subteams(
+    members: dict[str, list[dict[str, Any]]],
+    *,
+    min_roles: int = TEAM_MIN_ROLES,
+) -> None:
+    """Fold subteams below ``min_roles`` into the shortest matching prefix team."""
+    for name in sorted(members, key=len):
+        if len(members[name]) >= min_roles:
+            continue
+        words = name.split(" ")
+        base = next((
+            prefix for prefix in (" ".join(words[:cut]) for cut in range(1, len(words)))
+            if prefix in members
+        ), None)
+        if base is not None:
+            seen = {id(row) for row in members[base]}
+            members[base].extend(row for row in members[name] if id(row) not in seen)
 
 
 def named_teams(
@@ -98,8 +114,6 @@ def named_teams(
         for place in item.get("locations") or [item.get("location")]
         for word in _WORD.findall(str(place or "").lower())
     }
-    # One role posted in several places is one role: a team counts distinct
-    # (title, department) roles, each by its first row, the newest posting.
     members: dict[str, list[dict[str, Any]]] = defaultdict(list)
     seen_roles: dict[str, dict[tuple[str, str], dict[str, Any]]] = defaultdict(dict)
     for item, title in zip(items, titles):
@@ -113,21 +127,7 @@ def named_teams(
                 members[name][members[name].index(first)] = item
                 seen_roles[name][role] = item
 
-    # "fauna robotics" (one role) is the "fauna" team: fold a name too small
-    # to stand alone into the shorter name it starts with, keeping each role
-    # once. A team big enough to stand alone ("autonomy systems validation")
-    # stays itself rather than vanishing into a broad word ("autonomy").
-    for name in sorted(members, key=len):
-        if len(members[name]) >= TEAM_MIN_ROLES:
-            continue
-        words = name.split(" ")
-        base = next((
-            prefix for prefix in (" ".join(words[:cut]) for cut in range(1, len(words)))
-            if prefix in members
-        ), None)
-        if base is not None:
-            seen = {id(row) for row in members[base]}
-            members[base].extend(row for row in members[name] if id(row) not in seen)
+    _fold_small_subteams(members)
 
     position = {id(item): index for index, item in enumerate(items)}
     size_cap = max(TEAM_MAX_ROLES, len(items) // 50)
@@ -153,8 +153,6 @@ def named_teams(
     lowered = [title.lower() for title in titles]
     leads: list[tuple[tuple, str, dict[str, Any]]] = []
     for name, rows in members.items():
-        # Checked cheapest first: a name in more titles than a lead's team
-        # may be, or with no lead role, never needs the phrase count.
         if len(rows) > LEAD_MAX_TITLES:
             continue
         candidates = []

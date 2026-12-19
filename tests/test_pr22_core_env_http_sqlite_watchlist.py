@@ -409,7 +409,9 @@ def test_high062_bluesky_refresh_session_and_xquik_probe_work_with_retries_zero(
             json.dumps({"accessJwt": "fresh-access", "refreshJwt": "fresh-refresh"}).encode()
         ),
     )
-    token, err_msg, err_status = bluesky._refresh_session("dummy-refresh-token")
+    token, err_msg, err_status = bluesky._execute_refresh_request(
+        "dummy-refresh-token", cred_key=None, generation=None,
+    )
     assert token == "fresh-access"
     assert err_msg is None
     assert err_status is None
@@ -418,7 +420,9 @@ def test_high062_bluesky_refresh_session_and_xquik_probe_work_with_retries_zero(
         raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, io.BytesIO(b"expired"))
 
     monkeypatch.setattr(http, "_open_request", fail_401)
-    token, _err_msg, err_status = bluesky._refresh_session("dummy-refresh-token")
+    token, _err_msg, err_status = bluesky._execute_refresh_request(
+        "dummy-refresh-token", cred_key=None, generation=None,
+    )
     assert token is None
     assert err_status == 401
     bluesky._reset_session_cache()
@@ -773,9 +777,6 @@ def test_high214_all_library_index_paths_close_sqlite_connections(tmp_path, monk
     assert library_index.index_entry(report_path, db_path=db_path) is True
     assert_all_closed()
 
-    assert library_index.index_brief(report_path, db_path=db_path) is True
-    assert_all_closed()
-
     matches = library_index.search(
         "UniqueClosableToken", db_path=db_path, store_db_path=store_db
     )
@@ -1025,7 +1026,7 @@ def test_greptile_p1_stderr_unknown_cost_marker_forces_unknown_when_fs_unwritabl
     monkeypatch.setattr(watchlist.subprocess, "run", fake_run)
     result = watchlist._run_topic(topic)
     assert result["cost_unknown"] == 1
-    assert store.get_daily_unknown_cost_runs() == 1
+    assert store.get_daily_usage()[1] == 1
 
 
 def test_greptile_p1_report_stdout_and_spoofed_stderr_cannot_block_watchlist(
@@ -1070,7 +1071,7 @@ def test_greptile_p1_report_stdout_and_spoofed_stderr_cannot_block_watchlist(
     monkeypatch.setattr(watchlist.subprocess, "run", fake_run)
     result = watchlist._run_topic(topic)
     assert result["cost_unknown"] == 0
-    assert store.get_daily_unknown_cost_runs() == 0
+    assert store.get_daily_usage()[1] == 0
 
 
 def test_greptile_p1_http_request_timeout_bounds_usage_journal_wait_without_deadline(

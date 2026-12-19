@@ -1,0 +1,112 @@
+"""The caption adapters pass spoken text, including untimed provider transcripts."""
+
+from unittest.mock import Mock
+
+import pytest
+
+from lib import http, instagram, tiktok, youtube_yt
+
+
+WRITTEN = "A written description of the coffee grinder."
+NOTES = (
+    "WEBVTT\nKind: captions\nLanguage: en\n\n"
+    "NOTE producer\nThe editor checked 42 cue labels for the coffee grinder video.\n\n"
+    "STYLE\n::cue { color: lime; }\n\n"
+    "REGION\nid:bottom\nwidth:80%\n\n"
+)
+CUES = (
+    "take-one\n00:01.100 --> 00:04.500 align:start\n"
+    "<v Maker><c.red>I weigh</c> the beans &amp; water.</v>\n\n"
+    "2\n00:00:05.000 --> 00:00:07.000\n12:30 is when we open.\n"
+)
+
+
+def _tiktok(monkeypatch, payload):
+    item = {"video_id": "abc123", "url": "https://www.tiktok.com/@maker/video/123", "text": WRITTEN}
+    get = Mock(return_value=payload)
+    monkeypatch.setattr(http, "get", get)
+    result = tiktok.fetch_captions([item], "dummy")
+    get.assert_called_once()
+    return result["abc123"], bool(item.get("caption_is_transcript"))
+
+
+def test_youtube_reads_cue_text_instead_of_file_metadata():
+    vtt = "\ufeff" + (NOTES + CUES).replace("\n", "\r\n")
+    assert youtube_yt._clean_vtt(vtt) == "I weigh the beans & water. 12:30 is when we open."
+    assert youtube_yt._clean_vtt(NOTES) == ""
+
+
+def test_youtube_notes_only_can_use_the_existing_caption_rescue(monkeypatch, tmp_path):
+    monkeypatch.setattr(youtube_yt, "is_ytdlp_installed", lambda: False)
+    monkeypatch.setattr(youtube_yt, "_fetch_transcript_direct", lambda *args, **kwargs: NOTES)
+    rescue = Mock(return_value="The fallback found the spoken caption.")
+    monkeypatch.setattr(youtube_yt, "_sc_fetch_transcript", rescue)
+    assert youtube_yt.fetch_transcript("abc123", str(tmp_path), token="dummy") == rescue.return_value
+    rescue.assert_called_once_with("abc123", "dummy")
+
+
+@pytest.mark.parametrize("ssh", [False, True])
+def test_youtube_tries_free_direct_captions_for_a_notes_only_download(monkeypatch, tmp_path, ssh):
+    monkeypatch.setattr(youtube_yt, "_ytdlp_ssh_host", lambda: "local-test" if ssh else None)
+    monkeypatch.setattr(youtube_yt, "is_ytdlp_installed", lambda: True)
+    download = "_fetch_transcript_ytdlp_via_ssh" if ssh else "_fetch_transcript_ytdlp"
+    monkeypatch.setattr(youtube_yt, download, Mock(return_value=NOTES))
+    direct = Mock(return_value=NOTES + CUES)
+    rescue = Mock(return_value="Unexpected paid rescue.")
+    monkeypatch.setattr(youtube_yt, "_fetch_transcript_direct", direct)
+    monkeypatch.setattr(youtube_yt, "_sc_fetch_transcript", rescue)
+    assert youtube_yt.fetch_transcript("abc123", str(tmp_path), token="dummy") == (
+        "I weigh the beans & water. 12:30 is when we open."
+    )
+    direct.assert_called_once()
+    rescue.assert_not_called()
+
+
+@pytest.mark.parametrize(("payload", "caption", "spoken"), [
+    ({"transcript": NOTES + CUES}, "I weigh the beans & water. 12:30 is when we open.", True),
+    ({"transcript": NOTES}, WRITTEN, False),
+    ({"transcript": "12:30 is when we open."}, "12:30 is when we open.", True),
+    ({"transcript": (NOTES + CUES).splitlines()}, "I weigh the beans & water. 12:30 is when we open.", True),
+    ({"transcript": [None, {"text": "The burrs are quieter.", "start": 2}, {"text": 17}]},
+     "The burrs are quieter.", True),
+    ({"transcript": "", "transcript_with_timestamp": [{"start": 1, "end": 2, "text": "I weigh the beans."}]},
+     "I weigh the beans.", True),
+])
+def test_tiktok_keeps_spoken_words_from_the_returned_page(monkeypatch, payload, caption, spoken):
+    assert _tiktok(monkeypatch, payload) == (caption, spoken)
+
+
+@pytest.mark.parametrize(("transcripts", "expected", "spoken"), [
+    ([{"text": " \t "}], WRITTEN, False),
+    ([None, {"text": "  "}, {"text": 27}], WRITTEN, False),
+    ([{"text": "First burr setting."}, {"text": 27}, {"text": "Second burr setting."}],
+     "First burr setting. Second burr setting.", True),
+    ([{"text": None, "transcript_with_timestamp": [{"start": 0, "end": 1, "text": "I weigh the beans."}]}],
+     "I weigh the beans.", True),
+])
+def test_instagram_retains_the_description_until_it_has_speech(monkeypatch, transcripts, expected, spoken):
+    item = {"video_id": "abc123", "url": "https://www.instagram.com/reel/abc123/", "text": WRITTEN}
+    get = Mock(return_value={"transcripts": transcripts})
+    monkeypatch.setattr(http, "get", get)
+    assert instagram.fetch_captions([item], "dummy")["abc123"] == expected
+    assert bool(item.get("caption_is_transcript")) == spoken
+    get.assert_called_once()
+
+
+@pytest.mark.parametrize("source", [instagram, tiktok])
+def test_reusing_a_video_keeps_its_spoken_caption_without_refetching(monkeypatch, source):
+    speech = "I change the grind when the beans are fresh."
+    response = {"transcripts": [{"text": speech}]} if source is instagram else {"transcript": speech}
+    item = {"video_id": "abc123", "url": "https://example.com/clip", "text": WRITTEN}
+    get = Mock(side_effect=[response, {}])
+    monkeypatch.setattr(http, "get", get)
+    for _ in range(2):
+        assert source.fetch_captions([item], "dummy")["abc123"] == speech
+        assert item["caption_is_transcript"]
+    get.assert_called_once()
+
+
+def test_the_caption_budget_preserves_original_mixed_script_words(monkeypatch):
+    text = "磨豆机Model42研磨颗粒比较均匀"
+    monkeypatch.setattr(tiktok, "CAPTION_MAX_WORDS", 4)
+    assert _tiktok(monkeypatch, {"transcript": text}) == ("磨豆机Model42研磨...", True)

@@ -164,7 +164,6 @@ def search_juejin(
         try:
             data = _post(SEARCH_URL, body, deadline=deadline if page > 1 else None)
             if not isinstance(data.get("data"), list):
-                # A changed reply shape is a failure, not "no matches".
                 raise ValueError(f"unexpected Juejin search data: {type(data.get('data')).__name__}")
         except Exception as exc:
             if page == 1:
@@ -183,7 +182,7 @@ def search_juejin(
         # Pages are only loosely date-ordered, so stop early only once a whole
         # page predates the window.
         if not data.get("has_more") or not data.get("cursor") or (
-            start is not None and created and max(created) < start
+            start is not None and created and all(created) and max(created) < start
         ):
             break
         cursor = str(data["cursor"])
@@ -219,9 +218,6 @@ def parse_juejin_response(response: dict[str, Any], query: str = "") -> list[dic
         engagement = _engagement(row)
         likes, comments = engagement["likes"], engagement["comments"]
         content_score = token_overlap_relevance(query, _article_text(row)) if query else 0.5
-        # Cap each counter before adding: an extreme upstream int would overflow
-        # the division's float conversion, and the sum was capped at 0.3 anyway.
-        # A negative counter is no signal, not a reason to lower the score.
         engagement_bonus = min(0.3, (min(likes, 100) + min(comments, 100)) / 100)
         relevance = min(1.0, 0.7 * content_score + engagement_bonus)
         created_at = dates.parse_date(_int(info.get("ctime")))
@@ -340,7 +336,6 @@ def enrich_source_items(
     except FuturesTimeout:
         _log("comment enrichment hit its time limit; keeping the comments that arrived")
     finally:
-        # Never block report finalization on a straggling comment fetch.
         executor.shutdown(wait=False, cancel_futures=True)
     attached = sum(1 for item in targets if item.metadata.get("top_comments"))
     _log(f"attached comments to {attached} of {len(targets)} top articles")

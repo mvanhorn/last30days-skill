@@ -17,6 +17,8 @@ READMES = {
     "Tiếng Việt": ROOT / "README.vi.md",
     "Русский": ROOT / "README.ru.md",
     "Українська": ROOT / "README.uk.md",
+    "Bahasa Indonesia": ROOT / "README.id.md",
+    "한국어": ROOT / "README.ko.md",
 }
 
 
@@ -75,6 +77,7 @@ def test_readme_translations_preserve_structure_and_commands() -> None:
         assert lines[2] == _navigation(label)
         assert text.count("```") == expected_code_fences
         assert _code_commands(text) == expected_code_commands
+        assert "`py -3 -I scripts/build_skill.py`" in text, path.name
         assert _external_link_targets(text) == expected_external_links
         assert [line.count("|") for line in lines if line.startswith("|")] == (
             expected_table_structure
@@ -89,6 +92,15 @@ def test_readme_translation_relative_links_exist() -> None:
     for path in READMES.values():
         for target in _relative_link_targets(path.read_text(encoding="utf-8")):
             assert (ROOT / target).exists(), f"{path.name}: missing relative link target {target}"
+
+
+def test_every_readme_links_the_chatgpt_work_upload_report() -> None:
+    for path in READMES.values():
+        lines = path.read_text(encoding="utf-8").splitlines()
+        notes = [line for line in lines if "CONFIGURATION.md#chatgpt-work" in line]
+        assert len(notes) == 1, path.name
+        for detail in ("ChatGPT Work", "v3.31.0", "HTTP 422", "skill did not pass the safety scan"):
+            assert detail in notes[0], path.name
 
 
 def test_every_readme_lists_yahoo_finance_as_a_source() -> None:
@@ -120,3 +132,21 @@ def test_every_readme_lists_the_chinese_developer_sources() -> None:
         assert "`--search v2ex`" in vr and "INCLUDE_SOURCES=v2ex" in vr, path.name
         assert jr.count("|") == 3, path.name
         assert vr.count("|") == 3, path.name
+
+
+def test_every_readme_has_stars_badge_cta_repo_hosted_chart_and_star_check_disclosure() -> None:
+    for path in READMES.values():
+        text = path.read_text(encoding="utf-8")
+        assert "img.shields.io/github/stars/mvanhorn/last30days-skill" in text, path.name
+        assert 'href="https://github.com/mvanhorn/last30days-skill/stargazers"' in text, path.name
+        assert (
+            "raw.githubusercontent.com/mvanhorn/last30days-skill/star-history-assets/star-history-light.svg"
+            in text
+        ), path.name
+        assert (
+            "raw.githubusercontent.com/mvanhorn/last30days-skill/star-history-assets/star-history-dark.svg"
+            in text
+        ), path.name
+        assert "star-history.dera.page" not in text, path.name
+        for token in ("star-prompt.json", "LAST30DAYS_NO_STAR_PROMPT=1", "--dismiss-star-prompt", "--star-repo"):
+            assert token in text, f"{path.name}: missing {token}"

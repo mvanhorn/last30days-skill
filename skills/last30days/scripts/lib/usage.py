@@ -43,6 +43,7 @@ _PAID_HOSTS = {
     "xquik.com": "xquik",
     "api.groq.com": "groq",
     "code.deepline.com": "deepline",
+    "treg.to": "treg",
 }
 
 

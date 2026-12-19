@@ -163,3 +163,81 @@ def test_reset_forgets_cached_results():
     fetch_memo.reset()
     fetch_memo.fetch_once(("youtube", "q"), fetch, timeout=1)
     assert len(calls) == 2
+
+
+def test_waiter_elects_new_owner_when_owner_is_interrupted():
+    key = ("x", "interrupted")
+    owner_started = threading.Event()
+    waiter_waiting = threading.Event()
+    release_owner = threading.Event()
+    owner_exc: list[BaseException] = []
+    waiter_result: list[object] = []
+
+    def _interrupted_owner():
+        owner_started.set()
+        release_owner.wait(timeout=5)
+        raise KeyboardInterrupt("owner interrupted")
+
+    def _run_owner():
+        try:
+            fetch_memo.fetch_once(key, _interrupted_owner, timeout=5)
+        except BaseException as exc:
+            owner_exc.append(exc)
+
+    def _recovery_fetch():
+        return {"items": [{"id": "recovered"}]}
+
+    def _run_waiter():
+        waiter_result.append(fetch_memo.fetch_once(key, _recovery_fetch, timeout=5))
+
+    owner = threading.Thread(target=_run_owner, daemon=True)
+    owner.start()
+    assert owner_started.wait(timeout=5)
+
+    slot = fetch_memo._active_store().inflight[key]
+    orig_wait = slot.event.wait
+
+    def _tracked_wait(*args, **kwargs):
+        waiter_waiting.set()
+        return orig_wait(*args, **kwargs)
+
+    slot.event.wait = _tracked_wait
+
+    waiter = threading.Thread(target=_run_waiter, daemon=True)
+    waiter.start()
+    assert waiter_waiting.wait(timeout=5)
+
+    release_owner.set()
+    owner.join(timeout=5)
+    waiter.join(timeout=5)
+
+    assert len(owner_exc) == 1 and isinstance(owner_exc[0], KeyboardInterrupt)
+    assert waiter_result == [{"items": [{"id": "recovered"}]}]
+
+
+def test_reset_during_inflight_fetch_prevents_caching_stale_result():
+    key = ("youtube", "inflight-reset")
+    owner_started = threading.Event()
+    release_owner = threading.Event()
+    owner_result: list[object] = []
+
+    def _stale_fetch():
+        owner_started.set()
+        release_owner.wait(timeout=5)
+        return {"items": [{"id": "stale"}]}
+
+    def _run_owner():
+        owner_result.append(fetch_memo.fetch_once(key, _stale_fetch, timeout=5))
+
+    owner = threading.Thread(target=_run_owner, daemon=True)
+    owner.start()
+    assert owner_started.wait(timeout=5)
+
+    fetch_memo.reset()
+    release_owner.set()
+    owner.join(timeout=5)
+
+    assert owner_result == [{"items": [{"id": "stale"}]}]
+    fresh_calls, fresh_fetch = _fetch_counter({"items": [{"id": "fresh"}]})
+    assert fetch_memo.fetch_once(key, fresh_fetch, timeout=1) == {"items": [{"id": "fresh"}]}
+    assert len(fresh_calls) == 1

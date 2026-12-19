@@ -195,6 +195,26 @@ class SignalsV3Tests(unittest.TestCase):
         )
         self.assertEqual(["r-high", "r-low"], [item.item_id for item in ranked])
 
+    def test_annotate_stream_floors_the_exact_recency_percentage(self):
+        items = [
+            schema.SourceItem(
+                item_id=published_at,
+                source="reddit",
+                title="Deployment guide",
+                body="Deployment guide",
+                url=f"https://example.com/{published_at}",
+                published_at=published_at,
+            )
+            for published_at in ("2026-11-03", "2026-11-04")
+        ]
+        ranked = signals.annotate_stream(
+            items,
+            ranking_query="deployment guide",
+            freshness_mode="strict_recent",
+            reference_date="2026-11-30",
+        )
+        self.assertEqual([13, 10], [item.freshness for item in ranked])
+
     def test_local_relevance_dominates_over_high_engagement_noise(self):
         relevant = schema.SourceItem(
             item_id="relevant",

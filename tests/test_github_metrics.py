@@ -31,7 +31,11 @@ def _fake_json(url, **kwargs):
             merged = "is:merged" in query
             return {
                 "total_count": 3 if merged else 8,
-                "items": [{"html_url": "https://github.com/other/ext/pull/1"}] if merged else [],
+                "items": [
+                    {"html_url": "https://github.com/other/ext/pull/1"},
+                    {"html_url": "https://github.com/alice/own/pull/2"},
+                    {"html_url": "https://github.com/alice/own/pull/3"},
+                ] if merged else [],
             }
         return {"total_count": 1, "items": [{
             "title": "Real issue", "comments": 9, "reactions": {"total_count": 5},
@@ -97,6 +101,30 @@ def test_project_description_survives_normalization_for_local_ranking():
     [raw] = github.search_github_project(["alice/own"], START, END, token="dummy-token")
     card = normalize._normalize_github("github", raw, 0, START, END)
     assert card.metadata["repo_description"] == "Repo description"
+
+
+def test_one_issue_leading_both_searches_appears_once_on_both_cards():
+    [project] = github.search_github_project(["alice/own"], START, END, token="dummy-token")
+    for item in (project, _person_item("own-repo")):
+        assert item["snippet"].count("Real issue") == 1
+        assert 'Open issue (enhancement, by reactions): "Real issue" (5 reactions, 9 comments)' in item["snippet"]
+
+
+def test_unlabelled_open_issues_are_described_by_their_actual_sort(monkeypatch):
+    def fetch(url, **kwargs):
+        data = _fake_json(url, **kwargs)
+        if "/search/issues" in url:
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+            if "label:enhancement" in query["q"][0]:
+                return {"total_count": 0, "items": []}
+            if query["sort"] == ["comments"]:
+                data["items"][0].update(html_url="https://github.com/alice/own/issues/2", title="Release plans")
+        return data
+
+    monkeypatch.setattr(github, "_fetch_json", fetch)
+    [item] = github.search_github_project(["alice/own"], START, END, token="dummy-token")
+    assert 'Open issue (by reactions): "Real issue"' in item["snippet"]
+    assert 'Open issue (by comments): "Release plans"' in item["snippet"]
 
 
 @pytest.mark.parametrize("mode", ["project", "own-repo", "recent-push"])
@@ -359,3 +387,8 @@ def test_aggregate_stats_tell_total_and_contributed_prs_apart():
         _item("ext", {"stars": 5, "contributed_prs": 2}, "https://github.com/other/ext"),
     ]
     assert render._aggregate_engagement("github", items) == "5stars, 3merged, 8PRs, 2contrib"
+
+
+@pytest.mark.parametrize("n,expected", [(999_499, "999K"), (999_500, "1.0M"), (999_999, "1.0M"), (1_000_000, "1.0M")])
+def test_format_stars_rolls_over_to_millions_at_the_rounding_boundary(n, expected):
+    assert github._format_stars(n) == expected
