@@ -315,7 +315,10 @@ def _run_topic(topic: dict) -> dict:
             "LAST30DAYS_STORE": "0",
             "LAST30DAYS_SCHEDULED_RUN": "1",
         })
-        run_id = store.record_run(topic_id, source_mode="v3", status="running")
+        try:
+            run_id = store.record_run(topic_id, source_mode="v3", status="running", enforce_budget=True)
+        except store.BudgetBlocked as exc:
+            return {"topic": topic["name"], "status": "skipped", "reason": str(exc)}
         unknown_cost_flag = [False]
         try:
             result = _research_topic(
