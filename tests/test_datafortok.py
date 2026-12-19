@@ -9,7 +9,7 @@ from unittest import mock
 
 import pytest
 
-from lib import datafortok, http, shortform_oss
+from lib import http, shortform_oss
 
 KEY = "sk_test_dummy"
 URL_A = "https://www.tiktok.com/@creator/video/7590000000000000001"
@@ -40,7 +40,7 @@ def _job(results=None, unavailable=None, status="succeeded") -> dict:
 
 class TestShape:
     def test_maps_onto_ytdlp_keys(self):
-        raw = datafortok.to_ytdlp_shape(_result("7590000000000000001"))
+        raw = shortform_oss.dft_to_ytdlp_shape(_result("7590000000000000001"))
         assert raw["id"] == "7590000000000000001"
         assert raw["uploader"] == "creator"
         assert raw["view_count"] == 1200
@@ -51,7 +51,7 @@ class TestShape:
         assert raw["timestamp"] is not None
 
     def test_item_matches_the_ytdlp_item(self):
-        raw = datafortok.to_ytdlp_shape(_result("7590000000000000001"))
+        raw = shortform_oss.dft_to_ytdlp_shape(_result("7590000000000000001"))
         item = shortform_oss._item_from_ytdlp("tiktok", raw, "new thing")
         assert item["url"] == URL_A
         assert item["date"] == "2026-12-10"
@@ -59,19 +59,19 @@ class TestShape:
         assert item["hashtags"] == ["topic", "words"]
 
     def test_result_without_id_is_dropped(self):
-        assert datafortok.to_ytdlp_shape({"stats": {}}) is None
+        assert shortform_oss.dft_to_ytdlp_shape({"stats": {}}) is None
 
 
 class TestHydrate:
     def test_no_key_calls_nothing(self):
         with mock.patch.object(http, "post") as post:
-            raws, missed = datafortok.hydrate([(URL_A, "1")], "")
+            raws, missed = shortform_oss.dft_hydrate([(URL_A, "1")], "")
         post.assert_not_called()
         assert raws == [] and missed == [URL_A]
 
     def test_request_shape(self):
         with mock.patch.object(http, "post", return_value=_job([_result("7590000000000000001")])) as post:
-            raws, missed = datafortok.hydrate([(URL_A, "7590000000000000001")], KEY)
+            raws, missed = shortform_oss.dft_hydrate([(URL_A, "7590000000000000001")], KEY)
         assert len(raws) == 1 and missed == []
         args, kwargs = post.call_args
         assert args[0] == "https://api.datafortok.com/v1/tiktok/video"
@@ -88,7 +88,7 @@ class TestHydrate:
     ])
     def test_unanswered_jobs_are_misses(self, job):
         with mock.patch.object(http, "post", return_value=job):
-            raws, missed = datafortok.hydrate([(URL_A, "1")], KEY)
+            raws, missed = shortform_oss.dft_hydrate([(URL_A, "1")], KEY)
         assert raws == [] and missed == [URL_A]
 
     def test_402_stops_further_calls(self):
@@ -98,15 +98,15 @@ class TestHydrate:
             calls.append(body["url"])
             raise http.HTTPError("insufficient_credits", status_code=402)
 
-        with mock.patch.object(datafortok, "_WORKERS", 1), \
+        with mock.patch.object(shortform_oss, "_DFT_WORKERS", 1), \
              mock.patch.object(http, "post", side_effect=post):
-            raws, missed = datafortok.hydrate([(URL_A, "1"), (URL_B, "2")], KEY)
+            raws, missed = shortform_oss.dft_hydrate([(URL_A, "1"), (URL_B, "2")], KEY)
         assert calls == [URL_A]
         assert raws == [] and missed == [URL_A, URL_B]
 
     def test_other_errors_never_raise(self):
         with mock.patch.object(http, "post", side_effect=RuntimeError("boom")):
-            raws, missed = datafortok.hydrate([(URL_A, "1")], KEY)
+            raws, missed = shortform_oss.dft_hydrate([(URL_A, "1")], KEY)
         assert raws == [] and missed == [URL_A]
 
 
