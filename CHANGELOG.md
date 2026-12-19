@@ -9,6 +9,11 @@ This project uses [towncrier](https://towncrier.readthedocs.io/). Upcoming notes
 
 <!-- towncrier release notes start -->
 
+## [5.0.2] - 2026-12-19
+
+No significant changes.
+
+
 ## [5.0.1] - 2026-12-18
 
 ### Fixed
