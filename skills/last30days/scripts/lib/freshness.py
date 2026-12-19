@@ -454,11 +454,7 @@ def _is_strictly_newer(
 
 
 def _status_subject_tokens(subject: str) -> list[str]:
-    return [
-        token.lower()
-        for token in re.findall(r"[A-Za-z0-9]+", subject)
-        if len(token) >= 3 or any(char.isdigit() for char in token)
-    ]
+    return [token.lower() for token in re.findall(r"[A-Za-z0-9]+", subject)]
 
 
 def _newer_status_contradiction(
