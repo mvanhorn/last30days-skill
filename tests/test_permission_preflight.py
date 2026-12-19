@@ -301,8 +301,14 @@ def test_cli_preflight_keeps_diagnosed_sources_with_research_write_plan(monkeypa
     ]
 
 
-@pytest.mark.parametrize("args", [["Acme"], ["--discover", "Acme"]])
-def test_preflight_reports_output_destination_without_writing_it(monkeypatch, tmp_path, args, capsys):
+@pytest.mark.parametrize("args, writes_output", [
+    (["Acme"], True),
+    (["--discover", "Acme"], True),
+    (["--discover", "Acme", "--finalize"], True),
+    (["--discover", "Acme", "--nominate-only"], False),
+    (["--discover", "Acme", "--judgments", "judgments.json"], False),
+])
+def test_preflight_reports_output_destination_without_writing_it(monkeypatch, tmp_path, args, writes_output, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli.env, "get_config", lambda **kwargs: {})
     monkeypatch.setattr(cli.pipeline, "diagnose", lambda *a, **kw: _diag_with_preflight())
@@ -310,10 +316,11 @@ def test_preflight_reports_output_destination_without_writing_it(monkeypatch, tm
     argv = ["last30days.py", *args, "--preflight", "--output=reports/brief.md", "--save-dir="]
     monkeypatch.setattr(sys, "argv", [*argv, "--emit=json"])
     assert cli.main() == 0
-    assert {"kind": "output", "path": str(target)} in json.loads(capsys.readouterr().out)["local_writes"]
+    writes = json.loads(capsys.readouterr().out)["local_writes"]
+    assert ({"kind": "output", "path": str(target)} in writes) is writes_output
     monkeypatch.setattr(sys, "argv", argv)
     assert cli.main() == 0
-    assert str(target) in capsys.readouterr().out
+    assert (str(target) in capsys.readouterr().out) is writes_output
     assert not target.parent.exists()
 
 

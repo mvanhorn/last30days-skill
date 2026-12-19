@@ -5354,7 +5354,8 @@ def _main(
             local_only_run=hosted_bypassed,
         )
         _add_preflight_research_writes(preflight, args, config)
-        if args.output and not preflight["network"]["hosted_mode"]:
+        handoff_only = args.nominate_only or args.judgments is not None
+        if args.output and not handoff_only and not preflight["network"]["hosted_mode"]:
             try:
                 destination = Path(args.output).expanduser().resolve()
             except (OSError, RuntimeError, ValueError) as exc:
