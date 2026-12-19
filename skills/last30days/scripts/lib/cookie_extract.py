@@ -682,7 +682,7 @@ def extract_cookies(
     Returns:
         Dict of {cookie_name: cookie_value} or None if extraction fails.
     """
-    result = extract_cookies_with_source(browser, domain, cookie_names, any_cookie=any_cookie)
+    result = extract_cookies_with_source(browser, domain, cookie_names, **({"any_cookie": True} if any_cookie else {}))
     if result is None:
         return None
     cookies, _browser_name = result
