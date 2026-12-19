@@ -484,6 +484,10 @@ def get_topic(name: str) -> Optional[Dict[str, Any]]:
         conn.close()
 
 
+class BudgetBlocked(Exception):
+    """Watchlist spending is unavailable under the current daily limit."""
+
+
 def record_run(
     topic_id: int,
     source_mode: str = "both",
@@ -493,10 +497,26 @@ def record_run(
     prompt_tokens: int = 0,
     completion_tokens: int = 0,
     token_cost: Optional[float] = None,
+    *,
+    enforce_budget: bool = False,
 ) -> int:
     """Record a research run. Returns the run ID."""
     conn = _connect()
     try:
+        if enforce_budget:
+            conn.execute("BEGIN IMMEDIATE")
+        started = conn.execute("SELECT datetime('now')").fetchone()[0]
+        if enforce_budget:
+            row = conn.execute("SELECT value FROM settings WHERE key='daily_budget'").fetchone()
+            try:
+                limit = parse_budget(row[0] if row else _DEFAULT_SETTINGS["daily_budget"])
+            except ValueError as exc:
+                raise BudgetBlocked(f"Invalid daily_budget setting ({exc}); refusing to run until reconfigured") from exc
+            cost, unknown = _daily_usage(conn, started[:10])
+            if cost >= limit:
+                raise BudgetBlocked(f"Budget exceeded: ${cost:.2f}/${limit:.2f}")
+            if unknown:
+                raise BudgetBlocked(f"Budget unknown: {unknown} run(s) today have unreported provider charges")
         cursor = conn.execute(
             """INSERT INTO research_runs
                (id, topic_id, run_date, source_mode, status, error_message,
@@ -504,10 +524,10 @@ def record_run(
                VALUES (
                    max(coalesce((SELECT max(id) FROM research_runs), 0),
                        coalesce((SELECT max(run_id) FROM removed_run_usage), 0)) + 1,
-                   ?, datetime('now'), ?, ?, ?, ?, ?, ?, ?, ?
+                   ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                )""",
             (
-                topic_id, source_mode, status, error_message,
+                topic_id, started, source_mode, status, error_message,
                 duration_seconds, prompt_tokens, completion_tokens, token_cost,
                 int(token_cost is None),
             ),
@@ -1176,19 +1196,23 @@ def get_daily_usage(date: Optional[str] = None) -> tuple[float, int]:
     """Get the known cost and count of unknown-cost runs for one UTC day."""
     conn = _connect()
     try:
-        date = date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        row = conn.execute(
-            """SELECT coalesce(sum(token_cost), 0), coalesce(sum(cost_unknown = 1), 0)
-               FROM (
-                   SELECT token_cost, cost_unknown FROM research_runs WHERE date(run_date) = date(?1)
-                   UNION ALL
-                   SELECT token_cost, cost_unknown FROM removed_run_usage WHERE run_day = date(?1)
-               )""",
-            (date,),
-        ).fetchone()
-        return row[0], row[1]
+        return _daily_usage(conn, date)
     finally:
         conn.close()
+
+
+def _daily_usage(conn: sqlite3.Connection, date: Optional[str] = None) -> tuple[float, int]:
+    date = date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    row = conn.execute(
+        """SELECT coalesce(sum(token_cost), 0), coalesce(sum(cost_unknown = 1), 0)
+           FROM (
+               SELECT token_cost, cost_unknown FROM research_runs WHERE date(run_date) = date(?1)
+               UNION ALL
+               SELECT token_cost, cost_unknown FROM removed_run_usage WHERE run_day = date(?1)
+           )""",
+        (date,),
+    ).fetchone()
+    return row[0], row[1]
 
 
 def get_daily_cost(date: Optional[str] = None) -> float:
