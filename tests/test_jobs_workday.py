@@ -145,6 +145,21 @@ class WorkdayListingTests(unittest.TestCase):
         self.assertIn(f"careers:workday:{TOKEN}", artifact["attempted"])
         mock_get.assert_not_called()
 
+    def test_primary_workday_listing_respects_robots(self):
+        dates = ("2026-10-11", "2026-11-10")
+        with patch.dict("os.environ", {jobs.board_robots.RESPECT_ROBOTS_VAR: "1"}), \
+             patch.object(jobs.board_robots, "rules_for", return_value=jobs.board_robots.Rules(
+                 "User-agent: *\nDisallow: /wday/cxs/\n"
+             )), patch.object(jobs.http, "get_text", return_value=CAREERS), \
+             patch.object(jobs.http, "post", return_value={}) as post, \
+             patch.object(jobs, "_sitemap_tier", return_value=None) as sitemap:
+            _, artifact = jobs.search_jobs("Acme", dates, {}, site=SITE, web_backend="none")
+            sitemap.assert_called_once()
+            jobs.search_board_url("https://acme.wd5.myworkdayjobs.com/AcmeCareers", ["Acme"], dates, {})
+            post.assert_not_called()
+            self.assertEqual(artifact["job_site_unreadable"], "Acme")
+            self.assertEqual(artifact["job_site_unreadable_reason"], jobs.ROBOTS_REASON)
+
     def test_rows_without_a_title_are_ignored(self):
         board = FakeBoard(25, malformed={3, 21})
         items, info = self._search(board)
@@ -444,6 +459,30 @@ NIKE_PAGE = '<a href="https://nike.wd1.myworkdayjobs.com/en-US/nke2">Jobs</a>'
 
 
 class WorkdayTenantSitesTests(unittest.TestCase):
+    def test_robots_request_uses_full_budget_once_board_found(self):
+        tenant = FakeTenant(
+            {f"{NIKE}/{site}": [_site_row(site, 0)] for site in ("nke", "nke2", "nke4")},
+            robots=NIKE_ROBOTS, page=NIKE_PAGE,
+        )
+        budget = jobs.LaneBudget()
+
+        def get_text(url, **kwargs):
+            if url.endswith("/robots.txt") and budget.remaining() < 5:
+                return None
+            return tenant.get_text(url, **kwargs)
+
+        jobs.board_robots.clear_cache()
+        self.addCleanup(jobs.board_robots.clear_cache)
+        with patch.dict("os.environ", {jobs.board_robots.RESPECT_ROBOTS_VAR: "1"}), \
+                patch("lib.jobs.http.get_text", side_effect=get_text), \
+                patch("lib.jobs.http.post", side_effect=tenant.post), \
+                patch("lib.jobs.http.get", side_effect=tenant.get):
+            items, _ = jobs.search_jobs(
+                "Nike", ("2026-10-11", "2026-11-10"), {}, web_backend="none",
+                site="https://www.nike.com", budget=budget, discovery_seconds=3,
+            )
+        self.assertEqual(3, len(items))
+
     def test_every_site_robots_txt_disallows_is_read_and_a_shared_posting_counts_once(self):
         tenant = FakeTenant(
             {
