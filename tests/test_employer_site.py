@@ -551,3 +551,91 @@ def test_an_atom_author_with_name_uri_and_email_matches_on_its_name(monkeypatch,
 
     assert result["status"] == "found"
     assert [post["title"] for post in result["posts"]] == ["Lane notes"]
+
+
+# Accented and punctuated names (#1754)
+
+
+@pytest.mark.parametrize(
+    "raw, tokens",
+    [
+        ("José Álvarez", ["jose", "alvarez"]),
+        ("Jose Alvarez", ["jose", "alvarez"]),
+        ("Sean O’Connor", ["sean", "o", "connor"]),
+        ("Sean O'Connor", ["sean", "o", "connor"]),
+        ("José Álvarez", ["jose", "alvarez"]),
+        ("Jürgen Müller-Straße", ["jurgen", "muller", "strasse"]),
+        ("Łukasz Søren", ["lukasz", "soren"]),
+        ("Ｊｏｓｅ", ["jose"]),
+    ],
+)
+def test_name_tokens_fold_accents_and_keep_word_breaks(raw, tokens):
+    assert employer_site._tokens(raw) == tokens
+
+
+def _bio_page(name: str) -> str:
+    return (
+        "<html><body><main><article>"
+        f"<h1>{name}</h1><p>Head of Operations</p><p>Runs the freight desk.</p>"
+        "</article></main></body></html>"
+    )
+
+
+@pytest.mark.parametrize(
+    "query, on_page",
+    [
+        ("José Álvarez", "Jose Alvarez"),
+        ("Jose Alvarez", "José Álvarez"),
+        ("Sean O’Connor", "Sean O'Connor"),
+        ("Sean O'Connor", "Sean O’Connor"),
+    ],
+)
+def test_a_page_spelling_the_name_differently_still_names_the_person(query, on_page):
+    found = employer_site._read_page(
+        _bio_page(on_page), "https://northwind.example/team", employer_site._tokens(query),
+        "northwind.example",
+    )
+
+    assert found is not None
+    assert found["title"] == "Head of Operations"
+    assert "Runs the freight desk." in found["bio"]
+
+
+def _shared_team_page(name: str) -> str:
+    intro = "Northwind moves freight across three continents every day. " * 40
+    colleagues = "".join(
+        f"<h3>Colleague {n}</h3><p>Analyst number {n} on the planning team.</p>" for n in range(12)
+    )
+    return (
+        "<html><body><main><section class=\"team\">"
+        f"<p>{intro}</p>{colleagues}"
+        f"<h3>{name}</h3><p>Head of Operations</p><p>Runs the overnight freight desk.</p>"
+        "<h3>Marcus Lee</h3><p>Chief Financial Officer</p>"
+        "</section></main></body></html>"
+    )
+
+
+@pytest.mark.parametrize(
+    "query, on_page",
+    [("Jose Alvarez", "José Álvarez"), ("José Álvarez", "Jose Alvarez"), ("Sean O'Connor", "Sean O’Connor")],
+)
+def test_a_long_shared_page_gives_the_text_around_a_differently_spelled_name(query, on_page):
+    page = _shared_team_page(on_page)
+    found = employer_site._read_page(
+        page, "https://northwind.example/team", employer_site._tokens(query), "northwind.example",
+    )
+
+    assert found is not None
+    assert found["links"] == []
+    assert on_page in found["bio"]
+    assert "Runs the overnight freight desk." in found["bio"]
+    assert "Northwind moves freight" not in found["bio"]
+
+
+def test_find_bio_matches_an_accented_name_on_an_ascii_page(monkeypatch):
+    _serve(monkeypatch, _Site(pages={"https://northwind.example/team": _bio_page("Jose Alvarez")}))
+    with http.capture_failures():
+        result = employer_site.find_bio("José Álvarez", domain="northwind.example")
+
+    assert result["status"] == "found"
+    assert result["title"] == "Head of Operations"

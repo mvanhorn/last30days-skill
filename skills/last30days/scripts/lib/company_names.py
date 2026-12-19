@@ -44,19 +44,32 @@ def _structure_only(words: list[str]) -> bool:
     return True
 
 
-def name_key(name: str | None) -> str:
-    """A name for comparison: case-folded, accents removed, HTML entities decoded, punctuation
-    removed, whitespace collapsed, trailing legal designators dropped. The
-    last remaining word is never dropped."""
+def name_words(name: str | None) -> list[str]:
+    """The words of a name: case-folded, accents removed, HTML entities
+    decoded, punctuation removed. Nothing is dropped."""
     if not name:
-        return ""
+        return []
     text = unicodedata.normalize("NFKD", html.unescape(str(name)))
     text = "".join(ch for ch in text if not unicodedata.combining(ch)).casefold()
     text = re.sub(r"[.'’]", "", text)
-    words = re.sub(r"[^\w\s]|_", " ", text).split()
+    return re.sub(r"[^\w\s]|_", " ", text).split()
+
+
+def drop_leading_the(words: list[str]) -> list[str]:
+    """``words`` without a leading whole-word "The", unless it is the only word."""
+    if len(words) > 1 and words[0] == "the":
+        return words[1:]
+    return words
+
+
+def name_key(name: str | None) -> str:
+    """A name for comparison: the name's words (see ``name_words``) with
+    trailing legal designators and a leading "The" dropped. The last
+    remaining word is never dropped."""
+    words = name_words(name)
     while len(words) > 1 and words[-1] in _DESIGNATORS:
         del words[-1]
-    return " ".join(words)
+    return " ".join(drop_leading_the(words))
 
 
 def _usable_key(name: str | None) -> str:
