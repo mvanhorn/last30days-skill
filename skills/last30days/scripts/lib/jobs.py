@@ -2599,16 +2599,16 @@ def read_workday_tenant_sites(
             if key not in seen:
                 seen.add(key)
                 merged.append(row)
+        cut_short = cut_short or bool(read.get("board_cut_short"))
+        capped = capped or bool(read.get("board_capped"))
+        totals.append(min(int(read.get("board_total") or 0), WORKDAY_ROW_CEILING))
         if not rows:
             continue
         sites.append({"site": other.split("/", 1)[1], "roles": len(rows)})
-        totals.append(min(int(read.get("board_total") or 0), WORKDAY_ROW_CEILING))
-        capped = capped or bool(read.get("board_capped"))
-        cut_short = cut_short or bool(read.get("board_cut_short"))
         if read.get("board_rows_omitted"):
             info = {**info, "board_rows_omitted": True}
     if len(sites) < 2:
-        return items, info
+        return items, {**info, "board_capped": capped, "board_cut_short": cut_short}
     if len(merged) > COMPANY_BOARD_ROW_CEILING:
         capped = True
     log.source_log(

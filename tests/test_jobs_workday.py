@@ -505,6 +505,18 @@ class WorkdayTenantSitesTests(unittest.TestCase):
         )
         self.assertIn("Read from 3 Workday sites: nke2 (2 roles), nke (3 roles), nke4 (1 role).", roles_line)
 
+    def test_unusable_secondary_listing_makes_primary_count_a_floor(self):
+        tenant = FakeTenant(
+            {f"{NIKE}/nke2": [_site_row("nke2", 0)],
+             f"{NIKE}/nke": {"total": 20, "jobPostings": [None] * 20}},
+            robots="User-agent: *\nDisallow: /nke/\n", page=NIKE_PAGE,
+        )
+        items, artifact = tenant.search("Nike", "https://www.nike.com")
+        self.assertEqual(1, len(items))
+        self.assertTrue(artifact["board_cut_short"])
+        self.assertTrue(artifact["open_roles_floor"])
+        self.assertIsNone(artifact["new_in_window"])
+
     def test_sites_listed_only_in_allow_and_sitemap_lines_are_found(self):
         host = "salesforce.wd12.myworkdayjobs.com"
         tenant = FakeTenant(
