@@ -201,6 +201,33 @@ class TestSearchLinkedin(unittest.TestCase):
             # "quick" depth caps at 10 results per DEPTH_CONFIG
             self.assertEqual(10, len(result["posts"]))
 
+    def test_search_skips_invalid_rows_before_deduplication(self):
+        post = {
+            "url": "https://www.linkedin.com/posts/example_123",
+            "description": "Figma design update",
+        }
+        page = {"posts": [None, post, "invalid", post]}
+        with mock.patch("lib.linkedin.http.get", return_value=page):
+            result = search_linkedin("Figma", "2026-12-01", "2026-12-15", token="dummy-token")
+
+        self.assertEqual(result["posts"], [post])
+        texts = [item["text"] for item in parse_linkedin_response(result)]
+        self.assertEqual(texts, ["Figma design update"])
+
+    def test_invalid_page_leaves_quota_for_next_cursor(self):
+        posts = [{"text": f"post {i}"} for i in range(10)]
+        pages = [{"posts": [None, []], "cursor": "next"}, {"posts": posts}]
+        with (
+            mock.patch("lib.linkedin._buckets_for_window", return_value=["last-month"]),
+            mock.patch("lib.linkedin.http.get", side_effect=pages) as get,
+        ):
+            result = search_linkedin(
+                "Figma", "2026-12-01", "2026-12-15", depth="quick", token="dummy-token"
+            )
+
+        self.assertEqual(get.call_args_list[1].kwargs["params"]["cursor"], "next")
+        self.assertEqual(result, {"posts": posts})
+
     def test_http_error_returns_empty_with_error_message(self):
         from lib import http as http_module
 

@@ -296,6 +296,8 @@ def search_linkedin(
             for post in page:
                 if len(posts) >= max_results or bucket_count >= quota:
                     break
+                if not isinstance(post, dict):
+                    continue
                 key = _dedupe_key(post)
                 if key and key in seen:
                     continue
