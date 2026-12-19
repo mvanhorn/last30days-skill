@@ -2708,7 +2708,14 @@ def _jobs_board_footer_line(report: schema.Report) -> str | None:
     )
     new = board.get("new_in_window")
     if isinstance(new, int) and not isinstance(new, bool):
-        line += f" │ {new:,} new in the L30"
+        try:
+            start = date.fromisoformat(report.range_from)
+            end = date.fromisoformat(report.range_to)
+        except (TypeError, ValueError):
+            window = "in the requested window"
+        else:
+            window = "in the L30" if (end - start).days == 30 else f"from {start} to {end}"
+        line += f" │ {new:,} new {window}"
     if board.get("titles_only"):
         line += " │ from its job sitemap"
         if board.get("board_titles_missing"):
