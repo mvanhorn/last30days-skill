@@ -4299,7 +4299,7 @@ class TestOptInSourcesPlanInjection(unittest.TestCase):
         )
 
     def test_activated_opt_in_sources_join_generated_plan_without_duplicating(self):
-        for source in ("devto", "v2ex", "juejin"):
+        for source in ("devto", "v2ex", "juejin", "bilibili", "douyin", "weibo", "zhihu"):
             with self.subTest(source=source, case="active_joins"):
                 plan = self._make_plan([
                     schema.SubQuery(

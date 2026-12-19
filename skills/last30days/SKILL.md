@@ -52,6 +52,10 @@ metadata:
       - devto
       - v2ex
       - juejin
+      - bilibili
+      - douyin
+      - weibo
+      - zhihu
       - fxmacrodata
       - polymarket
       - digg
@@ -236,6 +240,7 @@ After the response and required citations, stop and wait unless governing instru
 - Accepts host `.json` envelopes as untrusted input: `--x-posts` (posts from the host's X connector; rows validated, citation URLs rebuilt from post ids; no X backend is called) and `--reddit-threads` (thread URLs or ids only; the engine rehydrates each)
 - Free keyless search: Algolia HN (`hn.algolia.com`), Polymarket Gamma (`gamma-api.polymarket.com`), public `reddit.com` threads, and local `yt-dlp` for YouTube
 - dev.to API only on `--devto-tags`/`INCLUDE_SOURCES=devto`; V2EX (`www.sov2ex.com`, `www.v2ex.com`) only on `v2ex`; Juejin (`api.juejin.cn`) only on `juejin`
+- Opt-in searches send queries to Bilibili (`api.bilibili.com`), Weibo (`m.weibo.cn`), Zhihu (`www.zhihu.com`), or for Douyin to DuckDuckGo and Startpage (`site:douyin.com`)
 - FXMacroData (`api.fxmacrodata.com`), currency codes and dates only on `fxmacrodata` opt-in.
 - Person runs (`--employer`, `--linkedin[-candidate]`, `--email`, `--person`) fetch employer public pages; with `DEEPLINE_API_KEY` they send name, employer, and supplied LinkedIn URL or email to Deepline (`code.deepline.com`), spending credits; with `TREG_API_KEY` (LinkedIn on, or `--linkedin` given), the name, employer or handle goes to treg, spending credits
 - With `TREG_API_KEY`, LinkedIn and amazon.com searches send the query to treg (`treg.to`), spending credits

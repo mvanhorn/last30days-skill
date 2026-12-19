@@ -91,6 +91,10 @@ Wenn du dich mit einem CEO triffst: Hast du alle Tweets und YouTube-Transkripte 
 | **Xiaohongshu (RED)** | Chinesische Signale zu Lifestyle, Produkten und Creators. Wird ausdrücklich mit `--search xhs` angefordert, wenn lokal ein eingeloggtes x-mcp-Browser-Plugin oder ein `xiaohongshu-mcp`-Dienst läuft. |
 | **Juejin** | Chinesische Entwicklerartikel zu frisch Veröffentlichtem, gewichtet nach Likes, Kommentaren, Speicherungen und Aufrufen. Aktivierung mit `--search juejin` oder `INCLUDE_SOURCES=juejin`. Kostenlos, ohne API-Schlüssel. |
 | **V2EX** | Das chinesische Entwicklerforum: Threads und Antworten aus den Top-Themen. Aktivierung mit `--search v2ex` oder `INCLUDE_SOURCES=v2ex`. Kostenlos, ohne API-Schlüssel. |
+| **Bilibili** | Videos. Optional ohne API-Schlüssel · `--search bilibili` / `INCLUDE_SOURCES=bilibili` |
+| **Douyin** | Kurzvideos über DuckDuckGo und Startpage. Optional ohne API-Schlüssel · `--search douyin` / `INCLUDE_SOURCES=douyin` |
+| **Weibo** | Kurzbeiträge. Optional ohne API-Schlüssel · `--search weibo` / `INCLUDE_SOURCES=weibo` |
+| **Zhihu** | Fragen, Antworten und Artikel. Optional ohne API-Schlüssel · `--search zhihu` / `INCLUDE_SOURCES=zhihu` |
 | **Bluesky** | Die dezentrale soziale Ebene. AT-Protocol-Beiträge aus der Abwanderung nach Twitter. |
 | **Perplexity** | Gesteuerte Agent-API-Synthese, OpenRouter-Sonar-Fallback, Rohtreffer der Search API und explizite Deep Research. |
 | **DEV Community (dev.to)** | Entwicklerartikel und Top-Kommentare über die öffentliche API ohne Schlüssel. Aktivierung mit `--devto-tags`, `--search devto` oder `INCLUDE_SOURCES=devto`. |

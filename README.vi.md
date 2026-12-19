@@ -91,6 +91,10 @@ Nếu bạn sắp gặp một CEO, bạn đã đọc hết tweet và bản ghi c
 | **Xiaohongshu (RED)** | Tín hiệu lối sống, sản phẩm và nhà sáng tạo của Trung Quốc. Yêu cầu rõ ràng bằng `--search xhs` khi một plugin trình duyệt x-mcp đã đăng nhập hoặc dịch vụ `xiaohongshu-mcp` đang chạy cục bộ. |
 | **Juejin** | Bài viết của lập trình viên Trung Quốc về những gì vừa ra mắt, xếp hạng theo lượt thích, bình luận, lưu và xem. Chọn tham gia bằng `--search juejin` hoặc `INCLUDE_SOURCES=juejin`. Miễn phí, không cần khóa API. |
 | **V2EX** | Diễn đàn lập trình viên Trung Quốc: chủ đề và phản hồi từ các mục nổi bật. Chọn tham gia bằng `--search v2ex` hoặc `INCLUDE_SOURCES=v2ex`. Miễn phí, không cần khóa API. |
+| **Bilibili** | Video. Tùy chọn bật mà không cần khóa API · `--search bilibili` / `INCLUDE_SOURCES=bilibili` |
+| **Douyin** | Video ngắn qua DuckDuckGo và Startpage. Tùy chọn bật mà không cần khóa API · `--search douyin` / `INCLUDE_SOURCES=douyin` |
+| **Weibo** | Bài đăng ngắn. Tùy chọn bật mà không cần khóa API · `--search weibo` / `INCLUDE_SOURCES=weibo` |
+| **Zhihu** | Câu hỏi, câu trả lời và bài viết. Tùy chọn bật mà không cần khóa API · `--search zhihu` / `INCLUDE_SOURCES=zhihu` |
 | **Bluesky** | Lớp mạng xã hội phi tập trung. Các bài đăng AT Protocol từ làn sóng rời Twitter. |
 | **Perplexity** | Tổng hợp Agent API có kiểm soát, dự phòng OpenRouter Sonar, các hàng Search API thô, và Deep Research tường minh. |
 | **DEV Community (dev.to)** | Bài viết của lập trình viên và bình luận hàng đầu qua API công khai, không cần khóa. Chọn tham gia bằng `--devto-tags`, `--search devto`, hoặc `INCLUDE_SOURCES=devto`. |

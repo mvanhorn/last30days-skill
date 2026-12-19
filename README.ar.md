@@ -100,6 +100,10 @@ npx skills add mvanhorn/last30days-skill -g
 | **Xiaohongshu (RED)** | إشارات من المحتوى الصيني حول أسلوب الحياة والمنتجات، ويطلب صراحة باستخدام `--search xhs` مع تشغيل `x-mcp` أو `xiaohongshu-mcp` محليا وتسجيل الدخول |
 | **Juejin** | مقالات مطورين صينيين عما صدر للتو، مرتبة حسب الإعجابات والتعليقات والحفظ والمشاهدات. فعّلها بـ`--search juejin` أو `INCLUDE_SOURCES=juejin`. مجانية ودون مفتاح API |
 | **V2EX** | منتدى المطورين الصيني: مواضيع وردود من أبرز الأقسام. فعّلها بـ`--search v2ex` أو `INCLUDE_SOURCES=v2ex`. مجانية ودون مفتاح API |
+| **Bilibili** | مقاطع فيديو. تفعيل اختياري دون مفتاح API · `--search bilibili` / `INCLUDE_SOURCES=bilibili` |
+| **Douyin** | فيديوهات قصيرة عبر DuckDuckGo وStartpage. تفعيل اختياري دون مفتاح API · `--search douyin` / `INCLUDE_SOURCES=douyin` |
+| **Weibo** | تدوينات قصيرة. تفعيل اختياري دون مفتاح API · `--search weibo` / `INCLUDE_SOURCES=weibo` |
+| **Zhihu** | أسئلة وإجابات ومقالات. تفعيل اختياري دون مفتاح API · `--search zhihu` / `INCLUDE_SOURCES=zhihu` |
 | **Bluesky** | منشورات شبكة AT Protocol الاجتماعية اللامركزية |
 | **Perplexity** | تلخيص عبر Agent API، مع بديل OpenRouter Sonar، ونتائج Search API الخام، وإمكانية طلب Deep Research صراحة |
 | **DEV Community (dev.to)** | مقالات المطورين وأبرز التعليقات عبر API عامة دون مفتاح، ويمكن تفعيلها بـ`--devto-tags` أو `--search devto` أو `INCLUDE_SOURCES=devto` |

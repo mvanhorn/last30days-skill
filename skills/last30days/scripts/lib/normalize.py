@@ -111,6 +111,10 @@ def normalize_source_items(
         "meta_ads": _normalize_meta_ads,
         "grounding": _normalize_grounding,
         "xiaohongshu": _normalize_grounding,
+        "bilibili": _normalize_grounding,
+        "douyin": _normalize_grounding,
+        "weibo": _normalize_grounding,
+        "zhihu": _normalize_grounding,
         "github": _normalize_github,
         "perplexity": _normalize_grounding,
         "jobs": _normalize_jobs,
@@ -1413,6 +1417,9 @@ def _normalize_grounding(
 ) -> schema.SourceItem:
     title = str(item.get("title") or "").strip()
     snippet = str(item.get("snippet") or "").strip()
+    regional = source in {"bilibili", "douyin", "weibo", "zhihu"}
+    if regional and not snippet:
+        snippet = str(item.get("text") or "").strip()
     url = str(item.get("url") or "").strip()
     raw_meta = item.get("metadata")
     metadata = dict(raw_meta) if isinstance(raw_meta, dict) else {}
@@ -1437,13 +1444,14 @@ def _normalize_grounding(
     reddit_subreddit = str(item.get("reddit_subreddit") or "").strip().removeprefix("r/")
     if reddit_subreddit:
         metadata["reddit_subreddit"] = reddit_subreddit
+    author = (str(item.get("author") or "").strip() or None) if regional else None
     return _source_item(
         item_id=str(item.get("id") or f"W{index + 1}"),
         source=source,
         title=title or _domain_from_url(url) or f"Web result {index + 1}",
         body="\n".join(part for part in [title, snippet, comment_text] if part),
         url=url,
-        author=None,
+        author=author,
         container=str(item.get("source_domain") or _domain_from_url(url) or ""),
         published_at=item.get("date"),
         date_confidence=_date_confidence(item, from_date, to_date),

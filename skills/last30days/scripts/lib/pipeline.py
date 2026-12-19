@@ -140,6 +140,7 @@ MAX_SOURCE_FETCHES: dict[str, int] = {
     "x": 2, "jobs": 1, "linkedin": 1, "stocktwits": 1, "trustpilot": 1, "amazon": 1,
     "telegram": 1, "meta_ads": 1, "devto": 1, "v2ex": 1,
     "juejin": 1, "podcasts": 1, "threads": 1, "fxmacrodata": 1,
+    "bilibili": 1, "douyin": 1, "weibo": 1, "zhihu": 1,
 }
 
 THIN_RETRY_EXEMPT: frozenset[str] = frozenset({"trustpilot", "perplexity", "meta_ads", "podcasts", "threads", "fxmacrodata"})
@@ -720,7 +721,7 @@ MOCK_AVAILABLE_SOURCES = [
     "juejin",
 ]
 
-KNOWN_SEARCH_SOURCES: frozenset[str] = frozenset(MOCK_AVAILABLE_SOURCES) | {"stocktwits"}
+KNOWN_SEARCH_SOURCES: frozenset[str] = frozenset(MOCK_AVAILABLE_SOURCES) | {"stocktwits", "bilibili", "douyin", "weibo", "zhihu"}
 
 
 def normalize_requested_sources(sources: list[str] | None) -> list[str] | None:
@@ -877,6 +878,9 @@ def available_sources(
         requested_sources and "juejin" in requested_sources
     ):
         available.append("juejin")
+    for name in ("bilibili", "douyin", "weibo", "zhihu"):
+        if name in include_sources or (requested_sources and name in requested_sources):
+            available.append(name)
     if which("digg-pp-cli"):
         available.append("digg")
     if which("arxiv-pp-cli"):
@@ -2966,7 +2970,7 @@ def run(
             explicit=hiring_signals_mode or company_jobs_attached,
             topic=topic,
         )
-        for opt_in_source in ("devto", "v2ex", "juejin", "fxmacrodata"):
+        for opt_in_source in ("devto", "v2ex", "juejin", "bilibili", "douyin", "weibo", "zhihu", "fxmacrodata"):
             _ensure_opt_in_source_in_plan(plan, available, opt_in_source)
     if ig_creator_feed and "drill-mode" not in plan.notes:
         _ensure_opt_in_source_in_plan(plan, available, "instagram")
@@ -4958,6 +4962,15 @@ def _finalize_items_by_source(
                 items = _merge_replayed_enrichment(items, replayed)
             elif time.monotonic() < finalization_deadline:
                 juejin.enrich_source_items(items, deadline=finalization_deadline)
+                http.fixture_source_record(enrichment_request, schema.to_dict(items))
+            else:
+                http.fixture_source_record(enrichment_request, [])
+        if source == "bilibili" and items and not mock:
+            matched, replayed = http.fixture_source_replay(enrichment_request)
+            if matched:
+                items = _merge_replayed_enrichment(items, replayed)
+            elif time.monotonic() < finalization_deadline:
+                juejin.enrich_source_items(items, source="bilibili", deadline=finalization_deadline)
                 http.fixture_source_record(enrichment_request, schema.to_dict(items))
             else:
                 http.fixture_source_record(enrichment_request, [])
@@ -8846,6 +8859,17 @@ def _retrieve_stream_impl(
                 return items, _outcome_artifact(schema.PARTIAL, detail)
             return items, _result_outcome_artifact(source, {"error": detail})
         return items, _result_outcome_artifact(source, result)
+    if source in {"bilibili", "douyin", "weibo", "zhihu"}:
+        result = juejin.search_regional(
+            source, raw_topic or topic or subquery.search_query, from_date, to_date,
+            depth=depth, search_query=subquery.search_query,
+            deadline=config.get("_research_deadline"), cancel=config.get("_enrich_cancel"),
+        )
+        if outcome := result.get("_source_outcome"):
+            return result["items"], {"_source_outcome": outcome}
+        if detail := result.get("partial_error"):
+            return result["items"], _outcome_artifact(schema.PARTIAL, detail)
+        return result["items"], _result_outcome_artifact(source, result)
     if source == "fxmacrodata":
         # Currency detection keys off the full topic, not the narrowed
         # per-subquery search_query (same rationale as stocktwits).

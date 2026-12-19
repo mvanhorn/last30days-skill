@@ -91,6 +91,10 @@ Si vous rencontrez un PDG, avez-vous lu tous ses tweets et toutes ses transcript
 | **Xiaohongshu (RED)** | Les signaux chinois sur le lifestyle, les produits et les créateurs. À demander explicitement avec `--search xhs` quand un plugin de navigateur x-mcp connecté ou un service `xiaohongshu-mcp` tourne en local. |
 | **Juejin** | Articles de développeurs chinois sur ce qui vient de sortir, classés par likes, commentaires, sauvegardes et vues. Activation avec `--search juejin` ou `INCLUDE_SOURCES=juejin`. Gratuit, sans clé d'API. |
 | **V2EX** | Le forum chinois des développeurs : fils et réponses des sujets phares. Activation avec `--search v2ex` ou `INCLUDE_SOURCES=v2ex`. Gratuit, sans clé d'API. |
+| **Bilibili** | Vidéos. Activation facultative sans clé API · `--search bilibili` / `INCLUDE_SOURCES=bilibili` |
+| **Douyin** | Vidéos courtes via DuckDuckGo et Startpage. Activation facultative sans clé API · `--search douyin` / `INCLUDE_SOURCES=douyin` |
+| **Weibo** | Billets courts. Activation facultative sans clé API · `--search weibo` / `INCLUDE_SOURCES=weibo` |
+| **Zhihu** | Questions, réponses et articles. Activation facultative sans clé API · `--search zhihu` / `INCLUDE_SOURCES=zhihu` |
 | **Bluesky** | La couche sociale décentralisée. Les posts AT Protocol issus de la migration post-Twitter. |
 | **Perplexity** | Une synthèse contrôlée avec l’Agent API, un repli Sonar via OpenRouter, les résultats bruts de la Search API et Deep Research explicite. |
 | **DEV Community (dev.to)** | Articles de développeurs et meilleurs commentaires via l'API publique, sans clé. Activation avec `--devto-tags`, `--search devto` ou `INCLUDE_SOURCES=devto`. |
