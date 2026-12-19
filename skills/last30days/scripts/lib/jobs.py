@@ -2072,7 +2072,7 @@ def _board_counts(
                 if covered else None
             ),
         }
-    floor = bool(board.get("board_capped") or board.get("board_cut_short"))
+    floor = bool(board.get("board_capped") or board.get("board_cut_short") or board.get("board_rows_omitted"))
     dated = not floor and all(
         item.get("posted_date_true") and item.get("date") for item in items
     )
@@ -2302,12 +2302,14 @@ def read_smartrecruiters_board(
             info["board_unanswered"] = True
         return [], info
     items = parse_smartrecruiters_response(first, slug)
+    first_rows = first.get("content")
+    omitted = not isinstance(first_rows, list) or len(items) < len(first_rows)
     total = max(_reported_total(first, "totalFound"), len(items))
     info["board_total"] = total
     info["board_capped"] = total > SMARTRECRUITERS_ROW_CEILING
     if first_page_only:
         info.update(
-            board_cut_short=total > len(items) or (
+            board_cut_short=omitted or total > len(items) or (
                 "totalFound" not in first and len(items) >= SMARTRECRUITERS_PAGE_SIZE
             ),
             board_first_page_only=True,
@@ -2325,24 +2327,16 @@ def read_smartrecruiters_board(
         deadline,
         clock,
     )
-    info["board_cut_short"] = _listing_incomplete(
-        [first, *rest], "content", SMARTRECRUITERS_PAGE_SIZE, min(total, SMARTRECRUITERS_ROW_CEILING),
-    ) or (
-        "totalFound" not in first and len(items) >= SMARTRECRUITERS_PAGE_SIZE
-    )
+    page_counts = [len(items)]
     for payload in rest:
-        if isinstance(payload, dict):
-            items.extend(parse_smartrecruiters_response(payload, slug))
+        parsed = parse_smartrecruiters_response(payload, slug) if isinstance(payload, dict) else []
+        page_counts.append(len(parsed))
+        items.extend(parsed)
+    info["board_cut_short"] = omitted or any(
+        count < min(SMARTRECRUITERS_PAGE_SIZE, total - index * SMARTRECRUITERS_PAGE_SIZE)
+        for index, count in enumerate(page_counts)
+    ) or ("totalFound" not in first and page_counts[0] >= SMARTRECRUITERS_PAGE_SIZE)
     return items[:SMARTRECRUITERS_ROW_CEILING], info
-
-
-def _listing_incomplete(pages: list[Any], field: str, page_size: int, wanted: int) -> bool:
-    for index, page in enumerate(pages):
-        rows = page.get(field) if isinstance(page, dict) else None
-        expected = min(page_size, wanted - index * page_size)
-        if not isinstance(rows, list) or len(rows) < expected:
-            return True
-    return False
 
 
 def _workday_parts(token: str) -> tuple[str, str] | None:
@@ -2503,12 +2497,16 @@ def search_workday_board(
         deadline,
         clock,
     )
-    info["board_cut_short"] = _listing_incomplete([first, *rest], "jobPostings", WORKDAY_PAGE_SIZE, wanted)
-
     items: list[dict[str, Any]] = []
-    for payload in [first, *rest]:
-        if isinstance(payload, dict):
-            items.extend(parse_workday_response(payload, token))
+    for index, payload in enumerate([first, *rest]):
+        rows = payload.get("jobPostings") if isinstance(payload, dict) else None
+        expected = min(WORKDAY_PAGE_SIZE, wanted - index * WORKDAY_PAGE_SIZE)
+        parsed = parse_workday_response(payload, token) if isinstance(payload, dict) else []
+        if not isinstance(rows, list) or len(rows) < expected or (expected and not parsed):
+            info["board_cut_short"] = True
+        elif len(parsed) < len(rows):
+            info["board_rows_omitted"] = True
+        items.extend(parsed)
     return items[:WORKDAY_ROW_CEILING], info
 
 
@@ -2607,6 +2605,8 @@ def read_workday_tenant_sites(
         totals.append(min(int(read.get("board_total") or 0), WORKDAY_ROW_CEILING))
         capped = capped or bool(read.get("board_capped"))
         cut_short = cut_short or bool(read.get("board_cut_short"))
+        if read.get("board_rows_omitted"):
+            info = {**info, "board_rows_omitted": True}
     if len(sites) < 2:
         return items, info
     if len(merged) > COMPANY_BOARD_ROW_CEILING:
@@ -2823,7 +2823,7 @@ def parse_smartrecruiters_response(payload: dict[str, Any], slug: str = "") -> l
         return []
     items: list[dict[str, Any]] = []
     for job in content:
-        if not isinstance(job, dict):
+        if not isinstance(job, dict) or not str(job.get("name") or "").strip():
             continue
         department = ""
         if isinstance(job.get("department"), dict):

@@ -595,6 +595,15 @@ def test_smartrecruiters_short_second_page_preserves_roles_as_floor():
     assert artifact["new_in_window"] is None
 
 
+def test_smartrecruiters_full_but_unusable_page_is_incomplete():
+    first = FakeSmartRecruiters(200).get("", params={"limit": 100})
+    for bad in (None, {}):
+        with patch("lib.jobs.http.get", side_effect=[first, {"content": [bad] * 100}]):
+            items, info = jobs.read_smartrecruiters_board("Acme")
+        assert len(items) == 100
+        assert info["board_cut_short"]
+
+
 def test_smartrecruiters_page_that_fails_makes_the_count_a_floor():
     items, artifact = _smartrecruiters(FakeSmartRecruiters(250, failing_offsets={100}))
     assert len(items) == 150

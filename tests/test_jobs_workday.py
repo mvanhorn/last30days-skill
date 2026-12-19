@@ -151,6 +151,8 @@ class WorkdayListingTests(unittest.TestCase):
         self.assertEqual(23, len(items))
         self.assertNotIn("", [item["title"] for item in items])
         self.assertFalse(info["board_cut_short"])
+        counts = jobs._board_counts(items, info, ("2026-10-11", "2026-11-10"))
+        self.assertTrue(counts["open_roles_floor"])
 
     def test_stops_fetching_when_the_budget_is_spent(self):
         board = FakeBoard(400)
@@ -177,6 +179,14 @@ class WorkdayListingTests(unittest.TestCase):
                     items, info = jobs.search_workday_board(TOKEN)
                 self.assertEqual(len(items), 20 + len(second.get("jobPostings", [])))
                 self.assertTrue(info["board_cut_short"])
+
+    def test_full_but_unusable_second_page_is_incomplete(self):
+        first = FakeBoard(40).post(LIST_URL, {"offset": 0, "limit": 20})
+        for bad in (None, {}):
+            with patch("lib.jobs.http.post", side_effect=[first, {"jobPostings": [bad] * 20}]):
+                items, info = jobs.search_workday_board(TOKEN)
+            self.assertEqual(len(items), 20)
+            self.assertTrue(info["board_cut_short"])
 
     def test_a_failed_later_page_is_recorded_as_cut_short(self):
         board = FakeBoard(45)
