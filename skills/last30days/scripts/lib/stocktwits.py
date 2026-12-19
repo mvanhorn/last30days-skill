@@ -36,28 +36,17 @@ _UA = "Mozilla/5.0 (last30days stocktwits source)"
 _STREAM_URL = "https://api.stocktwits.com/api/2/streams/symbol/{symbol}.json"
 _SEARCH_URL = "https://api.stocktwits.com/api/2/search/symbols.json"
 
-# Topic must look financial before we even try to resolve a symbol. This is the
-# coarse gate; symbol resolution is the fine gate.
 _FINANCE_HINTS = re.compile(
-    # Unambiguous finance vocabulary only. Bare "share/token/coin/bull/bear"
-    # were removed: they misfire on general topics ("share files", "token
-    # limits", "coin collecting", "bear attacks") and would inject stock chatter
-    # into non-financial runs.
     r"\b(stock|stocks|ticker|cashtag|equit(?:y|ies)|price target|"
     r"earnings|premarket|pre-?market|after\s?hours|dividend|valuation|"
     r"crypto|altcoin|defi|market cap|bullish|bearish|"
-    # Unambiguous crypto names so "bitcoin price" gates without a cashtag.
-    # Short aliases (eth, sol, ada, doge, ripple) stay OUT of the gate: they
-    # collide with everyday topics (ETH Zurich, ADA compliance, doge memes);
-    # they still resolve via _CRYPTO_ALIASES once the gate fires another way.
     r"bitcoin|btc|ethereum|solana|dogecoin|cardano|xrp|"
     r"\$[A-Za-z]{1,5}(?:\.[A-Z])?)\b",
     re.IGNORECASE,
 )
-_CASHTAG = re.compile(r"\$([A-Za-z]{1,5}(?:\.[A-Z])?)\b")
+_CASHTAG = re.compile(r"\$([A-Za-z]{1,5}(?:\.[A-Za-z])?)\b")
+_EXPLICIT_TICKER = re.compile(r"[A-Z]{1,5}(?:\.[A-Z])?")
 
-# A small built-in crypto map so we don't burn a symbol-search call on the
-# obvious ones. StockTwits uses the `.X` suffix for crypto symbols.
 _CRYPTO_ALIASES = {
     "bitcoin": "BTC.X", "btc": "BTC.X",
     "ethereum": "ETH.X", "eth": "ETH.X",
@@ -68,11 +57,30 @@ _CRYPTO_ALIASES = {
 }
 
 
+_GENERIC_FINANCE_WORDS = frozenset({
+    "token", "tokens", "coin", "coins",
+    "dividend", "dividends", "valuation", "valuations",
+    "market", "markets", "cap",
+    "equity", "equities",
+    "premarket", "pre-market", "after", "hours", "afterhours",
+    "trading", "trade", "trades",
+    "option", "options",
+    "bond", "bonds",
+    "fund", "funds",
+    "index", "indexes", "indices",
+    "forex", "futures",
+    "altcoins", "stocks", "stock", "share", "shares",
+    "price", "target", "ticker", "tickers", "cashtag", "cashtags",
+    "earnings", "forecast", "sentiment", "crypto", "defi",
+    "bullish", "bearish", "etf", "etfs", "watchlist",
+})
+
+
 def _log(msg: str) -> None:
     try:
         from . import log as _enginelog
         _enginelog.source_log("StockTwits", msg, tty_only=False)
-    except Exception:  # standalone / outside package
+    except Exception:
         print(f"[StockTwits] {msg}", file=sys.stderr)
 
 
@@ -81,10 +89,6 @@ def _get_json(url: str, timeout: int = 20) -> dict[str, Any]:
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.load(resp)
 
-
-# --------------------------------------------------------------------------- #
-# Gating + symbol resolution                                                   #
-# --------------------------------------------------------------------------- #
 
 def is_financial_topic(topic: str) -> bool:
     """Coarse gate: does the topic look like it's about a tradeable asset?"""
@@ -96,7 +100,9 @@ def detect_symbols(topic: str, *, resolve: bool = True, max_symbols: int = 2) ->
 
     Order of resolution:
       1. Explicit cashtags in the topic ($NOW, $BTC.X) — trusted as-is.
-      2. Crypto name aliases (bitcoin -> BTC.X).
+      2. Crypto name aliases (bitcoin -> BTC.X), gated behind `is_financial_topic`
+         so ambiguous short aliases (eth, sol, ada, doge, ripple) never fire on
+         non-financial topics like "ADA compliance" or "ETH Zurich".
       3. StockTwits symbol-search API for a company/product name, but ONLY if the
          topic also tripped the finance gate (so "Apple pie" never resolves AAPL).
 
@@ -109,25 +115,46 @@ def detect_symbols(topic: str, *, resolve: bool = True, max_symbols: int = 2) ->
         if sym not in found:
             found.append(sym)
 
-    lowered = topic.lower()
-    for alias, sym in _CRYPTO_ALIASES.items():
-        if re.search(rf"\b{re.escape(alias)}\b", lowered) and sym not in found:
-            found.append(sym)
+    financial = is_financial_topic(topic)
+    if financial:
+        lowered = topic.lower()
+        for alias, sym in _CRYPTO_ALIASES.items():
+            if re.search(rf"(?<!\$)\b{re.escape(alias)}\b", lowered) and sym not in found:
+                found.append(sym)
 
     if found:
         return found[:max_symbols]
 
-    # No explicit symbol. Only hit the network if the topic looks financial.
-    if not resolve or not is_financial_topic(topic):
+    if not resolve or not financial:
         return []
 
-    # Strip finance noise words so the search query is just the entity name.
-    name = re.sub(
-        r"\b(stock|stocks|shares?|price|ticker|earnings|forecast|crypto|"
-        r"token|coin|news|today|now)\b",
-        "", topic, flags=re.IGNORECASE,
-    ).strip()
+    name = " ".join(
+        re.sub(
+            r"\b(stock|stocks|shares?|price(?:\s+target)?|tickers?|cashtags?|"
+            r"earnings|forecast|sentiment|crypto|altcoin|defi|"
+            r"bullish|bearish|etfs?|watchlist|news|today|now)\b",
+            "", topic, flags=re.IGNORECASE,
+        ).split()
+    )
     if not name:
+        return []
+    raw_words = [
+        word for word in (tok.strip(".,!?;:\"'()[]{}") for tok in name.split()) if word
+    ]
+    mixed_case_topic = not topic.isupper()
+
+    def _is_generic_finance_word(raw_word: str) -> bool:
+        lowered = raw_word.lower()
+        if (
+            mixed_case_topic
+            and _EXPLICIT_TICKER.fullmatch(raw_word)
+            and lowered not in _CRYPTO_ALIASES
+            and not _FINANCE_HINTS.fullmatch(raw_word)
+        ):
+            return False
+        return lowered in _GENERIC_FINANCE_WORDS or bool(_FINANCE_HINTS.fullmatch(lowered))
+
+    if not raw_words or all(_is_generic_finance_word(word) for word in raw_words):
         return []
     try:
         url = _SEARCH_URL + "?" + urllib.parse.urlencode({"q": name})
@@ -145,11 +172,54 @@ def detect_symbols(topic: str, *, resolve: bool = True, max_symbols: int = 2) ->
     return found[:max_symbols]
 
 
-# --------------------------------------------------------------------------- #
-# Fetch + parse                                                                #
-# --------------------------------------------------------------------------- #
-
 _DEPTH = {"quick": 30, "default": 60, "deep": 120}
+_MAX_STREAM_PAGES = 5
+
+
+def _is_explicit_symbol(value: str) -> bool:
+    """Whether `value` is an explicit cashtag ($AAPL, $btc.x) or an unambiguous
+    all-uppercase ticker (AAPL, BRK.B, BTC.X), not a lowercase word, crypto
+    alias (BTC, XRP, ETH), or generic finance keyword (DEFI, STOCK)."""
+    if value.startswith("$"):
+        return bool(_CASHTAG.fullmatch(value))
+    if not _EXPLICIT_TICKER.fullmatch(value):
+        return False
+    return value.lower() not in _CRYPTO_ALIASES and not _FINANCE_HINTS.fullmatch(value)
+
+
+def _append_unique_messages(
+    messages: list[dict[str, Any]], batch: list[Any], seen_ids: set[str], target: int,
+) -> None:
+    for message in batch:
+        if not isinstance(message, dict):
+            continue
+        message_id = message.get("id")
+        if type(message_id) in (int, str) and message_id != "":
+            key = str(message_id)
+            if key in seen_ids:
+                continue
+            seen_ids.add(key)
+        messages.append(message)
+        if len(messages) >= target:
+            break
+
+
+def _next_cursor(data: dict[str, Any], seen: set[str]) -> int | str | None:
+    cursor = data.get("cursor") or {}
+    if not isinstance(cursor, dict):
+        raise ValueError("StockTwits returned an invalid stream cursor")
+    if not cursor.get("more"):
+        return None
+    value = cursor.get("max")
+    if type(value) not in (int, str) or not value:
+        raise ValueError("StockTwits has more stream pages without a cursor")
+    key = str(value)
+    if key in seen:
+        raise ValueError("StockTwits returned a repeated cursor")
+    if len(seen) + 1 >= _MAX_STREAM_PAGES:
+        raise ValueError(f"StockTwits sample incomplete at the {_MAX_STREAM_PAGES}-page limit")
+    seen.add(key)
+    return value
 
 
 def search_stocktwits(
@@ -164,36 +234,39 @@ def search_stocktwits(
     Accepts either a raw topic (resolved via detect_symbols) or an explicit
     symbol. Returns {"messages": [...], "symbols": [...], "watchlist": int}.
     """
+    cleaned = topic_or_symbol.strip()
     symbols = (
-        [topic_or_symbol.lstrip("$").upper()]
-        if _CASHTAG.fullmatch("$" + topic_or_symbol.lstrip("$"))
+        [cleaned.lstrip("$").upper()]
+        if _is_explicit_symbol(cleaned)
         else detect_symbols(topic_or_symbol)
     )
     if not symbols:
         return {"messages": [], "symbols": [], "error": "no symbol resolved"}
 
-    symbol = symbols[0]  # primary symbol drives the stream
+    symbol = symbols[0]
     target = _DEPTH.get(depth, 60)
     messages: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    seen_cursors: set[str] = set()
     watchlist = None
     cursor_max = None
     try:
         while len(messages) < target:
             url = _STREAM_URL.format(symbol=urllib.parse.quote(symbol))
             if cursor_max:
-                url += f"?max={cursor_max}"
+                url += "?" + urllib.parse.urlencode({"max": cursor_max})
             data = _get_json(url)
+            if not isinstance(data, dict) or not isinstance(data.get("messages"), list):
+                raise ValueError("StockTwits symbol stream was not returned")
             if watchlist is None:
                 watchlist = (data.get("symbol") or {}).get("watchlist_count")
-            batch = data.get("messages", [])
-            if not batch:
+            _append_unique_messages(messages, data["messages"], seen_ids, target)
+            if len(messages) >= target:
                 break
-            messages.extend(batch)
-            cursor = data.get("cursor", {})
-            if not cursor.get("more") or not cursor.get("max"):
+            cursor_max = _next_cursor(data, seen_cursors)
+            if cursor_max is None:
                 break
-            cursor_max = cursor["max"]
-            time.sleep(0.8)  # be polite to the unauth quota
+            time.sleep(0.8)
     except Exception as e:  # noqa: BLE001
         _log(f"stream fetch failed for {symbol}: {e}")
         messages = _filter_by_date(messages, from_date, to_date)
@@ -254,9 +327,6 @@ def parse_stocktwits_response(response: dict[str, Any], query: str = "") -> list
         likes = (m.get("likes") or {}).get("total", 0) or 0
         reshares = (m.get("reshares") or {}).get("reshared_count", 0) or 0
         followers = user.get("followers", 0) or 0
-        # Relevance: cashtag-native source, so on-symbol is a near-given. Nudge
-        # by author reach + a tagged-sentiment bonus (tagged posts are higher
-        # intent than chatter).
         relevance = min(1.0, 0.7 + (0.1 if sentiment else 0.0) + min(0.2, followers / 50000))
         items.append({
             "id": str(m.get("id") or f"ST{i+1}"),
@@ -272,7 +342,7 @@ def parse_stocktwits_response(response: dict[str, Any], query: str = "") -> list
             "metadata": {
                 "sentiment": sentiment,
                 "symbol": symbols[0] if symbols else None,
-                "sentiment_aggregate": agg,   # same dict on every item; cheap, lets synthesis cite it
+                "sentiment_aggregate": agg,
                 "watchlist": response.get("watchlist"),
                 "freshness_window": response.get("freshness_window"),
             },
@@ -313,6 +383,8 @@ def refetch_datum(item: Any, datum_key: str) -> dict[str, Any]:
     depth = str(window.get("depth") or "default")
     target = _DEPTH.get(depth, _DEPTH["default"])
     messages: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    seen_cursors: set[str] = set()
     cursor_max = None
     while len(messages) < target:
         request_kwargs: dict[str, Any] = {"timeout": 10, "retries": 2}
@@ -321,14 +393,12 @@ def refetch_datum(item: Any, datum_key: str) -> dict[str, Any]:
         data = http.request("GET", url, **request_kwargs)
         if not isinstance(data, dict) or not isinstance(data.get("messages"), list):
             raise KeyError("StockTwits symbol stream was not returned")
-        batch = data["messages"]
-        if not batch:
+        _append_unique_messages(messages, data["messages"], seen_ids, target)
+        if len(messages) >= target:
             break
-        messages.extend(batch)
-        cursor = data.get("cursor") or {}
-        if not cursor.get("more") or not cursor.get("max"):
+        cursor_max = _next_cursor(data, seen_cursors)
+        if cursor_max is None:
             break
-        cursor_max = cursor["max"]
     messages = _filter_by_date(
         messages,
         window.get("from_date"),
@@ -350,10 +420,6 @@ def refetch_datum(item: Any, datum_key: str) -> dict[str, Any]:
     }
 
 
-# --------------------------------------------------------------------------- #
-# Standalone CLI (ad-hoc use today, before any engine wiring)                  #
-#   python3 stocktwits.py "ServiceNow stock"                                   #
-# --------------------------------------------------------------------------- #
 if __name__ == "__main__":
     topic = " ".join(sys.argv[1:]) or "$NOW"
     if not is_financial_topic(topic) and not detect_symbols(topic, resolve=False):

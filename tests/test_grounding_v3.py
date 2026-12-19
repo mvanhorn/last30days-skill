@@ -11,6 +11,57 @@ from unittest.mock import patch
 from lib import grounding, parallel_mcp
 
 
+class ProviderPublicationDateTests(unittest.TestCase):
+    def test_brave_web_and_news_use_the_same_utc_cutoff(self):
+        day = "2024-01-16"
+        response = {}
+        for section in ("web", "news"):
+            response[section] = {"results": [
+                {"title": section + " in window", "url": f"https://example.com/{section}/in",
+                 "page_age": "2024-01-15T23:30:00-02:00"},
+                {"title": section + " too late", "url": f"https://example.com/{section}/late",
+                 "page_age": "2024-01-16T23:30:00-02:00"},
+            ]}
+        with patch("lib.grounding.http.request", return_value=response) as request:
+            items, _ = grounding.brave_search("example", (day, day), "fixture", include_news=True)
+        request.assert_called_once()
+        self.assertCountEqual([(row["title"], row["date"]) for row in items],
+                              [("web in window", day), ("news in window", day)])
+
+    def test_numeric_id_does_not_supply_a_publication_date(self):
+        rows = [
+            {"url": "https://example.com/id", "publishedDate": "1705276800123456789"},
+            {"url": "https://example.com/epoch", "publishedDate": "1705276800"},
+        ]
+        with patch("lib.grounding.http.request", return_value={"results": rows}):
+            items, _ = grounding.exa_search("topic", ("2024-01-16", "2024-01-16"), "fixture")
+        self.assertEqual([(row["url"], row["date"]) for row in items],
+                         [("https://example.com/id", None)])
+
+    def test_publication_timestamps_are_filtered_on_their_utc_day(self):
+        day = "2024-01-15"
+        timestamps = {
+            "early": "2024-01-14T23:55:00-02:00",
+            "late": "2024-01-16T00:10:00+02:00",
+            "before": "2024-01-15T00:10:00+02:00",
+            "after": "2024-01-15T23:55:00-02:00",
+            "date_only": day,
+            "date_prefix": day + " (publication day)",
+        }
+        for search, field in ((grounding.brave_search, "page_age"), (grounding.exa_search, "publishedDate"),
+                              (grounding.parallel_search, "publish_date")):
+            with self.subTest(provider=search.__name__):
+                rows = [{"title": name, "url": "https://example.com/" + name, field: stamp}
+                        for name, stamp in timestamps.items()]
+                response = {"results": rows}
+                if search is grounding.brave_search:
+                    response = {"web": response}
+                with patch("lib.grounding.http.request", return_value=response):
+                    items, _ = search("topic", (day, day), "fixture", count=len(rows))
+                self.assertEqual([(row["title"], row["date"]) for row in items],
+                                 [(label, day) for label in ("early", "late", "date_only", "date_prefix")])
+
+
 class BraveSearchTests(unittest.TestCase):
     def test_brave_search_applies_freshness_and_filters_to_in_range_dated_items(self):
         mock_response = {
@@ -136,6 +187,107 @@ class SerperSearchTests(unittest.TestCase):
         self.assertEqual(["https://example.com/good"], [item["url"] for item in items])
         self.assertEqual("2026-03-26", items[0]["date"])
         self.assertEqual(1, artifact["resultCount"])
+
+
+class WebNewsTests(unittest.TestCase):
+    def test_research_stream_keeps_dated_news_and_web_results_in_one_request(self):
+        from lib import pipeline, schema
+
+        query = schema.SubQuery(label="primary", search_query="metro opening", ranking_query="metro opening",
+                                sources=["grounding"], weight=1.0)
+        runtime = schema.ProviderRuntime(reasoning_provider="local", planner_model="local", rerank_model="local")
+        root = "https://example.com/"
+        now = datetime(2026, 3, 27, 0, 30, tzinfo=timezone.utc)
+        for backend in ("brave", "serper"):
+            brave = backend == "brave"
+            url = "url" if brave else "link"
+            date = "page_age" if brave else "date"
+            snippet = "description" if brave else "snippet"
+            web = [
+                {"title": "Transit agency", url: root + "agency"},
+                {"title": "Earlier copy of the opening", url: root + "opening?utm_source=web", snippet: "Route details"},
+                {"title": "Timetable", url: root + "hours"},
+                {"title": "Network map", url: root + "map"},
+            ]
+            news = [
+                {"title": "Old story", url: root + "old", date: "2025-03-25"},
+                {"title": "Missing date", url: root + "unknown"},
+                {"title": "Metro opening", url: root + "opening", date: "2026-03-25"},
+                {"title": "Same story", url: root + "opening#share", date: "2026-03-25"},
+                {"title": "Ridership at launch", url: root + "ridership",
+                 "age" if brave else "date": "2 hours ago"},
+                {"title": "Outside the window", url: root + "after", date: "2026-03-27"},
+            ]
+            response = {"web": {"results": web}, "news": {"results": news}} if brave else {
+                "organic": web, "topStories": news,
+            }
+            config = {f"{backend.upper()}_API_KEY": "fake-key", "EXCLUDE_SOURCES": "reddit"}
+            for mode in ("strict_recent", "balanced_recent", "evergreen_ok"):
+                with self.subTest(backend=backend, mode=mode), \
+                     patch.object(grounding.http, "request", return_value=response) as request, \
+                     patch.object(grounding, "_now", return_value=now):
+                    items, artifact = pipeline._retrieve_stream_impl(
+                        topic=query.search_query, subquery=query, source="grounding", config=config, depth="quick",
+                        date_range=("2026-03-25", "2026-03-26"), runtime=runtime, mock=False, freshness_mode=mode,
+                    )
+                    request.assert_called_once()
+                    self.assertEqual(artifact["resultCount"], len(items))
+                    if mode == "strict_recent":
+                        self.assertEqual([i["url"] for i in items], [root + suffix for suffix in
+                                         ("opening", "agency", "ridership", "hours", "map")])
+                        self.assertEqual((items[0]["date"], items[0]["snippet"]), ("2026-03-25", "Route details"))
+                        self.assertEqual(items[2]["date"], "2026-03-26")
+                        self.assertEqual(items[2]["metadata"]["web_result_type"], "news")
+                        self.assertEqual(len({i["id"] for i in items}), len(items))
+                    else:
+                        self.assertEqual([i["url"] for i in items], [entry[url] for entry in web])
+
+    def test_incomplete_news_sections_leave_valid_web_results_available(self):
+        web = {"title": "Transit agency", "url": "https://example.com/agency"}
+        for block in (None, "pending", {"results": [None, {"url": 7, "page_age": 12}]}):
+            with self.subTest(block=block), patch.object(grounding.http, "request", return_value={
+                "web": {"results": [web]}, "news": block,
+            }):
+                items, artifact = grounding.brave_search(
+                    "transit", ("2026-03-01", "2026-03-31"), "fake-key", include_news=True,
+                )
+                self.assertEqual([item["url"] for item in items], [web["url"]])
+                self.assertEqual(artifact["resultCount"], 1)
+
+    def test_news_only_reply_fills_the_requested_limit_and_obeys_historical_cutoff(self):
+        now = datetime(2026, 3, 28, tzinfo=timezone.utc)
+        news = [{"title": f"Article {i}", "link": f"https://example.com/{i}", "date": f"{i} days ago"}
+                for i in range(1, 7)]
+        with patch.object(grounding.http, "request", return_value={"topStories": news}), \
+             patch.object(grounding, "_now", return_value=now):
+            items, artifact = grounding.serper_search(
+                "transit", ("2026-03-21", "2026-03-25"), "fake-key", count=2, include_news=True,
+            )
+        self.assertEqual([item["date"] for item in items], ["2026-03-25", "2026-03-24"])
+        self.assertEqual(artifact["resultCount"], 2)
+
+    def test_story_budget_reaches_headlines_that_name_the_subject(self):
+        from lib import pipeline, render, schema
+
+        topic = "Alex Rivera"
+        article = "https://press.example/alex-rivera"
+        news = [{"title": title, "link": f"https://press.example/{index}", "date": "2026-03-25"}
+                for index, title in enumerate(("Rivera opens exhibition", "Arts fair", "Rivera visits museum"))]
+        news.append({"title": "Alex Rivera exhibits new work", "link": article, "date": "2026-03-25"})
+        web = [{"title": f"{topic} gallery", "link": "https://museum.example/gallery"},
+               {"title": f"{topic} profile", "link": "https://museum.example/profile"}]
+        plan = {"intent": "breaking_news", "freshness_mode": "strict_recent", "cluster_mode": "story",
+                "subqueries": [{"label": "primary", "search_query": topic, "ranking_query": topic,
+                                "sources": ["grounding"]}]}
+        with patch.object(grounding.http, "request", return_value={"topStories": news, "organic": web}) as request:
+            report = pipeline.run(
+                topic=topic, depth="quick", requested_sources=["grounding"], external_plan=plan,
+                config={"SERPER_API_KEY": "fake-key", "EXCLUDE_SOURCES": "reddit"},
+                web_backend="serper", as_of_date="2026-03-26",
+            )
+        request.assert_called_once()
+        self.assertIn(article, {r["url"] for r in schema.to_agent_export(report)["results"]})
+        self.assertIn(article, render.render_compact(report))
 
 
 class SerperRelativeDateTests(unittest.TestCase):
@@ -264,6 +416,91 @@ class ExaSearchTests(unittest.TestCase):
             self.assertEqual("POST", call_args.args[0])
             self.assertEqual("https://api.exa.ai/search", call_args.args[1])
             self.assertEqual("fake-exa-key", call_args.kwargs["headers"]["x-api-key"])
+            body = call_args.kwargs["json_data"]
+            self.assertEqual({"highlights": True}, body["contents"])
+            self.assertEqual("auto", body["type"])
+            self.assertIn("startPublishedDate", body)
+            self.assertIn("endPublishedDate", body)
+
+    def test_exa_search_prefers_highlights_and_falls_back_to_text(self):
+        mock_response = {
+            "results": [
+                {
+                    "title": "Highlighted",
+                    "url": "https://example.com/highlights",
+                    "highlights": ["First relevant passage.", "Second passage."],
+                    "text": "Unused full text",
+                    "publishedDate": "2026-03-15T00:00:00.000Z",
+                },
+                {
+                    "title": "String highlight",
+                    "url": "https://example.com/string",
+                    "highlights": "A single highlight string",
+                    "text": "Unused",
+                },
+                {
+                    "title": "Empty highlights",
+                    "url": "https://example.com/empty",
+                    "highlights": ["", None, 1],
+                    "text": "Text after empty highlights",
+                },
+                {
+                    "title": "Text only",
+                    "url": "https://example.com/text",
+                    "text": "Legacy text extract",
+                    "publishedDate": "2026-03-16T00:00:00.000Z",
+                },
+                "not a dict",
+                {"title": "No URL", "text": "dropped"},
+            ]
+        }
+        with patch("lib.grounding.http.request", return_value=mock_response):
+            items, _artifact = grounding.exa_search(
+                "test", ("2026-02-25", "2026-03-27"), "fake-exa-key",
+            )
+        snippets = [item["snippet"] for item in items]
+        self.assertEqual(
+            [
+                "First relevant passage. Second passage.",
+                "A single highlight string",
+                "Text after empty highlights",
+                "Legacy text extract",
+            ],
+            snippets,
+        )
+
+    def test_exa_company_search_omits_publication_dates(self):
+        with patch("lib.grounding.http.request", return_value={"results": []}) as mock_req:
+            grounding.exa_company_search(
+                "companies developing payments APIs", "key",
+                objective="Find competing companies",
+            )
+        body = mock_req.call_args.kwargs["json_data"]
+        self.assertEqual("company", body["category"])
+        self.assertEqual("Find competing companies", body["objective"])
+        self.assertNotIn("startPublishedDate", body)
+        self.assertNotIn("endPublishedDate", body)
+        self.assertNotIn("excludeDomains", body)
+        self.assertEqual({"highlights": True}, body["contents"])
+
+    def test_exa_people_search_omits_dates_and_exclude_domains(self):
+        with patch("lib.grounding.http.request", return_value={"results": []}) as mock_req:
+            grounding.exa_people_search("Patrick Collison Stripe", "key")
+        body = mock_req.call_args.kwargs["json_data"]
+        self.assertEqual("people", body["category"])
+        self.assertNotIn("startPublishedDate", body)
+        self.assertNotIn("endPublishedDate", body)
+        self.assertNotIn("excludeDomains", body)
+
+    def test_exa_search_drops_dates_even_if_a_range_is_passed_for_company(self):
+        """category=company must not send dates: Exa returns HTTP 400."""
+        with patch("lib.grounding.http.request", return_value={"results": []}) as mock_req:
+            grounding.exa_search(
+                "Stripe", ("2026-02-25", "2026-03-27"), "key", category="company",
+            )
+        body = mock_req.call_args.kwargs["json_data"]
+        self.assertNotIn("startPublishedDate", body)
+        self.assertNotIn("endPublishedDate", body)
 
     def test_exa_search_returns_empty_for_no_results(self):
         with patch("lib.grounding.http.request", return_value={"results": []}):
@@ -461,49 +698,23 @@ class RedditEnrichmentGateTests(unittest.TestCase):
 
 
 class RedditEnrichItemsTests(unittest.TestCase):
-    """Direct tests for `_enrich_reddit_items` covering the selftext key path
-    and the RedditRateLimitError early-exit behavior.
+    """Direct tests for `_enrich_reddit_items`: Reddit web results are filled
+    through the Reddit hydrator (Arctic Shift), and a result the archive could
+    not fill stays as the search gave it.
     """
 
-    def test_selftext_under_submission_populates_snippet(self):
-        from lib import reddit_enrich
+    def test_throttled_archive_leaves_results_unchanged(self):
+        from lib import reddit_arctic
 
-        item = {
-            "url": "https://www.reddit.com/r/python/comments/abc/title/",
-            "snippet": "original",
-        }
-        parsed = {
-            "submission": {"selftext": "thread body content"},
-            "comments": [],
-        }
-        with patch.object(reddit_enrich, "fetch_thread_data", return_value={"raw": True}), \
-             patch.object(reddit_enrich, "parse_thread_data", return_value=parsed):
-            result = grounding._enrich_reddit_items([item])
-        self.assertEqual("thread body content", result[0]["snippet"])
-        self.assertEqual("reddit_json_api", result[0]["enriched_via"])
-
-    def test_rate_limit_error_halts_iteration(self):
-        from lib import reddit_enrich
-
-        item1 = {"url": "https://www.reddit.com/r/python/comments/aaa/x/"}
-        item2 = {"url": "https://www.reddit.com/r/python/comments/bbb/y/"}
-
-        def fake_fetch(url, *args, **kwargs):
-            raise reddit_enrich.RedditRateLimitError(f"429 for {url}")
-
-        captured_stderr: list[str] = []
-
-        with patch.object(reddit_enrich, "fetch_thread_data", side_effect=fake_fetch) as fetch_mock, \
-             patch("lib.grounding.sys.stderr.write", side_effect=lambda s: captured_stderr.append(s)):
-            grounding._enrich_reddit_items([item1, item2])
-
-        # Only the first item should have triggered a fetch attempt
-        self.assertEqual(1, fetch_mock.call_count)
-        # A stderr message about the rate-limit halt should have been emitted
-        self.assertTrue(
-            any("rate-limited" in msg.lower() or "rate limited" in msg.lower() for msg in captured_stderr),
-            msg=f"Expected a rate-limit stderr message, got: {captured_stderr!r}",
-        )
+        item1 = {"url": "https://www.reddit.com/r/python/comments/aaa/x/", "snippet": "a"}
+        item2 = {"url": "https://www.reddit.com/r/python/comments/bbb/y/", "snippet": "b"}
+        with patch.object(reddit_arctic, "fetch_posts_by_ids", return_value=({}, "throttled")) as ids, \
+             patch.object(reddit_arctic, "fetch_comment_tree") as tree:
+            result = grounding._enrich_reddit_items([item1, item2])
+        ids.assert_called_once()
+        tree.assert_not_called()
+        self.assertEqual(["a", "b"], [r["snippet"] for r in result])
+        self.assertFalse(any("enriched_via" in r for r in result))
 
 class RedditEnrichmentIsolationTests(unittest.TestCase):
     def test_enrichment_http_failure_does_not_poison_web_source(self):
@@ -701,12 +912,14 @@ class ParallelMCPRuntimeTests(unittest.TestCase):
         rows = [
             {"url": "https://example.com/old", "publish_date": "2026-07-26"},
             {"url": "https://example.com/future", "publish_date": "2026-08-27"},
+            {"url": "https://example.com/early-offset", "publish_date": "2026-07-27T00:10:00+02:00"},
+            {"url": "https://example.com/late-offset", "publish_date": "2026-08-26T23:55:00-02:00"},
             {"url": "https://example.com/undated"},
             {"url": "https://example.com/invalid-date", "publish_date": "not-a-date"},
             {"url": "https:///missing-host", "publish_date": "2026-08-01"},
             {"url": "https://[invalid", "publish_date": "2026-08-01"},
             {"url": "https://example.com/start", "publish_date": "2026-07-27T12:00:00Z", "excerpts": "Start evidence"},
-            {"url": "https://example.com/end", "publish_date": "2026-08-26", "excerpts": ["End evidence"]},
+            {"url": "https://example.com/end", "publish_date": "2026-08-27T00:10:00+02:00", "excerpts": ["End evidence"]},
             {"url": "https://example.com/extra", "publish_date": "2026-08-01"},
         ]
         responses = [

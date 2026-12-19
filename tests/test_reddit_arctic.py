@@ -23,6 +23,11 @@ def _resp(rows):
     return {"data": rows}
 
 
+def _tree(rows):
+    """A /comments/tree response: each comment wrapped as a t1 node."""
+    return {"data": [{"kind": "t1", "data": row} for row in rows]}
+
+
 class TestFetchScores:
     def test_returns_scores_by_id(self):
         with mock.patch.object(reddit_arctic.http, "get",
@@ -244,13 +249,17 @@ class TestWindowedFetchListings:
         assert reddit_arctic.time.time() <= reddit_arctic._LISTING_DEADLINE_SECONDS
 
     @pytest.mark.parametrize(("start", "end", "boundaries"), [
+        # Newest slice first, so a deadline drops the oldest week. to_date is
+        # inclusive and `before` is exclusive, so the last slice ends a day later.
         ("2026-09-20", "2026-10-20", [
-            ("2026-09-20", "2026-09-28"),
-            ("2026-09-28", "2026-10-06"),
+            ("2026-10-14", "2026-10-21"),
             ("2026-10-06", "2026-10-14"),
-            ("2026-10-14", "2026-10-20"),
+            ("2026-09-28", "2026-10-06"),
+            ("2026-09-20", "2026-09-28"),
         ]),
-        ("2026-10-19", "2026-10-20", [("2026-10-19", "2026-10-20")]),
+        ("2026-10-19", "2026-10-20", [("2026-10-19", "2026-10-21")]),
+        # A same-day window still asks for that day.
+        ("2026-10-20", "2026-10-20", [("2026-10-20", "2026-10-21")]),
     ])
     def test_slices_cover_requested_boundaries(self, listing_clock, start, end, boundaries):
         with mock.patch.object(reddit_arctic.http, "get", return_value=_resp([])) as get:
@@ -259,6 +268,26 @@ class TestWindowedFetchListings:
         queries = [parse_qs(urlsplit(call.args[0]).query) for call in get.call_args_list]
         assert [(query["after"][0], query["before"][0]) for query in queries] == boundaries
         assert all(query["limit"] == ["100"] and query["sort"] == ["desc"] for query in queries)
+
+    def test_last_representable_day_does_not_overflow(self, listing_clock):
+        with mock.patch.object(reddit_arctic.http, "get", return_value=_resp([])) as get:
+            out = reddit_arctic.fetch_listings(
+                ["tea"], from_date="9999-12-31", to_date="9999-12-31",
+            )
+
+        assert out == []
+        query = parse_qs(urlsplit(get.call_args.args[0]).query)
+        assert query["after"] == ["9999-12-31"]
+        assert "before" not in query
+
+    def test_slices_near_the_last_representable_day_do_not_overflow(self, listing_clock):
+        with mock.patch.object(reddit_arctic.http, "get", return_value=_resp([])) as get:
+            reddit_arctic.fetch_listings(["tea"], from_date="9999-12-16", to_date="9999-12-30")
+
+        queries = [parse_qs(urlsplit(call.args[0]).query) for call in get.call_args_list]
+        assert [(query["after"][0], query["before"][0]) for query in queries] == [
+            ("9999-12-24", "9999-12-31"), ("9999-12-16", "9999-12-24"),
+        ]
 
     def test_visits_every_subreddit_before_the_next_slice(self, listing_clock):
         with mock.patch.object(reddit_arctic.http, "get", return_value=_resp([])) as get:
@@ -269,8 +298,8 @@ class TestWindowedFetchListings:
         queries = [parse_qs(urlsplit(call.args[0]).query) for call in get.call_args_list]
         assert [query["subreddit"][0] for query in queries] == ["tea", "coffee"] * 4
         assert [query["after"][0] for query in queries] == [
-            "2026-09-20", "2026-09-20", "2026-09-28", "2026-09-28",
-            "2026-10-06", "2026-10-06", "2026-10-14", "2026-10-14",
+            "2026-10-14", "2026-10-14", "2026-10-06", "2026-10-06",
+            "2026-09-28", "2026-09-28", "2026-09-20", "2026-09-20",
         ]
 
     def test_keeps_highest_scores_across_slices_per_subreddit(self, listing_clock):
@@ -378,8 +407,8 @@ class TestWindowedFetchListings:
         for sub in ("matcha", "tea"):
             sub_queries = [query for query in queries if query["subreddit"] == [sub]]
             assert len(sub_queries) == 4
-            assert sub_queries[0]["after"] == ["2026-09-20"]
-            assert sub_queries[-1]["before"] == ["2026-10-20"]
+            assert sub_queries[0]["before"] == ["2026-10-21"]
+            assert sub_queries[-1]["after"] == ["2026-09-20"]
 
 
 def _comment_row(pid="mjwb1hg", author="u", body="great thread", score=42,
@@ -396,7 +425,7 @@ class TestFetchPostComments:
 
     def test_returns_normalized_comments_sorted_desc(self):
         rows = [_comment_row(score=1), _comment_row(score=99), _comment_row(score=42)]
-        with mock.patch.object(reddit_arctic.http, "get", return_value=_resp(rows)) as g:
+        with mock.patch.object(reddit_arctic.http, "get", return_value=_tree(rows)) as g:
             out = reddit_arctic.fetch_post_comments("abc123", limit=10)
         assert [c["score"] for c in out] == [99, 42, 1]
         first = out[0]
@@ -405,9 +434,39 @@ class TestFetchPostComments:
         assert first["excerpt"] == "great thread"
         assert first["date"] == "2026-07-02"
         assert first["url"] == "https://reddit.com/r/tea/comments/abc123/x/mjwb1hg/"
-        # link_id uses the t3_ prefix; wide recency slice, ranked client-side
+        # link_id uses the t3_ prefix; the comment tree, ranked client-side
         assert "link_id=t3_abc123" in g.call_args[0][0]
-        assert f"limit={reddit_arctic.MAX_COMMENT_ROWS}" in g.call_args[0][0]
+        assert f"limit={reddit_arctic.FALLBACK_COMMENT_ROWS}" in g.call_args[0][0]
+
+    def test_requests_the_comment_tree_not_a_recency_slice(self):
+        # The search endpoint sorts only by created_utc, so a capped slice of a
+        # busy thread held only its newest replies and missed the top-voted ones.
+        with mock.patch.object(reddit_arctic.http, "get", return_value=_tree([])) as g:
+            reddit_arctic.fetch_post_comments("abc123")
+        url = urlsplit(g.call_args[0][0])
+        assert url.path == "/api/comments/tree"
+        assert "sort" not in parse_qs(url.query)
+
+    def test_nested_replies_ranked_with_top_level(self):
+        # A top-voted reply nested under a low-scored parent must still rank
+        # first; more-stubs and non-dict children are skipped.
+        def node(score, replies="", pid="c", depth=0):
+            return {"kind": "t1", "data": dict(_comment_row(pid=pid, score=score),
+                                               replies=replies, depth=depth)}
+        more = {"kind": "more", "data": {"count": 12, "children": ["x1", "x2"]}}
+        listing = {"kind": "Listing",
+                   "data": {"children": [node(139, pid="deep", depth=1), more, "junk"]}}
+        tree = {"data": [node(3, replies=listing, pid="parent"), node(64, pid="top")]}
+        with mock.patch.object(reddit_arctic.http, "get", return_value=tree):
+            out = reddit_arctic.fetch_post_comments("abc123", limit=10)
+        assert [(c["score"], c["depth"]) for c in out] == [(139, 1), (64, 0), (3, 0)]
+
+    def test_depth_comes_from_the_parent(self):
+        top = dict(_comment_row(pid="a1", score=9), parent_id="t3_abc123")
+        nested = dict(_comment_row(pid="b2", score=5), parent_id="t1_a1")
+        with mock.patch.object(reddit_arctic.http, "get", return_value=_tree([top, nested])):
+            out = reddit_arctic.fetch_post_comments("abc123")
+        assert [c["depth"] for c in out] == [0, 1]
 
     def test_request_bounded_by_single_deadline(self):
         with mock.patch.object(reddit_arctic.http, "get", return_value=_resp([])) as g, \
@@ -431,26 +490,26 @@ class TestFetchPostComments:
         g.assert_not_called()
 
     def test_strips_t3_prefix_from_post_id(self):
-        with mock.patch.object(reddit_arctic.http, "get", return_value=_resp([_comment_row()])) as g:
+        with mock.patch.object(reddit_arctic.http, "get", return_value=_tree([_comment_row()])) as g:
             reddit_arctic.fetch_post_comments("t3_abc123")
         assert "link_id=t3_abc123" in g.call_args[0][0]
 
     def test_limit_capped(self):
         rows = [_comment_row(score=i) for i in range(5)]
-        with mock.patch.object(reddit_arctic.http, "get", return_value=_resp(rows)):
+        with mock.patch.object(reddit_arctic.http, "get", return_value=_tree(rows)):
             out = reddit_arctic.fetch_post_comments("abc123", limit=2)
         assert len(out) == 2
 
     def test_deleted_and_removed_filtered(self):
         rows = [_comment_row(author="[deleted]"), _comment_row(body="[removed]"),
                 _comment_row(score=7)]
-        with mock.patch.object(reddit_arctic.http, "get", return_value=_resp(rows)):
+        with mock.patch.object(reddit_arctic.http, "get", return_value=_tree(rows)):
             out = reddit_arctic.fetch_post_comments("abc123")
         assert len(out) == 1 and out[0]["score"] == 7
 
     def test_skip_author_filters_before_limit(self):
         rows = [_comment_row(author="AutoModerator", score=500), _comment_row(score=7)]
-        with mock.patch.object(reddit_arctic.http, "get", return_value=_resp(rows)):
+        with mock.patch.object(reddit_arctic.http, "get", return_value=_tree(rows)):
             out = reddit_arctic.fetch_post_comments(
                 "abc123", limit=1, skip_author=lambda a: a == "AutoModerator")
         assert [c["score"] for c in out] == [7]

@@ -1,0 +1,10 @@
+{
+  "autoReview": [
+    "open",
+    "push",
+    "rebase"
+  ],
+  "effort": "base",
+  "strictness": 2,
+  "statusCheck": true
+}

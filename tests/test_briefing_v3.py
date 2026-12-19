@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -9,6 +10,23 @@ import store
 
 
 class BriefingV3Tests(unittest.TestCase):
+    def test_show_briefing_skips_unreadable_daily_archive(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            directory = Path(tmpdir)
+            saved_date = "2026-12-01"
+            daily = directory / f"{saved_date}.json"
+            weekly = directory / f"{saved_date}-weekly.json"
+            expected = {"status": "ok", "type": "weekly", "topics": []}
+            weekly.write_text(json.dumps(expected), encoding="utf-8")
+            with mock.patch.object(briefing, "BRIEFS_DIR", directory):
+                for invalid in (b'{"unfinished":', b"\xff", b"[]"):
+                    with self.subTest(invalid=invalid):
+                        daily.write_bytes(invalid)
+                        self.assertEqual(briefing.show_briefing(saved_date), expected)
+
+                daily.write_text('{"status": "ok", "topics": []}', encoding="utf-8")
+                self.assertEqual(briefing.show_briefing(saved_date), {"status": "ok", "topics": []})
+
     def test_generate_daily_uses_utc_for_last_run(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "research.db"
@@ -92,18 +110,15 @@ class BriefingV3Tests(unittest.TestCase):
             try:
                 briefing.BRIEFS_DIR = Path(tmpdir) / "briefs"
                 payload = {"status": "ok", "message": "emoji 💬 and accents café"}
-                with mock.patch("briefing.open", create=True) as mock_open:
-                    handle = mock.Mock()
-                    handle.__enter__ = mock.Mock(return_value=handle)
-                    handle.__exit__ = mock.Mock(return_value=False)
-                    mock_open.return_value = handle
-
+                with mock.patch(
+                    "briefing.write_private_text", wraps=briefing.write_private_text
+                ) as write:
                     briefing._save_briefing(payload)
 
-                mock_open.assert_called_once()
-                _, kwargs = mock_open.call_args
-                self.assertEqual("w", kwargs["mode"] if "mode" in kwargs else mock_open.call_args.args[1])
-                self.assertEqual("utf-8", kwargs["encoding"])
+                write.assert_called_once()
+                self.assertEqual("utf-8", write.call_args.kwargs["encoding"])
+                path = next(briefing.BRIEFS_DIR.glob("*.json"))
+                self.assertEqual(payload, json.loads(path.read_text(encoding="utf-8")))
             finally:
                 briefing.BRIEFS_DIR = old_briefs_dir
 

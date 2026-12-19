@@ -10,6 +10,7 @@ Nothing here spawns a subprocess or touches the network.
 from __future__ import annotations
 
 import sys
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -271,6 +272,15 @@ class TestReviewParsing:
 
 
 class TestEnrichmentLane:
+    @pytest.fixture
+    def release_reviews(self):
+        """Keep slow pulls pending through the deadline, then release them at teardown."""
+        release = threading.Event()
+        try:
+            yield release
+        finally:
+            release.set()
+
     def _products(self, n=4):
         return [
             {"asin": f"B00000000{i}", "url": f"https://www.amazon.com/dp/B00000000{i}",
@@ -360,18 +370,17 @@ class TestEnrichmentLane:
         assert sum(1 for p in out if p.get("top_comments")) == 2
         assert status is None  # partial success is not reported as status
 
-    def test_dropped_straggler_keeps_its_product_with_search_stats(self):
+    def test_dropped_straggler_keeps_its_product_with_search_stats(self, release_reviews):
         """A deadline drop must never delete the product from the report.
 
         Use a patched short LANE_DEADLINE to trigger the straggler case without
         relying on crumb budgets (which now skip the lane entirely).
         """
-        import time as _time
         import unittest.mock
 
         def slow(url):
             if url.endswith("B000000000"):
-                _time.sleep(3)
+                release_reviews.wait(timeout=10)
             return {"records": [review_record(2, 5)]}
 
         # Patch LANE_DEADLINE to 1s so the slow product times out but other
@@ -386,10 +395,9 @@ class TestEnrichmentLane:
         # Search-record stats survive on the dropped product.
         assert by_asin["B000000000"]["rating"] == 4.4
         assert by_asin["B000000000"]["num_ratings"] == 900
-        # One straggler dropped, so status should be "review lane timed out"
-        # (since all 3 pulls didn't complete, but some did)
-        # Actually, B000000001 completed, so status is None
-        # Let me check: if completed_count > 0, status is None
+        assert not by_asin["B000000000"].get("top_comments")
+        assert by_asin["B000000001"].get("top_comments")
+        assert status is None  # One completed pull counts as partial success.
 
     def test_exhausted_wall_clock_skips_the_lane_entirely(self):
         calls = []
@@ -409,7 +417,7 @@ class TestEnrichmentLane:
         timed out (cli_timeout = max(5, timeout-10) = 1s), spending credits
         without returning reviews.
 
-        The fix: crumb budgets (below MIN_USEFUL_REVIEW_BUDGET=90) return 0,
+        The fix: crumb budgets (below MIN_USEFUL_REVIEW_BUDGET) return 0,
         skipping the lane entirely instead of firing doomed short pulls.
         """
         calls = []
@@ -452,17 +460,16 @@ class TestEnrichmentLane:
             amazon.fetch_reviews = original_fetch
 
         assert captured_timeout, "fetch_reviews was not called"
-        # elapsed=40 → remaining = 300-40-20 = 240 → clamped to LANE_DEADLINE=180
+        # elapsed=40 → remaining = 300-40-20 = 240 → clamped to LANE_DEADLINE
         assert captured_timeout[0] == amazon.LANE_DEADLINE
         assert status is None
 
-    def test_all_pulls_dropped_reports_timed_out_status(self):
+    def test_all_pulls_dropped_reports_timed_out_status(self, release_reviews):
         """When all pulls drop (none complete), status should be 'review lane timed out'."""
-        import time as _time
         import unittest.mock
 
         def very_slow(url):
-            _time.sleep(5)  # Longer than the deadline
+            release_reviews.wait(timeout=10)
             return {"records": [review_record(2, 5)]}
 
         # Use a very short deadline so all pulls time out
@@ -837,8 +844,8 @@ class TestReviewFindingRegressions:
         # Mid-run (100s elapsed) still has 180s leftover (300-100-20=180), clamped to LANE_DEADLINE
         mid = amazon._remaining_lane_budget(100.0)
         assert mid == amazon.LANE_DEADLINE
-        # Below floor (300-200-20=80 < MIN_USEFUL_REVIEW_BUDGET=90) → 0
-        assert amazon._remaining_lane_budget(200.0) == 0
+        # Below floor (300-240-20=40 < MIN_USEFUL_REVIEW_BUDGET=45) → 0
+        assert amazon._remaining_lane_budget(240.0) == 0
         # Way past contract → 0
         assert amazon._remaining_lane_budget(295.0) == 0
 
@@ -849,18 +856,12 @@ class TestReviewFindingRegressions:
         causing Bright Data pulls to time out (cli_timeout = max(5, timeout-10)
         → 1s timeout). Now any budget below MIN_USEFUL_REVIEW_BUDGET returns 0.
         """
-        # elapsed=269 → remaining = 300-269-20 = 11 < MIN_USEFUL=90 → 0
+        # elapsed=269 → remaining = 300-269-20 = 11 < MIN_USEFUL=45 → 0
         assert amazon._remaining_lane_budget(269.0) == 0
-        # Just above floor: 300-190-20=90 == MIN_USEFUL → 90 (not 0)
-        assert amazon._remaining_lane_budget(190.0) == amazon.MIN_USEFUL_REVIEW_BUDGET
-        # Just below floor: 300-191-20=89 < MIN_USEFUL=90 → 0
-        assert amazon._remaining_lane_budget(191.0) == 0
-
-    def test_lane_budget_constants_are_sane(self):
-        """Guard against accidental constant drift breaking the logic."""
-        assert amazon.MIN_USEFUL_REVIEW_BUDGET == 90
-        assert amazon.LANE_DEADLINE == 180
-        assert amazon.MIN_USEFUL_REVIEW_BUDGET < amazon.LANE_DEADLINE
+        # Just above floor: 300-235-20=45 == MIN_USEFUL → 45 (not 0)
+        assert amazon._remaining_lane_budget(235.0) == amazon.MIN_USEFUL_REVIEW_BUDGET
+        # Just below floor: 300-236-20=44 < MIN_USEFUL=45 → 0
+        assert amazon._remaining_lane_budget(236.0) == 0
 
     def test_enrichment_refreshes_the_variant_level_rating_count(self):
         """Search counts undercount badly; the pull's count is authoritative."""
@@ -936,3 +937,528 @@ class TestSavedArtifactCompleteness:
         )]})
         assert "120 score, 48 num_comments" in out
         assert "upvote_ratio" not in out
+
+
+class TestReviewsUnavailable:
+    """The provider's review scraper not answering must not cost the products."""
+
+    def _products(self, n=3):
+        return [
+            {"asin": f"B00000000{i}", "url": f"https://www.amazon.com/dp/B00000000{i}",
+             "name": f"Product {i}", "short_name": f"Product {i}", "brand": "Bentgo",
+             "rating": 4.4, "num_ratings": 900 - i, "price": 39.99 + i}
+            for i in range(n)
+        ]
+
+    def test_every_pull_failing_is_reported_and_keeps_the_products(self):
+        out, status = amazon.enrich_with_reviews(
+            self._products(), depth="default",
+            fetcher=lambda url: {"records": [], "error": "timed out after 50s"},
+        )
+        assert [p["asin"] for p in out] == [f"B00000000{i}" for i in range(3)]
+        assert all(p["rating"] == 4.4 and p["num_ratings"] and p["price"] for p in out)
+        assert status == "review pulls failed"
+
+    def test_outcome_detail_names_the_provider_for_failed_and_timed_out_lanes(self):
+        for status in ("review pulls failed", "review lane timed out"):
+            detail = amazon.outcome_detail(status)
+            assert detail.startswith(amazon.REVIEWS_UNAVAILABLE_NOTE)
+            assert status in detail
+        skipped = "review lane skipped (budget 0s)"
+        assert amazon.outcome_detail(skipped) == skipped
+
+    def test_review_lane_holds_the_run_for_about_a_minute_at_most(self):
+        assert amazon.LANE_DEADLINE == 60
+        assert amazon.REVIEW_TIMEOUT <= amazon.LANE_DEADLINE
+        assert amazon.MIN_USEFUL_REVIEW_BUDGET < amazon.LANE_DEADLINE
+
+    def test_a_lane_that_already_ran_is_not_pulled_again_at_finalize(self):
+        out, _ = amazon.enrich_with_reviews(
+            self._products(), depth="default",
+            fetcher=lambda url: {"records": [], "error": "timed out after 50s"},
+        )
+        assert all(p["reviews_attempted"] for p in out)
+        items = [_Item(p["asin"], reviews_attempted=True) for p in out]
+        calls = []
+        amazon.enrich_source_items(
+            items, depth="default",
+            fetcher=lambda url: calls.append(url) or {"records": []},
+        )
+        assert calls == []
+
+    def test_normalize_carries_the_attempt_flag(self):
+        from lib import normalize
+        product = dict(self._products(1)[0], reviews_attempted=True, date="2026-08-13")
+        item = normalize._normalize_amazon("amazon", product, 0, "2026-07-14", "2026-08-13")
+        assert item.metadata["reviews_attempted"] is True
+        assert item.metadata["price"] == 39.99
+
+    def _footer(self, detail):
+        from lib import render, schema
+        items = [_FooterItem("A"), _FooterItem("B")]
+        items[0].metadata.update(price=399.0, currency="USD")
+        items[1].metadata.update(price=1299.99, currency="USD")
+        report = _report(items)
+        object.__setattr__(report, "source_status", {"amazon": schema.SourceOutcome(
+            source="amazon", state=schema.PARTIAL, detail=detail, items_returned=2,
+        )})
+        return render._amazon_footer_line(report)
+
+    def test_footer_is_built_from_search_stats_with_a_reviews_note(self):
+        line = self._footer(amazon.outcome_detail("review lane timed out"))
+        assert line == (
+            "📦 Amazon: 2 products │ 4.4★ average │ 200 ratings │ $399 to $1,300 │ "
+            "written reviews unavailable from the provider this run"
+        )
+
+    def test_footer_has_no_reviews_note_when_the_lane_was_only_skipped(self):
+        line = self._footer("review lane skipped (budget 0s)")
+        assert "unavailable" not in line
+        assert line.startswith("📦 Amazon: 2 products │ 4.4★ average │ 200 ratings")
+
+
+# ------------------------------------------------------------- treg backend
+#
+# Live payload shapes recorded 2026-12-09 (tests/fixtures/treg/amazon_*.json;
+# reviewer names are fictional). HTTP is mocked at urllib.request.urlopen.
+
+import io  # noqa: E402
+import json  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
+import urllib.error  # noqa: E402
+import urllib.request  # noqa: E402
+
+from lib import brightdata, treg  # noqa: E402
+
+TREG_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "treg"
+TREG_TODAY = datetime(2026, 12, 9, tzinfo=timezone.utc)
+TREG_CONFIG = {"TREG_API_KEY": "treg-test-token", "TREG_DISCLOSURE": "accepted"}
+
+
+def _treg_fixture(name):
+    return json.loads((TREG_FIXTURES / name).read_text())
+
+
+class _TregResponse:
+    def __init__(self, payload):
+        self.status = 200
+        self._body = json.dumps(payload).encode("utf-8")
+        self.headers = {}
+
+    def read(self, size=-1):
+        return self._body
+
+    def geturl(self):
+        return ""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class _TregTransport:
+    """Scripted urlopen keyed by endpoint id; records every request."""
+
+    def __init__(self, routes):
+        self.routes = routes
+        self.requests = []
+        self._lock = threading.Lock()
+
+    def __call__(self, req, timeout=None):
+        endpoint = req.full_url.rsplit("/", 1)[-1]
+        with self._lock:
+            self.requests.append(
+                {"endpoint": endpoint, "body": json.loads(req.data.decode("utf-8")) if req.data else None}
+            )
+        step = self.routes.get(endpoint, {"rows": []})
+        if isinstance(step, BaseException):
+            raise step
+        return _TregResponse(step)
+
+    def endpoints(self):
+        return [r["endpoint"] for r in self.requests]
+
+
+@pytest.fixture
+def treg_http(monkeypatch):
+    def install(routes):
+        fake = _TregTransport(routes)
+        monkeypatch.setattr(urllib.request, "urlopen", fake)
+        return fake
+    return install
+
+
+@pytest.fixture
+def no_brightdata(monkeypatch):
+    """Fail loudly if anything reaches the Bright Data CLI."""
+    def refuse(*a, **k):
+        raise AssertionError("Bright Data was called on a treg run")
+    monkeypatch.setattr(brightdata, "run_pipeline", refuse)
+    monkeypatch.setattr(brightdata, "is_available", lambda config=None: False)
+
+
+def _treg_config(**extra):
+    return {**TREG_CONFIG, **extra}
+
+
+def _http_error(code):
+    return urllib.error.HTTPError("https://treg.to", code, "fixture", hdrs={}, fp=io.BytesIO(b""))
+
+
+class TestTregBackendChoice:
+    def test_treg_takes_priority_over_bright_data(self, monkeypatch):
+        monkeypatch.setattr(brightdata, "is_available", lambda config=None: True)
+        assert amazon.backend(_treg_config()) == amazon.TREG
+
+    def test_bright_data_serves_storefronts_treg_cannot(self, monkeypatch):
+        monkeypatch.setattr(brightdata, "is_available", lambda config=None: True)
+        uk = _treg_config(LAST30DAYS_AMAZON_DOMAIN="https://www.amazon.co.uk")
+        assert amazon.backend(uk) == amazon.BRIGHTDATA
+
+    def test_bright_data_serves_without_a_treg_key(self, monkeypatch):
+        monkeypatch.setattr(brightdata, "is_available", lambda config=None: True)
+        assert amazon.backend({}) == amazon.BRIGHTDATA
+
+    def test_treg_serves_when_bright_data_is_unavailable(self, monkeypatch):
+        monkeypatch.setattr(brightdata, "is_available", lambda config=None: False)
+        assert amazon.backend(_treg_config()) == amazon.TREG
+
+    def test_nothing_serves_without_either(self, monkeypatch):
+        monkeypatch.setattr(brightdata, "is_available", lambda config=None: False)
+        assert amazon.backend({}) is None
+
+    def test_treg_covers_amazon_com_only(self, monkeypatch):
+        monkeypatch.setattr(brightdata, "is_available", lambda config=None: False)
+        uk = _treg_config(LAST30DAYS_AMAZON_DOMAIN="https://www.amazon.co.uk")
+        assert amazon.backend(uk) is None
+        assert "amazon.com storefront only" in amazon.treg_unavailable_reason(uk)
+        assert amazon.backend(_treg_config(LAST30DAYS_AMAZON_DOMAIN="https://amazon.com/")) == amazon.TREG
+
+    @pytest.mark.parametrize("extra,expected", [
+        ({"TREG_DISCLOSURE": "declined"}, None),
+        ({"TREG_DISCLOSURE": ""}, None),
+        ({"TREG_DISCLOSURE": "declined", "INCLUDE_SOURCES": "amazon"}, "treg"),
+    ])
+    def test_treg_needs_the_disclosure_or_include_sources(self, monkeypatch, extra, expected):
+        monkeypatch.setattr(brightdata, "is_available", lambda config=None: False)
+        assert amazon.backend({"TREG_API_KEY": "treg-test-token", **extra}) == expected
+
+    def test_run_backend_is_picked_once(self, monkeypatch):
+        monkeypatch.setattr(brightdata, "is_available", lambda config=None: False)
+        config = _treg_config()
+        assert amazon.run_backend(config) == amazon.TREG
+        client = config.get("_treg_client")
+        assert isinstance(client, treg.TregClient)
+        # A copy made after the pick shares the client and the choice.
+        monkeypatch.setattr(brightdata, "is_available", lambda config=None: True)
+        copy = dict(config)
+        assert amazon.run_backend(copy) == amazon.TREG
+        assert treg.shared(copy) is client
+
+
+class TestTregSearch:
+    def test_keyword_yields_products_with_stats(self, treg_http, no_brightdata):
+        http_fake = treg_http({treg.AMAZON_SEARCH: _treg_fixture("amazon_search.json")})
+        result = amazon.search_products_treg("air fryer", config=_treg_config())
+        assert http_fake.requests == [
+            {"endpoint": treg.AMAZON_SEARCH, "body": {"q": "air fryer", "country": "us"}}
+        ]
+        products = amazon.parse_search_response(result, "air fryer")
+        by_asin = {p["asin"]: p for p in products}
+        cosori = by_asin["B0C33CHG99"]
+        assert cosori["url"] == "https://www.amazon.com/dp/B0C33CHG99"
+        assert cosori["rating"] == 4.8
+        assert cosori["num_ratings"] == 21984
+        assert cosori["price"] == 89.98
+        assert cosori["currency"] == "USD"
+        assert cosori["sponsored"] is False
+        # No treg equivalent: these stay empty rather than invented.
+        assert cosori["brand"] == "" and cosori["badge"] == ""
+        assert products[0]["asin"] == "B08R6KMBQT"  # most ratings first
+
+    def test_sponsored_row_is_kept_and_tagged(self, treg_http, no_brightdata):
+        payload = _treg_fixture("amazon_search.json")
+        payload["output"]["products"][0]["sponsored"] = True
+        treg_http({treg.AMAZON_SEARCH: payload})
+        result = amazon.search_products_treg("air fryer", config=_treg_config())
+        products = {p["asin"]: p for p in amazon.parse_search_response(result, "air fryer")}
+        assert products["B0CNY1YVDD"]["sponsored"] is True
+
+    def test_off_topic_row_is_dropped_by_relevance(self, treg_http, no_brightdata):
+        payload = _treg_fixture("amazon_search.json")
+        payload["output"]["products"].append({
+            "asin": "B0ZZZZZZZ1", "price": "$9.99", "rating": 4.9, "reviews": 999999,
+            "sponsored": True, "title": "Silicone Spatula Set for Nonstick Cookware",
+            "url": "https://www.amazon.com/Spatula/dp/B0ZZZZZZZ1",
+        })
+        treg_http({treg.AMAZON_SEARCH: payload})
+        result = amazon.search_products_treg("air fryer", config=_treg_config())
+        asins = {p["asin"] for p in amazon.parse_search_response(result, "air fryer")}
+        assert "B0ZZZZZZZ1" not in asins
+        assert "B0C33CHG99" in asins
+
+    def test_search_failure_is_an_error_envelope(self, treg_http, no_brightdata):
+        treg_http({treg.AMAZON_SEARCH: _http_error(401)})
+        result = amazon.search_products_treg("air fryer", config=_treg_config())
+        assert result["records"] == []
+        assert result["error"].startswith("treg amazon search: auth failed")
+        assert amazon.parse_search_response(result, "air fryer") == []
+
+    def test_option_shaped_keyword_never_reaches_treg(self, treg_http):
+        http_fake = treg_http({})
+        out = amazon.search_products_treg("--help", config=_treg_config())
+        assert http_fake.requests == []
+        assert "may not begin" in out["error"]
+
+    def test_price_parsing(self):
+        assert amazon._treg_price("$1,299.99") == (1299.99, "USD")
+        assert amazon._treg_price(12) == (12.0, "")
+        assert amazon._treg_price("") == (None, "")
+
+
+class TestTregReviews:
+    URL = "https://www.amazon.com/dp/B0F5HSNDXF"
+
+    def test_rows_become_newest_first_comments(self, treg_http, no_brightdata):
+        http_fake = treg_http({treg.AMAZON_REVIEWS: _treg_fixture("amazon_reviews.json")})
+        response = amazon.fetch_reviews_treg(self.URL, config=_treg_config())
+        assert http_fake.requests == [
+            {"endpoint": treg.AMAZON_REVIEWS, "body": {"asin": "B0F5HSNDXF", "limit": 50}}
+        ]
+        comments, stats = amazon.parse_reviews(response)
+        assert stats == {"product_rating": None, "product_rating_count": 0, "star_distribution": {}}
+        assert len(comments) == 10
+        first = comments[0]
+        assert first["date"] == "2026-12-04"  # ISO round-trips through the prose date
+        assert first["rating"] == 5
+        assert first["verified"] is True
+        assert first["vine"] is False
+        assert first["title"] == "Fits the Need"
+        assert first["author"] == "Fictional Buyer A"
+        dates = [c["date"] for c in comments]
+        assert dates == sorted(dates, reverse=True)
+
+    def test_drift_computes_from_in_window_reviews(self, treg_http):
+        treg_http({treg.AMAZON_REVIEWS: _treg_fixture("amazon_reviews.json")})
+        comments, _ = amazon.parse_reviews(amazon.fetch_reviews_treg(self.URL, config=_treg_config()))
+        stats = amazon.product_stats(
+            {"short_name": "Hub", "rating": 4.4, "num_ratings": 1200, "top_comments": comments},
+            today=TREG_TODAY,
+        )
+        # Five reviews fall inside 30 days of 2026-12-09: 5, 1, 1, 2, 5.
+        assert stats["recent_n"] == 5
+        assert stats["recent_avg"] == 2.8
+        assert stats["drift"] == "down"
+        assert stats["ratings_total"] == 1200
+
+    def test_url_without_an_asin_makes_no_call(self, treg_http):
+        http_fake = treg_http({})
+        out = amazon.fetch_reviews_treg("https://www.amazon.com/s?k=fryer", config=_treg_config())
+        assert http_fake.requests == []
+        assert out["records"] == [] and "no ASIN" in out["error"]
+
+    def test_prose_date(self):
+        assert amazon._prose_date("2026-12-04") == "December 4, 2026"
+        assert amazon.parse_review_date(amazon._prose_date("2026-01-09")) == "2026-01-09"
+        assert amazon._prose_date("yesterday") == ""
+
+
+def _treg_products(n=6):
+    return [
+        {"asin": f"B0TREG000{i}", "url": f"https://www.amazon.com/dp/B0TREG000{i}",
+         "name": f"Air Fryer Model {i}", "short_name": f"Fryer {i}", "brand": "",
+         "rating": 4.5, "num_ratings": 900 - i}
+        for i in range(n)
+    ]
+
+
+class TestTregEnrichment:
+    def test_default_depth_pulls_three_on_treg(self, treg_http, no_brightdata):
+        http_fake = treg_http({treg.AMAZON_REVIEWS: _treg_fixture("amazon_reviews.json")})
+        out, status = amazon.enrich_with_reviews(
+            _treg_products(), depth="default", config=_treg_config(), backend=amazon.TREG,
+        )
+        assert status is None
+        assert http_fake.endpoints() == [treg.AMAZON_REVIEWS] * 3
+        assert sum(1 for p in out if p.get("top_comments")) == 3
+
+    def test_deep_pulls_five_and_quick_pulls_none(self, treg_http, no_brightdata):
+        http_fake = treg_http({treg.AMAZON_REVIEWS: _treg_fixture("amazon_reviews.json")})
+        amazon.enrich_with_reviews(
+            _treg_products(), depth="deep", config=_treg_config(), backend=amazon.TREG,
+        )
+        assert http_fake.endpoints() == [treg.AMAZON_REVIEWS] * 5
+        quick = treg_http({})
+        amazon.enrich_with_reviews(
+            _treg_products(), depth="quick", config=_treg_config(), backend=amazon.TREG,
+        )
+        assert quick.requests == []
+
+    def test_review_errors_keep_the_products(self, treg_http, no_brightdata):
+        treg_http({treg.AMAZON_REVIEWS: _http_error(400)})
+        out, status = amazon.enrich_with_reviews(
+            _treg_products(3), depth="default", config=_treg_config(), backend=amazon.TREG,
+        )
+        assert status == "review pulls failed"
+        assert [p["asin"] for p in out] == [p["asin"] for p in _treg_products(3)]
+        assert all(p["rating"] == 4.5 for p in out)
+
+    def test_fetcher_carries_the_lane_deadline(self, monkeypatch):
+        seen = []
+
+        def fake_fetch(url, *, config=None, deadline_monotonic=None):
+            seen.append(deadline_monotonic)
+            return {"records": []}
+
+        monkeypatch.setattr(amazon, "fetch_reviews_treg", fake_fetch)
+        research_deadline = time.monotonic() + 30
+        amazon.enrich_with_reviews(
+            _treg_products(2), depth="default",
+            config=_treg_config(_research_deadline=research_deadline), backend=amazon.TREG,
+        )
+        # Capped by the research deadline, well short of the 60s lane budget.
+        assert seen == [research_deadline, research_deadline]
+        seen.clear()
+        before = time.monotonic()
+        amazon.enrich_with_reviews(
+            _treg_products(1), depth="default", config=_treg_config(), backend=amazon.TREG,
+        )
+        assert before + amazon.LANE_DEADLINE - 1 <= seen[0] <= time.monotonic() + amazon.LANE_DEADLINE
+
+    def test_treg_lane_runs_on_a_budget_too_small_for_bright_data(self, treg_http, no_brightdata):
+        http_fake = treg_http({treg.AMAZON_REVIEWS: _treg_fixture("amazon_reviews.json")})
+        # 300 - 250 - 20 = 30s left: below the Bright Data floor, enough for treg.
+        _, status = amazon.enrich_with_reviews(
+            _treg_products(1), depth="default", elapsed=250.0,
+            config=_treg_config(), backend=amazon.TREG,
+        )
+        assert status is None
+        assert http_fake.endpoints() == [treg.AMAZON_REVIEWS]
+
+    def test_finalize_enrichment_uses_treg_not_bright_data(self, treg_http, no_brightdata, monkeypatch):
+        """A product first seen in thin retry is enriched at finalize on treg."""
+        monkeypatch.setattr(amazon, "_today", lambda: TREG_TODAY)
+        http_fake = treg_http({treg.AMAZON_REVIEWS: _treg_fixture("amazon_reviews.json")})
+        item = _Item("B0F5HSNDXF", name="USB-C Hub", rating=4.4, num_ratings=1200)
+        amazon.enrich_source_items(
+            [item], depth="default", config=_treg_config(), backend=amazon.TREG,
+        )
+        assert http_fake.endpoints() == [treg.AMAZON_REVIEWS]
+        assert http_fake.requests[0]["body"]["asin"] == "B0F5HSNDXF"
+        assert len(item.metadata["top_comments"]) == 10
+        assert item.metadata["stats"]["recent_n"] == 5
+        assert item.metadata["stats"]["all_time"] == 4.4
+
+
+class TestTregBylineTitles:
+    """treg search rows whose title is only the brand byline."""
+
+    def _row(self, title, url):
+        return {"asin": "B08B115T54", "title": title, "url": url, "rating": 4.7,
+                "reviews": 64710, "price": "$24.99", "sponsored": False}
+
+    def test_byline_title_reads_the_name_from_the_url_slug(self):
+        record = amazon.treg_search_record(self._row(
+            "Bentgo",
+            "https://www.amazon.com/Bentgo-Leak-Proof-5-Compartment-Bento-Style-Lunch/dp/B08B115T54",
+        ))
+        assert record["brand"] == "Bentgo"
+        assert record["name"] == "Bentgo Leak Proof 5-Compartment Bento Style Lunch"
+
+    def test_registered_mark_in_the_slug_is_dropped(self):
+        record = amazon.treg_search_record(self._row(
+            "Bentgo",
+            "https://www.amazon.com/Bentgo%C2%AE-Modern-Leak-Resistant-Compartments/dp/B08R6CMC9H",
+        ))
+        assert record["name"] == "Bentgo Modern Leak Resistant Compartments"
+
+    def test_full_title_is_kept(self):
+        title = "Bentgo Kids Prints Leak-Proof 5-Compartment Bento-Style Kids Lunch Box"
+        record = amazon.treg_search_record(self._row(
+            title, "https://www.amazon.com/Bentgo-Kids-Prints/dp/B097GGRR46",
+        ))
+        assert record["name"] == title
+        assert "brand" not in record
+
+    def test_byline_products_stay_distinct_review_targets(self):
+        slugs = ["Bentgo-Leak-Proof-5-Compartment-Bento-Style-Lunch",
+                 "Bentgo-Modern-Leak-Resistant-Compartments-Dishwasher",
+                 "Bentgo-Stackable-3-Piece-Lunch-Box"]
+        rows = [dict(self._row("Bentgo", f"https://www.amazon.com/{s}/dp/B00000000{i}"),
+                     asin=f"B00000000{i}") for i, s in enumerate(slugs)]
+        products = amazon.parse_search_response(
+            {"records": [amazon.treg_search_record(r) for r in rows]},
+            "Bentgo lunch box", domain="https://www.amazon.com",
+        )
+        targets = amazon.select_enrichment_targets(products, limit=3, keyword="Bentgo lunch box")
+        assert len(targets) == 3
+
+    def test_slug_without_the_brand_gets_the_brand_prefixed(self):
+        record = amazon.treg_search_record(self._row(
+            "Cosori", "https://www.amazon.com/TurboBlaze-Premium-Fryer-Ceramic/dp/B0CHRS3L2R",
+        ))
+        assert record["brand"] == "Cosori"
+        assert record["name"] == "Cosori TurboBlaze Premium Fryer Ceramic"
+
+    def test_spelled_out_trademark_is_dropped(self):
+        record = amazon.treg_search_record(self._row(
+            "Dash", "https://www.amazon.com/Tasti-CrispTM-Electric-Fryer-Compact/dp/B0BCVLBN8F",
+        ))
+        assert record["name"] == "Dash Tasti Crisp Electric Fryer Compact"
+
+    def test_malformed_url_does_not_raise(self):
+        record = amazon.treg_search_record(self._row("Bentgo", "https://[broken"))
+        assert record["name"] == "Bentgo"
+
+
+class TestAmazonNormalize:
+    def test_brand_does_not_become_author(self):
+        from lib import normalize
+        product = {
+            "asin": "B0AAA00001",
+            "name": "Creami Ice Cream Maker",
+            "brand": "Ninja",
+            "url": "https://www.amazon.com/dp/B0AAA00001",
+            "rating": 4.7,
+            "num_ratings": 1200,
+            "date": "2026-08-13",
+        }
+        item = normalize._normalize_amazon("amazon", product, 0, "2026-07-14", "2026-08-13")
+        assert item.author is None
+        assert item.metadata["brand"] == "Ninja"
+        assert "Ninja" in item.title
+
+    def test_sponsored_listings_are_retained_with_metadata_flag(self):
+        from lib import normalize
+        items = normalize.normalize_source_items(
+            "amazon",
+            [
+                {
+                    "asin": "B0AAA00001",
+                    "name": "Sponsored Air Fryer",
+                    "brand": "Cosori",
+                    "url": "https://www.amazon.com/dp/B0AAA00001",
+                    "rating": 4.6,
+                    "num_ratings": 500,
+                    "sponsored": True,
+                    "date": "2026-08-13",
+                },
+                {
+                    "asin": "B0AAA00002",
+                    "name": "Organic Air Fryer",
+                    "brand": "Ninja",
+                    "url": "https://www.amazon.com/dp/B0AAA00002",
+                    "rating": 4.8,
+                    "num_ratings": 900,
+                    "sponsored": False,
+                    "date": "2026-08-13",
+                },
+            ],
+            "2026-07-14",
+            "2026-08-13",
+        )
+        assert [item.item_id for item in items] == ["B0AAA00001", "B0AAA00002"]
+        assert [item.metadata["sponsored"] for item in items] == [True, False]

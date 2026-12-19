@@ -349,7 +349,7 @@ def search_fxmacrodata(
 
     want_upcoming = to_date >= now.date().isoformat()
     calendar_end = (
-        (datetime.date.fromisoformat(to_date) + datetime.timedelta(days=UPCOMING_DAYS)).isoformat()
+        (now.date() + datetime.timedelta(days=UPCOMING_DAYS)).isoformat()
         if want_upcoming else to_date
     )
     attempted = failed = 0
@@ -360,8 +360,9 @@ def search_fxmacrodata(
             continue
         attempted += 1
         code = ccy.lower()
+        request_key = None if ccy in KEYLESS_CURRENCIES else api_key
         try:
-            latest = _get_json(f"{API_BASE}/announcements/{code}/latest", api_key)
+            latest = _get_json(f"{API_BASE}/announcements/{code}/latest", request_key)
         except Exception as exc:
             failed += 1
             result["errors"].append(f"{ccy} latest: {exc}")
@@ -370,7 +371,7 @@ def search_fxmacrodata(
         calendar_rows: list[dict[str, Any]] = []
         params = urllib.parse.urlencode({"start_date": from_date, "end_date": calendar_end})
         try:
-            calendar = _get_json(f"{API_BASE}/calendar/{code}?{params}", api_key)
+            calendar = _get_json(f"{API_BASE}/calendar/{code}?{params}", request_key)
             calendar_rows = [r for r in calendar.get("data") or [] if isinstance(r, dict)]
         except Exception as exc:
             # Releases stand without the calendar; only tiers and the
@@ -381,11 +382,14 @@ def search_fxmacrodata(
         tiers: dict[str, int] = {}
         next_release: dict[str, dict[str, Any]] = {}
         for row in calendar_rows:
+            when = row.get("announcement_datetime")
+            day = _utc_date(when)
+            if not day or not from_date <= day <= calendar_end:
+                continue
             slug = str(row.get("release") or "")
             tier = 1 if row.get("top_tier_for_currency") is True else row.get("market_tier")
             if slug and type(tier) is int and tier >= 1:
                 tiers[slug] = min(tier, tiers.get(slug, tier))
-            when = row.get("announcement_datetime")
             if want_upcoming and slug and isinstance(when, int) and when > now_epoch:
                 if slug not in next_release or when < next_release[slug]["announcement_datetime"]:
                     next_release[slug] = row

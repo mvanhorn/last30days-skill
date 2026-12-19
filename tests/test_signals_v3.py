@@ -164,7 +164,7 @@ class SignalsV3Tests(unittest.TestCase):
             url="https://example.com",
             engagement={"shares": 10, "reads": 100},
         )
-        expected = (math.log1p(10) + math.log1p(100)) / 2
+        expected = math.log1p(100) + 0.1 * math.log1p(10)
         self.assertAlmostEqual(expected, signals.engagement_raw(item))
 
     def test_annotate_stream_sorts_by_source_specific_reddit_engagement(self):
@@ -194,6 +194,26 @@ class SignalsV3Tests(unittest.TestCase):
             freshness_mode="balanced_recent",
         )
         self.assertEqual(["r-high", "r-low"], [item.item_id for item in ranked])
+
+    def test_annotate_stream_floors_the_exact_recency_percentage(self):
+        items = [
+            schema.SourceItem(
+                item_id=published_at,
+                source="reddit",
+                title="Deployment guide",
+                body="Deployment guide",
+                url=f"https://example.com/{published_at}",
+                published_at=published_at,
+            )
+            for published_at in ("2026-11-03", "2026-11-04")
+        ]
+        ranked = signals.annotate_stream(
+            items,
+            ranking_query="deployment guide",
+            freshness_mode="strict_recent",
+            reference_date="2026-11-30",
+        )
+        self.assertEqual([13, 10], [item.freshness for item in ranked])
 
     def test_local_relevance_dominates_over_high_engagement_noise(self):
         relevant = schema.SourceItem(
@@ -816,3 +836,23 @@ class SignalsV3Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _reddit_unscored(item_id, *, engagement_source):
+    return schema.SourceItem(
+        item_id=item_id, source="reddit", title="kanye thread", body="kanye thread",
+        url=f"https://www.reddit.com/r/x/comments/{item_id}/t/", author=None,
+        container="x", published_at="2026-11-10", date_confidence="high",
+        engagement={}, local_relevance=0.2,
+        metadata={"engagement_source": engagement_source},
+    )
+
+
+def test_pending_reddit_score_is_not_absent_engagement():
+    # 0.2 clears the 0.15 floor but not the 1.5x floor for zero-engagement
+    # social items: only the pending thread survives the on-topic count that
+    # decides whether the ScrapeCreators backfill runs.
+    pending = _reddit_unscored("p1", engagement_source="arctic-pending")
+    archived = _reddit_unscored("a1", engagement_source="arctic")
+    kept = signals.prune_low_relevance([pending, archived], minimum=0.15, passing_only=True)
+    assert [item.item_id for item in kept] == ["p1"]

@@ -54,6 +54,7 @@ def test_gate_false_when_binary_missing(monkeypatch):
 
 
 def test_gate_reports_unauthenticated_when_no_credential_signal(monkeypatch, tmp_path):
+    monkeypatch.delenv("BRIGHTDATA_API_KEY", raising=False)
     monkeypatch.setattr(brightdata.shutil, "which", lambda _: "/usr/local/bin/brightdata")
     monkeypatch.setattr(brightdata, "_config_dir", lambda: tmp_path / "absent")
     status = brightdata.gate_status({})
@@ -216,7 +217,7 @@ def test_record_is_sent_as_typed_input_json(monkeypatch):
     )
     brightdata.run_pipeline("gd_x", {"url": "https://a/dp/X", "max_reviews": 50}, timeout=60)
     cmd = seen["cmd"]
-    assert cmd[:5] == ["brightdata", "pipelines", "run", "gd_x", "collect_by_url"]
+    assert cmd[:5] == ["/usr/local/bin/brightdata", "pipelines", "run", "gd_x", "collect_by_url"]
     assert json.loads(cmd[cmd.index("--input") + 1]) == [{"url": "https://a/dp/X", "max_reviews": 50}]
     assert "--json" in cmd
 
@@ -236,15 +237,19 @@ def test_api_key_travels_in_the_environment_never_in_argv(monkeypatch):
     assert seen["env"]["BRIGHTDATA_API_KEY"] == "dummy-key"
 
 
-def test_no_key_means_the_child_simply_inherits_the_parent_env(monkeypatch):
+def test_no_explicit_key_still_filters_the_parent_env(monkeypatch):
     _installed(monkeypatch)
+    monkeypatch.setenv("OPENAI_API_KEY", "dummy-unrelated-secret")
+    monkeypatch.setenv("BRIGHTDATA_API_KEY", "dummy-brightdata-key")
     seen = {}
     monkeypatch.setattr(
         subproc, "run_with_timeout",
         lambda cmd, **k: seen.update(env=k.get("env")) or _Result(stdout="[]"),
     )
     brightdata.run_pipeline("gd_x", {"url": "u"}, timeout=30, config={})
-    assert seen["env"] is None
+    assert isinstance(seen["env"], dict)
+    assert "OPENAI_API_KEY" not in seen["env"]
+    assert seen["env"]["BRIGHTDATA_API_KEY"] == "dummy-brightdata-key"
 
 
 def test_option_shaped_values_stay_inside_the_input_json(monkeypatch):

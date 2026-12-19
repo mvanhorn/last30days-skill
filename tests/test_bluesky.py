@@ -109,8 +109,10 @@ class TestCreateSession(unittest.TestCase):
     @patch("lib.bluesky.http.request")
     def test_returns_token(self, mock_request):
         mock_request.return_value = {"accessJwt": "tok123", "refreshJwt": "ref456"}
-        token = bluesky._create_session("user.bsky.social", "app-pw")
+        token, error_msg, error_status = bluesky._create_session("user.bsky.social", "app-pw")
         self.assertEqual(token, "tok123")
+        self.assertIsNone(error_msg)
+        self.assertIsNone(error_status)
         mock_request.assert_called_once()
 
     @patch("lib.bluesky.http.request")
@@ -123,15 +125,18 @@ class TestCreateSession(unittest.TestCase):
     @patch("lib.bluesky.http.request")
     def test_returns_none_on_failure(self, mock_request):
         mock_request.side_effect = Exception("connection refused")
-        token = bluesky._create_session("user.bsky.social", "app-pw")
+        token, error_msg, error_status = bluesky._create_session("user.bsky.social", "app-pw")
         self.assertIsNone(token)
-        self.assertIn("connection refused", bluesky._session_error)
+        self.assertIn("connection refused", error_msg)
+        self.assertIsNone(error_status)
 
     @patch("lib.bluesky.http.request")
     def test_returns_none_on_missing_jwt(self, mock_request):
         mock_request.return_value = {"did": "did:plc:abc"}
-        token = bluesky._create_session("user.bsky.social", "app-pw")
+        token, error_msg, error_status = bluesky._create_session("user.bsky.social", "app-pw")
         self.assertIsNone(token)
+        self.assertIn("No accessJwt", error_msg)
+        self.assertIsNone(error_status)
 
 
 class TestSearchBlueskyAuth(unittest.TestCase):
@@ -229,7 +234,8 @@ class TestSearchBlueskyAuth(unittest.TestCase):
         self.assertEqual(refresh_call.kwargs["headers"], {"Authorization": "Bearer ref-old"})
         self.assertNotIn("json_data", refresh_call.kwargs)
         self.assertEqual(refresh_call.kwargs["retries"], 0)
-        self.assertEqual(bluesky._cached_refresh_token, "ref-new")
+        cred_key = bluesky._credential_key("user.bsky.social", "pw")
+        self.assertEqual(bluesky._session_cache[cred_key].refresh_token, "ref-new")
         search_call = mock_request.call_args_list[3]
         self.assertEqual(search_call.kwargs["headers"], {"Authorization": "Bearer tok-new"})
 
@@ -293,19 +299,6 @@ class TestSearchEndpointHostResolution(unittest.TestCase):
         else:
             os.environ.pop("BSKY_SEARCH_HOST", None)
 
-    def test_resolver_default_uses_canonical_appview(self):
-        # Regression guard against the public mirror reappearing as the default.
-        # Anchored at the resolver because that is the code path search_bluesky
-        # actually calls; a module-level constant would not catch a resolver
-        # regression.
-        self.assertIn("api.bsky.app", bluesky._resolve_search_url())
-
-    def test_resolver_default_does_not_use_public_mirror(self):
-        # Hard regression guard — the exact host that BunnyCDN was blocking.
-        # Asserted at the resolver level (the runtime path) so a default-host
-        # regression in _resolve_search_url is actually caught.
-        self.assertNotIn("public.api.bsky.app", bluesky._resolve_search_url())
-
     def test_resolver_default_when_no_override(self):
         self.assertEqual(
             bluesky._resolve_search_url(),
@@ -331,12 +324,6 @@ class TestSearchEndpointHostResolution(unittest.TestCase):
         url = bluesky._resolve_search_url({"BSKY_SEARCH_HOST": "config-host.example"})
         self.assertIn("shell-host.example", url)
         self.assertNotIn("config-host.example", url)
-
-    def test_resolver_output_does_not_use_public_mirror(self):
-        # Regression guard at the resolver level (not just the constant) —
-        # this is what runtime actually calls. The constant-level guard
-        # above doesn't catch a regression where the resolver reverts.
-        self.assertNotIn("public.api.bsky.app", bluesky._resolve_search_url())
 
     def test_resolver_strips_surrounding_whitespace(self):
         # Pre-fix: " api.bsky.app " produced "https:// api.bsky.app /xrpc/..."
@@ -379,45 +366,24 @@ class TestAppPasswordFormat(unittest.TestCase):
     the format mismatch without gating any caller.
     """
 
-    def test_accepts_valid_app_password_form(self):
-        # Use a fake example — never a real password
-        self.assertTrue(bluesky._validate_app_password_format("wfwp-cq7o-5six-7wy5"))
-
-    def test_rejects_length_15_string(self):
-        # The exact failure mode that triggered the 2026-05-04 investigation:
-        # user stored their main login password (15 chars) in BSKY_APP_PASSWORD
-        self.assertFalse(bluesky._validate_app_password_format("mainpassword123"))
-
-    def test_rejects_16_char_no_hyphen_string(self):
-        # Hex-style API key shape — common confusion with other services
-        self.assertFalse(bluesky._validate_app_password_format("abcdef0123456789"))
-
-    def test_rejects_uppercase_letters(self):
-        # Bluesky app passwords are all-lowercase by spec
-        self.assertFalse(bluesky._validate_app_password_format("WFWP-cq7o-5six-7wy5"))
-
-    def test_rejects_underscore_separator(self):
-        # Wrong separator
-        self.assertFalse(bluesky._validate_app_password_format("wfwp_cq7o_5six_7wy5"))
-
-    def test_rejects_special_chars_in_groups(self):
-        # Special characters are not part of the alphanumeric class
-        self.assertFalse(bluesky._validate_app_password_format("wfwp-cq7o-5six-7wy@"))
-
-    def test_rejects_empty_string(self):
-        self.assertFalse(bluesky._validate_app_password_format(""))
-
-    def test_rejects_none(self):
-        # Callers may pass config.get('BSKY_APP_PASSWORD') which is None when unset
-        self.assertFalse(bluesky._validate_app_password_format(None))
-
-    def test_rejects_integer(self):
-        # Defensive: don't crash if a numeric value sneaks in
-        self.assertFalse(bluesky._validate_app_password_format(123456789012345))
-
-    def test_rejects_list(self):
-        # Defensive: don't crash on iterables
-        self.assertFalse(bluesky._validate_app_password_format(["wfwp", "cq7o", "5six", "7wy5"]))
+    def test_app_password_format(self):
+        cases = [
+            ("wfwp-cq7o-5six-7wy5", True),
+            # Main login password (15 chars) instead of app password
+            ("mainpassword123", False),
+            # 16-char hex-style API key shape
+            ("abcdef0123456789", False),
+            ("WFWP-cq7o-5six-7wy5", False),
+            ("wfwp_cq7o_5six_7wy5", False),
+            ("wfwp-cq7o-5six-7wy@", False),
+            ("", False),
+            (None, False),
+            (123456789012345, False),
+            (["wfwp", "cq7o", "5six", "7wy5"], False),
+        ]
+        for value, expected in cases:
+            with self.subTest(value=value):
+                self.assertEqual(bluesky._validate_app_password_format(value), expected)
 
 if __name__ == "__main__":
     unittest.main()

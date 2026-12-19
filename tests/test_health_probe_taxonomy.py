@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import stat
 import subprocess
+import sys
 from pathlib import Path
 from unittest import mock
 
@@ -127,8 +128,8 @@ class TestBroken:
         assert "install digg --cli-only" in probe.prescription
 
     def test_real_stale_shim_on_disk(self, tmp_path, monkeypatch):
-        """Integration: a real file whose shebang interpreter is gone (#692)."""
-        shim = tmp_path / "fake-pp-cli"
+        """A launcher is discoverable on PATH but cannot execute (#692)."""
+        shim = tmp_path / ("fake-pp-cli.exe" if os.name == "nt" else "fake-pp-cli")
         shim.write_text("#!/nonexistent-interpreter/python3\nprint('hi')\n")
         shim.chmod(shim.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         monkeypatch.setenv("PATH", str(tmp_path))
@@ -170,15 +171,13 @@ class TestOk:
         assert probe.prescription == ""
         assert "2026.06.09" in probe.detail
 
-    def test_real_healthy_binary_end_to_end(self, tmp_path, monkeypatch):
+    def test_real_healthy_binary_end_to_end(self, monkeypatch):
         """Integration: a real executable on a real PATH, no mocks."""
-        binary = tmp_path / "fake-pp-cli"
-        binary.write_text("#!/bin/sh\necho 1.2.3\n")
-        binary.chmod(binary.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-        monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}/bin{os.pathsep}/usr/bin")
-        probe = health.probe_dependency("fake-pp-cli")
+        binary = Path(sys.executable)
+        monkeypatch.setenv("PATH", str(binary.parent))
+        probe = health.probe_dependency(binary.name)
         assert probe.status == health.OK
-        assert "1.2.3" in probe.detail
+        assert f"Python {sys.version_info.major}.{sys.version_info.minor}." in probe.detail
         assert probe.prescription == ""
 
 
@@ -233,7 +232,7 @@ class TestCachingAndRegistry:
              mock.patch.object(health, "_off_path_candidate_dirs", return_value=[]):
             probes = health.probe_dependencies()
         assert set(probes) == set(health.KNOWN_DEPENDENCIES)
-        assert {"yt-dlp", "digg-pp-cli", "node", "ffmpeg"} <= set(probes)
+        assert {"yt-dlp", "digg-pp-cli", "yahoo-finance-pp-cli", "node", "ffmpeg"} <= set(probes)
         for probe in probes.values():
             assert probe.status == health.MISSING
             assert probe.prescription
@@ -244,6 +243,20 @@ class TestCachingAndRegistry:
             probe = health.probe_dependency("espn-pp-cli")
         assert probe.status == health.MISSING
         assert "install espn --cli-only" in probe.prescription
+        assert probe.owner_pkg_manager == "npx"
+
+
+    def test_yahoo_finance_cli_prescribes_the_pinned_catalog_install(self):
+        from lib import setup_wizard
+
+        with mock.patch.object(health.shutil, "which", side_effect=_which_map({})), \
+             mock.patch.object(health, "_off_path_candidate_dirs", return_value=[]):
+            probe = health.probe_dependency("yahoo-finance-pp-cli")
+        assert probe.status == health.MISSING
+        assert probe.off_path is False
+        assert probe.prescription == (
+            f"npx -y {setup_wizard.PRINTING_PRESS_NPM} install yahoo-finance --cli-only"
+        )
         assert probe.owner_pkg_manager == "npx"
 
 
@@ -283,7 +296,9 @@ class TestWindowsPrintingPressCandidates:
             assert health.windows_printing_press_bin_dir() is None
 
     def test_posix_has_no_windows_dir(self, tmp_path):
-        with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(tmp_path)}):
+        with mock.patch.object(health, "os") as host:
+            host.name = "posix"
+            host.environ = {"LOCALAPPDATA": str(tmp_path)}
             assert health.windows_printing_press_bin_dir() is None
 
     def test_windows_off_path_digg_reports_path_fix(self, tmp_path):
@@ -308,22 +323,159 @@ class TestWindowsPrintingPressCandidates:
         assert "PATH" in probe.prescription
         assert str(pp_dir) in probe.prescription or str(pp_dir) in probe.detail
 
-    def test_setup_wizard_digg_candidates_derive_from_shared_dirs(self, tmp_path):
-        # setup_wizard appends the Digg filename variants to the SAME shared
-        # dir list health owns — including the .exe in the Windows managed dir.
+    @pytest.mark.parametrize("layout", ["local", "go", "gopath", "managed"])
+    def test_setup_recognizes_windows_pp_binaries_before_installing(self, tmp_path, monkeypatch, layout):
         from lib import setup_wizard
 
-        with self._nt(), \
-             mock.patch.dict(os.environ, {"LOCALAPPDATA": str(tmp_path)}):
-            shared = health.installer_bin_dirs()
-            candidates = setup_wizard._digg_bin_candidate_paths()
-        pp_dir = tmp_path / "Programs" / "PrintingPress" / "bin"
-        assert pp_dir in shared
-        assert [c.parent for c in candidates] == shared
-        assert pp_dir / "digg-pp-cli.exe" in candidates
-        for candidate in candidates:
-            if candidate.parent != pp_dir:
-                assert candidate.name == "digg-pp-cli"
+        home = tmp_path / "home"
+        gopath = tmp_path / "custom go"
+        appdata = tmp_path / "LocalAppData"
+        directory = {
+            "local": home / ".local" / "bin",
+            "go": home / "go" / "bin",
+            "gopath": gopath / "bin",
+            "managed": appdata / "Programs" / "PrintingPress" / "bin",
+        }[layout]
+        directory.mkdir(parents=True)
+        for name in [setup_wizard.DIGG_CLI_BIN, *(item[2] for item in setup_wizard.PP_DEFAULT_SOURCES)]:
+            binary = directory / f"{name}.exe"
+            binary.touch()
+            binary.chmod(0o755)
+        monkeypatch.setenv("GOPATH", str(gopath))
+        monkeypatch.setenv("LOCALAPPDATA", str(appdata))
+        monkeypatch.setattr(Path, "home", lambda: home)
+        monkeypatch.setattr(setup_wizard.shutil, "which", lambda name: None)
+        with self._nt(), mock.patch.object(setup_wizard, "_run_npx_install") as install:
+            installed, action, _, path = setup_wizard._install_digg_cli()
+            sources = setup_wizard.install_default_pp_sources()
+        assert not installed and action == "installed_off_path"
+        assert Path(path) == directory / "digg-pp-cli.exe"
+        for source, _, name in setup_wizard.PP_DEFAULT_SOURCES:
+            assert sources[source] == {
+                "installed": False, "action": "installed_off_path", "path": str(directory / f"{name}.exe"),
+            }
+        install.assert_not_called()
+
+
+class TestHelperMinimumVersion:
+    """A default helper below the engine's minimum reads as outdated, with the
+    upgrade command; a helper with no minimum or an unreadable version never
+    does."""
+
+    def _probe(self, name, version_line):
+        with mock.patch.object(health.shutil, "which", side_effect=_which_map({name: f"/x/{name}"})), \
+             mock.patch.object(health.subproc, "run_with_timeout", return_value=_completed(stdout=version_line)):
+            return health.probe_dependency(name)
+
+    def test_versions_parse_as_dotted_integer_tuples(self):
+        assert health.parse_version("digg-pp-cli 2026.11.1") == (2026, 11, 1)
+        assert health.parse_version("yahoo-finance-pp-cli 1.0.0") == (1, 0, 0)
+        assert health.parse_version("digg-pp-cli v2026.10.2\n") == (2026, 10, 2)
+        assert health.parse_version("digg-pp-cli dev") is None
+        assert health.parse_version("") is None
+
+    def test_digg_and_techmeme_have_minimums(self):
+        assert set(health.MIN_HELPER_VERSIONS) == {"digg-pp-cli", "techmeme-pp-cli"}
+        # 2026.11.1 is the first techmeme-pp-cli whose search takes --pages.
+        assert health.MIN_HELPER_VERSIONS["techmeme-pp-cli"] == (2026, 11, 1)
+
+    def test_techmeme_before_the_dates_fix_is_outdated(self):
+        probe = self._probe("techmeme-pp-cli", "techmeme-pp-cli 2026.6.2\n")
+        assert probe.ok
+        assert probe.outdated is True
+        assert probe.prescription == health.helper_upgrade_cmd("techmeme")
+        assert "older than 2026.11.1" in probe.detail
+
+    def test_techmeme_with_dates_but_no_pages_is_outdated(self):
+        probe = self._probe("techmeme-pp-cli", "techmeme-pp-cli 2026.9.1\n")
+        assert probe.ok
+        assert probe.outdated is True
+        assert "older than 2026.11.1" in probe.detail
+        # It still works on one page, so doctor must not call it uncallable.
+        assert "the oldest the engine can call" not in probe.detail
+        assert "first 10 results" in probe.detail
+
+    def test_techmeme_at_the_pages_release_is_current(self):
+        probe = self._probe("techmeme-pp-cli", "techmeme-pp-cli 2026.11.1\n")
+        assert probe.outdated is False
+        assert probe.prescription == ""
+        assert probe.detail == "techmeme-pp-cli 2026.11.1"
+
+    def test_digg_below_minimum_is_outdated_with_the_upgrade_command(self):
+        probe = self._probe("digg-pp-cli", "digg-pp-cli 2026.7.1\n")
+        assert probe.ok  # it still runs; outdated is not broken
+        assert probe.outdated is True
+        assert probe.prescription == health.helper_upgrade_cmd("digg")
+        assert "2026.7.1" in probe.detail
+        assert "older than" in probe.detail
+
+    def test_digg_at_minimum_is_current(self):
+        minimum = ".".join(str(n) for n in health.MIN_HELPER_VERSIONS["digg-pp-cli"])
+        probe = self._probe("digg-pp-cli", f"digg-pp-cli {minimum}\n")
+        assert probe.outdated is False
+        assert probe.prescription == ""
+        assert probe.detail == f"digg-pp-cli {minimum}"
+
+    def test_unparseable_digg_version_is_unknown_not_outdated(self):
+        probe = self._probe("digg-pp-cli", "digg-pp-cli dev\n")
+        assert probe.ok
+        assert probe.outdated is None
+        assert probe.prescription == ""
+        assert "version unknown" in probe.detail
+        assert "older than" not in probe.detail
+
+    def test_helper_with_no_minimum_is_never_outdated(self):
+        probe = self._probe("yahoo-finance-pp-cli", "yahoo-finance-pp-cli 1.0.0\n")
+        assert probe.ok
+        assert probe.outdated is None
+        assert probe.prescription == ""
+        assert probe.detail == "yahoo-finance-pp-cli 1.0.0"
+
+    def test_upgrade_command_is_the_pinned_catalog_install(self):
+        assert health.PRINTING_PRESS_NPM == "@mvanhorn/printing-press-library@0.1.27"
+        assert health.helper_upgrade_cmd("digg") == (
+            f"npx -y {health.PRINTING_PRESS_NPM} install digg --cli-only"
+        )
+
+    def test_outdated_check_runs_no_version_exec_without_a_minimum(self):
+        with mock.patch.object(health.subproc, "run_with_timeout") as run:
+            assert health.helper_outdated("yahoo-finance-pp-cli", "/x/yahoo-finance-pp-cli") is None
+        run.assert_not_called()
+
+    def test_outdated_check_execs_the_resolved_path(self):
+        with mock.patch.object(
+            health.subproc, "run_with_timeout", return_value=_completed(stdout="digg-pp-cli 2026.7.1"),
+        ) as run:
+            assert health.helper_outdated("digg-pp-cli", "/x/digg-pp-cli") is True
+        assert run.call_args.args[0] == ["/x/digg-pp-cli", "--version"]
+
+    def test_outdated_check_is_unknown_when_the_version_exec_fails(self):
+        with mock.patch.object(health.subproc, "run_with_timeout", side_effect=OSError("bad exec")):
+            assert health.helper_outdated("digg-pp-cli", "/x/digg-pp-cli") is None
+
+    def test_doctor_reports_an_outdated_digg_with_the_upgrade_command(self):
+        from lib import doctor
+
+        with mock.patch.object(health.shutil, "which", side_effect=_which_map({"digg-pp-cli": "/x/digg-pp-cli"})), \
+             mock.patch.object(health.subproc, "run_with_timeout", return_value=_completed(stdout="digg-pp-cli 2026.7.1")), \
+             mock.patch("lib.digg.cli_searches_all_topics", return_value=None):
+            record = doctor._digg_record({})
+        # Its searches fail, so it is not ok, but it is present, not missing.
+        assert record["status"] == health.DEGRADED
+        assert health.helper_upgrade_cmd("digg") in record["fix"]
+        assert "older than" in record["detail"]
+
+    def test_doctor_reports_an_unreadable_digg_version_as_unknown(self):
+        from lib import doctor
+
+        with mock.patch.object(health.shutil, "which", side_effect=_which_map({"digg-pp-cli": "/x/digg-pp-cli"})), \
+             mock.patch.object(health.subproc, "run_with_timeout", return_value=_completed(stdout="digg-pp-cli dev")), \
+             mock.patch("lib.digg.cli_searches_all_topics", return_value=True):
+            record = doctor._digg_record({})
+        assert record["status"] == health.OK
+        assert record["fix"] == ""
+        assert "version unknown" in record["detail"]
+        assert "older than" not in record["detail"]
 
 
 class TestRunOutcomeTaxonomy:

@@ -16,10 +16,8 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Callable
 
-from . import log, schema, youtube_yt
+from . import fetch_memo, http, log, schema, youtube_yt
 
-# Sub-runs hit the same upstream APIs as the main topic. Cap parallelism so a
-# 6-way fan-out does not stampede a single backend's rate limit.
 MAX_PARALLEL_SUBRUNS = 6
 
 
@@ -57,8 +55,6 @@ def run_competitor_fanout(
         report = main_runner()
         return [(main_topic, report)]
 
-    # One clear for the whole comparison so entity sub-runs share the YouTube
-    # search cache without inheriting a prior run's results in this process.
     youtube_yt.reset_search_cache()
 
     workers = min(len(competitors) + 1, MAX_PARALLEL_SUBRUNS)
@@ -75,9 +71,9 @@ def run_competitor_fanout(
     for entity in competitors:
         submissions.append((entity, lambda e=entity: competitor_runner(e)))
 
-    with ThreadPoolExecutor(max_workers=workers) as executor:
+    with fetch_memo.run_scope(), ThreadPoolExecutor(max_workers=workers) as executor:
         futures = {
-            executor.submit(_run_one, label, fn): label
+            http.submit_with_context(executor, _run_one, label, fn): label
             for label, fn in submissions
         }
         results: dict[str, schema.Report] = {}
@@ -89,6 +85,4 @@ def run_competitor_fanout(
             assert report is not None
             results[label] = report
 
-    # Preserve the original submission order rather than completion order so
-    # the comparison render is deterministic across runs.
     return [(label, results[label]) for label, _ in submissions if label in results]

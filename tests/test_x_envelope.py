@@ -273,6 +273,32 @@ class TestIngestion:
         assert envelope.counters["handle-mismatch"] == 2
         assert all(item["author_handle"] == "" for item in envelope.topic_items)
 
+    @pytest.mark.parametrize("prefix", ["i", "i/web"])
+    def test_handleless_status_url_keeps_row_author(self, tmp_path, prefix):
+        """X's /i/status/<id> and "Show more" /i/web/status/<id> links name no
+        author, so they neither confirm nor contradict the row's handle."""
+        row = _row(0, "alice")
+        row["url"] = f"https://x.com/{prefix}/status/{row['id']}"
+        envelope = _read(_write(tmp_path, _envelope([_call("topic", posts=[row])])))
+        assert envelope.counters["handle-mismatch"] == 0
+        item = envelope.topic_items[0]
+        assert item["author_handle"] == "alice"
+        assert item["url"] == f"https://x.com/alice/status/{row['id']}"
+
+    def test_handleless_status_url_with_wrong_id_is_handle_mismatch(self, tmp_path):
+        row = _row(0, "alice")
+        row["url"] = "https://x.com/i/web/status/1234567890"
+        envelope = _read(_write(tmp_path, _envelope([_call("topic", posts=[row])])))
+        assert envelope.counters["handle-mismatch"] == 1
+        assert envelope.topic_items[0]["author_handle"] == ""
+
+    def test_handleless_status_url_with_partial_id_is_handle_mismatch(self, tmp_path):
+        row = _row(0, "alice")
+        row["url"] = f"https://x.com/i/web/status/{row['id']}abc"
+        envelope = _read(_write(tmp_path, _envelope([_call("topic", posts=[row])])))
+        assert envelope.counters["handle-mismatch"] == 1
+        assert envelope.topic_items[0]["author_handle"] == ""
+
     def test_future_snowflake_is_dropped(self, tmp_path):
         future = (date.today() + timedelta(days=40)).isoformat()
         row = _row(0, "alice", created_at=None)
@@ -444,9 +470,7 @@ class TestRendering:
         assert "onerror" in md, "the text itself is preserved as evidence"
         assert "](javascript:" not in md
         assert "<!-- META:" not in md
-        html = html_render._promote_meta_marker(
-            html_render._wrap_engine_footer(html_render._markdown_to_html(md))
-        )
+        html = html_render._promote_meta_marker(html_render._markdown_to_html(md))
         assert "<img" not in html
         assert 'href="javascript:' not in html
         assert "&lt;img src=x onerror=alert(1)&gt;" in html
@@ -805,7 +829,7 @@ class TestPipelineWiring:
 
         with mock.patch("lib.pipeline._retrieve_stream_impl", side_effect=spy):
             report = _run(envelope, plan=_two_x_plan(), config={"_max_source_fetches": 5})
-        assert "primary" in calls and "angle" in calls and "retry" in calls
+        assert calls == ["primary", "retry"]
         assert len(report.items_by_source["x"]) == 1
         assert "x" not in report.errors_by_source
         assert report.source_status["x"].state == health.OK
@@ -1053,7 +1077,7 @@ class TestPipelineWiring:
         assert "via Grok Bot X" in md
         assert "via X connector" not in md
 
-    @pytest.mark.parametrize(("provider", "label"), [("x-native", "via Grok Bot X"), ("x-connector", "via X connector")])
+    @pytest.mark.parametrize(("provider", "label"), [("x-native", "via Grok Bot X"), ("x-connector", "via X connector"), ("opencode-browse", "via OpenCode Browse")])
     def test_user_facing_footer_x_line_names_the_host_lane(self, tmp_path, provider, label):
         envelope = _read(_basic(tmp_path, provider=provider))
         report = _run(envelope, x_handle=SUBJECT)
@@ -1083,6 +1107,13 @@ class TestPipelineWiring:
         assert detail.startswith("Grok Bot X returned partial results")
         connector = _read(_basic(tmp_path, status="partial", error="window-unsupported"))
         assert connector.outcome()[1].startswith("X connector returned partial results")
+
+    def test_opencode_browse_partial_outcome_names_the_lane(self, tmp_path):
+        envelope = _read(_basic(tmp_path, provider="opencode-browse", status="partial", error="window-unsupported"))
+        state, detail = envelope.outcome()
+        assert state == schema.PARTIAL
+        assert detail.startswith("OpenCode Browse returned partial results")
+        assert "X connector" not in detail
 
     def test_env_file_lane_line_without_process_env_leaves_x_absent(self, tmp_path, monkeypatch):
         monkeypatch.delenv("LAST30DAYS_X_HOST_LANE", raising=False)
@@ -1128,7 +1159,7 @@ _DIAG = {
 }
 
 
-def _cli(argv, tmp_path, *, config=None, run=None, environ=None, real_run=False):
+def _cli(argv, tmp_path, *, config=None, run=None, environ=None, real_run=False, real_diagnose=False):
     out, err = io.StringIO(), io.StringIO()
     cfg_dir = tmp_path / "cfg"
     cfg_dir.mkdir(exist_ok=True)
@@ -1145,7 +1176,8 @@ def _cli(argv, tmp_path, *, config=None, run=None, environ=None, real_run=False)
         if real_run:
             stack.enter_context(_no_backend())
         else:
-            stack.enter_context(mock.patch.object(cli.pipeline, "diagnose", return_value=dict(_DIAG)))
+            if not real_diagnose:
+                stack.enter_context(mock.patch.object(cli.pipeline, "diagnose", return_value=dict(_DIAG)))
             stack.enter_context(mock.patch.object(
                 cli.pipeline, "run", side_effect=run or AssertionError("pipeline.run must not run"),
             ))
@@ -1173,6 +1205,50 @@ def _fake_report(topic: str) -> schema.Report:
 
 
 class TestCli:
+    @pytest.mark.parametrize(
+        ("args", "config", "live"),
+        [
+            pytest.param(["--search", "X"], {}, True, id="local-x"),
+            pytest.param(["--search", "reddit"], {}, False, id="explicit-scope"),
+            pytest.param([], {"LAST30DAYS_DEFAULT_SEARCH": "reddit"}, False, id="configured-scope"),
+            pytest.param(["--search", "reddit,x"], {"EXCLUDE_SOURCES": " YouTube, X "}, False, id="hard-exclusion"),
+            pytest.param(["--search", "x", "--mock"], {}, False, id="mock"),
+            pytest.param(["--search", "x"], {"LAST30DAYS_X_HOST_LANE": "1"}, False, id="missing-envelope"),
+            pytest.param(["--x-posts", "{envelope}", "--x-handle", SUBJECT], {}, False, id="host-envelope"),
+            pytest.param(["--competitors-list", "peer", "--competitors-plan", "{comparison_plan}"], {},
+                         False, id="comparison-envelopes"),
+            pytest.param(["--plan", "{reddit_plan}"], {}, False, id="host-plan-excludes-x"),
+            pytest.param(["--hiring-signals"], {}, False, id="default-jobs-only"),
+        ],
+    )
+    def test_live_x_diagnostics_follow_cli_scope(self, tmp_path, args, config, live):
+        files = {
+            "envelope": _basic(tmp_path),
+            "reddit_plan": _write(tmp_path, _plan(("reddit",)), "plan.json"),
+        }
+        peer = _write(tmp_path, _envelope([_call("topic", posts=[_row(0)])], topic="peer"), "peer.json")
+        files["comparison_plan"] = _write(
+            tmp_path, {TOPIC: {"x_posts": files["envelope"], "x_handle": SUBJECT}, "peer": {"x_posts": peer}},
+            "competitors.json",
+        )
+        argv = [TOPIC, *(arg.format_map(files) for arg in args)]
+        config = {"AUTH_TOKEN": "test-token", "CT0": "test-ct0", "XQUIK_API_KEY": "test-key", **config}
+        with (
+            mock.patch("lib.bird_x.get_bird_status", return_value={
+                "installed": True, "authenticated": True, "username": None, "can_install": True,
+            }),
+            mock.patch("lib.bird_x.set_credentials"),
+            mock.patch("lib.bird_x.probe_works", return_value=True) as bird_probe,
+            mock.patch("lib.xquik.probe_works", return_value=True) as xquik_probe,
+            mock.patch("lib.xurl_x.is_available", return_value=False) as xurl_status,
+            mock.patch("lib.xurl_x.has_stored_auth", return_value=False),
+        ):
+            rc, _, err = _cli(argv, tmp_path, config=config, run=_fake_run_capturing({}), real_diagnose=True)
+        assert rc == 0, err
+        assert bird_probe.call_count == int(live)
+        assert xquik_probe.call_count == int(live)
+        assert xurl_status.called is live
+
     def test_flag_is_documented_in_argparse_help(self):
         flags = {opt for action in cli.build_parser()._actions for opt in action.option_strings}
         assert "--x-posts" in flags
@@ -1213,6 +1289,29 @@ class TestCli:
         rc, _, err = _cli(["acme vs globex", "--x-posts", path], tmp_path)
         assert rc == 2
         assert "x_posts" in err and "--competitors-plan" in err
+
+    def test_same_day_run_accepts_only_posts_on_the_end_date(self, tmp_path):
+        path = _write(tmp_path, _envelope([_call(posts=[_row(1), _row(2)])]))
+        captured = {}
+        rc, _, err = _cli(
+            [TOPIC, "--days=0", "--as-of", _day(2), "--x-posts", path, "--mock"],
+            tmp_path, run=_fake_run_capturing(captured),
+        )
+        assert rc == 0, err
+        envelope = captured["x_posts"]
+        assert [item["date"] for item in envelope.topic_items] == [_day(2)]
+        assert envelope.counters["out-of-window"] == 1
+
+    def test_same_day_comparison_rejects_an_earlier_entity_envelope(self, tmp_path):
+        window = {"from": FROM, "to": _day(2)}
+        path = _write(tmp_path, _envelope([_call(posts=[_row(1)])], topic="acme", window=window))
+        plan = json.dumps({"acme": {"x_posts": path}})
+        rc, _, err = _cli(
+            ["acme vs globex", "--competitors-plan", plan, "--lookback-days=0", "--as-of", _day(1), "--mock"],
+            tmp_path, run=_fake_run_capturing({}),
+        )
+        assert rc == 2
+        assert "ends before the research window starts" in err
 
     @pytest.mark.parametrize("auto_resolve", [False, True])
     def test_per_entity_x_posts_in_competitors_plan(self, tmp_path, auto_resolve):
@@ -1329,6 +1428,10 @@ class TestCli:
             assert cli._load_last_report_cache(TOPIC, x_envelope_sha256=envelope.sha256) is not None
             assert cli._load_last_report_cache(TOPIC, x_envelope_sha256="0" * 64) is None
             assert cli._load_last_report_cache(TOPIC) is None
+            assert cli._load_last_report_cache(TOPIC, use_cached_envelopes=True) is not None
+            assert cli._load_last_report_cache(
+                TOPIC, x_envelope_sha256="0" * 64, use_cached_envelopes=True,
+            ) is None
             assert cli._write_last_run(TOPIC, report)
             assert cli._load_last_report_cache(TOPIC) is not None
             assert cli._load_last_report_cache(TOPIC, x_envelope_sha256=envelope.sha256) is None

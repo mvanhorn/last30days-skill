@@ -9,7 +9,7 @@ tests pin the second-pass backfill that runs from _finalize_items_by_source().
 import unittest
 from unittest import mock
 
-from lib import schema, youtube_yt
+from lib import normalize, schema, youtube_yt
 
 
 def _item(item_id, **metadata):
@@ -64,6 +64,28 @@ class TestBackfillTranscripts(unittest.TestCase):
         with mock.patch.object(youtube_yt, "fetch_transcripts_parallel") as fetch:
             youtube_yt.backfill_transcripts(items, depth="default")
         fetch.assert_not_called()
+
+    def test_backfill_skips_first_pass_transcripts_without_highlights(self):
+        speech = "The grinder costs nineteen dollars."
+        rows = [
+            {"video_id": "spoken", "transcript_snippet": speech, "transcript_highlights": []},
+            {"video_id": "description", "description": "Written product description."},
+            {"video_id": "blank", "transcript_snippet": "   "},
+            {"video_id": "malformed", "transcript_snippet": {"error": "unavailable"}},
+        ]
+        items = normalize.normalize_source_items(
+            "youtube", [dict(row, date="2026-04-15") for row in rows],
+            "2026-04-01", "2026-04-30",
+        )
+
+        with mock.patch.object(youtube_yt, "fetch_transcripts_parallel", return_value={}) as fetch:
+            youtube_yt.backfill_transcripts(items, depth="deep")
+
+        self.assertEqual(fetch.call_args.args[0], ["description", "blank", "malformed"])
+        self.assertEqual(items[0].metadata["transcript_snippet"], speech)
+        self.assertNotIn("transcript_highlights", items[0].metadata)
+        for item in items[1:]:
+            self.assertNotIn("transcript_snippet", item.metadata)
 
     def test_partial_budget_fetches_only_the_gap(self):
         """One transcript present at default depth (limit 2) -> need is 1."""
@@ -155,3 +177,30 @@ class TestFinalizeWiring(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBackfillBotCheck(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        youtube_yt.reset_transcript_fetch_stats()
+        self.addCleanup(youtube_yt.reset_transcript_fetch_stats)
+
+    def _backfill(self, detail):
+        def fake_parallel(video_ids, **_kwargs):
+            youtube_yt._note_youtube_block(detail)
+            return {vid: None for vid in video_ids}
+
+        items = [_item("vidA"), _item("vidB")]
+        with mock.patch.object(youtube_yt, "fetch_transcripts_parallel", side_effect=fake_parallel):
+            youtube_yt.backfill_transcripts(items, topic="microsoft", depth="default")
+        return youtube_yt.get_transcript_fetch_stats()
+
+    def test_a_bot_check_during_backfill_is_recorded(self):
+        stats = self._backfill("ERROR: Sign in to confirm you're not a bot")
+        self.assertEqual(stats["blocked"], 1)
+
+    def test_a_plain_backfill_failure_records_no_bot_check(self):
+        stats = self._backfill("ERROR: Unable to extract video data")
+        self.assertEqual(stats["blocked"], 0)

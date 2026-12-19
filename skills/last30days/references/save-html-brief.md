@@ -13,10 +13,15 @@ The contract has two modes:
 - For HTML-as-deliverable mode: after you have drafted the synthesis that will go into the HTML, before emitting the final chat response.
 - BEFORE the closing invitation and wait for the user's response.
 - ONLY if the user asked. Do NOT save HTML when the user didn't ask for it.
+- Export `LAST30DAYS_NO_STAR_PROMPT=1` on HTML-export research runs and never attach a star offer to HTML deliverables.
 
 ## How to fire it
 
 ```bash
+SYNTHESIS_FILE=$(mktemp "${TMPDIR:-/tmp}/last30days-synthesis.XXXXXXXX") || exit "$?"
+KEEP_SYNTHESIS=false
+trap 'if [ "$KEEP_SYNTHESIS" = false ]; then rm -f -- "$SYNTHESIS_FILE"; fi' EXIT
+
 # 1. Write your synthesis prose VERBATIM to a temp file. The synthesis is the
 #    "What I learned:" prose label, the bold-lead-in paragraphs with their
 #    inline citations, and the "KEY PATTERNS from the research:" numbered list.
@@ -28,10 +33,7 @@ The contract has two modes:
 #      wrote in chat.
 #    In both modes, do not paraphrase, summarize, or reorder. The HTML must read
 #    identically to the intended report in voice and citations.
-SYNTHESIS_FILE="/tmp/last30days-synthesis-${CLAUDE_SESSION_ID}.md"
-# >| not >: fixed path may already exist on a same-session re-run; a plain >
-# is refused under `set -o noclobber`.
-cat >| "${SYNTHESIS_FILE}" << 'SYNTHESIS_EOF'
+cat >| "${SYNTHESIS_FILE}" << 'SYNTHESIS_EOF' || exit "$?"
 What I learned:
 
 **{First headline}** - {body with [name](url) inline citations}
@@ -63,13 +65,13 @@ SLUG=$(printf '%s\n' "${TOPIC}" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '
 # link refuses existing paths even when another exporter wins the same name.
 HTML_PATH=$(
   HTML_TMP=$(mktemp "${LAST30DAYS_MEMORY_DIR}/.last30days-html.XXXXXXXX") || exit "$?"
-  trap 'rm -f -- "${HTML_TMP}"' EXIT
+  trap 'rm -f -- "$HTML_TMP"' EXIT
   "${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" "${TOPIC}" \
     --emit=html \
     --cached-report \
     --synthesis-file "${SYNTHESIS_FILE}" \
     >| "${HTML_TMP}" || exit "$?"
-  "${LAST30DAYS_PYTHON}" - "${HTML_TMP}" "${LAST30DAYS_MEMORY_DIR}" "${SLUG}" << 'HTML_PATH_PY'
+  "${LAST30DAYS_PYTHON}" -I - "${HTML_TMP}" "${LAST30DAYS_MEMORY_DIR}" "${SLUG}" << 'HTML_PATH_PY'
 from datetime import date
 import os
 from pathlib import Path
@@ -93,10 +95,12 @@ HTML_PATH_PY
 ) || exit "$?"
 #    The cached report preserves hiring scope and comparison targeting.
 
-# 3. Finish with the artifact handoff described below. Do not print the saved
-#    path from the shell block; the chat handoff is the single user-visible
-#    completion message.
+# Retain both assignments for the publishing decision, even across shell calls.
+printf 'HTML_PATH=%q\nSYNTHESIS_FILE=%q\n' "$HTML_PATH" "$SYNTHESIS_FILE" || exit "$?"
+KEEP_SYNTHESIS=true
 ```
+
+Show only the finished HTML path in the chat handoff. Keep the owner-only draft until the access decision so the publisher can use the exact synthesis. If the user opens the local file, chooses Done, cancels, or uses a publisher that reads the HTML directly, remove the draft with `rm -f -- "$SYNTHESIS_FILE"`. Use the exact path from the save command. The tool output carries the saved paths between shell calls, and the chat handoff is the single user-visible completion message.
 
 ## Optional hosted publishing
 
@@ -123,17 +127,21 @@ Before the `ht-ml.app` choice, tell the user that public pages may be crawled or
 
 Agents should discover the current publishing mechanics for the selected service when needed, including by visiting the service site, rather than hard-coding detailed service-specific instructions in chat. For the built-in `ht-ml.app` path, the engine supports `--publish-html`; on the password-protected branch, pass the shared password through `LAST30DAYS_PUBLISH_PASSWORD` rather than command-line arguments.
 
-When the user chooses the built-in `ht-ml.app` path, add `--publish-html` to the same `--emit=html` command. Use `--output "$HTML_PATH"` rather than shell redirection so the engine can write the `.publish.json` companion metadata next to the local HTML file. On the password-protected branch, set `LAST30DAYS_PUBLISH_PASSWORD` in the subprocess environment instead of passing `--publish-password` in the shell command.
+When the user chooses the built-in `ht-ml.app` path, restore the saved `HTML_PATH` and `SYNTHESIS_FILE` assignments if the shell changed. Pass the saved HTML path as `--output "$HTML_PATH"` so the engine can write the `.publish.json` companion metadata next to it. On the password-protected branch, set `LAST30DAYS_PUBLISH_PASSWORD` to a non-empty shared password in the subprocess environment; on the public branch, leave `LAST30DAYS_PUBLISH_PASSWORD` unset. If the draft is missing, stop before calling the engine and explain that the original synthesis is unavailable.
 
 ```bash
-LAST30DAYS_PUBLISH_PASSWORD="${PUBLISH_PASSWORD:-}" \
-"${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" "${TOPIC}" \
-  --emit=html \
-  --cached-report \
-  --synthesis-file "$SYNTHESIS_FILE" \
-  --output "$HTML_PATH" \
-  --publish-html \
-  >/dev/null
+(
+  [ -f "${SYNTHESIS_FILE:-}" ] || { printf '%s\n' 'The original synthesis draft is unavailable.' >&2; exit 1; }
+  trap 'rm -f -- "$SYNTHESIS_FILE"' EXIT
+  LAST30DAYS_PUBLISH_PASSWORD="${LAST30DAYS_PUBLISH_PASSWORD:-${PUBLISH_PASSWORD:-}}" \
+  "${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" "${TOPIC}" \
+    --emit=html \
+    --cached-report \
+    --synthesis-file "$SYNTHESIS_FILE" \
+    --output "$HTML_PATH" \
+    --publish-html \
+    >/dev/null
+)
 ```
 
 The hosted URL appears on stderr as `[last30days] Published HTML to https://...`. Confirm the result with the hosted URL. If the user chose password protection, also repeat the shared password they selected so they can send the URL and password together. The engine writes URL metadata to `<HTML_PATH>.publish.json`. The provider may return an `update_key`; treat it as secret. The engine deliberately does not write the update key to stdout, the HTML artifact, or `.publish.json` companion metadata.
@@ -149,7 +157,7 @@ When HTML is the requested deliverable - whether by `--emit=html`, `--emit:html`
 Respond with a concise handoff that includes the next-step choices:
 
 ```text
-🌐 last30days v{VERSION} · synced {YYYY-MM-DD}
+{the engine's first line, copied verbatim}
 
 📎 Shareable brief saved to <absolute HTML path>
 
@@ -180,14 +188,14 @@ If the user chooses open, open it when the host can safely open local files; oth
 
 The engine's `--emit=html` renderer combines:
 
-- The badge (`🌐 last30days vX.Y.Z · synced YYYY-MM-DD`) at the top
+- The engine's badge line at the top
 - A single inline metadata line (`{date range} · {active sources}`) below the badge
 - Your synthesis verbatim, with prose labels promoted to `<h2>` and bold lead-ins preserved
 - All `[name](url)` citations rendered as `<a>` tags
 - The engine footer (`✅ All agents reported back!` tree) preserved verbatim in monospace
 - A colophon with the topic and a re-run hint
 
-The renderer strips engine-internal noise that doesn't belong in a shareable artifact: the `# last30days vX.Y.Z: TOPIC` debug file header, the model-facing `> Safety note:` blockquote, and the `I'm now an expert on X` invitation block. Data quality warnings (degraded run, thin evidence, etc.) stay in the engine's stderr logs - they never leak into the share-ready file.
+The renderer strips engine-internal noise that doesn't belong in a shareable artifact: the `# last30days vX.Y.Z: TOPIC` debug file header, the model-facing `> Safety note:` blockquote, and the `I'm now an expert on X` invitation block. Raw engine stderr logs stay out of the share-ready file; any partial-coverage notes already live in the synthesis prose.
 
 ## Comparison mode
 
@@ -215,7 +223,7 @@ The engine reuses `~/.config/last30days/last-report.json` when it is still withi
 
 ## Edge cases
 
-- **Topic with shell-special characters** (quotes, ampersands): the temp filename uses a slugified version, but the engine receives the raw topic. The `cat <<'SYNTHESIS_EOF'` quoted heredoc form handles arbitrary content without expansion. Your synthesis text can include any character.
+- **Topic with shell-special characters** (quotes, ampersands): the file name for the finished brief uses a slug, and the engine receives the raw topic. The quoted `SYNTHESIS_EOF` heredoc preserves synthesis text without expanding it. Pick a delimiter that does not occur on a line by itself in the synthesis.
 - **Very long synthesis**: no upper bound. The engine handles long markdown bodies. Just paste verbatim.
 - **Synthesis with images or non-ASCII**: emoji and Unicode pass through. Image tags pass through as raw HTML; the renderer doesn't transform them. If you didn't include images in chat, don't add them here.
 - **No `${LAST30DAYS_MEMORY_DIR}` set**: defaults to `~/Documents/Last30Days/` per the `Configuration` section of `references/runtime.md`.

@@ -155,10 +155,10 @@ def _bullet_count(output: str, heading: str) -> int:
             "creator",
             ["Best Takes", "Top Community Comments", "Stats", "Ranked Evidence Clusters", "Source Coverage"],
             6,
-            # The register's own top_comments budget. It used to read 6 only
-            # because the comments pool was limited to the 6 visible clusters;
-            # the pool now spans every floor-clearing cluster.
-            8,
+            # Every quotable entry the fixture holds (12 comments and the X
+            # and Bluesky posts): the creator budget is the full quote pool,
+            # 40, as the default register's is. exec and dev keep theirs.
+            14,
         ),
     ],
 )
@@ -197,7 +197,11 @@ def test_creator_register_leads_markdown_and_html_with_best_takes():
 
 
 def test_default_register_is_byte_identical_when_omitted(monkeypatch):
-    monkeypatch.setattr(render, "_render_badge", lambda: ["fixed badge", ""])
+    monkeypatch.setattr(
+        render,
+        "_render_badge",
+        lambda topic, range_from, range_to: ["fixed badge", ""],
+    )
     monkeypatch.setattr(render, "_skill_version", lambda: "fixture")
     report = fixture_report()
 
@@ -213,8 +217,16 @@ def test_default_register_is_byte_identical_when_omitted(monkeypatch):
         # wording (no tool-contract override claim), and HN cluster-evidence
         # comment lines carrying the comment's own link, and #706's fenced
         # text footer, and #1082's removal of LAW N framing from model-visible
-        # contract text.
-        "7f59fe51a42de2983cc5ef863c03090f7c73d2a2e5adcea236883f14fe550ef5"
+        # contract text, then moving presentation commands out of the payload,
+        # and Top Community Comments lines naming the platform dot and subreddit,
+        # and job roles reported on their own Stats line, outside the total,
+        # and the quote pool: up to 40 entries in the quote line's own shape
+        # (platform name, `· count`), posts beside comments, each naming its
+        # cluster or thread, chosen and ordered by position in its item
+        # (top comment, then #2), not by like count, and #1449's Stats top
+        # voices filling @handle slots in engagement order, and Best Takes
+        # reading `excerpt` comments across all sources.
+        "1a8fbbb9ee8070f37569fb2276781f25a22fe40d3d5ad5875812d450e3f3290e"
     )
 
 
@@ -252,6 +264,31 @@ def test_last30days_register_round_trips_from_process_env(monkeypatch, tmp_path)
     monkeypatch.setattr(env, "_load_pass", lambda *args, **kwargs: {})
 
     assert env.get_config()["LAST30DAYS_REGISTER"] == "dev"
+
+
+def test_unset_register_defaults_to_none_so_eli5_mode_in_env_applies(monkeypatch, tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("ELI5_MODE=true\n", encoding="utf-8")
+    env_file.chmod(0o600)
+    monkeypatch.setenv("LAST30DAYS_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("LAST30DAYS_REGISTER", raising=False)
+    monkeypatch.delenv("ELI5_MODE", raising=False)
+    monkeypatch.setattr(env, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(env, "CONFIG_FILE", env_file)
+    monkeypatch.setattr(env, "_load_keychain", lambda *args, **kwargs: {})
+    monkeypatch.setattr(env, "_load_pass", lambda *args, **kwargs: {})
+    monkeypatch.setattr(env, "_find_project_env", lambda: None)
+
+    config = env.get_config()
+    args = cli.build_parser().parse_args(["topic"])
+
+    assert config["LAST30DAYS_REGISTER"] is None
+    assert cli._audience_register_for_run(args, config, None).name == "eli5"
+
+    env_file.write_text("ELI5_MODE=true\nLAST30DAYS_REGISTER=default\n", encoding="utf-8")
+    overridden = env.get_config()
+    assert overridden["LAST30DAYS_REGISTER"] == "default"
+    assert cli._audience_register_for_run(args, overridden, None).name == "default"
 
 
 def test_registers_do_not_shape_drill_output():

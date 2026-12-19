@@ -113,6 +113,68 @@ class CliV3Tests(unittest.TestCase):
         self.assertIn("Invalid --plan schema", result.stderr)
         self.assertNotIn("fallback-plan", result.stderr)
 
+    def test_stdin_plan_cache_tracks_content_across_input_forms(self):
+        plan_a = {
+            "intent": "product",
+            "freshness_mode": "balanced_recent",
+            "cluster_mode": "market",
+            "subqueries": [{
+                "label": "primary",
+                "search_query": "espresso grinders",
+                "ranking_query": "Which grinders do people recommend?",
+                "sources": ["grounding"],
+                "weight": 1.0,
+            }],
+        }
+        plan_b = json.loads(json.dumps(plan_a))
+        plan_b["subqueries"][0]["search_query"] = "café grinders"
+
+        def research(**kwargs):
+            report = self.make_report(topic=kwargs["topic"])
+            report.query_plan.subqueries = [
+                schema.SubQuery(**subquery)
+                for subquery in kwargs["external_plan"]["subqueries"]
+            ]
+            return report
+
+        with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
+            synthesis = Path(tmp) / "synthesis.md"
+            synthesis.write_text("# Grinders\nSupported findings.\n", encoding="utf-8")
+            plan_file = Path(tmp) / "plan.json"
+            plan_file.write_text(json.dumps(plan_b), encoding="utf-8")
+            stack.enter_context(mock.patch.dict(os.environ, {"LAST30DAYS_SKIP_PREFLIGHT": "1"}))
+            stack.enter_context(mock.patch.object(cli.env, "get_config", return_value={}))
+            stack.enter_context(mock.patch.object(cli.pipeline, "diagnose", return_value={}))
+            stack.enter_context(mock.patch.object(cli.ui, "ProgressDisplay"))
+            stack.enter_context(mock.patch.object(cli, "_show_runtime_ui"))
+            runner = stack.enter_context(mock.patch.object(cli.pipeline, "run", side_effect=research))
+            renderer = stack.enter_context(mock.patch.object(cli, "_render_save_and_print", return_value=0))
+            cases = [
+                ("-", json.dumps(plan_a), "espresso grinders", 1),
+                ("-", json.dumps(plan_a, indent=2, sort_keys=True), "espresso grinders", 1),
+                ("-", json.dumps(plan_b, ensure_ascii=False), "café grinders", 2),
+                (json.dumps(plan_b), "", "café grinders", 2),
+                (str(plan_file), "", "café grinders", 2),
+            ]
+            for plan_arg, raw, expected_query, expected_calls in cases:
+                with self.subTest(plan=plan_arg, query=expected_query):
+                    argv = [
+                        "last30days.py", "espresso grinders", "--mock",
+                        "--as-of", "2026-03-16", "--emit=html",
+                        "--synthesis-file", str(synthesis), "--plan", plan_arg,
+                    ]
+                    stdin = io.StringIO(raw)
+                    with mock.patch.object(sys, "argv", argv), \
+                         mock.patch.object(sys, "stdin", stdin), \
+                         mock.patch.object(stdin, "read", wraps=stdin.read) as read, \
+                         redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                        rc = cli.main()
+                    self.assertEqual(0, rc)
+                    self.assertEqual(expected_calls, runner.call_count)
+                    report = renderer.call_args.args[1]
+                    self.assertEqual(expected_query, report.query_plan.subqueries[0].search_query)
+                    self.assertEqual(1 if plan_arg == "-" else 0, read.call_count)
+
     def test_parse_search_flag_normalizes_aliases_and_dedupes(self):
         self.assertEqual(
             ["grounding", "reddit", "hackernews"],
@@ -124,6 +186,30 @@ class CliV3Tests(unittest.TestCase):
             ["threads", "pinterest"],
             cli.parse_search_flag("threads, pinterest"),
         )
+
+    def test_unavailable_requested_sources_exit_cleanly(self):
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(sys, "argv", [
+                "last30days.py", "best rust async tools",
+                # local fork: tiktok runs keyless (shortform_oss), so use two
+                # SC-keyed sources to exercise the none-available exit path.
+                "--search", "telegram,threads", "--quick", "--web-backend", "none",
+            ]),
+            mock.patch.object(cli.env, "get_config", return_value={}),
+            mock.patch.object(cli.pipeline, "diagnose", return_value={}),
+            mock.patch.dict(os.environ, {"LAST30DAYS_SKIP_PREFLIGHT": "1"}),
+            redirect_stderr(stderr),
+        ):
+            result = cli.main()
+
+        self.assertEqual(2, result)
+        self.assertIn(
+            "None of the sources in --search can run here: telegram, threads",
+            stderr.getvalue(),
+        )
+        self.assertIn("last30days.py doctor", stderr.getvalue())
+        self.assertNotIn("Traceback", stderr.getvalue())
 
     def test_explicit_threads_search_uses_scrapecreators_key_without_include_sources(self):
         available = cli.pipeline.available_sources(
@@ -626,12 +712,15 @@ class CliV3Tests(unittest.TestCase):
                 cli.ensure_supported_python((3, 9, 6))
         self.assertEqual(1, exc.exception.code)
         message = stderr.getvalue()
-        self.assertIn("last30days v3 requires Python 3.12+", message)
+        self.assertIn("last30days v4 requires Python 3.12+", message)
         self.assertIn("Detected Python 3.9.6", message)
         self.assertIn("python3.12", message)
 
     def test_ensure_supported_python_allows_supported_interpreter(self):
         cli.ensure_supported_python((3, 12, 0))
+
+    def test_import_disables_bytecode_writing(self):
+        self.assertIs(True, cli.sys.dont_write_bytecode)
 
     def test_missing_sources_for_promo_treats_x_as_optional(self):
         self.assertEqual(
@@ -937,7 +1026,6 @@ class CliV3Tests(unittest.TestCase):
         with mock.patch.object(cli.env, "get_config", return_value={}), \
              mock.patch.object(cli.pipeline, "diagnose", return_value=diag), \
              mock.patch.object(cli.pipeline, "run", return_value=report), \
-             mock.patch.object(cli.ui, "show_diagnostic_banner") as banner, \
              mock.patch.object(cli.ui, "ProgressDisplay", return_value=fake_progress) as progress_cls, \
              mock.patch.object(cli, "emit_output", return_value="# rendered"), \
              mock.patch.object(sys, "argv", ["last30days.py", "test", "topic"]):
@@ -946,7 +1034,6 @@ class CliV3Tests(unittest.TestCase):
             with redirect_stdout(stdout), redirect_stderr(stderr):
                 rc = cli.main()
         self.assertEqual(0, rc)
-        banner.assert_not_called()  # Banner moved to post-research
         progress_cls.assert_called_once_with("test topic", show_banner=True)
         fake_progress.start_processing.assert_called_once()
         fake_progress.end_processing.assert_called_once()

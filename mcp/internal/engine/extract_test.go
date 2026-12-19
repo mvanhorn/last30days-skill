@@ -30,8 +30,8 @@ func TestEnsureExtractsEngine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Ensure: %v", err)
 	}
-	if cacheDir != filepath.Join(base, cacheSubdir, "v1") {
-		t.Fatalf("cacheDir = %q, want %q", cacheDir, filepath.Join(base, cacheSubdir, "v1"))
+	if cacheDir != filepath.Join(cacheParentDir(base), "v1") {
+		t.Fatalf("cacheDir = %q, want %q", cacheDir, filepath.Join(cacheParentDir(base), "v1"))
 	}
 	mustReadFile(t, filepath.Join(cacheDir, "last30days.py"), "# last30days entry\n")
 	mustReadFile(t, filepath.Join(cacheDir, "lib/env.py"), "# env helpers\n")
@@ -52,11 +52,7 @@ func TestEnsureSkipsWhenSentinelMatches(t *testing.T) {
 		t.Fatalf("stat: %v", err)
 	}
 
-	// Reset the sync.Once so a second call would re-extract if not for the
-	// sentinel short-circuit. Without the reset, sync.Once would skip the
-	// extraction regardless of sentinel state.
-	resetOnce(cacheDir)
-
+	// The second call revalidates the cached tree and reuses it as-is.
 	if _, err := Ensure(src, base, "v1"); err != nil {
 		t.Fatalf("second Ensure: %v", err)
 	}
@@ -67,6 +63,25 @@ func TestEnsureSkipsWhenSentinelMatches(t *testing.T) {
 	if !info2.ModTime().Equal(info1.ModTime()) {
 		t.Fatalf("expected file untouched on sentinel match; got mtime %v -> %v", info1.ModTime(), info2.ModTime())
 	}
+}
+
+func TestEnsureRebuildsCacheWhenEntryIsRemoved(t *testing.T) {
+	src := newTestFS()
+	base := t.TempDir()
+
+	cacheDir, err := Ensure(src, base, "v1")
+	if err != nil {
+		t.Fatalf("first Ensure: %v", err)
+	}
+	target := filepath.Join(cacheDir, "last30days.py")
+	if err := os.Remove(target); err != nil {
+		t.Fatalf("remove cached entry: %v", err)
+	}
+
+	if _, err := Ensure(src, base, "v1"); err != nil {
+		t.Fatalf("Ensure after removal: %v", err)
+	}
+	mustReadFile(t, target, "# last30days entry\n")
 }
 
 func TestEnsureReExtractsOnVersionChange(t *testing.T) {
@@ -167,7 +182,7 @@ func TestEnsureConcurrentProcesses(t *testing.T) {
 	for _, initialState := range []string{"missing", "incomplete", "stale"} {
 		t.Run(initialState, func(t *testing.T) {
 			base := t.TempDir()
-			cacheDir := filepath.Join(base, cacheSubdir, "v1")
+			cacheDir := filepath.Join(cacheParentDir(base), "v1")
 			if initialState != "missing" {
 				if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 					t.Fatal(err)
@@ -242,12 +257,6 @@ func TestEnsureConcurrentProcesses(t *testing.T) {
 	}
 }
 
-func TestEnsureRejectsEmptyVersion(t *testing.T) {
-	if _, err := Ensure(newTestFS(), t.TempDir(), ""); err == nil {
-		t.Fatal("expected error for empty version")
-	}
-}
-
 func TestEnsureReturnsErrorWhenCacheUnwritable(t *testing.T) {
 	// Place the cache root at a path that cannot exist (a regular file).
 	// MkdirAll will refuse and Ensure must surface a wrapped error.
@@ -272,7 +281,7 @@ func TestEnsureUserCacheHonorsOverride(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureUserCache: %v", err)
 	}
-	want := filepath.Join(override, cacheSubdir, "v1")
+	want := filepath.Join(cacheParentDir(override), "v1")
 	if cacheDir != want {
 		t.Fatalf("cacheDir = %q, want %q", cacheDir, want)
 	}

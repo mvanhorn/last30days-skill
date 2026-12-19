@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import json
 import shutil
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from . import log, subproc
@@ -33,16 +33,12 @@ from .relevance import token_overlap_relevance
 
 CLI_BIN = "arxiv-pp-cli"
 
-# Per-depth result counts.
 DEPTH_CONFIG = {
     "quick": 5,
     "default": 10,
     "deep": 20,
 }
 
-# Recency window for arXiv specifically. Papers do not trend daily; a year keeps
-# the source current (the off-topic 2017 paper still drops) without discarding
-# the genuinely-relevant work from the last few months.
 RECENCY_DAYS = 365
 
 SEARCH_TIMEOUT = 30
@@ -83,12 +79,34 @@ def _clean_phrase(topic: str) -> str:
     return " ".join(topic.replace('"', " ").split())
 
 
-def _build_search_args(topic: str, limit: int, *, quoted: bool = True) -> List[str]:
+def _end_of_day(day: date) -> datetime:
+    return datetime.combine(day, time.max, tzinfo=timezone.utc)
+
+
+def _submitted_date_clause(to_date: str) -> str:
+    end_date = date.fromisoformat(to_date)
+    end = _end_of_day(end_date)
+    anchor = min(_today(), end)
+    lookback = timedelta(days=RECENCY_DAYS + 1) - datetime.resolution
+    earliest = datetime.min.replace(tzinfo=timezone.utc)
+    start = anchor - min(lookback, anchor - earliest)
+    # arXiv interprets an upper minute as HH:MM:00. Query through midnight
+    # so the full final minute reaches the parser, which checks the end date.
+    query_end = end + datetime.resolution if end_date < date.max else end
+    return (
+        f"submittedDate:[{start.year:04d}{start:%m%d%H%M} "
+        f"TO {query_end.year:04d}{query_end:%m%d%H%M}]"
+    )
+
+
+def _build_search_args(
+    topic: str, limit: int, date_clause: str, *, quoted: bool = True,
+) -> List[str]:
     return [
         CLI_BIN,
         "query",
         "--search-query",
-        _build_search_query(topic, quoted=quoted),
+        f"{_build_search_query(topic, quoted=quoted)} AND {date_clause}",
         "--sort-by",
         "relevance",
         "--max-results",
@@ -183,38 +201,35 @@ def search_arxiv(
     to_date: str,
     depth: str = "default",
 ) -> Dict[str, Any]:
-    """Search arXiv via arxiv-pp-cli using a quoted, relevance-sorted query.
+    """Search arXiv by relevance within its recency window ending at to_date.
 
     Returns a dict with a flat ``results`` list of entry dicts. On failure,
     ``results`` is empty and an ``error`` key carries a one-line description.
     """
     if not topic or not topic.strip():
         return {"results": []}
-    # A topic of only quote characters cleans to an empty phrase (all:""),
-    # which is a topic-blind query; bail rather than search for nothing.
     if not _clean_phrase(topic):
         return {"results": []}
     limit = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["default"])
-    cmd = _build_search_args(topic, limit)
+    date_clause = _submitted_date_clause(to_date)
+    cmd = _build_search_args(topic, limit, date_clause)
     _log(f"query '{topic}' (relevance, max={limit})")
     response = _run_cli(cmd, timeout=SEARCH_TIMEOUT)
     _log(f"found {len(response.get('results') or [])} entries")
-    # Retry a clean zero-result phrase match with individually quoted AND terms.
-    # CLI failures, malformed responses, and missing binaries skip the retry.
     if not response.get("error") and not response.get("results"):
-        retry_cmd = _build_search_args(topic, limit, quoted=False)
+        retry_cmd = _build_search_args(topic, limit, date_clause, quoted=False)
         _log(f"quoted phrase matched nothing; retrying unquoted for '{topic}'")
         response = _run_cli(retry_cmd, timeout=SEARCH_TIMEOUT)
         _log(f"unquoted retry found {len(response.get('results') or [])} entries")
     return response
 
 
-def _parse_published(published: Optional[str]) -> Optional[datetime]:
-    """Parse an arXiv ``published`` timestamp (ISO 8601, e.g.
+def _parse_timestamp(timestamp: Optional[str]) -> Optional[datetime]:
+    """Parse an arXiv entry timestamp (ISO 8601, e.g.
     '2026-06-25T17:59:48Z') into an aware datetime. Returns None on failure."""
-    if not published or not isinstance(published, str):
+    if not timestamp or not isinstance(timestamp, str):
         return None
-    text = published.strip().replace("Z", "+00:00")
+    text = timestamp.strip().replace("Z", "+00:00")
     try:
         dt = datetime.fromisoformat(text)
     except ValueError:
@@ -233,7 +248,6 @@ def _alternate_url(entry: Dict[str, Any]) -> str:
                 href = str(link.get("href") or "").strip()
                 if href:
                     return href
-    # Fall back to the abstract URL derived from the entry id.
     entry_id = str(entry.get("id") or "").strip()
     if entry_id.startswith("http"):
         return entry_id
@@ -265,7 +279,7 @@ def parse_arxiv_response(
     hint. Returns dicts ready for ``normalize._normalize_arxiv``.
 
     ``to_date`` (the report window's inclusive end, e.g. from ``--as-of``)
-    anchors the cutoff at that day and drops papers published after it.
+    anchors the cutoff at that day and drops papers published or revised after it.
     """
     raw = response.get("results") if isinstance(response, dict) else None
     if not isinstance(raw, list):
@@ -273,8 +287,9 @@ def parse_arxiv_response(
 
     now = today or _today()
     end_date = date.fromisoformat(to_date) if to_date else None
-    if end_date is not None:
-        now = min(now, datetime.combine(end_date, time.max, tzinfo=timezone.utc))
+    cutoff = _end_of_day(end_date) if end_date is not None else None
+    if cutoff is not None:
+        now = min(now, cutoff)
     items: List[Dict[str, Any]] = []
     for i, entry in enumerate(raw):
         if not isinstance(entry, dict):
@@ -282,16 +297,16 @@ def parse_arxiv_response(
         title = " ".join(str(entry.get("title") or "").split()).strip()
         if not title:
             continue
-        published = _parse_published(entry.get("published") or entry.get("updated"))
+        published = _parse_timestamp(entry.get("published") or entry.get("updated"))
         if published is None:
-            # No usable date -> cannot honor the recency contract; drop.
             continue
         if end_date is not None and published.date() > end_date:
             continue
+        if cutoff is not None:
+            updated = _parse_timestamp(entry.get("updated"))
+            if updated is not None and updated > cutoff:
+                continue
         age_days = (now - published).days
-        # Allow a one-day grace on the future side: a paper announced later in
-        # the same UTC day yields age_days == -1 (timedelta.days floors toward
-        # negative); dropping it as "future" would discard the freshest work.
         if age_days > RECENCY_DAYS or age_days < -1:
             continue
 

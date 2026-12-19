@@ -1,6 +1,6 @@
 {
   "name": "last30days",
-  "version": "3.31.0",
+  "version": "5.0.1",
   "description": "Research any topic across Reddit, X, YouTube, TikTok, Instagram, Hacker News, Polymarket, GitHub, and the web.",
   "author": {
     "name": "Matt Van Horn",
@@ -45,6 +45,8 @@
       "Codex vs Cursor",
       "best travel credit cards"
     ],
-    "brandColor": "#6F42C1"
+    "brandColor": "#6F42C1",
+    "composerIcon": "./assets/icon.svg",
+    "logo": "./assets/icon.svg"
   }
 }

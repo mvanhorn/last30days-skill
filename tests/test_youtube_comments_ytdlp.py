@@ -43,7 +43,7 @@ class TestFetchViaYtdlp(unittest.TestCase):
         result = SubprocResult(returncode=0, stdout=_ytdlp_payload(_RAW), stderr="")
         with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
              mock.patch.object(youtube_yt.subproc, "run_with_timeout", return_value=result):
-            got = youtube_yt._fetch_video_comments_ytdlp("abc123", max_comments=5)
+            got = youtube_yt._ytdlp_comments_result("abc123", max_comments=5)[0]
 
         self.assertEqual(2, len(got))
         self.assertEqual(
@@ -60,20 +60,20 @@ class TestFetchViaYtdlp(unittest.TestCase):
         result = SubprocResult(returncode=0, stdout=_ytdlp_payload(_RAW), stderr="")
         with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
              mock.patch.object(youtube_yt.subproc, "run_with_timeout", return_value=result):
-            got = youtube_yt._fetch_video_comments_ytdlp("abc123", max_comments=1)
+            got = youtube_yt._ytdlp_comments_result("abc123", max_comments=1)[0]
 
         self.assertEqual(1, len(got))
 
     def test_returns_empty_when_ytdlp_not_installed(self):
         with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=False):
-            self.assertEqual([], youtube_yt._fetch_video_comments_ytdlp("abc123"))
+            self.assertEqual([], youtube_yt._ytdlp_comments_result("abc123")[0])
 
     def test_returns_empty_on_ytdlp_failure(self):
         """A non-zero exit is a fetch error, not an empty comment section."""
         result = SubprocResult(returncode=1, stdout="", stderr="boom")
         with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
              mock.patch.object(youtube_yt.subproc, "run_with_timeout", return_value=result):
-            self.assertEqual([], youtube_yt._fetch_video_comments_ytdlp("abc123"))
+            self.assertEqual([], youtube_yt._ytdlp_comments_result("abc123")[0])
 
     def test_command_requests_top_sorted_comments(self):
         """Lock the command: top-sort and the max_comments cap must be present,
@@ -81,13 +81,13 @@ class TestFetchViaYtdlp(unittest.TestCase):
         result = SubprocResult(returncode=0, stdout=_ytdlp_payload(_RAW), stderr="")
         with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
              mock.patch.object(youtube_yt.subproc, "run_with_timeout", return_value=result) as run:
-            youtube_yt._fetch_video_comments_ytdlp("abc123", max_comments=4)
+            youtube_yt._ytdlp_comments_result("abc123", max_comments=4)
 
         cmd = run.call_args.args[0]
         joined = " ".join(cmd)
         self.assertIn("--write-comments", cmd)
         self.assertIn("comment_sort=top", joined)
-        self.assertIn("max_comments=4", joined)
+        self.assertIn("max_comments=6,6,0,0", joined)
         self.assertIn("player_client=android", joined)
         self.assertEqual(cmd.count("--extractor-args"), 1)
         self.assertTrue(any("watch?v=abc123" in a for a in cmd))

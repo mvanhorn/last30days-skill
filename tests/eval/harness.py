@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import argparse
+import contextlib
 import itertools
 import json
+import socket
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -16,7 +19,7 @@ SCRIPTS = ROOT / "skills" / "last30days" / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-from lib import entity_extract, http, pipeline, schema  # noqa: E402
+from lib import entity_extract, fetch_memo, http, pipeline, public_host, schema
 
 FIXTURES_DIR = Path(__file__).with_name("fixtures")
 BASELINE_PATH = Path(__file__).with_name("baseline.json")
@@ -28,12 +31,14 @@ METRIC_NAMES = (
     "determinism",
 )
 ENTITY_OVERLAP_FLOOR = 0.45
+# The address a fixture's listed public host resolves to during replay.
+FIXTURE_PUBLIC_ADDRESS = "93.184.216.34"
 
 
 class _FrozenDateTime(datetime):
     @classmethod
     def now(cls, tz=None):
-        fixed = cls(2026, 7, 10, 12, 0, 0, tzinfo=timezone.utc)
+        fixed = cls(2026, 7, 10, 12, 0, 0, tzinfo=UTC)
         return fixed if tz is not None else fixed.replace(tzinfo=None)
 
 
@@ -65,6 +70,19 @@ def _http_urls(value: Any) -> set[str]:
     return urls
 
 
+def _polymarket_event_urls(request: dict[str, Any], value: Any) -> set[str]:
+    """Polymarket event URLs a Gamma response grounds. Gamma returns each
+    event's slug, not its page URL; the parser builds the URL from the slug."""
+    if not str(request.get("url") or "").startswith("https://gamma-api.polymarket.com/"):
+        return set()
+    events = value.get("events") if isinstance(value, dict) else value
+    return {
+        f"https://polymarket.com/event/{event['slug']}"
+        for event in events or []
+        if isinstance(event, dict) and event.get("slug")
+    }
+
+
 def load_fixtures(root: Path = FIXTURES_DIR) -> list[EvalFixture]:
     fixtures: list[EvalFixture] = []
     for manifest_path in sorted(root.glob("*/manifest.json")):
@@ -72,7 +90,9 @@ def load_fixtures(root: Path = FIXTURES_DIR) -> list[EvalFixture]:
         http_payload = json.loads((manifest_path.parent / "http.json").read_text(encoding="utf-8"))
         input_urls: set[str] = set()
         for exchange in http_payload.get("exchanges") or []:
-            input_urls.update(_http_urls((exchange.get("response") or {}).get("value")))
+            value = (exchange.get("response") or {}).get("value")
+            input_urls.update(_http_urls(value))
+            input_urls.update(_polymarket_event_urls(exchange.get("request") or {}, value))
         for exchange in http_payload.get("source_exchanges") or []:
             input_urls.update(_http_urls(exchange.get("value")))
         fixtures.append(
@@ -86,10 +106,76 @@ def load_fixtures(root: Path = FIXTURES_DIR) -> list[EvalFixture]:
     return fixtures
 
 
+@contextlib.contextmanager
+def _fixture_dns(public_hosts: list[str]):
+    """Resolve only the fixture's listed hosts, each to one public address.
+
+    Lanes that fetch from a site named in remote content check that the name
+    resolves to public addresses before fetching. Replay never reaches the
+    network, so the fixture names which hosts are public; every other name
+    fails to resolve and the check still refuses it.
+    """
+    if not public_hosts:
+        yield
+        return
+    known = {host.lower() for host in public_hosts}
+
+    def getaddrinfo(name, *_args, **_kwargs):
+        if str(name).lower() not in known:
+            raise socket.gaierror(f"{name} is not a fixture host")
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (FIXTURE_PUBLIC_ADDRESS, 0))]
+
+    public_host.resolves_public.cache_clear()
+    try:
+        with mock.patch.object(public_host.socket, "getaddrinfo", getaddrinfo):
+            yield
+    finally:
+        public_host.resolves_public.cache_clear()
+
+
+def _resolve_person(
+    fixture: EvalFixture, config: dict[str, Any],
+) -> tuple[str | None, str | None]:
+    """Run the CLI's person resolve step for a person-run fixture.
+
+    The manifest's ``person`` object carries the person flags (``employer``,
+    ``linkedin``, ``linkedin_candidate``, ``email``, and ``person: true`` for
+    a name-only person topic). The resolved context joins ``config`` as the
+    CLI's does; the returned (x_handle, github_user) are the handles the step
+    derived from the person's own links. A fixture without ``person`` is not
+    a person run: nothing changes and both handles are None.
+    """
+    flags = fixture.manifest.get("person")
+    if not flags:
+        return None, None
+    import last30days as cli
+
+    args = argparse.Namespace(
+        employer=flags.get("employer"),
+        linkedin=flags.get("linkedin"),
+        linkedin_candidate=flags.get("linkedin_candidate"),
+        person=flags.get("person") is True,
+        email=flags.get("email"),
+        mock=False,
+        x_handle=None,
+        github_user=None,
+        no_x_handle=None,
+    )
+    ctx = cli._person_resolve_step(
+        args, fixture.manifest["topic"], config, list(fixture.manifest["fixture_sources"]),
+    )
+    if ctx is not None:
+        config["_person"] = ctx
+    return args.x_handle, args.github_user
+
+
 def _run_once(fixture: EvalFixture) -> schema.Report:
     manifest = fixture.manifest
     config = dict(manifest.get("config") or {})
     network_error = AssertionError(f"Network attempted while replaying {fixture.name}")
+    # Each replay is one command: a fetch memoized by an earlier run in this
+    # process would leave its recorded exchanges unused.
+    fetch_memo.reset()
     with mock.patch.object(pipeline, "datetime", _FrozenDateTime), \
          mock.patch.object(schema, "datetime", _FrozenDateTime), \
          mock.patch.object(
@@ -98,13 +184,17 @@ def _run_once(fixture: EvalFixture) -> schema.Report:
              return_value=list(manifest["fixture_sources"]),
          ), \
          mock.patch.object(http.urllib.request, "urlopen", side_effect=network_error), \
+         _fixture_dns(list(manifest.get("public_hosts") or [])), \
          http.replaying_requests(fixture.path):
+        x_handle, github_user = _resolve_person(fixture, config)
         return pipeline.run(
             topic=manifest["topic"],
             config=config,
             depth=manifest.get("depth", "quick"),
             requested_sources=list(manifest["fixture_sources"]),
             mock=False,
+            x_handle=x_handle,
+            github_user=github_user,
             web_backend=manifest.get("web_backend", "none"),
             external_plan=manifest["plan"],
             lookback_days=int(manifest.get("lookback_days", 30)),
@@ -223,7 +313,7 @@ def baseline_failures(
     ]
 
 
-def per_fixture_failures(results: list["EvalResult"]) -> list[str]:
+def per_fixture_failures(results: list[EvalResult]) -> list[str]:
     """Enforce per-fixture floors so one broken archetype cannot hide in the
     cross-fixture average (a total clustering failure on breaking-event scores
     0.0 but averages to 0.857 across seven fixtures)."""

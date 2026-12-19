@@ -111,7 +111,7 @@ USD_CALENDAR = {
             tier=1,
             top=True,
         ),
-        _calendar_row("inflation", "CPI Inflation", "2026-11-12T13:30:00", tier=1),
+        _calendar_row("inflation", "CPI Inflation", "2026-10-29T13:30:00", tier=1),
         _calendar_row(
             "initial_jobless_claims", "Initial Jobless Claims", "2026-10-22T12:30:00"
         ),
@@ -262,6 +262,13 @@ def test_usd_runs_without_a_key(monkeypatch):
     assert all("X-API-Key" not in headers for _, headers in api.calls)
 
 
+def test_usd_stays_keyless_with_configured_key(monkeypatch):
+    api = _install(monkeypatch, FakeApi())
+    _search("USD", api_key="dummy-key")
+    assert len(api.calls) == 2
+    assert all("X-API-Key" not in headers for _, headers in api.calls)
+
+
 def test_non_usd_without_a_key_is_skipped_without_a_request(monkeypatch):
     api = _install(monkeypatch, FakeApi())
     result = _search("EUR/USD outlook")
@@ -298,7 +305,7 @@ def test_calendar_supplies_tiers_and_the_next_release(monkeypatch):
     inflation = next(r for r in result["releases"] if r["indicator"] == "inflation")
     assert inflation["_tier"] == 1
     assert inflation["_next_release"]["announcement_datetime"] == _epoch(
-        "2026-11-12T13:30:00"
+        "2026-10-29T13:30:00"
     )
     upcoming = {row["release"] for row in result["upcoming"]}
     assert upcoming == {
@@ -307,6 +314,15 @@ def test_calendar_supplies_tiers_and_the_next_release(monkeypatch):
         "initial_jobless_claims",
         "retail_sales",
     }
+
+
+@pytest.mark.parametrize("when", ["2026-10-30T00:00:00", "2026-11-12T13:30:00"])
+def test_calendar_rejects_events_beyond_day_fourteen(monkeypatch, when):
+    calendar = {"data": [_calendar_row("inflation", "CPI Inflation", when, tier=1)]}
+    _install(monkeypatch, FakeApi({"usd": (USD_LATEST, calendar)}))
+    result = _search("US inflation")
+    assert result["upcoming"] == []
+    assert all(row["_next_release"] is None for row in result["releases"])
 
 
 def test_historical_window_has_no_upcoming_list(monkeypatch):
@@ -468,7 +484,7 @@ def _same_url_payloads():
 
 
 def test_events_sharing_a_url_stay_distinct_through_fusion(monkeypatch):
-    from lib import fusion
+    from lib import dedupe, fusion
 
     _install(monkeypatch, FakeApi(_same_url_payloads()))
     items = fxmacrodata.parse_fxmacrodata_response(
@@ -482,6 +498,7 @@ def test_events_sharing_a_url_stay_distinct_through_fusion(monkeypatch):
 
     normalized = normalize.normalize_source_items("fxmacrodata", items, FROM, TO)
     assert len(normalized) == 5
+    assert len(dedupe.dedupe_items(normalized + normalized)) == 5
     assert len(fusion.collapse_duplicate_urls(list(normalized))) == 5
 
     fused = fusion.weighted_rrf(
@@ -522,14 +539,14 @@ def _plan(sources):
 
 def test_opted_in_source_joins_a_plan_that_omits_it():
     plan = _plan(["reddit"])
-    pipeline._ensure_fxmacrodata_in_plan(plan, ["reddit", "fxmacrodata"])
+    pipeline._ensure_opt_in_source_in_plan(plan, ["reddit", "fxmacrodata"], "fxmacrodata")
     assert "fxmacrodata" in plan.subqueries[0].sources
     assert "fxmacrodata" in plan.source_weights
 
 
 def test_inactive_source_is_not_added_to_a_plan():
     plan = _plan(["reddit"])
-    pipeline._ensure_fxmacrodata_in_plan(plan, ["reddit"])
+    pipeline._ensure_opt_in_source_in_plan(plan, ["reddit"], "fxmacrodata")
     assert plan.subqueries[0].sources == ["reddit"]
 
 

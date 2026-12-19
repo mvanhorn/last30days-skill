@@ -5,6 +5,9 @@ engagement metrics (views, likes, comments), and fetch video transcripts.
 
 Requires SCRAPECREATORS_API_KEY in config. 100 free API calls, then PAYG.
 API docs: https://scrapecreators.com/docs
+
+When the key is missing or ScrapeCreators returns 402, search_and_enrich
+falls back to web discovery + yt-dlp (lib.shortform_oss).
 """
 
 import json
@@ -18,13 +21,21 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Set
 from urllib.parse import urlsplit
 
-from . import dates, http, log
+from . import dates, health, http, log
+from .captions import limit_words, prepare_shortform_captions, transcript_text
+from .normalize import select_text_comments
 from .query import infer_query_intent
 from .relevance import token_overlap_relevance as _compute_relevance
 
 SCRAPECREATORS_BASE = "https://api.scrapecreators.com"
 
-# Depth configurations: how many results to fetch / captions to extract
+
+def _sc_base() -> str:
+    if SCRAPECREATORS_BASE != "https://api.scrapecreators.com":
+        return SCRAPECREATORS_BASE
+    from . import env
+    return env.get_scrapecreators_base_url()
+
 DEPTH_CONFIG = {
     "quick":   {"results_per_page": 10, "max_captions": 3},
     "default": {"results_per_page": 20, "max_captions": 5},
@@ -40,9 +51,10 @@ GOOGLE_FALLBACK_BUDGETS = {
     "deep": (3, 27),
 }
 
-# Max words to keep from each caption
 CAPTION_MAX_WORDS = 500
 RESEARCH_TIMEOUT = "Instagram research timed out or was cancelled; returning collected reels"
+CREATOR_FEED_TIMEOUT = "Instagram creator feed timed out or was cancelled"
+CREATOR_FEED_KEY_REQUIRED = "Instagram creator feeds require a direct SCRAPECREATORS_API_KEY"
 
 # Default transcript fetch timeout (seconds). SC's
 # /v2/instagram/media/transcript regularly takes >15s on real workloads,
@@ -127,7 +139,7 @@ def _get_reels_search(
     cancel: threading.Event | None,
 ) -> dict[str, Any]:
     return http.get(
-        f"{SCRAPECREATORS_BASE}/v2/instagram/reels/search",
+        f"{_sc_base()}/v2/instagram/reels/search",
         params={"query": query},
         headers=http.scrapecreators_headers(token),
         retries=2,
@@ -149,14 +161,12 @@ def expand_instagram_queries(topic: str, depth: str) -> List[str]:
     core = _extract_core_subject(topic)
     queries = [core]
 
-    # Include cleaned original topic as variant if different from core
     original_clean = topic.strip().rstrip('?!.')
     if core.lower() != original_clean.lower() and len(original_clean.split()) <= 8:
         queries.append(original_clean)
 
     qtype = infer_query_intent(topic)
 
-    # Intent-specific Instagram content-type variants
     if qtype == "breaking_news":
         queries.append(f"{core} reaction OR edit")
     elif qtype == "opinion":
@@ -170,11 +180,9 @@ def expand_instagram_queries(topic: str, depth: str) -> List[str]:
     else:
         queries.append(f"{core} reaction OR edit")
 
-    # Deep depth: add viral content variant
     if depth == "deep":
         queries.append(f"{core} viral OR trending OR reel")
 
-    # Cap by depth budget
     caps = {"quick": 1, "default": 2, "deep": 3}
     cap = caps.get(depth, 2)
     return queries[:cap]
@@ -207,29 +215,8 @@ def _parse_date(item: Dict[str, Any]) -> Optional[str]:
     Handles taken_at as ISO string (e.g. "2026-02-26T16:00:00.000Z")
     or unix timestamp.
     """
-    ts = item.get("taken_at")
-    if not ts:
-        return None
-
-    # Try ISO string first (ScrapeCreators reels/search returns this)
-    if isinstance(ts, str):
-        try:
-            # Handle "2026-02-26T16:00:00.000Z" format
-            dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-            return dt.strftime("%Y-%m-%d")
-        except (ValueError, TypeError):
-            pass
-        # Try just the date portion
-        if len(ts) >= 10:
-            return ts[:10]
-
-    # Fall back to unix timestamp
-    try:
-        return dates.timestamp_to_date(int(ts))
-    except (ValueError, TypeError):
-        pass
-
-    return None
+    published = dates.parse_date(item.get("taken_at"))
+    return published.date().isoformat() if published else None
 
 
 def _extract_hashtags(caption_text: str) -> List[str]:
@@ -246,7 +233,6 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
         if not isinstance(raw, dict):
             continue
 
-        # Extract reel ID and shortcode
         reel_pk = str(raw.get("id", raw.get("pk", "")))
         shortcode = raw.get("shortcode", raw.get("code", ""))
 
@@ -259,8 +245,14 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
         else:
             text = raw.get("desc", raw.get("text", ""))
 
-        # Engagement metrics
-        play_count = raw.get("video_play_count") or raw.get("video_view_count") or raw.get("play_count") or 0
+        play_count = next(
+            (
+                raw[k]
+                for k in ("video_play_count", "video_view_count", "play_count")
+                if raw.get(k) is not None
+            ),
+            None,
+        )
         like_count = raw.get("like_count") or 0
         comment_count = raw.get("comment_count") or 0
 
@@ -273,19 +265,14 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
         else:
             author_name = ""
 
-        # Duration
         duration = raw.get("video_duration")
 
-        # Date
         date_str = _parse_date(raw)
 
-        # Hashtags from caption text
         hashtags = _extract_hashtags(text)
 
-        # Compute relevance with hashtag boost
         relevance = _compute_relevance(core_topic, text, hashtags)
 
-        # Build URL -- prefer API-provided url, fallback to shortcode
         url = raw.get("url", "")
         if not url and shortcode:
             url = f"https://www.instagram.com/reel/{shortcode}"
@@ -305,7 +292,7 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
             "duration": duration,
             "relevance": relevance,
             "why_relevant": f"Instagram: {text[:60]}" if text else f"Instagram: {core_topic}",
-            "caption_snippet": "",  # populated by fetch_captions
+            "caption_snippet": "",
         })
     return items
 
@@ -329,7 +316,7 @@ def _user_reels(
     if _budget_expired(deadline, cancel):
         return []
     _log(f"User reels: @{handle}")
-    reels_url = f"{SCRAPECREATORS_BASE}/v1/instagram/user/reels"
+    reels_url = f"{_sc_base()}/v1/instagram/user/reels"
     try:
         data = http.get(
             reels_url,
@@ -353,6 +340,123 @@ def _user_reels(
         else item
         for item in raw_items
     ]
+
+
+def _feed_count(value: Any) -> int | None:
+    """Instagram can hide a count or send it as a decimal string."""
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,20}", value):
+        value = int(value)
+    return value if type(value) is int and value >= 0 else None
+
+
+def _parse_creator_post(raw: Any, topic: str, from_date: str, to_date: str) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    code = raw.get("code") or raw.get("shortcode")
+    if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", code):
+        return None
+    kind = {"1": "photo", "2": "video", "8": "carousel"}.get(str(raw.get("media_type")))
+    published = dates.parse_date(raw.get("taken_at"))
+    if not kind or not published:
+        return None
+    day = published.date().isoformat()
+    if not from_date <= day <= to_date:
+        return None
+    if kind == "video" and raw.get("product_type") == "clips":
+        kind = "reel"
+    path = "reel" if kind == "reel" else "p"
+    caption = raw.get("caption")
+    if isinstance(caption, dict):
+        caption = caption.get("text")
+    row = dict(raw, id=code, taken_at=day, url=f"https://www.instagram.com/{path}/{code}/",
+               caption=caption if isinstance(caption, str) else "")
+    item = _parse_items([row], topic)[0]
+    item["instagram_media_type"] = kind
+    item["engagement"] = {
+        "likes": _feed_count(raw.get("like_count")),
+        "comments": _feed_count(raw.get("comment_count")),
+        "views": _feed_count(item["engagement"]["views"]) if kind in {"video", "reel"} else None,
+    }
+    if kind == "carousel":
+        slides = _feed_count(raw.get("carousel_media_count"))
+        if slides:
+            item["carousel_media_count"] = slides
+    return item
+
+
+def _creator_feed_failure(exc: Exception) -> tuple[str, str]:
+    if isinstance(exc, http.HTTPError) and exc.status_code in (403, 404):
+        # These documented responses describe the requested profile, not the API key.
+        expected = "Profile is age restricted" if exc.status_code == 403 else "Profile is private"
+        try:
+            body = json.loads(exc.body or "{}")
+        except ValueError:
+            body = None
+        if isinstance(body, dict) and body.get("message") == expected:
+            return health.UNREACHABLE, expected
+    state = getattr(exc, "outcome_state", None) or http.classify_failure(message=str(exc))
+    return state, state
+
+
+def creator_feed_available(token: str | None) -> bool:
+    from . import env
+
+    # The metered proxy serves user/reels but does not list user/posts.
+    return bool(token and token != env.PROXY_SENTINEL)
+
+
+def search_creator_feed(
+    topic: str, handles: List[str], from_date: str, to_date: str, depth: str, token: str | None,
+    *, deadline: float | None = None, cancel: threading.Event | None = None,
+) -> dict[str, Any]:
+    """Read one feed page per named account and transcribe only eligible videos."""
+    if not creator_feed_available(token):
+        return {"items": [], "_error_state": health.SKIPPED_UNCONFIGURED,
+                "error": CREATOR_FEED_KEY_REQUIRED}
+    core_topic = _extract_core_subject(topic)
+    posts = {}
+    failures = []
+    for handle in dict.fromkeys(h.strip().lstrip("@").lower() for h in handles if h.strip()):
+        if _budget_expired(deadline, cancel):
+            break
+        try:
+            page = http.get(
+                f"{_sc_base()}/v2/instagram/user/posts", params={"handle": handle},
+                headers=http.scrapecreators_headers(token), retries=1, **_request_options(30, deadline, cancel),
+            )
+        except Exception as exc:
+            state, detail = _creator_feed_failure(exc)
+            if isinstance(exc, http.HTTPError) and exc.status_code in (401, 402, 429):
+                return {
+                    "items": list(posts.values()), "_error_state": health.PARTIAL if posts else state,
+                    "error": f"Instagram creator feed stopped at @{handle} ({detail})",
+                    "_skip_comment_enrichment": True,
+                }
+            failures.append((state, f"@{handle} ({detail})"))
+            continue
+        if not isinstance(page, dict) or page.get("success") is False or not isinstance(page.get("items"), list):
+            failures.append((health.SCHEMA_DRIFT, f"@{handle} (unrecognized feed response)"))
+            continue
+        for raw in page["items"]:
+            item = _parse_creator_post(raw, core_topic, from_date, to_date)
+            if item is not None:
+                posts.setdefault(item["video_id"], item)
+
+    items = list(posts.values())
+    videos = [item for item in items if item["instagram_media_type"] in {"video", "reel"}]
+    if videos and not _budget_expired(deadline, cancel):
+        videos.sort(key=lambda item: item["engagement"]["views"] or 0, reverse=True)
+        captions = fetch_captions(videos, token, depth, deadline=deadline, cancel=cancel)
+        for item in videos:
+            item["caption_snippet"] = captions.get(item["video_id"], "")
+    if _budget_expired(deadline, cancel):
+        return {"items": items, "_error_state": health.PARTIAL if items else health.TIMEOUT,
+                "error": CREATOR_FEED_TIMEOUT}
+    if failures:
+        state = min(failures, key=lambda failure: health.FAILURE_SPECIFICITY.get(failure[0], 9))[0]
+        return {"items": items, "_error_state": health.PARTIAL if items else state,
+                "error": "Instagram creator feed unavailable for " + ", ".join(detail for _, detail in failures)}
+    return {"items": items}
 
 
 def _normalize_google_post(
@@ -385,7 +489,14 @@ def _normalize_google_post(
         "url": url,
         "caption": caption or "",
         "taken_at": media.get("taken_at_timestamp") or media.get("created_at"),
-        "video_play_count": media.get("video_play_count") or 0,
+        "video_play_count": next(
+            (
+                media[k]
+                for k in ("video_play_count", "video_view_count", "play_count")
+                if media.get(k) is not None
+            ),
+            None,
+        ),
         "like_count": likes or 0,
         "comment_count": comments or 0,
         "owner": media.get("owner") or media.get("user") or {},
@@ -403,6 +514,7 @@ def _google_reel_fallback(
     *,
     deadline: float | None = None,
     cancel: threading.Event | None = None,
+    error_out: list[tuple[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
     """Discover Instagram reels through Google and fetch their post details."""
     if budget is None:
@@ -427,21 +539,36 @@ def _google_reel_fallback(
             break
         budget["pages"] -= 1
         try:
-            data = http.get(
-                f"{SCRAPECREATORS_BASE}/v1/google/search",
-                params={
-                    "query": (
-                        f"site:instagram.com/reel {topic} "
-                        f"after:{from_date} before:{end_exclusive}"
-                    ),
-                    "page": page,
-                },
-                headers=headers,
-                retries=1,
-                **_request_options(30, deadline, cancel),
-            )
+            # A 404 here means the search found nothing. Mark it an expected
+            # miss so the pipeline's failure sink doesn't brand the source
+            # with a swallowed 404 once the adapter reports a clean result.
+            with http.expected_misses(404):
+                data = http.get(
+                    f"{_sc_base()}/v1/google/search",
+                    params={
+                        "query": (
+                            f"site:instagram.com/reel {topic} "
+                            f"after:{from_date} before:{end_exclusive}"
+                        ),
+                        "page": page,
+                    },
+                    headers=headers,
+                    retries=1,
+                    **_request_options(30, deadline, cancel),
+                )
         except Exception as e:
-            _log(f"Google Instagram fallback search failed on page {page}: {e}")
+            if isinstance(e, http.HTTPError) and e.status_code == 404:
+                _log(f"Google Instagram discovery fallback found no reels on page {page}")
+                break
+            detail = f"Google Instagram discovery fallback failed on page {page}: {e}"
+            # The transport already captured this same exception. Add stage
+            # context in place without losing its HTTP status or outcome type.
+            if isinstance(e, http.HTTPError):
+                e.args = (detail,)
+            if error_out is not None:
+                state = getattr(e, "outcome_state", None) or http.classify_failure(message=str(e))
+                error_out.append((detail, state))
+            _log(detail)
             break
         if not isinstance(data, dict):
             _log(f"Google Instagram fallback returned invalid data on page {page}")
@@ -495,7 +622,7 @@ def _google_reel_fallback(
             return None
         try:
             payload = http.get(
-                f"{SCRAPECREATORS_BASE}/v1/instagram/post",
+                f"{_sc_base()}/v1/instagram/post",
                 params={"url": url},
                 headers=headers,
                 retries=1,
@@ -536,6 +663,14 @@ def _google_reel_fallback(
         if reel:
             reels.append(reel)
     return reels
+
+
+def _search_error(error: Exception) -> dict[str, Any]:
+    return {
+        "items": [],
+        "error": f"{type(error).__name__}: {error}",
+        "_error_state": getattr(error, "outcome_state", None) or http.classify_failure(message=str(error)),
+    }
 
 
 def search_instagram(
@@ -599,7 +734,7 @@ def search_instagram(
                         data = {"reels": []}
                     else:
                         _log(f"IG search retry failed: {retry_e}")
-                        return {"items": [], "error": f"{type(retry_e).__name__}: {retry_e}"}
+                        return _search_error(retry_e)
             elif getattr(e, "status_code", None) == 404:
                 # Only the documented no-results payload is a clean miss. Other
                 # 404s remain errors if the independent Google fallback is empty.
@@ -610,16 +745,16 @@ def search_instagram(
                 data = {"reels": []}
             else:
                 _log(f"ScrapeCreators error: {e}")
-                return {"items": [], "error": f"{type(e).__name__}: {e}"}
+                return _search_error(e)
         except Exception as e:
             _log(f"ScrapeCreators error: {e}")
-            return {"items": [], "error": f"{type(e).__name__}: {e}"}
+            return _search_error(e)
         reels_failures[:] = [f for f in reels_failures if f not in superseded_failures]
 
-    # Items are in the 'reels' array (ScrapeCreators v2 response)
     raw_items = data.get("reels") or data.get("items") or data.get("data") or []
 
     used_google_fallback = not raw_items
+    fallback_errors: list[tuple[str, str]] = []
     if used_google_fallback:
         if primary_error:
             _log("IG reels search returned 404; trying Google Search fallback")
@@ -629,20 +764,27 @@ def search_instagram(
             core_topic, depth, token, from_date, to_date,
             _fallback_budget, _fallback_cache,
             deadline=deadline, cancel=cancel,
+            error_out=fallback_errors,
         )
 
     if not raw_items and primary_error and not _budget_expired(deadline, cancel):
         _log(f"Google Instagram fallback returned no reels: {primary_error}")
-        return {"items": [], "error": f"{type(primary_error).__name__}: {primary_error}"}
+        detail = f"{type(primary_error).__name__}: {primary_error}"
+        if fallback_errors:
+            detail += f"; {fallback_errors[0][0]}"
+        states = [primary_error.outcome_state, *(state for _, state in fallback_errors)]
+        return {"items": [], "error": detail,
+                "_error_state": min(states, key=lambda state: health.FAILURE_SPECIFICITY.get(state, 9))}
 
-    # Limit to configured count
     raw_items = raw_items[:config["results_per_page"]]
 
-    # Parse items
     items = _parse_items(raw_items, core_topic)
 
-    # Hard date filter
-    in_range = [i for i in items if i["date"] and from_date <= i["date"] <= to_date]
+    # Google discovery requires a verified date. Keyword hits may stay undated.
+    in_range = [
+        item for item in items
+        if (from_date <= item["date"] <= to_date if item["date"] else not used_google_fallback)
+    ]
     out_of_range = len(items) - len(in_range)
     if used_google_fallback:
         items = in_range
@@ -655,12 +797,14 @@ def search_instagram(
     else:
         _log(f"No reels within date range, keeping all {len(items)}")
 
-    # Sort by views descending
-    items.sort(key=lambda x: x["engagement"]["views"], reverse=True)
+    items.sort(key=lambda x: x.get("engagement", {}).get("views") or 0, reverse=True)
 
     _log(f"Found {len(items)} Instagram reels")
     if _budget_expired(deadline, cancel):
         return {"items": items, "error": RESEARCH_TIMEOUT}
+    if not items and fallback_errors:
+        detail, state = fallback_errors[0]
+        return {"items": [], "error": detail, "_error_state": state, "_discovery_only_error": True}
     return {"items": items}
 
 
@@ -704,20 +848,8 @@ def fetch_captions(
     top_items = video_items[:max_captions]
     _log(f"Enriching captions for {len(top_items)} reels")
 
-    captions = {}
-
-    # First pass: use text field as caption (always available, free)
-    for item in top_items:
-        vid = item["video_id"]
-        text = item.get("text", "")
-        if text:
-            words = text.split()
-            if len(words) > CAPTION_MAX_WORDS:
-                text = ' '.join(words[:CAPTION_MAX_WORDS]) + '...'
-            captions[vid] = text
-
-    # Second pass: try to get spoken-word transcripts (1 credit each)
-    for item in top_items:
+    captions, pending = prepare_shortform_captions(top_items, CAPTION_MAX_WORDS)
+    for item in pending:
         if _budget_expired(deadline, cancel):
             break
         vid = item["video_id"]
@@ -730,7 +862,7 @@ def fetch_captions(
             # poison the entire source outcome (#829).
             with http.capture_failures() as _tf:
                 data = http.get(
-                    f"{SCRAPECREATORS_BASE}/v2/instagram/media/transcript",
+                    f"{_sc_base()}/v2/instagram/media/transcript",
                     params={"url": url},
                     headers=http.scrapecreators_headers(token),
                     retries=1,
@@ -738,15 +870,17 @@ def fetch_captions(
                 )
             transcripts = data.get("transcripts") or []
             if transcripts and isinstance(transcripts, list):
-                transcript_text = " ".join(
-                    t.get("text", "") for t in transcripts
-                    if isinstance(t, dict) and t.get("text")
+                parts = (
+                    transcript_text(media.get("text"))
+                    or transcript_text(media.get("transcript_with_timestamp"))
+                    for media in transcripts if isinstance(media, dict)
                 )
-                if transcript_text:
-                    words = transcript_text.split()
-                    if len(words) > CAPTION_MAX_WORDS:
-                        transcript_text = ' '.join(words[:CAPTION_MAX_WORDS]) + '...'
-                    captions[vid] = transcript_text
+                spoken = " ".join(part for part in parts if part)
+                if spoken:
+                    spoken = limit_words(spoken, CAPTION_MAX_WORDS)
+                    captions[vid] = spoken
+                    item["caption_snippet"] = spoken
+                    item["caption_is_transcript"] = True
         except Exception as e:
             _log(f"Transcript fetch failed for {vid}: {e}")
 
@@ -762,6 +896,7 @@ def search_and_enrich(
     depth: str = "default",
     token: str = None,
     ig_creators: List[str] | None = None,
+    config: Dict[str, Any] | None = None,
     *,
     deadline: float | None = None,
     cancel: threading.Event | None = None,
@@ -770,6 +905,7 @@ def search_and_enrich(
 
     Uses expand_instagram_queries() to generate multiple search queries,
     runs ScrapeCreators for each, and merges/deduplicates results by video ID.
+    Falls back to keyless web discovery + yt-dlp when the key is missing or 402s.
 
     Args:
         topic: Search topic (raw topic, not planner's narrowed query)
@@ -778,16 +914,21 @@ def search_and_enrich(
         depth: 'quick', 'default', or 'deep'
         token: ScrapeCreators API key
         ig_creators: Optional list of Instagram creator handles to fetch reels from
+        config: Optional env config (discovery keys for the OSS fallback)
+        deadline: Shared monotonic deadline for search and enrichment
+        cancel: Optional research cancellation event
 
     Returns:
         Dict with 'items' list. Each item has a 'caption_snippet' field.
     """
+    from . import shortform_oss
+
     core_topic = _extract_core_subject(topic)
     seen_ids: Set[str] = set()
     items: List[Dict[str, Any]] = []
     last_error = None
+    query_errors: list[tuple[str, str]] = []
 
-    # Step 0: Creator reels (high-signal, runs first)
     if ig_creators and token:
         for creator in ig_creators:
             if _budget_expired(deadline, cancel):
@@ -800,52 +941,77 @@ def search_and_enrich(
                     seen_ids.add(vid)
                     items.append(item)
 
-    # Step 1: Multi-query keyword search — run ScrapeCreators for each expanded query
-    queries = expand_instagram_queries(topic, depth)
-    fallback_pages, fallback_posts = GOOGLE_FALLBACK_BUDGETS.get(
-        depth, GOOGLE_FALLBACK_BUDGETS["default"]
-    )
-    fallback_cache: dict[str, dict[str, Any]] = {}
-    for index, q in enumerate(queries):
-        if _budget_expired(deadline, cancel):
-            break
-        query_count = len(queries)
-        query_budget = {
-            "pages": fallback_pages // query_count
-            + (1 if index < fallback_pages % query_count else 0),
-            "posts": fallback_posts // query_count
-            + (1 if index < fallback_posts % query_count else 0),
-        }
-        search_result = search_instagram(
-            q, from_date, to_date, depth, token,
-            _fallback_budget=query_budget, _fallback_cache=fallback_cache,
-            deadline=deadline, cancel=cancel,
+    if token:
+        queries = expand_instagram_queries(topic, depth)
+        fallback_pages, fallback_posts = GOOGLE_FALLBACK_BUDGETS.get(
+            depth, GOOGLE_FALLBACK_BUDGETS["default"]
         )
-        if search_result.get("error"):
-            last_error = search_result["error"]
-        for item in search_result.get("items", []):
-            vid = item.get("video_id", "")
-            if vid and vid not in seen_ids:
-                seen_ids.add(vid)
-                items.append(item)
+        fallback_cache: dict[str, dict[str, Any]] = {}
+        for index, q in enumerate(queries):
+            if _budget_expired(deadline, cancel):
+                break
+            query_count = len(queries)
+            query_budget = {
+                "pages": fallback_pages // query_count
+                + (1 if index < fallback_pages % query_count else 0),
+                "posts": fallback_posts // query_count
+                + (1 if index < fallback_posts % query_count else 0),
+            }
+            search_result = search_instagram(
+                q, from_date, to_date, depth, token,
+                _fallback_budget=query_budget, _fallback_cache=fallback_cache,
+                deadline=deadline, cancel=cancel,
+            )
+            if search_result.get("error"):
+                error = search_result["error"]
+                state = search_result.get("_error_state") or http.classify_failure(message=error)
+                query_errors.append((error, state))
+                if not search_result.get("_discovery_only_error"):
+                    last_error = error
+            for item in search_result.get("items", []):
+                vid = item.get("video_id", "")
+                if vid and vid not in seen_ids:
+                    seen_ids.add(vid)
+                    items.append(item)
 
-    # Sort merged results by views descending
     items.sort(key=lambda x: x.get("engagement", {}).get("views") or 0, reverse=True)
 
+    if not items and query_errors:
+        last_error = min(
+            reversed(query_errors),
+            key=lambda error: health.FAILURE_SPECIFICITY.get(error[1], 9),
+        )[0]
     if _budget_expired(deadline, cancel):
         last_error = RESEARCH_TIMEOUT
+
+    from_oss = False
+    if not items and (not token or shortform_oss.credits_exhausted(last_error)):
+        cfg = config
+        if cfg is None:
+            from . import env as envmod
+            cfg = envmod.get_config()
+        oss = shortform_oss.search(
+            "instagram", topic, from_date, to_date, depth, cfg,
+            deadline=deadline, cancel=cancel,
+        )
+        items = oss.get("items") or []
+        from_oss = bool(items)
+        if from_oss:
+            last_error = None
+        elif not token or not last_error:
+            last_error = oss.get("error") or last_error
+
     if not items:
         return {"items": [], "error": last_error}
 
-    # Step 2: Fetch captions for top N
-    captions = fetch_captions(items, token, depth, deadline=deadline, cancel=cancel)
+    if not from_oss:
+        captions = fetch_captions(items, token, depth, deadline=deadline, cancel=cancel)
 
-    # Step 3: Attach captions to items
-    for item in items:
-        vid = item["video_id"]
-        caption = captions.get(vid)
-        if caption:
-            item["caption_snippet"] = caption
+        for item in items:
+            vid = item["video_id"]
+            caption = captions.get(vid)
+            if caption:
+                item["caption_snippet"] = caption
 
     if _budget_expired(deadline, cancel):
         last_error = RESEARCH_TIMEOUT
@@ -861,11 +1027,6 @@ def parse_instagram_response(response: Dict[str, Any]) -> List[Dict[str, Any]]:
     return response.get("items", [])
 
 
-# ---------------------------------------------------------------------------
-# Comments (ScrapeCreators, opt-in via INCLUDE_SOURCES=instagram_comments)
-# ---------------------------------------------------------------------------
-
-
 def _ig_total_engagement(item: Dict[str, Any]) -> int:
     """Sum an Instagram item's engagement for picking which posts to enrich."""
     eng = item.get("engagement", {}) or {}
@@ -878,6 +1039,7 @@ def enrich_with_comments(
     max_posts: int = 3,
     max_comments: int = 5,
     *,
+    date_range: tuple[str, str] | None = None,
     deadline: float | None = None,
     cancel: threading.Event | None = None,
 ) -> List[Dict[str, Any]]:
@@ -901,6 +1063,8 @@ def enrich_with_comments(
         try:
             return _fetch_post_comments(
                 post_url, token, max_comments, deadline=deadline, cancel=cancel,
+                creator=str(item.get("author_name") or ""),
+                date_range=date_range,
             )
         except Exception as exc:
             _log(f"Comment enrichment failed for {post_url}: {exc}")
@@ -935,6 +1099,8 @@ def _fetch_post_comments(
     *,
     deadline: float | None = None,
     cancel: threading.Event | None = None,
+    creator: str = "",
+    date_range: tuple[str, str] | None = None,
 ) -> List[Dict[str, Any]]:
     """Fetch comments for a single Instagram post/reel via ScrapeCreators.
 
@@ -950,7 +1116,7 @@ def _fetch_post_comments(
         return []
     try:
         data = http.get(
-            f"{SCRAPECREATORS_BASE}/v2/instagram/post/comments",
+            f"{_sc_base()}/v2/instagram/post/comments",
             params={"url": post_url},
             headers=http.scrapecreators_headers(token),
             retries=2,
@@ -960,24 +1126,28 @@ def _fetch_post_comments(
         _log(f"Comment fetch error for {post_url}: {exc}")
         return []
 
-    raw_comments = data.get("comments") or data.get("data") or []
-    # Sort by like count desc so normalize sees the highest-signal first.
+    raw_comments = (data.get("comments") or data.get("data") or []) if isinstance(data, dict) else []
+    if date_range is not None:
+        eligible = []
+        for comment in raw_comments:
+            if not isinstance(comment, dict):
+                continue
+            created = dates.parse_date(comment.get("created_at"))
+            if created is not None:
+                day = created.date().isoformat()
+                if date_range[0] <= day <= date_range[1]:
+                    eligible.append(dict(comment, created_at=day))
+        raw_comments = eligible
     raw_comments = sorted(
-        raw_comments,
-        key=lambda c: c.get("comment_like_count", 0) or 0,
+        (c for c in raw_comments if isinstance(c, dict)),
+        key=lambda c: _feed_count(c.get("comment_like_count")) or 0,
         reverse=True,
     )
     out: List[Dict[str, Any]] = []
-    for c in raw_comments[:max_comments]:
-        if not isinstance(c, dict):
-            continue
-        text = c.get("text") or ""
-        if not text:
-            continue
+    for c, text in select_text_comments(raw_comments, max_comments, like_key="comment_like_count"):
         user = c.get("user") if isinstance(c.get("user"), dict) else {}
         author = user.get("username") or ""
         created_at = c.get("created_at") or ""
-        # created_at is ISO 8601 (e.g. "2026-07-04T14:27:58.000Z"); take the date.
         date_str = created_at[:10] if isinstance(created_at, str) and len(created_at) >= 10 else ""
         out.append({
             "author": author,
@@ -985,4 +1155,8 @@ def _fetch_post_comments(
             "comment_like_count": c.get("comment_like_count", 0) or 0,
             "date": date_str,
         })
+        handle = str(user.get("username") or "").strip().lstrip("@").lower()
+        owner = str(creator or "").strip().lstrip("@").lower()
+        if handle and owner:
+            out[-1]["is_uploader"] = handle == owner
     return out

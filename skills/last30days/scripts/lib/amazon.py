@@ -1,4 +1,4 @@
-"""Amazon product and review signals via the Bright Data CLI.
+"""Amazon product and review signals via the Bright Data CLI or treg.
 
 Two-stage source, following the digg discover-then-enrich shape:
 
@@ -23,6 +23,15 @@ Field names and quirks below are verified against live payloads pulled
 2026-08-13; see the plan's schema block. Three fields arrive doubled
 (``review_posted_date``, ``review_header``, ``badge``) and are repaired
 here rather than downstream.
+
+Backends: a ``TREG_API_KEY`` runs both stages on treg whenever the store
+is amazon.com. Otherwise the Bright Data CLI serves them, which also covers
+the other storefronts. treg wins because Bright Data's review scraper stopped
+answering (live 2026-11-10 and 2026-12-09: every review snapshot timed out
+while treg returned the same ASINs' reviews in under 2s). treg rows are remapped into the Bright Data record keys, so the
+parsers, stats and render below never know which backend answered. The
+backend is picked once per run (``run_backend``), so a treg-only run never
+calls Bright Data, at search time or at finalize.
 """
 
 from __future__ import annotations
@@ -32,13 +41,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
-from . import brightdata, log
+from . import brightdata, env, log, treg
 from .relevance import token_overlap_relevance
 
 
-# Bright Data scraper IDs: "Amazon products search" and "Amazon Reviews".
 SEARCH_DATASET = "gd_lwdb4vjm1ehb499uxs"
 REVIEWS_DATASET = "gd_le8e811kzy4ggddlq"
 
@@ -53,8 +61,6 @@ DEFAULT_DOMAIN = "https://www.amazon.com"
 # It is a ceiling, never a quota -- a SKU with 31 total reviews returns 31.
 MAX_REVIEWS = 50
 
-# How many products get a review pull, per depth. Quick spends one credit
-# on discovery only: aggregate stats with no recent window.
 DEPTH_CONFIG = {
     "quick": 0,
     "default": 3,
@@ -62,35 +68,112 @@ DEPTH_CONFIG = {
 }
 
 SEARCH_TIMEOUT = 90
-REVIEW_TIMEOUT = 180
+REVIEW_TIMEOUT = 60
 
-# Wall-clock ceiling for the whole parallel review lane. Pulls that miss it
-# are abandoned, and their products degrade to `quiet` rather than
-# disappearing (a slow SKU is real and unrelated to the cap: one live pull
-# took 115s).
-LANE_DEADLINE = 180
+LANE_DEADLINE = 60
 
-# The engine's foreground contract. The lane deadline is clamped against
-# whatever remains of it, minus room to render.
 FOREGROUND_CONTRACT = 300
 RENDER_MARGIN = 20
 
-# Minimum useful budget for the review lane. Below this threshold, Bright
-# Data pulls reliably time out (cli_timeout = max(5, timeout-10), so budget
-# 11s → CLI timeout 1s). Crumbs are a skip, not a short timeout: firing
-# doomed pulls still spends 3 credits with no reviews returned.
-MIN_USEFUL_REVIEW_BUDGET = 90
+MIN_USEFUL_REVIEW_BUDGET = 45
 
-# Minimum dated reviews inside the window before a drift arrow is honest.
-# Live census: a 50-cap pull returned 31 records of which only 5 were
-# inside 30 days, so an unguarded arrow would routinely publish a "trend"
-# computed from one or two reviews.
+REVIEWS_UNAVAILABLE_NOTE = "written reviews unavailable from the provider this run"
+_REVIEWS_UNAVAILABLE_STATUSES = ("review lane timed out", "review pulls failed")
+
+
+def outcome_detail(status: str) -> str:
+    """The source-outcome detail for an ``enrich_with_reviews`` status."""
+    if status in _REVIEWS_UNAVAILABLE_STATUSES:
+        return f"{REVIEWS_UNAVAILABLE_NOTE} ({status})"
+    return status
+
+
+BRIGHTDATA = "brightdata"
+TREG = "treg"
+
+# The only storefront treg's Amazon endpoints read.
+TREG_HOST = "amazon.com"
+
+# treg review pulls answer in a second or two, so the Bright Data floor
+# (sized for a ~20s CLI pull) would skip a lane that still has ample time.
+TREG_MIN_REVIEW_BUDGET = 10
+
+_BACKEND_KEY = "_amazon_backend"
+
+
+def configured_domain(config: Optional[Dict[str, Any]]) -> str:
+    return str((config or {}).get("LAST30DAYS_AMAZON_DOMAIN") or DEFAULT_DOMAIN)
+
+
+def treg_supports_domain(domain: str) -> bool:
+    """treg covers the amazon.com storefront only."""
+    try:
+        host = (urlparse(domain or DEFAULT_DOMAIN).netloc or "").lower()
+    except ValueError:
+        return False
+    return host.removeprefix("www.") == TREG_HOST
+
+
+def treg_capable(config: Optional[Dict[str, Any]]) -> bool:
+    """A treg key and the amazon.com storefront (consent not checked)."""
+    cfg = config or {}
+    return treg.is_available(cfg) and treg_supports_domain(configured_domain(cfg))
+
+
+def treg_consented(config: Optional[Dict[str, Any]]) -> bool:
+    """The user agreed to Amazon on treg: disclosure accepted, or amazon in
+    INCLUDE_SOURCES (the v4.10.0 durable opt-in)."""
+    cfg = config or {}
+    return treg.is_accepted(cfg) or "amazon" in env.include_sources(cfg)
+
+
+def backend(config: Optional[Dict[str, Any]]) -> Optional[str]:
+    """Which backend would serve Amazon: "brightdata", "treg", or None.
+
+    Network-free, so diagnose and doctor can call it. treg serves only with
+    consent to spend its balance on Amazon: the treg disclosure accepted, or
+    amazon in INCLUDE_SOURCES. Otherwise ``--diagnose`` reports no treg
+    backend, so the host never asks for a paid Amazon run on it. The per-run
+    request (--search amazon) is still checked by the source gate.
+    """
+    cfg = config or {}
+    if treg_capable(cfg) and treg_consented(cfg):
+        return TREG
+    if brightdata.is_available(cfg):
+        return BRIGHTDATA
+    return None
+
+
+def run_backend(config: Optional[Dict[str, Any]]) -> Optional[str]:
+    """The backend for this run, picked on first call and kept on ``config``.
+
+    Called before the run copies its config per stream, so retrieval, thin
+    retry and finalize agree, and a treg run shares one client.
+    """
+    if config is None:
+        return backend(None)
+    if _BACKEND_KEY not in config:
+        config[_BACKEND_KEY] = backend(config)
+        if config[_BACKEND_KEY] == TREG:
+            treg.shared(config)
+    return config[_BACKEND_KEY]
+
+
+def treg_unavailable_reason(config: Optional[Dict[str, Any]]) -> str:
+    """Why a configured treg key cannot serve Amazon, or ""."""
+    cfg = config or {}
+    if treg.is_available(cfg) and not treg_supports_domain(configured_domain(cfg)):
+        return (
+            f"treg reads the amazon.com storefront only; LAST30DAYS_AMAZON_DOMAIN="
+            f"{configured_domain(cfg)} needs the Bright Data CLI"
+        )
+    return ""
+
+
 MIN_DRIFT_SAMPLE = 5
 
 RECENT_WINDOW_DAYS = 30
 
-# Product names run long and pipe-delimited; the footer needs a scannable
-# handle, not a title.
 SHORT_NAME_MAX = 18
 
 _STAR_FIELDS = (
@@ -110,9 +193,6 @@ def _today() -> datetime:
     return datetime.now(timezone.utc)
 
 
-# --------------------------------------------------------------- parsing
-
-
 def undouble(text: str) -> str:
     """Repair the CLI's doubled string fields.
 
@@ -125,11 +205,6 @@ def undouble(text: str) -> str:
     if not value:
         return ""
     half, odd = divmod(len(value), 2)
-    # Only treat an exact repeat as doubling when the halves are substantial
-    # and look like a phrase rather than a syllable -- otherwise a real title
-    # of "ByeBye" or "NoNo" gets silently truncated to half of itself. The
-    # observed artifact doubles whole headlines, so requiring some length and
-    # either whitespace or terminal punctuation keeps the repair targeted.
     if not odd and half >= 6 and value[:half] == value[half:]:
         first = value[:half]
         if " " in first or first[-1] in ".!?":
@@ -173,9 +248,6 @@ def short_name(name: str, brand: str = "") -> str:
     text = re.split(r"[|(–—]", str(name or ""), maxsplit=1)[0].strip(" -,")
     brand_token = str(brand or "").strip()
     if brand_token:
-        # Word-boundary anchored: a bare startswith() eats into sub-brands and
-        # coincidental prefixes ("AnkerWork" under brand "Anker" would become
-        # "Work", "Chillax" under "Chill" would become "ax").
         stripped = re.sub(
             rf"^{re.escape(brand_token)}\b[\s\-,]*", "", text, count=1, flags=re.IGNORECASE
         )
@@ -228,9 +300,6 @@ def _valid_product_url(url: str, domain: str) -> bool:
     return bool(want) and host == want
 
 
-# Amazon ASINs are a fixed shape. Validating it matters because the value
-# is interpolated into a URL that is then refetched through the CLI *and*
-# rendered as a link in the report -- two sinks, one unvalidated API field.
 _ASIN_RE = re.compile(r"^[A-Za-z0-9]{10}$")
 
 
@@ -254,9 +323,6 @@ def canonical_product_url(url: str, asin: str, domain: str) -> str:
     return f"{base}/dp/{asin}"
 
 
-# ------------------------------------------------------------- discovery
-
-
 def search_products(
     keyword: str,
     *,
@@ -268,8 +334,6 @@ def search_products(
     query = (keyword or "").strip()
     if not query:
         return {"records": []}
-    # Model-supplied and shaped by untrusted pre-research. --input JSON already
-    # keeps it out of argv; this is defense in depth, and '-x' is never a product.
     if query.startswith("-"):
         _log(f"rejecting option-shaped keyword: {query!r}")
         return {"records": [], "error": "amazon keyword may not begin with '-'"}
@@ -284,6 +348,117 @@ def search_products(
     else:
         _log(f"search returned {len(response.get('records') or [])} records")
     return response
+
+
+def _treg_error(stage: str, result: Dict[str, Any]) -> str:
+    status = str(result.get("status") or treg.ERROR)
+    detail = str(result.get("detail") or "").strip()
+    return f"treg amazon {stage}: {status}" + (f" ({detail})" if detail else "")
+
+
+_PRICE_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def _treg_price(raw: Any) -> Tuple[Optional[float], str]:
+    """``"$59.99"`` -> (59.99, "USD"). A bare number keeps no currency."""
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return float(raw), ""
+    text = str(raw or "").strip()
+    match = _PRICE_RE.search(text)
+    if not match:
+        return None, ""
+    value = _as_float(match.group(0).replace(",", ""))
+    return value, ("USD" if text.startswith("$") else "")
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", text.lower())
+
+
+def _slug_name(url: Any) -> str:
+    """The listing name from an Amazon product URL slug, or ""."""
+    try:
+        path = urlparse(str(url or "")).path
+    except ValueError:
+        return ""
+    match = re.match(r"^/([^/]+)/dp/", path)
+    if not match:
+        return ""
+    words = unquote(match.group(1)).replace("®", "").replace("™", "")
+    # A trademark sign the slug spelled out ("Tasti-CrispTM").
+    words = re.sub(r"(?<=[a-z])TM\b", "", words)
+    name = " ".join(w for w in words.split("-") if w)
+    # Slugs flatten "5-Compartment" to "5 Compartment"; rejoin a count
+    # with its noun so the footer handle is not clipped to a bare digit.
+    return re.sub(r"\b(\d+) (?=[A-Za-z])", r"\1-", name)
+
+
+def treg_search_record(row: Dict[str, Any]) -> Dict[str, Any]:
+    """One treg search row in the Bright Data search-record keys.
+
+    ``reviews`` is the rating count. ``treg._products`` passes no brand, badge,
+    bought-past-month or rank field, so those stay absent.
+    """
+    price, currency = _treg_price(row.get("price"))
+    title = str(row.get("title") or "").strip()
+    name, brand = title, ""
+    slug = _slug_name(row.get("url"))
+    # treg's search scraper often returns only the brand byline as the title
+    # ("Bentgo" on every row, live 2026-12-09), which collapses every product
+    # to one footer name and one review target. The product URL's slug still
+    # carries the listing name, so read the name from there and keep the
+    # byline as the brand.
+    # A byline is a short title the slug says more than. Some slugs carry
+    # the brand ("Bentgo-Leak-Proof-..."), others start at the product line
+    # ("TurboBlaze-Premium-..." under "Cosori"); prefix the brand onto those.
+    if slug and title and len(title.split()) <= 3 and len(slug.split()) > len(title.split()):
+        name = slug if _norm(slug).startswith(_norm(title)) else f"{title} {slug}"
+        brand = title
+    record: Dict[str, Any] = {
+        "asin": row.get("asin"),
+        "url": row.get("url"),
+        "name": name or None,
+        "rating": row.get("rating"),
+        "num_ratings": row.get("reviews"),
+        "sponsored": row.get("sponsored"),
+    }
+    if brand:
+        record["brand"] = brand
+    if price is not None:
+        record["final_price"] = price
+    if currency:
+        record["currency"] = currency
+    return record
+
+
+def search_products_treg(
+    keyword: str,
+    *,
+    config: Optional[Dict[str, Any]] = None,
+    deadline_monotonic: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Run one amazon.com product search on treg. Never raises.
+
+    Returns the same envelope as ``search_products``.
+    """
+    query = (keyword or "").strip()
+    if not query:
+        return {"records": []}
+    if query.startswith("-"):
+        _log(f"rejecting option-shaped keyword: {query!r}")
+        return {"records": [], "error": "amazon keyword may not begin with '-'"}
+    client = treg.shared(config if config is not None else {})
+    if client is None:
+        return {"records": [], "error": "treg amazon search: TREG_API_KEY not configured"}
+    _log(f"search '{query}' on amazon.com via treg")
+    result = client.amazon_search(query, deadline_monotonic=deadline_monotonic)
+    if result.get("status") != treg.OK:
+        error = _treg_error("search", result)
+        _log(f"search failed: {error}")
+        return {"records": [], "error": error}
+    records = [treg_search_record(row) for row in result.get("data") or []]
+    _log(f"search returned {len(records)} records")
+    return {"records": records}
 
 
 def parse_search_response(
@@ -325,16 +500,11 @@ def parse_search_response(
 
         num_ratings = _as_int(record.get("num_ratings"))
         existing = seen.get(asin)
-        # Duplicates of one ASIN can disagree on rating count (variant-level
-        # records); keep the richest.
         if existing and _as_int(existing.get("num_ratings")) >= num_ratings:
             continue
 
         seen[asin] = {
             "asin": asin,
-            # Current-date stamped (KTD6, trustpilot precedent): a live
-            # aggregate rating is a fact about now, not about the product's
-            # launch date, so it must not be dropped by the 30-day filter.
             "date": today,
             "name": name,
             "short_name": short_name(name, brand),
@@ -380,10 +550,6 @@ def infer_brand(products: Sequence[Dict[str, Any]], keyword: str) -> str:
         return ""
     keyword_tokens = set(normalized_keyword.split())
 
-    # Keyed by the lowercased brand so one vendor spelled two ways ("Bentgo"
-    # and "BENTGO" in the same result set) reads as one candidate. Without
-    # this the set has two members, the function bails, and the guard it
-    # exists to provide silently turns off.
     candidates: Dict[str, str] = {}
     for product in products:
         brand = str(product.get("brand") or "").strip()
@@ -392,17 +558,43 @@ def infer_brand(products: Sequence[Dict[str, Any]], keyword: str) -> str:
         brand_tokens = re.findall(r"[a-z0-9]+", brand.lower())
         if not brand_tokens:
             continue
-        # Multi-word brands ("Hydro Flask") can never match a single-token
-        # test, so compare the brand's whole token sequence against the
-        # keyword's -- otherwise the guard is off for every two-word brand.
         if len(brand_tokens) == 1:
             matched = brand_tokens[0] in keyword_tokens and len(brand_tokens[0]) > 2
         else:
             matched = " ".join(brand_tokens) in normalized_keyword
         if matched:
-            # First spelling wins, so the result is deterministic across runs.
             candidates.setdefault(brand.lower(), brand)
     return next(iter(candidates.values())) if len(candidates) == 1 else ""
+
+
+def _name_led_brand(products: Sequence[Dict[str, Any]], keyword_tokens: set) -> str:
+    """Find the brand in full listing titles when no record carries one.
+
+    treg rows with a full title ("Ninja Crispi Glass Air Fryer, ...") have no
+    ``brand`` field, which would leave a brand topic unguarded and its review
+    pulls on the most-rated rivals. A brand leads its own titles and appears
+    nowhere else, while a category word ("kids" in "Bentgo Kids Lunch Box")
+    turns up mid-title too, so only a keyword word that starts some brandless
+    title and sits in no title's middle counts. Exactly one may qualify.
+
+    The result is weaker evidence than a record's own brand field ("Kids
+    Lunch Box" leads its title too), so callers use it to order review
+    targets, never to filter them.
+    """
+    found: Dict[str, str] = {}
+    blocked: set = set()
+    for product in products:
+        name = str(product.get("name") or "").strip()
+        tokens = re.findall(r"[a-z0-9]+", name.lower())
+        if not tokens:
+            continue
+        blocked.update(tokens[1:])
+        lead = tokens[0]
+        if (not str(product.get("brand") or "").strip() and lead in keyword_tokens
+                and len(lead) > 2 and lead not in _MODEL_FILLER):
+            found.setdefault(lead, name.split()[0])
+    names = [word for lead, word in found.items() if lead not in blocked]
+    return names[0] if len(names) == 1 else ""
 
 
 def select_enrichment_targets(
@@ -445,7 +637,18 @@ def select_enrichment_targets(
                 and str(p.get("name") or "").strip().lower().startswith(wanted))
         ]
         if matched:
-            pool = matched
+            others = [
+                p for p in pool
+                if not any(p is m for m in matched)
+                and wanted not in str(p.get("name") or "").lower()
+            ]
+            pool = _rank_by_model_tokens(matched, keyword, wanted, others)
+    else:
+        keyword_tokens = set(re.findall(r"[a-z0-9]+", (keyword or "").lower()))
+        lead = _name_led_brand(pool, keyword_tokens).lower()
+        if lead:
+            others = [p for p in pool if lead not in str(p.get("name") or "").lower()]
+            pool = _rank_by_model_tokens(pool, keyword, lead, others)
 
     deduped: List[Dict[str, Any]] = []
     seen_names: set[str] = set()
@@ -459,7 +662,69 @@ def select_enrichment_targets(
     return deduped[:limit]
 
 
-# ------------------------------------------------------------ enrichment
+_MODEL_TOKEN_RE = re.compile(r"[a-z0-9]+(?:\.[a-z0-9]+)*")
+_MODEL_FILLER = frozenset({
+    "a", "an", "and", "the", "for", "with", "of", "to", "in", "on", "vs",
+    "versus", "or", "is", "it", "its", "worth", "best", "top", "new", "review",
+    "reviews", "problem", "problems", "issue", "issues", "buy", "buying",
+    "right", "now", "under", "over", "price", "deal", "deals",
+})
+_MODEL_MIN_RATINGS = 10
+
+
+def _model_tokens(text: str) -> List[str]:
+    return _MODEL_TOKEN_RE.findall((text or "").lower())
+
+
+def _rank_by_model_tokens(
+    pool: List[Dict[str, Any]],
+    keyword: str,
+    brand: str,
+    others: Sequence[Dict[str, Any]] = (),
+) -> List[Dict[str, Any]]:
+    """Put the brand listings that name the keyword's model first, stably.
+
+    A brand topic that also names a model ("Sonos Arc Ultra soundbar") must
+    spend its review pulls on that model, not on the brand's most-rated
+    listings (Beam, Era 300). Only a brand topic reaches here, so category
+    keywords keep their rating-count order.
+
+    Listing names are often slug-derived and drop words (the Arc Ultra is
+    listed as "Sonos Ultra Soundbar Dolby Control"), so matching is per
+    token, with later keyword tokens weighted higher: a model name runs from
+    the line to the variant ("Arc" then "Ultra"). Category words ("soundbar")
+    are recognised by appearing in most of the *other* brands' listings in
+    the same search, and do not count. Well-rated matches come before thinly
+    rated ones; ties keep the incoming rating-count order.
+    """
+    brand_tokens = set(_model_tokens(brand))
+    wanted = [
+        token for token in dict.fromkeys(_model_tokens(keyword))
+        if token not in brand_tokens and token not in _MODEL_FILLER
+    ]
+    other_names = [set(_model_tokens(str(p.get("name") or ""))) for p in others]
+    if other_names:
+        wanted = [
+            token for token in wanted
+            if sum(token in names for names in other_names) * 2 < len(other_names)
+        ]
+    if not wanted or len(pool) < 2:
+        return pool
+    weight = {token: index + 1 for index, token in enumerate(wanted)}
+
+    def score(product: Dict[str, Any]) -> int:
+        names = set(_model_tokens(str(product.get("name") or "")))
+        return sum(w for token, w in weight.items() if token in names)
+
+    def rated(product: Dict[str, Any]) -> bool:
+        return int(product.get("num_ratings") or 0) >= _MODEL_MIN_RATINGS
+
+    scores = [score(p) for p in pool]
+    best = max((s for p, s in zip(pool, scores) if rated(p)), default=0)
+    if best <= scores[0]:
+        return pool
+    order = sorted(range(len(pool)), key=lambda i: (not rated(pool[i]), -scores[i]))
+    return [pool[i] for i in order]
 
 
 def fetch_reviews(
@@ -476,6 +741,81 @@ def fetch_reviews(
         REVIEWS_DATASET, {"url": product_url, "max_reviews": int(max_reviews)},
         timeout=timeout, config=config,
     )
+
+
+def _prose_date(iso: Any) -> str:
+    """``"2026-12-04"`` -> ``"December 4, 2026"``, the shape ``parse_review_date`` reads."""
+    try:
+        posted = datetime.strptime(str(iso or "").strip()[:10], "%Y-%m-%d")
+    except ValueError:
+        return ""
+    return f"{posted.strftime('%B')} {posted.day}, {posted.year}"
+
+
+def treg_review_record(row: Dict[str, Any]) -> Dict[str, Any]:
+    """One treg review row in the Bright Data review-record keys.
+
+    treg carries no product-level rating, count or star distribution on its
+    review rows, so those stay absent and the search record's stats stand.
+    """
+    record: Dict[str, Any] = {
+        "review_text": row.get("text"),
+        "review_header": row.get("title"),
+        "rating": row.get("rating"),
+        "review_posted_date": _prose_date(row.get("date")),
+        "is_verified": bool(row.get("verified")),
+        "is_amazon_vine": bool(row.get("vine")),
+        "helpful_count": row.get("helpful_votes"),
+        "author_name": row.get("author"),
+    }
+    return {k: v for k, v in record.items() if v is not None}
+
+
+_DP_ASIN_RE = re.compile(r"/dp/([A-Za-z0-9]{10})(?:[/?#]|$)")
+
+
+def asin_from_url(url: str) -> str:
+    """The ASIN from a canonical ``/dp/<ASIN>`` product URL, or ""."""
+    match = _DP_ASIN_RE.search(str(url or ""))
+    return match.group(1) if match else ""
+
+
+def fetch_reviews_treg(
+    product_url: str,
+    *,
+    config: Optional[Dict[str, Any]] = None,
+    deadline_monotonic: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Pull recent reviews for one product on treg. Never raises."""
+    asin = asin_from_url(product_url)
+    if not asin:
+        return {"records": [], "error": "treg amazon reviews: no ASIN in the product URL"}
+    client = treg.shared(config if config is not None else {})
+    if client is None:
+        return {"records": [], "error": "treg amazon reviews: TREG_API_KEY not configured"}
+    result = client.amazon_reviews(
+        asin, limit=treg.MAX_REVIEW_LIMIT, deadline_monotonic=deadline_monotonic,
+    )
+    if result.get("status") != treg.OK:
+        return {"records": [], "error": _treg_error("reviews", result)}
+    return {"records": [treg_review_record(row) for row in result.get("data") or []]}
+
+
+def treg_review_fetcher(
+    config: Optional[Dict[str, Any]],
+    *,
+    deadline_monotonic: Optional[float],
+):
+    """A review fetcher bound to the lane deadline.
+
+    The deadline rides on every call, so a pool worker the lane already
+    abandoned cannot start a paid call late.
+    """
+    def fetch(product_url: str) -> Dict[str, Any]:
+        return fetch_reviews_treg(
+            product_url, config=config, deadline_monotonic=deadline_monotonic,
+        )
+    return fetch
 
 
 def parse_reviews(response: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
@@ -514,7 +854,6 @@ def parse_reviews(response: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], Dict[
             continue
         comments.append(
             {
-                # Shared comment shape: downstream weaving reads score/excerpt.
                 "score": _as_int(record.get("helpful_count")),
                 "excerpt": excerpt,
                 "author": str(record.get("author_name") or "").strip(),
@@ -526,21 +865,27 @@ def parse_reviews(response: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], Dict[
             }
         )
 
-    # Newest first; undated records sink rather than disappear (R2a).
     comments.sort(key=lambda c: (c["date"] or "", c["score"]), reverse=True)
     return comments, stats
 
 
-def _remaining_lane_budget(elapsed: float) -> int:
+def _remaining_lane_budget(
+    elapsed: float,
+    deadline: Optional[float] = None,
+    floor: int = MIN_USEFUL_REVIEW_BUDGET,
+) -> int:
     """Compute the review lane's wall-clock budget.
 
     Returns the lesser of LANE_DEADLINE and whatever remains of the foreground
-    contract. If the remaining time is below MIN_USEFUL_REVIEW_BUDGET, returns
-    0 (skip the lane entirely) rather than firing doomed short pulls that spend
-    Bright Data credits without returning reviews.
+    contract (and ``deadline``, when provided). If the remaining time is below
+    ``floor`` (MIN_USEFUL_REVIEW_BUDGET for Bright Data), returns 0 (skip the
+    lane entirely) rather than firing doomed short pulls that spend credits
+    without returning reviews.
     """
     remaining = FOREGROUND_CONTRACT - elapsed - RENDER_MARGIN
-    if remaining < MIN_USEFUL_REVIEW_BUDGET:
+    if deadline is not None:
+        remaining = min(remaining, deadline - time.monotonic())
+    if remaining < floor:
         return 0
     return int(min(LANE_DEADLINE, remaining))
 
@@ -555,8 +900,14 @@ def enrich_with_reviews(
     brand: str = "",
     keyword: str = "",
     fetcher=None,
+    deadline: Optional[float] = None,
+    backend: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
     """Attach review samples to the top products, in parallel, under a deadline.
+
+    ``backend="treg"`` pulls reviews through treg with the lane deadline
+    bound into every call; anything else uses the Bright Data CLI. An
+    explicit ``fetcher`` wins over both.
 
     Every product is returned either way. A product whose pull is dropped
     by the deadline keeps its search-record stats and simply carries no
@@ -567,7 +918,11 @@ def enrich_with_reviews(
     Returns (enriched_products, status_detail). status_detail is None when
     enrichment succeeded normally, or a string describing a degraded outcome:
     - ``"review lane skipped (budget 0s)"`` -- crumb budget, lane did not run
-    - ``"review lane timed out"`` -- all pulls dropped by the deadline
+    - ``"review lane timed out"`` -- no pull completed and the deadline dropped some
+    - ``"review pulls failed"`` -- no pull completed; each one errored
+
+    Every product is stamped ``reviews_attempted`` once pulls were fired, so
+    finalize does not fire (and wait on) the same lane a second time.
     """
     enriched = [dict(p) for p in products]
     pull_count = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["default"])
@@ -575,9 +930,11 @@ def enrich_with_reviews(
         _log(f"depth={depth}: discovery only, no review pulls")
         return enriched, None
 
-    budget = _remaining_lane_budget(elapsed)
+    on_treg = backend == TREG and fetcher is None
+    floor = TREG_MIN_REVIEW_BUDGET if on_treg else MIN_USEFUL_REVIEW_BUDGET
+    budget = _remaining_lane_budget(elapsed, deadline=deadline, floor=floor)
     if budget <= 0:
-        _log(f"review lane skipped (budget {budget}s, floor {MIN_USEFUL_REVIEW_BUDGET}s)")
+        _log(f"review lane skipped (budget {budget}s, floor {floor}s)")
         return enriched, "review lane skipped (budget 0s)"
 
     targets = select_enrichment_targets(
@@ -587,12 +944,22 @@ def enrich_with_reviews(
         return enriched, None
 
     by_asin = {p["asin"]: p for p in enriched}
-    pull = fetcher or (
-        lambda url: fetch_reviews(
-            url, max_reviews=max_reviews, config=config,
-            timeout=min(REVIEW_TIMEOUT, budget),
+    for product in enriched:
+        product["reviews_attempted"] = True
+    if on_treg:
+        lane_deadline = time.monotonic() + budget
+        research_deadline = (config or {}).get("_research_deadline")
+        if isinstance(research_deadline, (int, float)):
+            lane_deadline = min(lane_deadline, float(research_deadline))
+        pull = treg_review_fetcher(config, deadline_monotonic=lane_deadline)
+        max_reviews = min(max_reviews, treg.MAX_REVIEW_LIMIT)
+    else:
+        pull = fetcher or (
+            lambda url: fetch_reviews(
+                url, max_reviews=max_reviews, config=config,
+                timeout=min(REVIEW_TIMEOUT, budget),
+            )
         )
-    )
 
     _log(f"pulling up to {max_reviews} reviews for {len(targets)} products (budget {budget}s)")
     started = time.monotonic()
@@ -613,7 +980,7 @@ def enrich_with_reviews(
                 asin = futures[future]
                 try:
                     response = future.result()
-                except Exception as exc:  # never let one pull kill siblings
+                except Exception as exc:
                     _log(f"review pull failed for {asin}: {exc}")
                     continue
                 if response.get("error"):
@@ -634,10 +1001,9 @@ def enrich_with_reviews(
 
     _log(f"review lane finished in {time.monotonic() - started:.0f}s")
 
-    # Report degraded outcome if all pulls dropped (none completed)
     status_detail = None
-    if completed_count == 0 and dropped_count > 0:
-        status_detail = "review lane timed out"
+    if completed_count == 0:
+        status_detail = "review lane timed out" if dropped_count else "review pulls failed"
 
     return enriched, status_detail
 
@@ -651,6 +1017,8 @@ def enrich_source_items(
     elapsed: float = 0.0,
     max_reviews: int = MAX_REVIEWS,
     fetcher=None,
+    deadline: Optional[float] = None,
+    backend: Optional[str] = None,
 ) -> List[Any]:
     """Attach review samples to the amazon SourceItems that survived dedupe.
 
@@ -667,7 +1035,7 @@ def enrich_source_items(
             continue
         metadata = getattr(item, "metadata", None) or {}
         asin = str(metadata.get("asin") or "").strip()
-        if not asin or metadata.get("top_comments"):
+        if not asin or metadata.get("top_comments") or metadata.get("reviews_attempted"):
             continue
         products.append(
             {
@@ -688,6 +1056,7 @@ def enrich_source_items(
     enriched, _status = enrich_with_reviews(
         products, depth=depth, config=config, elapsed=elapsed,
         max_reviews=max_reviews, keyword=keyword, fetcher=fetcher,
+        deadline=deadline, backend=backend,
     )
     for product in enriched:
         item = by_asin.get(product["asin"])
@@ -700,12 +1069,6 @@ def enrich_source_items(
             metadata["top_comments"] = product["top_comments"]
         stats = product_stats(product)
         metadata["stats"] = stats
-        # The review pull's product_rating_count supersedes the search
-        # record's, which is variant-level and can undercount by orders of
-        # magnitude (84 on a record whose pull reported 8,446). Normalization
-        # ran before enrichment, so refresh the surfaces that already baked
-        # the old number in -- otherwise one product shows two different
-        # rating counts in the same report.
         for key in ("product_rating", "product_rating_count", "star_distribution"):
             if product.get(key):
                 metadata[key] = product[key]
@@ -727,9 +1090,6 @@ def _refresh_title(item: Any, stats: Dict[str, Any]) -> None:
     headline = f"{rating}/5 ({total:,} ratings)"
     base = title.rsplit(" - ", 1)[0] if " - " in title else title
     item.title = f"{base} - {headline}"
-
-
-# ------------------------------------------------------------------ stats
 
 
 def stats_from_item(item: Any, *, today: Optional[datetime] = None) -> Dict[str, Any]:
@@ -842,8 +1202,6 @@ def product_stats(
 
     The engine owns every number here; the model owns the words (R1b).
     """
-    # The review pull's rating count supersedes the search record's, which
-    # can be variant-level and badly low.
     all_time = product.get("product_rating")
     if all_time is None:
         all_time = product.get("rating")

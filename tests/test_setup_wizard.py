@@ -11,7 +11,7 @@ from unittest.mock import patch, MagicMock
 
 import pytest
 
-from lib import setup_wizard
+from lib import env, setup_wizard
 import last30days as cli
 
 
@@ -36,33 +36,24 @@ class _PosixOs:
         return getattr(os, attr)
 
 
-class TestIsFirstRun:
-    """Tests for is_first_run()."""
+class TestIsSetupComplete:
+    """Tests for env.is_setup_complete()."""
 
-    def test_first_run_when_setup_complete_not_set(self):
-        """SETUP_COMPLETE not in config -> first run."""
-        config = {"AUTH_TOKEN": "abc", "CT0": "xyz"}
-        assert setup_wizard.is_first_run(config) is True
+    def test_incomplete_when_setup_complete_not_set(self):
+        assert env.is_setup_complete({"AUTH_TOKEN": "abc", "CT0": "xyz"}) is False
 
-    def test_first_run_when_setup_complete_is_none(self):
-        """SETUP_COMPLETE=None -> first run."""
-        config = {"SETUP_COMPLETE": None}
-        assert setup_wizard.is_first_run(config) is True
+    def test_incomplete_when_setup_complete_is_none(self):
+        assert env.is_setup_complete({"SETUP_COMPLETE": None}) is False
 
-    def test_first_run_when_setup_complete_is_empty(self):
-        """SETUP_COMPLETE="" -> first run."""
-        config = {"SETUP_COMPLETE": ""}
-        assert setup_wizard.is_first_run(config) is True
+    def test_incomplete_when_setup_complete_is_empty(self):
+        assert env.is_setup_complete({"SETUP_COMPLETE": ""}) is False
 
-    def test_not_first_run_when_setup_complete_true(self):
-        """SETUP_COMPLETE=true -> not first run."""
-        config = {"SETUP_COMPLETE": "true"}
-        assert setup_wizard.is_first_run(config) is False
+    def test_incomplete_when_setup_complete_is_false(self):
+        assert env.is_setup_complete({"SETUP_COMPLETE": "false"}) is False
 
-    def test_not_first_run_when_setup_complete_any_value(self):
-        """SETUP_COMPLETE set to any truthy value -> not first run."""
-        config = {"SETUP_COMPLETE": "yes"}
-        assert setup_wizard.is_first_run(config) is False
+    def test_complete_when_setup_complete_truthy(self):
+        assert env.is_setup_complete({"SETUP_COMPLETE": "true"}) is True
+        assert env.is_setup_complete({"SETUP_COMPLETE": "yes"}) is True
 
 
 class TestRunAutoSetup:
@@ -187,6 +178,8 @@ class TestRunAutoSetup:
 
         assert "dia" in tried
         assert tried.index("dia") < tried.index("safari")
+        assert "ardia" in tried
+        assert tried.index("ardia") < tried.index("safari")
 
 
     @patch("lib.cookie_extract.extract_cookies_with_source")
@@ -561,6 +554,124 @@ class TestDiggAutoInstall:
         assert results["digg_action"] == "install_failed"
 
 
+class TestDiggUpgrade:
+    """A Digg helper already on PATH but older than the engine can call is
+    upgraded by re-running the pinned catalog install. No real npx runs: the
+    version exec and the install subprocess are both stubbed."""
+
+    DIGG = "/Users/me/.local/bin/digg-pp-cli"
+    NPX = "/opt/homebrew/bin/npx"
+
+    def _run(self, monkeypatch, *, before, after=None, npx=True, rc=0, stderr=""):
+        from lib import health
+
+        state = {"installed": False}
+        installs = []
+
+        def fake_which(name, *args, **kwargs):
+            if name == "digg-pp-cli":
+                return self.DIGG
+            if name == "npx":
+                return self.NPX if npx else None
+            return None
+
+        def fake_version(cmd, **kwargs):
+            line = after if state["installed"] else before
+            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=line + "\n", stderr="")
+
+        def fake_install(cmd, **kwargs):
+            installs.append(cmd)
+            if rc == 0:
+                state["installed"] = True
+            return MagicMock(returncode=rc, stderr=stderr)
+
+        monkeypatch.setattr(setup_wizard.shutil, "which", fake_which)
+        monkeypatch.setattr(health.subproc, "run_with_timeout", fake_version)
+        monkeypatch.setattr(setup_wizard.subprocess, "run", fake_install)
+        return setup_wizard._install_digg_cli(), installs
+
+    def test_old_digg_is_upgraded(self, monkeypatch):
+        (active, action, stderr, off_path), installs = self._run(
+            monkeypatch, before="digg-pp-cli 2026.7.1", after="digg-pp-cli 2026.11.1",
+        )
+        assert (active, action, off_path) == (True, "upgraded", "")
+        assert installs == [
+            [self.NPX, "-y", setup_wizard.PRINTING_PRESS_NPM, "install", "digg", "--cli-only"]
+        ]
+
+    def test_digg_at_the_minimum_is_left_alone(self, monkeypatch):
+        from lib import health
+
+        minimum = ".".join(str(n) for n in health.MIN_HELPER_VERSIONS["digg-pp-cli"])
+        (active, action, _, _), installs = self._run(monkeypatch, before=f"digg-pp-cli {minimum}")
+        assert (active, action) == (True, "already_installed")
+        assert installs == []
+
+    def test_unreadable_digg_version_is_never_upgraded(self, monkeypatch):
+        (active, action, _, _), installs = self._run(monkeypatch, before="digg-pp-cli dev")
+        assert (active, action) == (True, "already_installed")
+        assert installs == []
+
+    def test_failed_upgrade_keeps_the_old_helper_present(self, monkeypatch):
+        (active, action, stderr, _), installs = self._run(
+            monkeypatch, before="digg-pp-cli 2026.7.1", rc=1, stderr="npm ERR! boom",
+        )
+        assert active is True  # the older helper is still on PATH
+        assert action == "install_failed"
+        assert "boom" in stderr
+        assert len(installs) == 1
+
+    def test_upgrade_that_leaves_an_old_copy_on_path_is_not_upgraded(self, monkeypatch):
+        (active, action, stderr, _), installs = self._run(
+            monkeypatch, before="digg-pp-cli 2026.7.1", after="digg-pp-cli 2026.7.1",
+        )
+        assert (active, action) == (True, "install_failed")
+        assert "older" in stderr
+
+    def test_upgrade_whose_new_version_cannot_be_read_is_not_upgraded(self, monkeypatch):
+        (active, action, stderr, _), installs = self._run(
+            monkeypatch, before="digg-pp-cli 2026.7.1", after="digg-pp-cli dev",
+        )
+        assert (active, action) == (True, "install_failed")
+        assert "could not be read" in stderr
+        assert len(installs) == 1
+
+    def test_no_npx_reports_the_outdated_helper_with_the_manual_command(self, monkeypatch):
+        (active, action, _, _), installs = self._run(
+            monkeypatch, before="digg-pp-cli 2026.7.1", npx=False,
+        )
+        assert (active, action) == (True, "no_npx")
+        assert installs == []
+        text = setup_wizard.get_setup_status_text({
+            "cookies_found": {}, "ytdlp_action": "already_installed",
+            "digg_installed": True, "digg_action": "no_npx", "env_written": False,
+        })
+        assert setup_wizard.DIGG_INSTALL_CMD in text
+        assert "older" in text
+        assert "not installed" not in text
+
+    def test_status_text_upgraded(self):
+        text = setup_wizard.get_setup_status_text({
+            "cookies_found": {}, "ytdlp_action": "already_installed",
+            "digg_installed": True, "digg_action": "upgraded", "env_written": False,
+        })
+        assert "Upgraded Digg CLI" in text
+
+    def test_status_text_failed_upgrade_names_the_older_helper(self):
+        text = setup_wizard.get_setup_status_text({
+            "cookies_found": {}, "ytdlp_action": "already_installed",
+            "digg_installed": True, "digg_action": "install_failed", "env_written": False,
+        })
+        assert "upgrade failed" in text
+        assert setup_wizard.DIGG_INSTALL_CMD in text
+
+    def test_digg_install_command_uses_the_shared_upgrade_command(self):
+        from lib import health
+
+        assert setup_wizard.DIGG_INSTALL_CMD == health.helper_upgrade_cmd("digg")
+        assert setup_wizard.PRINTING_PRESS_NPM is health.PRINTING_PRESS_NPM
+
+
 class TestWriteSetupConfig:
     """Tests for write_setup_config()."""
 
@@ -756,28 +867,6 @@ class TestMaskApiKey:
         assert setup_wizard.mask_api_key("") == "sc_…"
 
 
-class TestCookieExtractionBrowsers:
-    """Tests for env.cookie_extraction_browsers() — the shared browser policy."""
-
-    def test_default_disables_extraction(self):
-        """FROM_BROWSER unset -> no browser-cookie reads."""
-        from lib import env
-        browsers = env.cookie_extraction_browsers({})
-        assert browsers == []
-
-    def test_off_disables_extraction(self):
-        from lib import env
-        assert env.cookie_extraction_browsers({"FROM_BROWSER": "off"}) == []
-
-    def test_auto_opts_into_chrome(self):
-        from lib import env
-        assert "chrome" in env.cookie_extraction_browsers({"FROM_BROWSER": "auto"})
-
-    def test_specific_browser(self):
-        from lib import env
-        assert env.cookie_extraction_browsers({"FROM_BROWSER": "chrome"}) == ["chrome"]
-
-
 class TestWizardDoesNotProbeChromeByDefault:
     """Regression: first-run setup must not silently read Chrome cookies."""
 
@@ -834,17 +923,20 @@ class TestGetSetupStatusText:
         assert "X/Twitter" not in text
         assert "Install Homebrew first" in text
 
-    def test_consented_scan_with_no_match_stays_non_promotional(self):
-        results = {
-            "cookies_found": {},
-            "browser_cookie_scan_attempted": True,
-            "ytdlp_installed": True,
-            "ytdlp_action": "already_installed",
-            "env_written": False,
-        }
-        text = setup_wizard.get_setup_status_text(results)
-        assert "browser cookies" not in text.lower()
-        assert "X/Twitter" not in text
+    def test_consented_scan_with_no_match_shows_manual_alternative(self):
+        for firefox in (False, True):
+            results = {"cookies_found": {}, "browser_cookie_scan_attempted": True,
+                       "firefox_scanned": firefox, "ytdlp_action": "already_installed"}
+            text = setup_wizard.get_setup_status_text(results)
+            assert "No complete X login" in text
+            assert "AUTH_TOKEN and CT0" in text
+            assert ("Firefox permanent private browsing" in text) == firefox
+            for changes in ({"browser_cookie_scan_attempted": False},
+                            {"cookies_found": {"x": "firefox"}}):
+                other = setup_wizard.get_setup_status_text({**results, **changes})
+                assert "No complete X login" not in other
+                assert "AUTH_TOKEN and CT0" not in other
+                assert "Firefox permanent private browsing" not in other
 
     def test_consented_permission_denial_reports_x_and_safe_alternatives(self):
         with patch(
@@ -944,12 +1036,14 @@ class TestGetSetupStatusText:
                    "digg_action": "installed", "env_written": False}
         text = setup_wizard.get_setup_status_text(results)
         assert "Installed Digg CLI" in text
+        assert "AI" not in text
 
     def test_status_text_digg_already_installed(self):
         results = {"cookies_found": {}, "ytdlp_action": "already_installed",
                    "digg_action": "already_installed", "env_written": False}
         text = setup_wizard.get_setup_status_text(results)
         assert "Digg CLI already installed" in text
+        assert "AI" not in text
 
     def test_status_text_digg_install_failed(self):
         results = {"cookies_found": {}, "ytdlp_action": "already_installed",
@@ -967,11 +1061,12 @@ class TestGetSetupStatusText:
                    "env_written": False}
         text = setup_wizard.get_setup_status_text(results)
         assert "not on PATH" in text
-        assert "$HOME/.local/bin" in text
+        expected = str(home / ".local" / "bin") if os.name == "nt" else "$HOME/.local/bin"
+        assert f"add {expected} to PATH" in text
         assert "now active" not in text.lower()
 
     def test_status_text_digg_installed_off_path_legacy_go_bin(self):
-        """PATH hint names the actual install dir as $HOME-relative, not ~/.local/bin."""
+        """The PATH hint names the Go installation directory."""
         home = Path.home()
         digg_path = str(home / "go" / "bin" / "digg-pp-cli")
         results = {"cookies_found": {}, "ytdlp_action": "already_installed",
@@ -979,7 +1074,8 @@ class TestGetSetupStatusText:
                    "digg_path": digg_path,
                    "env_written": False}
         text = setup_wizard.get_setup_status_text(results)
-        assert "$HOME/go/bin" in text
+        expected = str(home / "go" / "bin") if os.name == "nt" else "$HOME/go/bin"
+        assert f"add {expected} to PATH" in text
         assert ".local/bin" not in text
 
     def test_status_text_digg_installed_off_path_missing_path(self):
@@ -1308,3 +1404,30 @@ class TestDeviceIntervalClamp:
 
         assert setup_wizard.poll_device_auth("dc", raw, timeout=30) == "tok"
         mock_sleep.assert_called_once_with(expected)
+
+
+class TestTregWelcomeAndDisclosureWrite:
+    """The engine welcome names the treg step that follows ScrapeCreators, and
+    the disclosure answer lands through the same 0o600 writer as a key."""
+
+    def test_welcome_names_the_treg_step_after_scrapecreators(self):
+        text = setup_wizard.render_welcome()
+        sc = text.index("ScrapeCreators adds those")
+        treg_line = next(line for line in text.splitlines() if "treg" in line)
+        assert text.index(treg_line) > sc
+        for needle in ("LinkedIn", "Amazon reviews", "GitHub", "treg team's balance"):
+            assert needle in treg_line, needle
+        for word in ("free", "grant", "bonus", "credit"):
+            assert word not in treg_line.lower(), word
+
+    def test_disclosure_answer_rewrites_in_place_at_0600(self):
+        from lib import env as env_mod
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env_path = Path(tmpdir) / ".env"
+            env_path.write_text("SETUP_COMPLETE=true\nTREG_DISCLOSURE=declined\n")
+            assert setup_wizard.write_api_key(
+                env_path, "accepted", key_name="TREG_DISCLOSURE", replace=True,
+            )
+            assert env_mod.load_env_file(env_path)["TREG_DISCLOSURE"] == "accepted"
+            assert env_path.read_text().count("TREG_DISCLOSURE=") == 1
+            assert (env_path.stat().st_mode & 0o777) == 0o600

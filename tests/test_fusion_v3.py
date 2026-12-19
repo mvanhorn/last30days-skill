@@ -506,6 +506,21 @@ class OutOfWindowSortTests(unittest.TestCase):
         ordered = sorted([dated, undated], key=fusion._candidate_sort_key)
         self.assertEqual(["undated", "dated"], [c.candidate_id for c in ordered])
 
+    def test_invalid_sibling_date_does_not_hide_a_valid_window_date(self):
+        unknown = self._candidate("unknown", "not-a-date", "low", rrf=0.5)
+        recent = self._candidate("recent", "2026-07-10", "low", rrf=0.1)
+        recent.source_items[:0] = unknown.source_items
+        recent.metadata.update(range_from="2026-06-15", range_to="2026-07-15")
+
+        self.assertFalse(schema.candidate_out_of_window(recent))
+
+    def test_matched_comment_date_counts_when_its_thread_date_is_missing(self):
+        candidate = self._candidate("comment-match", None, "low", rrf=0.5)
+        candidate.source_items[0].metadata["matched_comment_date"] = "2026-02-10"
+        candidate.metadata.update(range_from="2026-06-15", range_to="2026-07-15")
+
+        self.assertTrue(schema.candidate_out_of_window(candidate))
+
     def test_adapter_high_confidence_outside_window_is_still_stale(self):
         """Adapters may supply date_confidence='high' for old dates.
 

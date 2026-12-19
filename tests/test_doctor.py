@@ -21,6 +21,8 @@ import itertools
 import json
 import os
 import re
+import shlex
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -30,7 +32,7 @@ from pathlib import Path
 from unittest import mock
 
 import last30days as cli
-from lib import backends, doctor, env, grok_x, health, http, prescriptions, reddit_search, setup_wizard
+from lib import backends, digg, doctor, env, grok_x, health, http, prescriptions, reddit_health, setup_wizard
 
 BIRD_STATUS_OFF = {
     "installed": False,
@@ -104,6 +106,15 @@ class _Hermetic:
         self._patches = [
             mock.patch("lib.health.probe_dependency", _probe_dep(probe_map, default_status)),
             mock.patch("lib.env.is_ytdlp_available", return_value=ytdlp_ok),
+            # env.is_ytdlp_available() is a thin wrapper over
+            # youtube_yt.is_ytdlp_installed(). The keyless shortform fallback
+            # probe (is_shortform_oss_available) calls the youtube_yt symbol
+            # directly, so pin that one too or the result depends on whether
+            # the host actually has yt-dlp on PATH.
+            mock.patch("lib.youtube_yt.is_ytdlp_installed", return_value=ytdlp_ok),
+            # Never read the real digg-pp-cli's help text. Tests of an older
+            # Digg CLI override this.
+            mock.patch("lib.digg.cli_searches_all_topics", return_value=True),
             mock.patch("lib.bird_x.is_bird_installed", return_value=False),
             mock.patch("lib.bird_x.set_credentials", lambda *a, **k: None),
             mock.patch("lib.bird_x.get_bird_status", return_value=dict(BIRD_STATUS_OFF)),
@@ -274,7 +285,7 @@ class CookieBackedXReadiness(unittest.TestCase):
     though diagnose loads config in plan_only mode."""
 
     def test_x_ready_when_bird_installed_and_from_browser(self):
-        with _Hermetic(), mock.patch("lib.bird_x.is_bird_installed", return_value=True):
+        with _Hermetic(probe_map={"node": health.OK}), mock.patch("lib.bird_x.is_bird_installed", return_value=True):
             report = doctor.build_report({"FROM_BROWSER": "auto"})
         record = report["sources"]["x"]
         self.assertEqual("ok", record["tier"])
@@ -428,6 +439,79 @@ class CookieBackedXReadiness(unittest.TestCase):
         self.assertEqual("unconfigured", record["status"])
 
 
+class SidecarOptInHint(unittest.TestCase):
+    """A present, unadmitted sidecar has an actionable, no-cookie-read hint."""
+
+    def _record(self, config=None, *, present=True, system="Linux", probe_map=None):
+        with (
+            _Hermetic(probe_map=probe_map),
+            mock.patch("platform.system", return_value=system),
+            mock.patch("lib.env._mac_model", return_value="MacBookPro18,2"),
+            mock.patch("lib.bird_x.is_bird_installed", return_value=True),
+            mock.patch("shutil.which", side_effect=lambda name: (
+                "/mock/agentcookie" if name == "agentcookie" and present else None
+            )),
+            mock.patch("lib.agentcookie.read_x_cookies") as cookies,
+            mock.patch("subprocess.run") as run,
+        ):
+            record = doctor._x_record(dict(config or {}))
+        cookies.assert_not_called()
+        run.assert_not_called()
+        return record
+
+    def test_present_unadmitted_sidecar_has_could_be_on_hint(self):
+        record = self._record()
+        self.assertEqual(doctor.AUDIT_COULD_BE_ON, doctor.audit_state("x", record))
+        self.assertIsNone(record["active_backend"])
+        self.assertIn("agentcookie", record["note"])
+        self.assertIn("AGENTCOOKIE=on", record["fix"])
+        line = doctor._audit_source_line("x", record, doctor.AUDIT_COULD_BE_ON)
+        self.assertIn("AGENTCOOKIE=on", line)
+
+    def test_refusal_never_offers_sidecar_opt_in(self):
+        for config in (
+            {"BROWSER_CONSENT": "false"},
+            {"BROWSER_CONSENT": "unknown"},
+            {"FROM_BROWSER": "off"},
+            {"AGENTCOOKIE": "off"},
+        ):
+            with self.subTest(config=config):
+                record = self._record(config)
+                self.assertNotIn("AGENTCOOKIE=on", record["fix"])
+
+    def test_absent_binary_or_non_extra_host_has_no_sidecar_hint(self):
+        for options in ({"present": False}, {"system": "Darwin"}):
+            with self.subTest(options=options):
+                self.assertNotIn("AGENTCOOKIE=on", self._record(**options)["fix"])
+
+    def test_admitted_sidecar_predicts_browser_auth_without_opt_in_hint(self):
+        record = self._record({"AGENTCOOKIE": "on"}, probe_map={"node": health.OK})
+        self.assertEqual("ok", record["tier"])
+        self.assertIn("not verified", record["note"])
+        self.assertEqual("", record["fix"])
+
+    def test_backend_connector_and_pin_diagnoses_keep_precedence(self):
+        for config, active in (
+            ({"XAI_API_KEY": "dummy-xai-key"}, "xai"),
+            ({"LAST30DAYS_X_HOST_LANE": "1"}, "connector"),
+            ({"LAST30DAYS_X_BACKEND": "xurl"}, None),
+            ({"LAST30DAYS_HOST": "grok-bot", "LAST30DAYS_X_BACKEND": "bird"}, None),
+        ):
+            with self.subTest(config=config):
+                record = self._record(config)
+                self.assertEqual(active, record["active_backend"])
+                self.assertNotIn("AGENTCOOKIE=on", record["fix"])
+
+    def test_broken_configured_backend_keeps_its_repair(self):
+        record = self._record(
+            {"AUTH_TOKEN": "dummy-auth-token", "CT0": "dummy-ct0"},
+            probe_map={"node": health.BROKEN},
+        )
+        self.assertEqual("broken", record["status"])
+        self.assertIn("node", record["fix"])
+        self.assertNotIn("AGENTCOOKIE=on", record["fix"])
+
+
 class LibraryDoctorLine(unittest.TestCase):
     """U5: doctor reports the local research library so the report's
     'From your library' block is explained on the health surface."""
@@ -514,10 +598,9 @@ class JsonShape(unittest.TestCase):
             expected = backends.resolve("reddit", dict(FAKE_SECRETS)).conditional
         self.assertEqual(expected, record["note"])
 
-    def test_web_pin_is_flag_only_no_env_pin(self):
-        # Web search has NO env pin; only the --web-backend flag.
+    def test_web_pin_has_env_and_flag(self):
         record = self.report["sources"]["web"]
-        self.assertIsNone(record["pin_var"])
+        self.assertEqual("LAST30DAYS_WEB_BACKEND", record["pin_var"])
         self.assertEqual("--web-backend", record["pin_flag"])
 
     def test_chained_ok_source_predicts_will_use(self):
@@ -700,49 +783,29 @@ class IncludeSourcesTokenParsing(unittest.TestCase):
 
 
 class YoutubeTranscriptionNote(unittest.TestCase):
-    """F7: yt-dlp probes OK but no GROQ_API_KEY/OPENAI_API_KEY -> the ok
-    youtube record carries the caption-free note plus the
-    transcription_key_missing fix, and (F14) the text renderer surfaces
-    that fix even though the record's tier is ok."""
+    """The caption-free transcription module is not called by any source yet,
+    so doctor must not prescribe a GROQ_API_KEY/OPENAI_API_KEY for it: the key
+    would change nothing. A healthy yt-dlp YouTube record carries no
+    transcription note and no fix."""
 
     def setUp(self):
         self.report = _build({}, probe_map={"yt-dlp": health.OK})
-        self.entry = prescriptions.get("youtube", "transcription_key_missing")
 
-    def test_ok_record_carries_note_and_fix(self):
+    def test_ok_record_prescribes_no_transcription_key(self):
         record = self.report["sources"]["youtube"]
         self.assertEqual("ok", record["tier"])
         self.assertEqual("ok", record["status"])
-        note = record["note"].lower()
-        # Honest note: affirms the working path, scopes the key to caption-free.
-        self.assertIn("search + transcripts work", note)
-        self.assertIn("caption-free", note)
-        # Does not read as broken and does not attribute comment text to yt-dlp.
-        self.assertNotIn("no transcription key for caption-free videos", note)
-        self.assertIn(self.entry.fix_nl, record["fix"])
-        self.assertIn(self.entry.fix_cli, record["fix"])
+        self.assertNotIn("caption-free", (record.get("note") or "").lower())
+        self.assertNotIn("GROQ_API_KEY", record.get("fix") or "")
+        self.assertNotIn("GROQ_API_KEY", doctor.render_text(self.report))
 
     def test_no_paid_comment_prescription_when_ytdlp_is_installed(self):
         # yt-dlp fetches comment text free. With it installed, doctor must NOT
-        # tell the user to buy a ScrapeCreators key for comments — that would
+        # tell the user to buy a ScrapeCreators key for comments, which would
         # be selling a fix for a problem they do not have.
-        note = self.report["sources"]["youtube"]["note"].lower()
+        note = (self.report["sources"]["youtube"].get("note") or "").lower()
         self.assertNotIn("comment text needs", note)
         self.assertNotIn("scrapecreators", note)
-
-    def test_text_line_includes_the_fix_on_the_ok_line(self):
-        text = doctor.render_text(self.report)
-        # Located by source name, not glyph: the four-state audit sorts a
-        # no-run-evidence ok source to UNVERIFIED, but the transcription fix
-        # must still ride the youtube line.
-        line = next(
-            l
-            for l in text.splitlines()
-            if " youtube" in l and "search + transcripts work" in l
-        )
-        self.assertIn("search + transcripts work", line)
-        self.assertIn(f"fix: {self.entry.fix_nl}", line)
-        self.assertIn(self.entry.fix_cli, line)
 
 
 class YoutubeCommentsFixLine(unittest.TestCase):
@@ -758,6 +821,18 @@ class YoutubeCommentsFixLine(unittest.TestCase):
         self.assertEqual("ok", record["status"])
         note = record["note"].lower()
         self.assertNotIn("comment text needs", note)
+
+    def test_no_comment_setup_when_comments_opted_out(self):
+        """yt-dlp installed and EXCLUDE_SOURCES=youtube_comments -> the user
+        turned comments off on purpose, so there is nothing to set up: no
+        comment caveat and no signup fix."""
+        record = _build(
+            {"EXCLUDE_SOURCES": "youtube_comments"},
+            probe_map={"yt-dlp": health.OK},
+        )["sources"]["youtube"]
+        self.assertEqual("ok", record["status"])
+        self.assertNotIn("comment text needs", (record.get("note") or "").lower())
+        self.assertFalse(record.get("fix"), "an explicit opt-out needs no fix")
 
     def test_comment_caveat_fires_when_ytdlp_absent_but_sc_backs_youtube(self):
         """No yt-dlp, but an SC key keeps YouTube itself alive. Comments then
@@ -779,11 +854,6 @@ class YoutubeCommentsFixLine(unittest.TestCase):
         self.assertIn("comment text needs", note)
         self.assertIn("yt-dlp (free)", note)
         self.assertTrue(record["fix"], "comment-text caveat must carry a fix")
-
-    def test_transcription_fix_takes_precedence_when_both_fire(self):
-        record = _build({}, probe_map={"yt-dlp": health.OK})["sources"]["youtube"]
-        entry = prescriptions.get("youtube", "transcription_key_missing")
-        self.assertIn(entry.fix_nl, record["fix"])
 
 
 class YoutubeHealthyWhenFullyConfigured(unittest.TestCase):
@@ -982,7 +1052,14 @@ class FourStateAudit(unittest.TestCase):
 
     def test_keyless_ok_no_evidence_is_working(self):
         rec = {"tier": "ok", "status": "ok"}
-        self.assertEqual(doctor.AUDIT_WORKING, doctor.audit_state("reddit", rec))
+        self.assertEqual(doctor.AUDIT_WORKING, doctor.audit_state("hackernews", rec))
+
+    def test_reddit_is_not_keyless_always_on(self):
+        # Every anonymous Reddit route closed; the floor rides third-party
+        # search and an archive, so Reddit needs run or probe evidence.
+        self.assertNotIn("reddit", doctor.KEYLESS_ALWAYS_ON)
+        rec = {"tier": "ok", "status": "ok"}
+        self.assertEqual(doctor.AUDIT_UNVERIFIED, doctor.audit_state("reddit", rec))
 
     def test_configured_ok_no_evidence_is_unverified(self):
         rec = {"tier": "ok", "status": "ok"}
@@ -1122,6 +1199,31 @@ class JsonContract(unittest.TestCase):
             self.assertIsNone(doctor.read_cached_report({**config, "BROWSER_CONSENT": "false"}))
             self.assertIsNone(doctor.read_cached_report({**config, "FROM_BROWSER": "off"}))
 
+    def test_sidecar_opt_in_invalidates_cached_advice(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "doctor-cache.json"
+            with _Hermetic(), mock.patch("lib.doctor.cache_path", return_value=path):
+                report = doctor.build_report({})
+                self.assertTrue(doctor._write_cache(report, {}))
+                self.assertIsNotNone(doctor.read_cached_report({}))
+                self.assertIsNone(doctor.read_cached_report({"AGENTCOOKIE": "on"}))
+                self.assertTrue(doctor._write_cache(report, {"AGENTCOOKIE": "on"}))
+                self.assertIsNone(doctor.read_cached_report({"AGENTCOOKIE": "off"}))
+
+    def test_sidecar_environment_fallback_invalidates_cached_advice(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "doctor-cache.json"
+            with _Hermetic(), mock.patch("lib.doctor.cache_path", return_value=path):
+                report = doctor.build_report({})
+                with mock.patch.dict(os.environ, {"AGENTCOOKIE": "off"}):
+                    self.assertTrue(doctor._write_cache(report, {}))
+                with mock.patch.dict(os.environ, {"AGENTCOOKIE": "on"}):
+                    self.assertTrue(doctor.read_cached_report({}) is None)
+                    self.assertTrue(doctor._write_cache(report, {}))
+                with mock.patch.dict(os.environ, {"AGENTCOOKIE": "off"}):
+                    self.assertTrue(doctor.read_cached_report({}) is None)
+                    self.assertIsNotNone(doctor.read_cached_report({"AGENTCOOKIE": "on"}))
+
 
 class LiveProbe(unittest.TestCase):
     """U5: bounded live probe (--probe / no-fresh-run auto-fallback)."""
@@ -1145,33 +1247,57 @@ class LiveProbe(unittest.TestCase):
 
     def test_reddit_probe_targets_the_endpoint_the_engine_uses(self):
         # Probing a hand-copied URL certified endpoints the engine had already
-        # abandoned (hot.json, then the retired feed). The probe asks the lane.
+        # abandoned (hot.json, the retired feed, then the anonymous site
+        # search). The probe asks the floor the lane asks: Brave, then Arctic.
         url = doctor._HTTP_PROBE_URLS["reddit"]
-        self.assertEqual(reddit_search.search_url("test"), url)
+        self.assertEqual(reddit_health.brave_probe_url(), url)
+        self.assertTrue(url.startswith("https://search.brave.com/search?"))
+        self.assertIn("site%3Areddit.com", url)
+        self.assertNotIn("reddit.com/svc", url)
+        follow = doctor._PROBE_FOLLOW_UPS["reddit"]
+        self.assertEqual("arctic", follow[0][0])
+        self.assertIn("/api/posts/ids?ids=", follow[0][2])
 
-    def _probe_reddit_with_body(self, body):
-        with mock.patch("lib.bounded_get.get", return_value=(200, body.encode("utf-8"), None)):
-            return doctor._probe_source("reddit", {}, 5)
+    BRAVE_PAGE = (Path(__file__).resolve().parent.parent / "fixtures" / "brave_reddit_serp.html")
 
-    def test_reddit_probe_200_with_results_passes(self):
-        body = (Path(__file__).resolve().parent.parent / "fixtures" / "reddit_search_page1.html").read_text()
-        res = self._probe_reddit_with_body(body)
+    def _probe_reddit_with_bodies(self, *bodies):
+        answers = [(200, body.encode("utf-8"), None) for body in bodies]
+        with mock.patch("lib.bounded_get.get", side_effect=answers) as get:
+            return doctor._probe_source("reddit", {}, 5), get
+
+    def test_reddit_probe_brave_results_and_arctic_answer_passes(self):
+        res, get = self._probe_reddit_with_bodies(self.BRAVE_PAGE.read_text(), '{"data": []}')
         self.assertTrue(res["ok"])
-        self.assertEqual("HTTP 200", res["detail"])
+        self.assertEqual("Brave HTTP 200; Arctic Shift HTTP 200", res["detail"])
+        self.assertEqual(2, get.call_count)
+        # A pass is fresh evidence: both paths read ok in the health cache.
+        entries = reddit_health.entries()
+        self.assertEqual("ok", entries["brave"]["state"])
+        self.assertEqual("ok", entries["arctic"]["state"])
 
-    def test_reddit_probe_200_no_results_page_passes(self):
-        # Reddit's explicit empty page is still the search endpoint answering.
-        res = self._probe_reddit_with_body(f"<div {reddit_search.NO_RESULTS_MARKER}></div>")
-        self.assertTrue(res["ok"])
-
-    def test_reddit_probe_200_challenge_page_is_blocked(self):
+    def test_reddit_probe_brave_page_without_results_is_blocked(self):
         # A 200 challenge page is the failure the lane hits: status alone
-        # would report a blocked Reddit as working.
-        res = self._probe_reddit_with_body("<html><title>Please wait for verification</title></html>")
+        # would report a refused floor as working. Arctic is not asked.
+        res, get = self._probe_reddit_with_bodies("<html><title>Captcha</title></html>")
         self.assertFalse(res["ok"])
         self.assertIn("HTTP 200", res["detail"])
         self.assertIn("blocked", res["detail"])
         self.assertFalse(res.get("transient", False))
+        self.assertEqual(2, get.call_count)
+
+    def test_reddit_probe_arctic_failure_fails_the_floor(self):
+        res, _get = self._probe_reddit_with_bodies(self.BRAVE_PAGE.read_text(), "<html>down</html>")
+        self.assertFalse(res["ok"])
+        self.assertTrue(res["detail"].startswith("Arctic Shift: HTTP 200 but blocked"))
+
+    def test_reddit_probe_never_reads_a_cookie(self):
+        with mock.patch("lib.env.extract_browser_credentials") as creds, \
+             mock.patch("lib.cookie_extract.extract_cookies") as cookies, \
+             mock.patch("lib.cookie_extract.extract_cookies_with_source") as sourced:
+            self._probe_reddit_with_bodies(self.BRAVE_PAGE.read_text(), '{"data": []}')
+        creds.assert_not_called()
+        cookies.assert_not_called()
+        sourced.assert_not_called()
 
     def _probe_reddit_with_status(self, code):
         error = urllib.error.HTTPError(
@@ -1216,13 +1342,30 @@ class LiveProbe(unittest.TestCase):
         with (
             mock.patch(
                 "lib.doctor._http_ok",
-                side_effect=[(False, "HTTP 429"), (True, "HTTP 200")],
+                side_effect=[(False, "HTTP 429"), (True, "HTTP 200"), (True, "HTTP 200")],
             ),
             mock.patch("lib.doctor.time.sleep"),
         ):
             res = doctor._probe_source("reddit", {}, 5)
         self.assertTrue(res["ok"])
         self.assertNotIn("transient", res)
+
+    def test_reddit_archive_requires_checked_success(self):
+        for code in (400, 404, 422):
+            with mock.patch("lib.doctor._probe_url", side_effect=[
+                {"ok": False, "detail": "HTTP 403", "probed": True},
+                {"ok": True, "detail": f"HTTP {code}", "probed": True},
+            ]):
+                result = doctor._probe_source("reddit", {}, 5)
+            self.assertFalse(result.get("partial", False))
+        with mock.patch("lib.doctor._probe_url", side_effect=[
+            {"ok": False, "detail": "HTTP 403", "probed": True},
+            {"ok": True, "detail": "HTTP 200", "probed": True},
+        ]):
+            result = doctor._probe_source("reddit", {}, 5)
+        self.assertTrue(result["partial"])
+        self.assertEqual(doctor.AUDIT_UNVERIFIED,
+                         doctor.audit_state("reddit", {"tier": doctor.TIER_OK}, probe_result=result))
 
     def test_reddit_probe_403_is_not_retried(self):
         # 403 is the standing keyless block, not a burst. Retrying it only
@@ -1234,7 +1377,7 @@ class LiveProbe(unittest.TestCase):
             mock.patch("lib.doctor.time.sleep") as sleep,
         ):
             res = doctor._probe_source("reddit", {}, 5)
-        self.assertEqual(1, http_ok.call_count)
+        self.assertEqual(2, http_ok.call_count)
         sleep.assert_not_called()
         self.assertFalse(res.get("transient", False))
 
@@ -1267,8 +1410,8 @@ class LiveProbe(unittest.TestCase):
         seen = {}
 
         def capture(req, **kwargs):
-            seen["ua"] = req.get_header("User-agent")
-            seen["accept"] = req.get_header("Accept")
+            seen.setdefault("ua", req.get_header("User-agent"))
+            seen.setdefault("accept", req.get_header("Accept"))
             return 500, None, urllib.error.HTTPError(req.full_url, 500, "boom", {}, None)
 
         with mock.patch("lib.bounded_get.get", capture):
@@ -1499,6 +1642,141 @@ class CliHealth(unittest.TestCase):
         for src in ("techmeme", "arxiv", "trustpilot"):
             self.assertIn(src, report["sources"], src)
             self.assertEqual("ok", report["sources"][src]["cli"]["status"], src)
+        self.assertEqual("ok", report["sources"]["techmeme"]["status"])
+
+    def test_outdated_techmeme_still_runs_and_shows_an_upgrade(self):
+        install = health.pp_install_cmd("techmeme")
+        detail = ("2026.9.1 (older than 2026.11.1; it still runs but reads "
+                  "only Techmeme's first 10 results; upgrade to read more pages)")
+        missing = _probe_dep()
+
+        def fake(name, timeout=health.PROBE_TIMEOUT):
+            if name == "techmeme-pp-cli":
+                return health.DependencyProbe(
+                    name=name, status=health.OK, outdated=True,
+                    detail=detail, prescription=install,
+                )
+            return missing(name, timeout)
+
+        with tempfile.TemporaryDirectory() as folder:
+            successful_run = _write_last_report(
+                folder, source_status={"techmeme": {"state": "ok", "items_returned": 10}}
+            )
+            for path, state, heading in (
+                (None, doctor.AUDIT_UNVERIFIED, "◐ TURNED ON - UNVERIFIED:"),
+                (successful_run, doctor.AUDIT_WORKING, "● WORKING:"),
+            ):
+                with self.subTest(state=state), _Hermetic(), mock.patch(
+                    "lib.health.probe_dependency", fake
+                ), mock.patch("lib.doctor._last_report_path", return_value=path):
+                    report = doctor.build_report({})
+                    block = next(
+                        block for block in doctor.render_text(report).split("\n\n")
+                        if "techmeme [CLI:" in block
+                    )
+                    self.assertEqual(heading, block.splitlines()[0])
+                    line = next(ln for ln in block.splitlines() if "techmeme [CLI:" in ln)
+                    self.assertIn("first 10 results", line)
+                    self.assertIn(f"fix: {install}", line)
+
+                    record = json.loads(doctor.render_json(report))["sources"]["techmeme"]
+                    self.assertEqual(state, record["audit_state"])
+                    self.assertEqual("ok", record["status"])
+                    self.assertEqual("ok", record["tier"])
+                    self.assertEqual("ok", record["cli"]["status"])
+                    self.assertEqual(detail, record["detail"])
+                    self.assertEqual(install, record["fix"])
+        self.assertEqual("opt-in", _build({})["sources"]["techmeme"]["status"])
+
+    def test_yahoo_finance_listed_with_cli_marker(self):
+        report = _build({}, probe_map={"yahoo-finance-pp-cli": health.OK})
+        rec = report["sources"]["yahoo_finance"]
+        self.assertEqual("ok", rec["status"])
+        self.assertEqual("yahoo-finance-pp-cli", rec["cli"]["name"])
+        self.assertEqual("ok", rec["cli"]["status"])
+        text = doctor.render_text(report)
+        self.assertIn("yahoo_finance [CLI: yahoo-finance-pp-cli ✓]", text)
+        self.assertIn("yahoo-finance-pp-cli — yahoo_finance", text)
+
+    def test_patents_listed_as_a_keyless_company_lane(self):
+        report = _build({})
+        rec = report["sources"]["patents"]
+        self.assertEqual("opt-in", rec["status"])
+        self.assertEqual(
+            "none (public USPTO search); activates for company topics", rec["requires"]
+        )
+        for expected in ("not companies", "no filings in the window", "sign-in"):
+            self.assertIn(expected, rec["note"])
+        self.assertIsNone(rec.get("cli"))
+        self.assertEqual(set(doctor.SOURCE_ORDER), set(report["sources"]))
+        self.assertLess(
+            doctor.SOURCE_ORDER.index("jobs"), doctor.SOURCE_ORDER.index("patents")
+        )
+
+    def test_yahoo_finance_quiet_on_a_non_company_topic_is_not_broken(self):
+        # The lane only runs for a topic that resolves to a listed company, so
+        # a fresh run that recorded nothing for it is the normal case.
+        tmp = tempfile.mkdtemp()
+        path = _write_last_report(
+            tmp, source_status={"reddit": {"state": "ok", "items_returned": 4}}
+        )
+        with _Hermetic(probe_map={"yahoo-finance-pp-cli": health.OK}), mock.patch(
+            "lib.doctor._last_report_path", return_value=path
+        ):
+            report = doctor.build_report({})
+        rec = report["sources"]["yahoo_finance"]
+        self.assertIsNone(rec["run_outcome"])
+        self.assertNotEqual(doctor.AUDIT_NOT_WORKING, rec["audit_state"])
+        self.assertIn("listed company", rec["note"])
+        line = next(
+            ln for ln in doctor.render_text(report).splitlines()
+            if "yahoo_finance [CLI" in ln
+        )
+        self.assertIn("no price line on other topics", line)
+        self.assertNotIn("✕", line)
+
+    def test_yahoo_finance_missing_prescribes_catalog_install(self):
+        def fake(name, timeout=health.PROBE_TIMEOUT):
+            prescription = (
+                health.pp_install_cmd("yahoo-finance")
+                if name == "yahoo-finance-pp-cli" else f"install {name}"
+            )
+            return health.DependencyProbe(
+                name=name, status=health.MISSING,
+                detail=f"{name} not found on PATH",
+                prescription=prescription, owner_pkg_manager="npx",
+            )
+
+        with _Hermetic(), mock.patch("lib.health.probe_dependency", fake):
+            report = doctor.build_report({})
+        rec = report["sources"]["yahoo_finance"]
+        # Never installed: an optional lane that is off, not a failure.
+        self.assertEqual("opt-in", rec["status"])
+        self.assertEqual(doctor.AUDIT_COULD_BE_ON, rec["audit_state"])
+        self.assertIn(
+            f"npx -y {setup_wizard.PRINTING_PRESS_NPM} install yahoo-finance --cli-only",
+            rec["fix"],
+        )
+        text = doctor.render_text(report)
+        self.assertIn("[CLI: yahoo-finance-pp-cli ✗ missing]", text)
+        self.assertIn("install yahoo-finance --cli-only", text)
+        blob = json.loads(doctor.render_json(report))
+        self.assertEqual("missing", blob["sources"]["yahoo_finance"]["cli"]["status"])
+
+    def test_yahoo_finance_off_path_is_not_working(self):
+        def fake(name, timeout=health.PROBE_TIMEOUT):
+            return health.DependencyProbe(
+                name=name, status=health.MISSING, detail="installed off PATH",
+                off_path=name == "yahoo-finance-pp-cli",
+                prescription="add $HOME/.local/bin to PATH",
+            )
+
+        with _Hermetic(), mock.patch("lib.health.probe_dependency", fake):
+            report = doctor.build_report({})
+        rec = report["sources"]["yahoo_finance"]
+        self.assertTrue(rec["cli"]["off_path"])
+        self.assertEqual(doctor.AUDIT_NOT_WORKING, rec["audit_state"])
+        self.assertIn("PATH", rec["fix"])
 
     def test_cli_marker_and_block_for_ytdlp(self):
         report = _build({}, probe_map={"yt-dlp": health.OK})
@@ -1533,6 +1811,54 @@ class CliHealth(unittest.TestCase):
         self.assertEqual(
             doctor.AUDIT_NOT_WORKING, report["sources"]["digg"]["audit_state"]
         )
+
+    def test_older_digg_cli_gets_the_upgrade_fix_and_stays_on(self):
+        with _Hermetic(probe_map={"digg-pp-cli": health.OK}), mock.patch(
+            "lib.digg.cli_searches_all_topics", return_value=False
+        ):
+            report = doctor.build_report({})
+        rec = report["sources"]["digg"]
+        # An older CLI still answers, so Digg is not reported as failing.
+        self.assertEqual("ok", rec["tier"])
+        self.assertNotEqual(doctor.AUDIT_NOT_WORKING, rec["audit_state"])
+        self.assertIn("AI and tech", rec["note"])
+        install = "npx -y @mvanhorn/printing-press-library"
+        self.assertIn(install, rec["fix"])
+        self.assertIn("install digg --cli-only", rec["fix"])
+        digg_line = next(
+            line for line in doctor.render_text(report).splitlines()
+            if "digg [CLI: digg-pp-cli" in line
+        )
+        self.assertIn("AI and tech", digg_line)
+        self.assertIn("install digg --cli-only", digg_line)
+
+    def test_current_digg_cli_is_healthy_with_no_fix(self):
+        with _Hermetic(probe_map={"digg-pp-cli": health.OK}), mock.patch(
+            "lib.digg.cli_searches_all_topics", return_value=True
+        ):
+            report = doctor.build_report({})
+        rec = report["sources"]["digg"]
+        self.assertEqual("ok", rec["status"])
+        self.assertEqual("", rec["fix"])
+        self.assertEqual("", rec["note"])
+
+    def test_digg_cli_whose_help_could_not_be_read_gets_no_upgrade_fix(self):
+        with _Hermetic(probe_map={"digg-pp-cli": health.OK}), mock.patch(
+            "lib.digg.cli_searches_all_topics", return_value=None
+        ):
+            report = doctor.build_report({})
+        rec = report["sources"]["digg"]
+        self.assertEqual("ok", rec["status"])
+        self.assertEqual("", rec["fix"])
+        self.assertEqual("", rec["note"])
+
+    def test_digg_cli_that_is_not_installed_is_not_asked_for_its_help_text(self):
+        with _Hermetic(), mock.patch(
+            "lib.digg.cli_searches_all_topics",
+            side_effect=AssertionError("asked a missing CLI for its help text"),
+        ):
+            report = doctor.build_report({})
+        self.assertEqual("opt-in", report["sources"]["digg"]["status"])
 
     def test_gh_absent_github_still_working(self):
         report = _build({})  # gh missing by default in _Hermetic
@@ -1801,6 +2127,10 @@ class HostFingerprintAndCache(unittest.TestCase):
         base = doctor._config_fingerprint({})
         self.assertNotEqual(base, doctor._config_fingerprint({"LAST30DAYS_HOST": "grok-bot"}))
         self.assertNotEqual(base, doctor._config_fingerprint({"LAST30DAYS_X_HOST_LANE": "1"}))
+        self.assertNotEqual(
+            doctor._config_fingerprint({"LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.com"}),
+            doctor._config_fingerprint({"LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.co.uk"}),
+        )
         self.assertNotEqual(base, doctor._config_fingerprint({"X_BEARER_TOKEN": "dummy-x-bearer-secret-000"}))
         self.assertIn("X_BEARER_TOKEN", doctor.KEY_PRESENCE_VARS)
         self.assertIn("X_BEARER_TOKEN", doctor._SECRET_CONFIG_VARS)
@@ -1872,6 +2202,66 @@ class GrokBotParityTable(unittest.TestCase):
                 self.assertNotIn("last30days_x_backend", x_text)
 
 
+def _grok_probe_raises():
+    """A grok probe whose filesystem scan is denied, as issue #1448 reports it."""
+    return [
+        mock.patch(
+            "lib.health._off_path_binary",
+            side_effect=PermissionError("simulated denial"),
+        ),
+    ]
+
+
+class GrokProbeThatCouldNotRun(unittest.TestCase):
+    """Issue #1448: a failed probe is not a broken credential store.
+
+    backends._run_probe records a raised probe as ERROR with a
+    "probe failed: ..." detail. Doctor read every grok ERROR as a corrupt
+    store, so it claimed a break it never observed and returned before the
+    bearer lane could be named.
+    """
+
+    def test_unchecked_probe_keeps_cookie_guidance_without_claiming_a_broken_store(self):
+        report = _build_with({}, _grok_probe_raises())
+
+        rec = report["sources"]["x"]
+        self.assertEqual("unconfigured", rec["status"])
+        self.assertEqual("off", rec["tier"])
+        self.assertIn("cookie", rec["fix"].lower())
+        self.assertIn("could not be checked", rec["note"].lower())
+        self.assertNotIn("store is broken", rec["note"].lower())
+
+    def test_unchecked_probe_does_not_hide_the_opt_in_bearer_lane(self):
+        placeholder = "dummy-x-bearer-value"
+        report = _build_with({"X_BEARER_TOKEN": placeholder}, _grok_probe_raises())
+
+        rec = report["sources"]["x"]
+        self.assertIn("LAST30DAYS_X_BACKEND=xapi", rec["note"])
+        self.assertIn("could not be checked", rec["note"].lower())
+        self.assertEqual("", rec["fix"])
+        self.assertNotIn(placeholder, json.dumps(rec))
+        text = doctor.render_text(report)
+        self.assertNotIn(placeholder, text)
+        self.assertNotIn("store is broken", text.lower())
+
+    def test_a_store_that_really_could_not_be_read_is_still_named(self):
+        patches = [
+            mock.patch(
+                "lib.backends.which",
+                lambda n: "/usr/bin/grok" if n == "grok" else None,
+            ),
+            mock.patch("lib.grok_audit.cached_status", return_value=None),
+            mock.patch(
+                "lib.grok_x.stored_auth_status",
+                return_value=(grok_x.AUTH_ERROR, "PermissionError: denied", None),
+            ),
+        ]
+        report = _build_with({}, patches)
+
+        rec = report["sources"]["x"]
+        self.assertIn("store is broken", rec["note"].lower())
+
+
 class UnsubstitutedTemplateReporting(unittest.TestCase):
     """Issue #1081 defect 2: a rejected `${user_config.*}` placeholder is named
     as unsubstituted instead of reading as "nothing configured"."""
@@ -1901,5 +2291,241 @@ class UnsubstitutedTemplateReporting(unittest.TestCase):
         )
 
 
+class AmazonOnTreg(unittest.TestCase):
+    """Without the Bright Data CLI, TREG_API_KEY serves Amazon on amazon.com."""
+
+    TREG = {"TREG_API_KEY": "dummy-treg-secret-000"}
+
+    def _build(self, config):
+        with _Hermetic(), mock.patch("lib.brightdata.is_installed", return_value=False):
+            return doctor.build_report(dict(config))
+
+    def test_opted_in_treg_only_amazon_is_ready_on_treg(self):
+        record = self._build({**self.TREG, "INCLUDE_SOURCES": "amazon"})["sources"]["amazon"]
+        self.assertEqual("ok", record["status"])
+        self.assertEqual("treg", record["active_backend"])
+        self.assertNotIn("npm", record["fix"])
+        # No required brightdata CLI record, so the source is not NOT WORKING.
+        self.assertNotIn("cli", record)
+        self.assertNotEqual(doctor.AUDIT_NOT_WORKING, record["audit_state"])
+
+    def test_not_opted_in_is_opt_in_on_treg(self):
+        # A bare key is no consent: no backend, as --diagnose reports.
+        record = self._build(dict(self.TREG))["sources"]["amazon"]
+        self.assertEqual("opt-in", record["status"])
+        self.assertIsNone(record["active_backend"])
+        self.assertIn("not yet answered", record["note"])
+        self.assertNotIn("cli", record)
+
+    def test_amazon_record_matches_the_diagnose_backend(self):
+        from lib import pipeline
+
+        cases = (
+            ({"TREG_DISCLOSURE": "accepted"}, "ok", "treg"),
+            ({"TREG_DISCLOSURE": "declined"}, "opt-in", None),
+            ({}, "opt-in", None),
+            ({"INCLUDE_SOURCES": "amazon"}, "ok", "treg"),
+        )
+        for extra, status, backend in cases:
+            config = {**self.TREG, **extra}
+            record = self._build(config)["sources"]["amazon"]
+            with mock.patch("lib.brightdata.is_installed", return_value=False):
+                diag = pipeline.diagnose(dict(config), None, safe=True)
+            self.assertEqual(status, record["status"], extra)
+            self.assertEqual(backend, record["active_backend"], extra)
+            self.assertEqual(backend, diag["amazon_backend"], extra)
+
+    def test_other_marketplace_says_why_treg_cannot_serve(self):
+        record = self._build({
+            **self.TREG, "INCLUDE_SOURCES": "amazon",
+            "LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.co.uk",
+        })["sources"]["amazon"]
+        self.assertNotEqual("ok", record["status"])
+        self.assertIn("amazon.com storefront only", record["note"])
+
+    def test_treg_key_wins_even_when_bright_data_is_ready(self):
+        with _Hermetic(probe_map={"brightdata": health.OK}), \
+             mock.patch("lib.brightdata.is_installed", return_value=True), \
+             mock.patch("lib.brightdata.has_credentials", return_value=True):
+            record = doctor.build_report(
+                {**self.TREG, "INCLUDE_SOURCES": "amazon"}
+            )["sources"]["amazon"]
+        self.assertEqual("treg", record["active_backend"])
+
+    def test_bright_data_without_a_treg_key_keeps_the_cli_backend(self):
+        with _Hermetic(probe_map={"brightdata": health.OK}), \
+             mock.patch("lib.brightdata.is_installed", return_value=True), \
+             mock.patch("lib.brightdata.has_credentials", return_value=True):
+            record = doctor.build_report({"INCLUDE_SOURCES": "amazon"})["sources"]["amazon"]
+        self.assertEqual("ok", record["status"])
+        self.assertNotEqual("treg", record["active_backend"])
+        self.assertEqual("brightdata", record["cli"]["name"])
+
+    def test_without_a_key_the_fixes_show_how_to_get_and_store_one(self):
+        sources = self._build({})["sources"]
+        for name in ("amazon", "linkedin", "deepline"):
+            with self.subTest(source=name):
+                self.assertIn(prescriptions.TREG_SETUP_URL, sources[name]["fix"])
+                self.assertIn("treg login --github --source last30days", sources[name]["fix"])
+                self.assertIn("setup --store-key TREG_API_KEY", sources[name]["fix"])
+        other = self._build({"LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.co.uk"})
+        self.assertNotIn("treg", other["sources"]["amazon"]["fix"])
+
+    @unittest.skipIf(sys.platform == "win32", "runs a POSIX shell pipeline")
+    def test_the_documented_store_command_saves_the_key_treg_login_wrote(self):
+        root = Path(__file__).resolve().parents[1]
+        command = prescriptions.TREG_STORE_KEY_CLI
+        self.assertIn(command, (root / "CONFIGURATION.md").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as home:
+            (Path(home) / ".treg").mkdir()
+            (Path(home) / ".treg" / "config.json").write_text('{"token": "dummy-treg-000"}', encoding="utf-8")
+            saved = Path(home) / "cfg" / ".env"
+            result = subprocess.run(
+                command.replace("python3 ", f"{shlex.quote(sys.executable)} "),
+                shell=True, cwd=root, capture_output=True, text=True, timeout=60,
+                env={
+                    **os.environ, "HOME": home, "LAST30DAYS_CONFIG_DIR": str(saved.parent),
+                    "LAST30DAYS_SKIP_KEYCHAIN": "1",
+                },
+            )
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual("dummy-treg-000", env.load_env_file(saved).get("TREG_API_KEY"))
+            self.assertEqual(0o600, saved.stat().st_mode & 0o777)
+        self.assertIn("TREG_API_KEY=****", result.stdout)
+        self.assertNotIn("dummy-treg-000", result.stdout + result.stderr)
+
+    def test_live_probe_skips_the_amazon_cli_on_treg(self):
+        probed = []
+
+        def fake_probe(name, config, timeout):
+            probed.append(name)
+            return {"ok": True, "detail": "stub", "probed": True}
+
+        with mock.patch("lib.brightdata.is_installed", return_value=False), \
+             mock.patch("lib.doctor._probe_source", side_effect=fake_probe):
+            doctor._probe_sources(dict(self.TREG), 1)
+            self.assertNotIn("amazon", probed)
+            probed.clear()
+            doctor._probe_sources({}, 1)
+        self.assertIn("amazon", probed)
+
+
+class TregDisclosure(unittest.TestCase):
+    """An accepted treg disclosure flips LinkedIn, Amazon and the person lane
+    to ready; otherwise doctor says why each lane stays off."""
+
+    ACCEPTED = {"TREG_API_KEY": "dummy-treg-secret-000", "TREG_DISCLOSURE": "accepted"}
+
+    def _build(self, config):
+        with _Hermetic(), mock.patch("lib.brightdata.is_installed", return_value=False):
+            return doctor.build_report(dict(config))["sources"]
+
+    def test_accepted_key_reports_every_treg_lane_ready_with_its_backend(self):
+        sources = self._build(self.ACCEPTED)
+        for name in ("linkedin", "amazon", "deepline"):
+            self.assertEqual("ok", sources[name]["status"], name)
+            self.assertEqual("treg", sources[name]["active_backend"], name)
+        self.assertIn("on a person run only for a product the person", sources["amazon"]["note"])
+
+    def test_unanswered_and_declined_disclosure_name_the_reason(self):
+        for answer, reason in ((None, "not yet answered"), ("declined", "declined")):
+            config = {"TREG_API_KEY": "dummy-treg-secret-000"}
+            if answer:
+                config["TREG_DISCLOSURE"] = answer
+            sources = self._build(config)
+            for name in ("linkedin", "amazon"):
+                self.assertEqual("opt-in", sources[name]["status"], name)
+                self.assertIn(f"treg disclosure {reason}", sources[name]["note"], name)
+            self.assertIn(f"treg disclosure {reason}", sources["deepline"]["note"])
+
+    def test_payment_required_reports_out_of_balance_on_the_next_check(self):
+        from lib import treg
+
+        treg._record_balance(True)
+        sources = self._build(self.ACCEPTED)
+        for name in ("linkedin", "amazon", "deepline"):
+            self.assertEqual(health.DEGRADED, sources[name]["status"], name)
+            self.assertIn("out of treg balance", sources[name]["note"], name)
+        treg._record_balance(False)
+        self.assertEqual("ok", self._build(self.ACCEPTED)["linkedin"]["status"])
+
+    def test_a_success_after_a_402_in_the_same_run_keeps_the_marker(self):
+        from lib import treg
+
+        client = treg.TregClient("dummy-treg-secret-000")
+        client.stopped = treg.OUT_OF_CREDITS
+        treg._record_balance(True)
+        client._balance_ok()
+        self.assertIsNotNone(treg.out_of_balance())
+        treg._record_balance(False)
+
+    def test_excluded_lanes_say_excluded_on_every_backend(self):
+        config = {**self.ACCEPTED, "DEEPLINE_API_KEY": "dl", "EXCLUDE_SOURCES": "linkedin,amazon"}
+        sources = self._build(config)
+        for name in ("linkedin", "amazon", "deepline"):
+            self.assertEqual("excluded", sources[name]["status"], name)
+        self.assertIn("any backend", sources["deepline"]["note"])
+
+    def test_non_com_storefront_without_bright_data_is_off_with_a_reason(self):
+        sources = self._build({**self.ACCEPTED, "LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.de"})
+        self.assertNotEqual("ok", sources["amazon"]["status"])
+        self.assertIn("amazon.com storefront only", sources["amazon"]["note"])
+
+    def test_no_keys_is_unchanged(self):
+        sources = self._build({})
+        self.assertEqual("unconfigured", sources["linkedin"]["status"])
+        self.assertEqual("unconfigured", sources["deepline"]["status"])
+        self.assertNotIn("treg disclosure", sources["linkedin"]["note"])
+
+
+class TregCacheFingerprint(unittest.TestCase):
+    """`doctor --cached` must see a disclosure answer, a 402 and recovery."""
+
+    KEY = {"TREG_API_KEY": "dummy-treg-secret-000"}
+
+    def test_disclosure_answer_changes_the_fingerprint(self):
+        prints = {
+            doctor._config_fingerprint({**self.KEY, **extra})
+            for extra in ({}, {"TREG_DISCLOSURE": "accepted"}, {"TREG_DISCLOSURE": "declined"})
+        }
+        self.assertEqual(3, len(prints))
+
+    def test_balance_marker_changes_the_fingerprint(self):
+        from lib import treg
+
+        config = {**self.KEY, "TREG_DISCLOSURE": "accepted"}
+        before = doctor._config_fingerprint(config)
+        treg._record_balance(True)
+        out_of_balance = doctor._config_fingerprint(config)
+        self.assertNotEqual(before, out_of_balance)
+        treg._record_balance(False)
+        self.assertEqual(before, doctor._config_fingerprint(config))
+
+
+class TregLinkedinBackend(unittest.TestCase):
+    """Doctor and the run pick the same LinkedIn search backend."""
+
+    def test_proxy_sentinel_yields_to_accepted_treg(self):
+        from lib import linkedin, proxy
+
+        config = {
+            "TREG_API_KEY": "dummy-treg-secret-000", "TREG_DISCLOSURE": "accepted",
+            "SCRAPECREATORS_API_KEY": proxy.SENTINEL,
+        }
+        record = doctor._linkedin_record(dict(config))
+        self.assertEqual("treg", record["active_backend"])
+        self.assertEqual(linkedin.search_backend(dict(config)), record["active_backend"])
+
+    def test_personal_scrapecreators_key_keeps_priority(self):
+        config = {
+            "TREG_API_KEY": "dummy-treg-secret-000", "TREG_DISCLOSURE": "accepted",
+            "SCRAPECREATORS_API_KEY": "dummy-sc-key",
+        }
+        record = doctor._linkedin_record(config)
+        self.assertEqual("scrapecreators", record["active_backend"])
+        self.assertIn("LinkedIn search uses ScrapeCreators when you have that key", record["note"])
+
+
 if __name__ == "__main__":
     unittest.main()
+

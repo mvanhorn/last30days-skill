@@ -96,7 +96,7 @@ def test_pass_explicit_replace_updates_existing_entry(password_store):
     assert result.returncode == 0, result.stderr
     assert entry.read_text() == "dummy-new-key\n"
     assert "added=0 replaced=1" in result.stdout
-    assert "insert -m -f last30days/OPENAI_API_KEY" in calls.read_text()
+    assert "insert -m -f -- last30days/OPENAI_API_KEY" in calls.read_text()
 
 
 def test_pass_entry_created_while_prompting_is_not_overwritten(password_store):
@@ -222,6 +222,78 @@ def test_locked_browser_snapshot_times_out_and_removes_private_copy(tmp_path, mo
         assert time.monotonic() - started < 1
         assert len(copies) == 1
         assert not copies[0].exists()
+    finally:
+        connection.close()
+
+
+def _hold_exclusive_wal_database(database, rows):
+    connection = sqlite3.connect(database)
+    connection.execute("PRAGMA locking_mode=EXCLUSIVE")
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("PRAGMA wal_autocheckpoint=0")
+    connection.execute("CREATE TABLE moz_cookies (name TEXT, value TEXT, host TEXT)")
+    connection.executemany("INSERT INTO moz_cookies VALUES (?, ?, ?)", rows)
+    connection.commit()
+    return connection
+
+
+def test_firefox_snapshot_reads_committed_wal_while_the_browser_holds_its_exclusive_lock(tmp_path):
+    database = tmp_path / "cookies.sqlite"
+    connection = _hold_exclusive_wal_database(
+        database, [("auth_token", "dummy-auth", ".x.com"), ("ct0", "dummy-ct0", ".x.com")],
+    )
+    try:
+        assert database.with_name("cookies.sqlite-wal").stat().st_size > 0
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=0).execute(
+                "SELECT 1 FROM moz_cookies"
+            ).fetchone()
+        assert cookie_extract._query_cookies_db(database, ".x.com", ["auth_token", "ct0"]) == {
+            "auth_token": "dummy-auth",
+            "ct0": "dummy-ct0",
+        }
+    finally:
+        connection.close()
+
+
+def test_firefox_snapshot_reads_a_locked_database_whose_wal_is_empty(tmp_path):
+    database = tmp_path / "cookies.sqlite"
+    connection = _hold_exclusive_wal_database(
+        database, [("auth_token", "dummy-auth", ".x.com"), ("ct0", "dummy-ct0", ".x.com")],
+    )
+    try:
+        connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        assert database.with_name("cookies.sqlite-wal").stat().st_size == 0
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=0).execute(
+                "SELECT 1 FROM moz_cookies"
+            ).fetchone()
+        assert cookie_extract._query_cookies_db(database, ".x.com", ["auth_token", "ct0"]) == {
+            "auth_token": "dummy-auth",
+            "ct0": "dummy-ct0",
+        }
+    finally:
+        connection.close()
+
+
+def test_exclusive_wal_snapshot_rejects_a_database_that_changes_during_the_copy(tmp_path, monkeypatch):
+    database = tmp_path / "cookies.sqlite"
+    connection = _hold_exclusive_wal_database(database, [("auth_token", "dummy-auth", ".x.com")])
+    real_fingerprint = sqlite_snapshot._fingerprint
+    reads = []
+
+    def fingerprint_then_write(source, deadline, *, copy_to=None):
+        digest = real_fingerprint(source, deadline, copy_to=copy_to)
+        reads.append(source)
+        if len(reads) == 2:
+            connection.execute("INSERT INTO moz_cookies VALUES ('ct0', 'dummy-ct0', '.x.com')")
+            connection.commit()
+        return digest
+
+    monkeypatch.setattr(sqlite_snapshot, "_fingerprint", fingerprint_then_write)
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="changed during snapshot"):
+            sqlite_snapshot.copy_snapshot(database, str(tmp_path / "copy.sqlite"))
     finally:
         connection.close()
 

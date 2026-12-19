@@ -14,10 +14,17 @@ import os
 import re
 from typing import Any
 
-from . import dates, http, log
+from . import auth_safety, dates, health, http, log
 from .relevance import token_overlap_relevance as _compute_relevance
 
 SCRAPECREATORS_BASE = "https://api.scrapecreators.com/v1/telegram"
+
+
+def _sc_base() -> str:
+    if SCRAPECREATORS_BASE != "https://api.scrapecreators.com/v1/telegram":
+        return SCRAPECREATORS_BASE
+    from . import env
+    return f"{env.get_scrapecreators_base_url()}/v1/telegram"
 
 DEPTH_PAGE_CAPS = {
     "quick": 1,
@@ -131,6 +138,16 @@ def _parse_date(item: dict[str, Any]) -> str | None:
     return None
 
 
+def _count(value: Any) -> int:
+    """Parse an engagement count, treating malformed or negative input as absent."""
+    if isinstance(value, bool):
+        return 0
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def _parse_post(
     raw: dict[str, Any],
     channel: dict[str, Any],
@@ -146,9 +163,9 @@ def _parse_post(
     handle = str(raw.get("channel_handle") or channel.get("handle") or "")
     author_name = str(raw.get("author_name") or channel.get("name") or handle)
 
-    view_count = raw.get("view_count") or 0
-    reaction_count = raw.get("reaction_count") or 0
-    subscriber_count = channel.get("subscriber_count") or 0
+    view_count = _count(raw.get("view_count"))
+    reaction_count = _count(raw.get("reaction_count"))
+    subscriber_count = _count(channel.get("subscriber_count"))
 
     text_relevance = _compute_relevance(topic, text)
     rank_score = max(0.3, 1.0 - (index * 0.02))
@@ -172,6 +189,17 @@ def _parse_post(
     }
 
 
+def _error_severity(message: str, status_code: int | None = None) -> int:
+    state = http.classify_failure(status_code=status_code, message=message)
+    return health.FAILURE_SPECIFICITY.get(
+        state, health.FAILURE_SPECIFICITY[health.ERROR],
+    )
+
+
+def _select_primary_error(errors: list[tuple[int, str]]) -> str:
+    return min(errors, key=lambda item: item[0])[1]
+
+
 def _fetch_channel_posts(
     handle: str,
     token: str,
@@ -179,8 +207,18 @@ def _fetch_channel_posts(
     from_date: str,
     topic: str,
     max_pages: int,
+    errors_out: list[tuple[int, str]] | None = None,
 ) -> list[dict[str, Any]]:
     """Fetch posts from a single channel, paginating until date cutoff."""
+    raw_token = token
+    clean_token, token_err = auth_safety.normalize_header_token(raw_token)
+    if token_err or not clean_token:
+        err_msg = token_err or "No SCRAPECREATORS_API_KEY configured"
+        _log(f"Skipping @{handle}: {err_msg}")
+        if errors_out is not None:
+            errors_out.append((_error_severity(err_msg), f"@{handle}: {err_msg}"))
+        return []
+
     items: list[dict[str, Any]] = []
     cursor: str | None = None
     pages_fetched = 0
@@ -194,38 +232,66 @@ def _fetch_channel_posts(
 
         try:
             data = http.get(
-                f"{SCRAPECREATORS_BASE}/channel/posts",
+                f"{_sc_base()}/channel/posts",
                 params=params,
-                headers=http.scrapecreators_headers(token),
+                headers=http.scrapecreators_headers(clean_token),
                 timeout=30,
                 retries=2,
             )
         except http.HTTPError as exc:
-            _log(f"HTTP error fetching @{handle}: {exc}")
+            safe_err = auth_safety.scrub_secrets(str(exc), (raw_token, clean_token))
+            if exc.status_code is not None and str(exc.status_code) not in safe_err:
+                safe_err = f"HTTP {exc.status_code}: {safe_err}"
+            _log(f"HTTP error fetching @{handle}: {safe_err}")
+            if errors_out is not None:
+                errors_out.append(
+                    (_error_severity(safe_err, status_code=exc.status_code), f"@{handle}: {safe_err}")
+                )
+            break
+        except Exception as exc:
+            safe_err = auth_safety.scrub_secrets(str(exc), (raw_token, clean_token))
+            detail = f"{type(exc).__name__}: {safe_err}"
+            _log(f"Error fetching @{handle}: {detail}")
+            if errors_out is not None:
+                errors_out.append((_error_severity(detail), f"@{handle}: {detail}"))
             break
 
-        if not data.get("success"):
-            error_msg = data.get("error") or data.get("message") or "Unknown error"
-            _log(f"API error for @{handle}: {error_msg}")
+        if not isinstance(data, dict) or not data.get("success"):
+            raw_msg = (
+                data.get("error") or data.get("message") or "Unknown error"
+                if isinstance(data, dict) else "Unexpected response shape"
+            )
+            safe_msg = auth_safety.scrub_secrets(str(raw_msg), (raw_token, clean_token))
+            _log(f"API error for @{handle}: {safe_msg}")
+            if errors_out is not None:
+                errors_out.append((_error_severity(safe_msg), f"@{handle}: {safe_msg}"))
             break
 
-        channel = data.get("channel") or {}
-        posts = data.get("posts") or []
+        channel = data.get("channel")
+        if not isinstance(channel, dict):
+            channel = {}
+        posts = data.get("posts")
+        if not isinstance(posts, list):
+            posts = []
 
         if not posts:
             _log(f"No posts returned for @{handle}")
             break
 
         page_all_old = True
-        for idx, raw_post in enumerate(posts):
-            parsed = _parse_post(raw_post, channel, topic, len(items) + idx)
+        saw_valid_post = False
+        for raw_post in posts:
+            if not isinstance(raw_post, dict):
+                continue
+            saw_valid_post = True
+            parsed = _parse_post(raw_post, channel, topic, len(items))
             items.append(parsed)
-            if parsed["date"] and parsed["date"] >= from_date:
+            if not parsed["date"] or parsed["date"] >= from_date:
                 page_all_old = False
 
         pages_fetched += 1
 
-        if page_all_old:
+        if saw_valid_post and page_all_old:
             _log(f"All posts on page older than {from_date}, stopping pagination")
             break
 
@@ -259,7 +325,12 @@ def search_telegram(
     """
     config = config or {}
 
-    if not token:
+    raw_token = token
+    clean_token, token_err = auth_safety.normalize_header_token(raw_token)
+    if token_err:
+        _log(f"ScrapeCreators error: {token_err}")
+        return {"items": [], "error": token_err}
+    if not clean_token:
         return {"items": [], "error": "No SCRAPECREATORS_API_KEY configured"}
 
     channels = _get_channel_sources(config)
@@ -279,13 +350,15 @@ def search_telegram(
     _log(f"Searching {len(channels)} channel(s) for '{topic}' (depth={depth}, max_pages={max_pages})")
 
     all_items: list[dict[str, Any]] = []
+    errors: list[tuple[int, str]] = []
     for handle in channels:
         channel_items = _fetch_channel_posts(
             handle,
-            token,
+            clean_token,
             from_date=from_date,
             topic=topic,
             max_pages=max_pages,
+            errors_out=errors,
         )
         all_items.extend(channel_items)
 
@@ -304,8 +377,18 @@ def search_telegram(
 
     items.sort(key=lambda x: x.get("relevance", 0), reverse=True)
 
+    primary_error = _select_primary_error(errors) if errors else None
+    if not items and primary_error:
+        return {"items": [], "error": primary_error}
+
+    result: dict[str, Any] = {"items": items}
+    if primary_error:
+        result["partial"] = True
+        result["error"] = primary_error
+        _log(f"PARTIAL — {len(errors)} channel failure(s); primary: {primary_error}")
+
     _log(f"Found {len(items)} Telegram posts")
-    return {"items": items}
+    return result
 
 
 def parse_telegram_response(response: dict[str, Any]) -> list[dict[str, Any]]:
