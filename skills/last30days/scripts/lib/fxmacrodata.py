@@ -30,11 +30,10 @@ from __future__ import annotations
 import datetime
 import hashlib
 import re
-import threading
 import urllib.parse
 from typing import Any
 
-from . import http, log
+from . import fetch_memo, http, log
 from .relevance import token_overlap_relevance
 
 API_BASE = "https://api.fxmacrodata.com/v1"
@@ -300,48 +299,34 @@ def _utc_minute(epoch: Any) -> str | None:
     return moment.strftime("%Y-%m-%d %H:%M UTC") if moment else None
 
 
-# The pipeline calls a source once per subquery and these payloads do not
-# depend on the subquery, so identical URLs are fetched once per process.
-_RESPONSE_CACHE: dict[tuple[str, bytes | None], dict[str, Any]] = {}
-_URL_LOCKS: dict[tuple[str, bytes | None], threading.Lock] = {}
-_LOCKS_GUARD = threading.Lock()
-
-
-def clear_cache() -> None:
-    with _LOCKS_GUARD:
-        _RESPONSE_CACHE.clear()
-        _URL_LOCKS.clear()
-
-
 def _get_json(url: str, api_key: str | None) -> dict[str, Any]:
     token = (api_key or "").strip()
     if any(char.isspace() or not char.isprintable() for char in token):
         raise ValueError("FXMacroData API key contains whitespace or control characters")
     # A paid response must never satisfy a different credential or keyless
     # request. Keep the credential itself out of cache/lock dictionary keys.
-    cache_key = (url, hashlib.sha256(token.encode("utf-8")).digest() if token else None)
-    with _LOCKS_GUARD:
-        lock = _URL_LOCKS.setdefault(cache_key, threading.Lock())
-    with lock:
-        if cache_key not in _RESPONSE_CACHE:
-            headers = {"User-Agent": _UA, "Accept": "application/json"}
-            if token:
-                headers["X-API-Key"] = token
-            try:
-                data = http.get(url, headers=headers, timeout=20, retries=2)
-            except Exception:
-                raise ValueError("FXMacroData request failed") from None
-            # Both endpoints wrap their rows in a ``data`` list. Anything else
-            # (an error object, a changed schema) must surface as a source
-            # error rather than parse as zero rows, and is never cached.
-            if not isinstance(data, dict):
-                raise ValueError(f"unexpected FXMacroData response shape: {type(data).__name__}")
-            if not isinstance(data.get("data"), list):
-                raise ValueError(f"unexpected FXMacroData response shape: data is {type(data.get('data')).__name__}")
-            if data.get("error") or data.get("detail") or not all(isinstance(row, dict) for row in data["data"]):
-                raise ValueError("unexpected FXMacroData response shape")
-            _RESPONSE_CACHE[cache_key] = data
-        return _RESPONSE_CACHE[cache_key]
+    cache_key = ("fxmacrodata", url, hashlib.sha256(token.encode("utf-8")).digest() if token else None)
+
+    def fetch() -> dict[str, Any]:
+        headers = {"User-Agent": _UA, "Accept": "application/json"}
+        if token:
+            headers["X-API-Key"] = token
+        try:
+            data = http.get(url, headers=headers, timeout=20, retries=2)
+        except Exception:
+            raise ValueError("FXMacroData request failed") from None
+        # Both endpoints wrap their rows in a ``data`` list. Anything else
+        # (an error object, a changed schema) must surface as a source
+        # error rather than parse as zero rows, and is never cached.
+        if not isinstance(data, dict):
+            raise ValueError(f"unexpected FXMacroData response shape: {type(data).__name__}")
+        if not isinstance(data.get("data"), list):
+            raise ValueError(f"unexpected FXMacroData response shape: data is {type(data.get('data')).__name__}")
+        if data.get("error") or data.get("detail") or not all(isinstance(row, dict) for row in data["data"]):
+            raise ValueError("unexpected FXMacroData response shape")
+        return data
+
+    return fetch_memo.fetch_once(cache_key, fetch, timeout=60)
 
 
 def search_fxmacrodata(
