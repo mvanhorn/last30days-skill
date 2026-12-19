@@ -185,6 +185,23 @@ def test_install_idempotent_and_uninstall_preserves_existing_hooks(tmp_path, har
         assert (tmp_path / ".grok" / "hooks" / "user-other.json").is_file()
 
 
+@pytest.mark.parametrize("command", [
+    "python3 /work/my_capture_brief_hook.py",
+    'python3 "/work/capture_brief_hook.py"',
+    'echo "capture_brief_hook.py"',
+])
+def test_similarly_named_commands_are_not_owned(tmp_path, command):
+    cfg = tmp_path / ".claude" / "settings.json"
+    cfg.parent.mkdir()
+    existing = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command, "timeout": 5}]}]}}
+    cfg.write_text(json.dumps(existing), encoding="utf-8")
+    assert hook_installer.hook_status(home=tmp_path)["claude"]["status"] == "not-installed"
+    hook_installer.install_hooks("claude", home=tmp_path)
+    assert len(json.loads(cfg.read_text())["hooks"]["Stop"]) == 2
+    hook_installer.uninstall_hooks("claude", home=tmp_path)
+    assert json.loads(cfg.read_text()) == existing
+
+
 def test_cli_setup_install_and_uninstall_hooks_all_and_validation(tmp_path):
     (tmp_path / ".claude").mkdir()
     (tmp_path / ".cursor").mkdir()

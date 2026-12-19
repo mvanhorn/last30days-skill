@@ -24,6 +24,7 @@ LAUNCHER_NAME = "run-python.sh"
 ANTIGRAVITY_HOOK_NAME = "last30days-brief-capture"
 GEMINI_HOOK_NAME = "last30days-brief-capture"
 GROK_HOOK_FILENAME = "last30days-brief-capture.json"
+_custom_commands: dict[Path, str] = {}
 
 _HOST_DIRS: dict[str, str] = {
     "claude": ".claude",
@@ -111,18 +112,32 @@ def _write_json_atomic(path: Path, data: dict[str, Any]) -> None:
         Path(staged.name).unlink(missing_ok=True)
 
 
-def _handler_has_marker(handler: object) -> bool:
-    return isinstance(handler, dict) and HOOK_MARKER in str(handler.get("command") or "")
+def _handler_has_marker(handler: object, path: Path) -> bool:
+    if not isinstance(handler, dict):
+        return False
+    if path.parent.name == ".gemini" and handler.get("name") == GEMINI_HOOK_NAME:
+        return True
+    command = handler.get("command")
+    if command and command == _custom_commands.get(path):
+        return True
+    if not isinstance(command, str) or not command.endswith(f'{HOOK_MARKER}"'):
+        return False
+    script = Path(command.rsplit('"', 2)[-2])
+    if script != hook_script_path() and not (
+        script.is_absolute() and script.parts[-3:] == ("last30days", "scripts", HOOK_MARKER)
+    ):
+        return False
+    return command in (_command_string(script), _command_string(script, "claude"))
 
 
-def _group_has_marker(group: object) -> bool:
-    if _handler_has_marker(group):
+def _group_has_marker(group: object, path: Path) -> bool:
+    if _handler_has_marker(group, path):
         return True
     if not isinstance(group, dict):
         return False
     handlers = group.get("hooks")
     if isinstance(handlers, list):
-        return any(_handler_has_marker(handler) for handler in handlers)
+        return any(_handler_has_marker(handler, path) for handler in handlers)
     return False
 
 
@@ -149,7 +164,7 @@ def _install_grouped_event(
         hooks[event] = groups
 
     for idx, existing in enumerate(groups):
-        if _handler_has_marker(existing):
+        if existing == new_handler or _handler_has_marker(existing, path):
             if existing == new_handler:
                 return "already-installed"
             groups[idx] = new_handler
@@ -158,7 +173,7 @@ def _install_grouped_event(
         if isinstance(existing, dict) and isinstance(existing.get("hooks"), list):
             child_hooks = existing["hooks"]
             for h_idx, handler in enumerate(child_hooks):
-                if _handler_has_marker(handler):
+                if handler == new_handler or _handler_has_marker(handler, path):
                     if handler == new_handler:
                         return "already-installed"
                     child_hooks[h_idx] = new_handler
@@ -185,12 +200,12 @@ def _uninstall_grouped_event(path: Path, *, event: str) -> str:
     changed = False
     kept_groups: list[Any] = []
     for entry in groups:
-        if _handler_has_marker(entry):
+        if _handler_has_marker(entry, path):
             changed = True
             continue
         if isinstance(entry, dict) and isinstance(entry.get("hooks"), list):
             orig_handlers = entry["hooks"]
-            kept_handlers = [h for h in orig_handlers if not _handler_has_marker(h)]
+            kept_handlers = [h for h in orig_handlers if not _handler_has_marker(h, path)]
             if len(kept_handlers) != len(orig_handlers):
                 changed = True
                 if kept_handlers:
@@ -338,6 +353,12 @@ def install_hooks(
     targets = _resolve_targets(target, base)
     script = (script_path or hook_script_path()).resolve()
     results = {name: _install_one(name, base, script) for name in targets}
+    for name in targets:
+        path = _config_path(name, base)
+        if script_path is not None:
+            _custom_commands[path] = _command_string(script, name)
+        else:
+            _custom_commands.pop(path, None)
     return {"ok": True, "script": str(script), "results": results}
 
 
@@ -359,6 +380,8 @@ def uninstall_hooks(
     base = _home_dir(home)
     targets = _resolve_targets(target, base)
     results = {name: _uninstall_one(name, base) for name in targets}
+    for name in targets:
+        _custom_commands.pop(_config_path(name, base), None)
     return {"ok": True, "results": results}
 
 
@@ -385,7 +408,7 @@ def _is_installed(harness: str, home: Path) -> bool:
         "cursor": "afterAgentResponse",
     }[harness]
     groups = hooks.get(event)
-    return isinstance(groups, list) and any(_group_has_marker(g) for g in groups)
+    return isinstance(groups, list) and any(_group_has_marker(g, path) for g in groups)
 
 
 def hook_status(*, home: Path | str | None = None) -> dict[str, dict[str, Any]]:
