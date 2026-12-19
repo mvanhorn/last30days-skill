@@ -2,7 +2,7 @@
 type: Guide
 title: "Search quality eval"
 description: "Local retrieval-quality comparison against a baseline revision."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
+generated: { by: unknown/claude-opus-5-5, at: "2026-11-16T07:37:14Z" }
 ---
 
 # Search Quality Eval

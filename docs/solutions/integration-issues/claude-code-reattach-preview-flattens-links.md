@@ -1,7 +1,7 @@
 ---
 type: Explanation
 description: "Claude Code streaming can flatten Markdown links while rendering lists."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-11-16T16:36:48Z" }
 title: "Claude Code flattens every link in a reply to `label (url)` while a markdown list streams; reports are list-free on Claude Code"
 date: "2026-10-11"
 category: "integration-issues"

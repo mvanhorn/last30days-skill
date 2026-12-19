@@ -2,7 +2,7 @@
 type: Explanation
 title: "Grok CLI offline tool boundary audit"
 description: "An offline tool-boundary audit replaces brittle exact Grok CLI build pins."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
+generated: { by: human:zhangkom, at: "2026-11-26T20:21:43Z" }
 module: lib/grok_audit
 date: 2026-10-25
 problem_type: integration_issue

@@ -1,7 +1,7 @@
 ---
 type: Explanation
 description: "Full-phrase entity matching falsely demoted relevant results with shorter names."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
+generated: { by: claude-code/claude-fable-5, at: "2026-06-09T23:24:24Z" }
 title: Keyless rerank entity grounding required full multi-word phrase, falsely demoting on-entity items
 date: 2026-06-09
 category: docs/solutions/logic-errors

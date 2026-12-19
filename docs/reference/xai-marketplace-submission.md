@@ -2,7 +2,7 @@
 type: Guide
 title: "Submitting to the xAI plugin marketplace"
 description: "Post-merge steps for submitting a pinned commit to the xAI marketplace."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-11-05T21:24:09Z" }
 ---
 
 # Submitting to the xAI plugin marketplace

@@ -2,7 +2,7 @@
 type: Plan
 title: "Start the Amazon review budget at search time"
 description: "Plan to prevent other source work from consuming the Amazon review retrieval budget."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
+generated: { by: cursor/composer-2.5, at: "2026-08-14T11:46:53Z" }
 ---
 
 # Fix Amazon Review Budget by Starting at Search Time

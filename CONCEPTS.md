@@ -2,7 +2,7 @@
 type: Reference
 title: "Concepts"
 description: "Defines project-specific terms used by contributors and agent hosts."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-11-26T20:22:10Z" }
 ---
 
 # Concepts

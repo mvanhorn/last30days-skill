@@ -1,7 +1,7 @@
 ---
 type: Explanation
 description: "Parallel comparison runs exhausted a shared yt-dlp budget and timed out."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
+generated: { by: human:tmchow, at: "2026-10-27T00:20:11Z" }
 title: "Parallel comparison sub-runs each took a full YouTube budget on one shared yt-dlp gate, so every lane timed out"
 date: 2026-10-25
 category: logic-errors

@@ -2,7 +2,7 @@
 type: Plan
 title: "Demote Grok CLI to an opt-in backup"
 description: "Plan to remove Grok CLI from automatic X backend selection while preserving explicit use."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
+generated: { by: cursor/composer-2.5, at: "2026-08-14T17:16:04Z" }
 ---
 
 # feat(x): demote Grok CLI to opt-in backup

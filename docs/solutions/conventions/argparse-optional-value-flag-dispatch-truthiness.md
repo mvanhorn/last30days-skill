@@ -1,7 +1,7 @@
 ---
 type: Explanation
 description: "Optional-value flags need presence checks because valid values can be falsy."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
+generated: { by: human:mvanhorn, at: "2026-07-13T06:36:05Z" }
 title: "Optional-value argparse flags: dispatch on 'is not None', never truthiness"
 date: 2026-07-12
 category: conventions

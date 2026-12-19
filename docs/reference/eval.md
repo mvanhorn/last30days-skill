@@ -2,7 +2,7 @@
 type: Guide
 title: "Research-quality eval harness"
 description: "Offline fixture replay measures grounding, coverage, clustering, and determinism."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-18T04:33:19Z" }
 ---
 
 # Research-quality eval harness

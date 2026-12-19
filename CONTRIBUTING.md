@@ -2,7 +2,7 @@
 type: Guide
 title: "Contributing"
 description: "Covers development setup, pull requests, changelog fragments, tests, and releases."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
+generated: { by: human:tmchow, at: "2026-09-18T15:23:58Z" }
 ---
 
 # Contributing

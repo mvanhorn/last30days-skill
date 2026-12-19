@@ -2,7 +2,7 @@
 type: Plan
 title: "Retrieve, judge, and retry X search"
 description: "Plan for recovering relevant X results when phrase-quoted queries return off-topic hits."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
+generated: { by: cursor/composer-2.5, at: "2026-08-14T12:27:11Z" }
 ---
 
 # Retrieve-Judge-Retry for X Search
