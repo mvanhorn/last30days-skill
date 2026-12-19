@@ -301,6 +301,34 @@ def test_cli_preflight_keeps_diagnosed_sources_with_research_write_plan(monkeypa
     ]
 
 
+@pytest.mark.parametrize("args", [["Acme"], ["--discover", "Acme"]])
+def test_preflight_reports_output_destination_without_writing_it(monkeypatch, tmp_path, args, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli.env, "get_config", lambda **kwargs: {})
+    monkeypatch.setattr(cli.pipeline, "diagnose", lambda *a, **kw: _diag_with_preflight())
+    target = tmp_path / "reports" / "brief.md"
+    argv = ["last30days.py", *args, "--preflight", "--output=reports/brief.md", "--save-dir="]
+    monkeypatch.setattr(sys, "argv", [*argv, "--emit=json"])
+    assert cli.main() == 0
+    assert {"kind": "output", "path": str(target)} in json.loads(capsys.readouterr().out)["local_writes"]
+    monkeypatch.setattr(sys, "argv", argv)
+    assert cli.main() == 0
+    assert str(target) in capsys.readouterr().out
+    assert not target.parent.exists()
+
+
+def test_preflight_omits_unsupported_hosted_output(monkeypatch, capsys):
+    monkeypatch.setenv("LAST30DAYS_API_BASE", "https://api.example.org")
+    monkeypatch.setenv("LAST30DAYS_API_KEY", "dummy-key")
+    monkeypatch.setattr(cli.env, "get_config", lambda **kwargs: {})
+    monkeypatch.setattr(cli.pipeline, "diagnose", lambda *a, **kw: _diag_with_preflight())
+    monkeypatch.setattr(sys, "argv", ["last30days.py", "Acme", "--preflight", "--emit=json", "--output=result.json"])
+    assert cli.main() == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["network"]["hosted_mode"]
+    assert all(write["kind"] != "output" for write in payload["local_writes"])
+
+
 def test_cli_preflight_reports_explicit_save_dir(monkeypatch, tmp_path):
     save_dir = tmp_path / "reports"
     with mock.patch.object(cli.env, "get_config", return_value={}), \
