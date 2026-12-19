@@ -581,6 +581,24 @@ def _web_search_with(
         )
     elif backend == "keyless":
         keyless_kwargs: dict = {}
+        if config.get("LAST30DAYS_SEARXNG_URL"):
+            def select_searxng(rows: list[dict], count: int) -> list[dict]:
+                from . import reddit_refs
+
+                candidates = [row for row in rows if not _known_date_out_of_range(row["date"], date_range)]
+                if date_range[1] >= datetime.now(timezone.utc).date().isoformat():
+                    return candidates[:count]
+                if not _reddit_excluded(config):
+                    ranked = [row for row in candidates if row["date"] or reddit_refs.canonical_thread(row["url"])]
+                    pending = [row for row in ranked[:count] if not row["date"]]
+                    if pending:
+                        with http.capture_failures():
+                            _enrich_reddit_items(
+                                pending, deadline_monotonic=effective_deadline, cancel=effective_cancel,
+                            )
+                return [row for row in candidates if _in_date_range(row["date"], date_range)][:count]
+
+            keyless_kwargs["select_searxng"] = select_searxng
         if effective_deadline is not None:
             keyless_kwargs["deadline_monotonic"] = effective_deadline
         if effective_cancel is not None:
@@ -655,6 +673,8 @@ def _enrich_reddit_items(
         return items
     refs_by_item: list[tuple[dict, reddit_refs.ThreadRef]] = []
     for item in items:
+        if item.get("enriched_via") == "arctic":
+            continue
         ref = reddit_refs.canonical_thread(str(item.get("url") or ""))
         if ref is not None:
             ref.provenance.add("web")

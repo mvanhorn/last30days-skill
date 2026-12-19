@@ -287,6 +287,8 @@ def _ask(
             if generation != _RUN_GENERATION:
                 return None, {}, False
         search_config = {"LAST30DAYS_SEARXNG_URL": url} if url else {}
+        if url and config and config.get("LAST30DAYS_SEARXNG_FIRST"):
+            search_config["LAST30DAYS_SEARXNG_FIRST"] = config["LAST30DAYS_SEARXNG_FIRST"]
         extra = {"deadline_monotonic": deadline} if deadline is not None else {}
         with http.capture_failures():
             items, artifact = search(

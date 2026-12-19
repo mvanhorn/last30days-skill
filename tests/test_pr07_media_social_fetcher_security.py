@@ -931,7 +931,9 @@ class TestHigh176TranscribeHardening:
             upstream_srv.close()
             thread.join(2)
 
-    def test_media_proxy_blocks_http_and_connect_ssrf_and_redirects(self) -> None:
+    def test_media_proxy_blocks_http_and_connect_ssrf_and_redirects(self, monkeypatch) -> None:
+        # This test deliberately sends loopback redirects through its proxy.
+        monkeypatch.setattr(urllib.request, "proxy_bypass", lambda host: False)
         secret_hits: list[str] = []
 
         class SecretHandler(BaseHTTPRequestHandler):

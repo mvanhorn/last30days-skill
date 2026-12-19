@@ -121,11 +121,11 @@ PREFLIGHT_CREDENTIALS_KEYS = {
     # diagnose.providers (whose key set above stays frozen).
     "x_bearer", "x_cookies", "brave", "exa", "serper", "parallel", "bluesky",
     "truthsocial", "apify", "xquik", "brightdata", "groq", "deepline", "treg",
-    "threads_api", "hosted_api", "publish_password",
+    "threads_api", "hosted_api", "publish_password", "datafortok",
 }
 PREFLIGHT_NETWORK_KEYS = {
     "available_sources", "hosted_mode", "native_search", "endpoint_overrides",
-    "ignored_endpoint_overrides",
+    "ignored_endpoint_overrides", "tiktok_reader",
 }
 
 
