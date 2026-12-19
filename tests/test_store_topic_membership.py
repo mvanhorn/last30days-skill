@@ -81,6 +81,47 @@ def _create_legacy_findings(path):
     return old
 
 
+@pytest.mark.parametrize("incomplete", ["previous", "current"])
+def test_delta_rejects_partially_missing_sightings(tmp_path, incomplete):
+    path = tmp_path / "partial.db"
+    with store.scoped_db(path):
+        store.init_db()
+        topic = store.add_topic("Partial")["id"]
+        shared = {"source": "reddit", "source_url": "https://example.test/shared"}
+        store.store_findings(store.record_run(topic), topic, [shared])
+        runs = {}
+        for label in ("previous", "current"):
+            runs[label] = store.record_run(topic)
+            extra = {"source": "reddit", "source_url": f"https://example.test/{label}"}
+            assert store.store_findings(runs[label], topic, [shared, extra]) == {"new": 1, "updated": 1}
+
+        assert store.compute_topic_delta(topic)["status"] == "ok"
+        with sqlite3.connect(path) as conn:
+            conn.execute(
+                "DELETE FROM finding_sightings WHERE run_id = ? AND source_url = ?",
+                (runs[incomplete], shared["source_url"]),
+            )
+        assert len(store.get_sightings_for_run(topic, runs[incomplete])) == 1
+        assert store.compute_topic_delta(topic)["status"] == "insufficient_history"
+
+
+def test_delta_distinguishes_unrecorded_legacy_sightings_from_empty_runs(tmp_path):
+    path = tmp_path / "legacy.db"
+    _create_legacy_findings(path)
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE research_runs SET findings_new=2 WHERE id=1")
+    with store.scoped_db(path):
+        store.init_db()
+        first = store.record_run(1)
+        store.store_findings(first, 1, [{"source": "reddit", "source_url": "https://example.test/legacy/1"}])
+        assert store.compute_topic_delta(1)["status"] == "insufficient_history"
+        empty = store.record_run(1)
+        store.store_findings(empty, 1, [])
+        delta = store.compute_topic_delta(1)
+        assert delta["status"] == "ok"
+        assert delta["dropped"] == 1
+
+
 @pytest.mark.parametrize("resighted_before_upgrade", [False, True])
 def test_backfill_preserves_legacy_date_when_same_topic_resights(tmp_path, resighted_before_upgrade):
     path = tmp_path / "legacy.db"

@@ -834,6 +834,15 @@ def compute_topic_delta(topic_id: int) -> Dict[str, Any]:
     current = _sightings_by_url(get_sightings_for_run(topic_id, current_run["id"]))
     previous = _sightings_by_url(get_sightings_for_run(topic_id, previous_run["id"]))
 
+    for run, observed in ((current_run, current), (previous_run, previous)):
+        expected = (run["findings_new"] or 0) + (run["findings_updated"] or 0)
+        if len(observed) < expected:
+            return {
+                "topic": topic_name,
+                "status": "insufficient_history",
+                "message": "Missing recorded sightings. Need two completed runs with complete history.",
+            }
+
     current_urls = set(current)
     previous_urls = set(previous)
     new_urls = sorted(current_urls - previous_urls)
