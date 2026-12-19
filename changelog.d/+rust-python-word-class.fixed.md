@@ -1,0 +1,1 @@
+The Rust core now treats combining marks (Devanagari, Hebrew, Arabic, and Thai vowel signs and diacritics) and circled letters as separators, as the Python engine does, so near-duplicate dedupe, relevance tokens, and clustering give the same result whichever engine handles a run.
