@@ -285,6 +285,15 @@ class TestRequestShape:
         x_api.search_x(DUMMY_TOKEN, "topic", FROM, TO, depth="deep")
         assert _params(get_mock.call_args)["max_results"] == 100
 
+    def test_pagination_retains_posts_when_next_page_rate_limited(self, get_mock, fixed_now):
+        page = _v2([_tweet(str(1000 + i), f"post {i}") for i in range(10)], next_token="p2")
+        get_mock.side_effect = [page, _http_error(429)]
+        result = x_api.search_x(DUMMY_TOKEN, "topic search", FROM, TO)
+        assert get_mock.call_count == 2
+        assert len(result["items"]) == 10
+        assert result["error"] == x_api.ERR_RATE_LIMITED
+        assert "warning" not in result
+
     def test_pagination_stops_at_depth_count(self, get_mock, fixed_now):
         page = lambda start, n, nxt: _v2(
             [_tweet(str(1000 + start + i), f"post {i}") for i in range(n)], next_token=nxt,
