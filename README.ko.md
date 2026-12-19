@@ -305,6 +305,7 @@ Reddit(댓글 포함), Hacker News, Polymarket, GitHub는 바로 쓸 수 있고,
 | YouTube | `brew install yt-dlp` | 무료 |
 | Bluesky | bsky.app의 앱 비밀번호 | 무료 |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + YouTube 댓글 | ScrapeCreators 키 | 10,000회 무료 호출, 이후 사용한 만큼 과금 |
+| Threads | ScrapeCreators 키 없이 · [Chrome / Chromium + (Playwright / `uv`)](CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn(게시물과 인물) + Amazon 리뷰(amazon.com) | treg 키: 첫 설정에서 `treg login --github --source last30days`를 제안 | 호출마다 treg 팀 잔액에서 청구: LinkedIn 조회·검색 1회 약 $0.001-0.004, Amazon 검색 1회 $0.0135, 리뷰 가져오기 1회 $0.00015 |
 | 키 없이 TikTok (Instagram은 가능한 범위에서) | ScrapeCreators 키가 없을 때 `yt-dlp` 사용; 결과가 적고 댓글 없음 | 무료 |
 | Xiaohongshu (RED) | 로그인된 x-mcp 브라우저 플러그인이나 `xiaohongshu-mcp` 서비스를 실행하고, 실행할 때마다 `--search xhs`를 붙이거나 `.env`에 `INCLUDE_SOURCES=xiaohongshu`를 넣어 켬; last30days가 `http://localhost:18060`, 그다음 `http://host.docker.internal:18060`을 자동으로 확인하며, 사용자 지정 URL은 `XIAOHONGSHU_API_BASE`로 지정 | last30days API 키 불필요; 로컬 브라우저 세션 서비스에 의존 |

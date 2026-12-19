@@ -139,12 +139,12 @@ SEARCH_ALIAS = {
 MAX_SOURCE_FETCHES: dict[str, int] = {
     "x": 2, "jobs": 1, "linkedin": 1, "stocktwits": 1, "trustpilot": 1, "amazon": 1,
     "telegram": 1, "meta_ads": 1, "devto": 1, "v2ex": 1,
-    "juejin": 1, "podcasts": 1, "fxmacrodata": 1,
+    "juejin": 1, "podcasts": 1, "threads": 1, "fxmacrodata": 1,
 }
 
-THIN_RETRY_EXEMPT: frozenset[str] = frozenset({"trustpilot", "perplexity", "meta_ads", "podcasts", "fxmacrodata"})
+THIN_RETRY_EXEMPT: frozenset[str] = frozenset({"trustpilot", "perplexity", "meta_ads", "podcasts", "threads", "fxmacrodata"})
 
-STREAM_ARTIFACT_LIFT_KEYS: tuple[str, ...] = ("meta_ads_page", "meta_ads_tally")
+STREAM_ARTIFACT_LIFT_KEYS: tuple[str, ...] = ("meta_ads_page", "meta_ads_tally", "threads_trend")
 
 STREAM_FUTURE_TIMEOUT_SECONDS = 180.0
 PLANNER_TIMEOUT_SECONDS = 30.0
@@ -2419,6 +2419,9 @@ def diagnose(
         "trustpilot-pp-cli": bool(which("trustpilot-pp-cli")),
         "brightdata": bool(which("brightdata")),
         "gh": bool(which("gh")),
+        # Opted-in Threads launches a headless Chromium (Playwright, possibly
+        # fetched by `uv run --with playwright`) against threads.com.
+        "threads-browser": threads.browser_command(config) is not None,
     }
     brightdata_status = brightdata.gate_status(config)
     credential_destinations = {
@@ -9024,9 +9027,12 @@ def _retrieve_stream_impl(
         result = threads.search_threads(
             subquery.search_query, from_date, to_date,
             depth=depth,
-            token=config.get("SCRAPECREATORS_API_KEY"),
+            config=config,
         )
-        return threads.parse_threads_response(result), _result_outcome_artifact(source, result)
+        artifact = _result_outcome_artifact(source, result)
+        if result.get("trend"):
+            artifact["threads_trend"] = result["trend"]
+        return threads.parse_threads_response(result), artifact
     if source == "telegram":
         result = telegram.search_telegram(
             subquery.search_query, from_date, to_date,

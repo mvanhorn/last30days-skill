@@ -236,6 +236,8 @@ KEY_PRESENCE_VARS = (
     "GITHUB_TOKEN",
     "TRUTHSOCIAL_TOKEN",
     "BSKY_APP_PASSWORD",
+    "THREADS_ACCESS_TOKEN",
+    "THREADS_APP_TOKEN",
 )
 
 _SPECIFIC_FAILURES = (health.BROKEN, health.TIMEOUT, health.ERROR)
@@ -1144,7 +1146,29 @@ def _instagram_record(config):
 
 
 def _threads_record(config):
-    return _sc_optin_record(config, "threads", "threads")
+    if config.get("SCRAPECREATORS_API_KEY"):
+        return _sc_optin_record(config, "threads", "threads")
+    # Threads is keyless (Playwright browser search, lib/threads.py) but still
+    # needs an INCLUDE_SOURCES=threads opt-in to run, since each run starts a
+    # headless browser; it never auto-activates.
+    from . import threads
+    requires = ("Chromium/Chrome + Playwright or uv, or THREADS_ACCESS_TOKEN "
+                "+ INCLUDE_SOURCES=threads")
+    if not env.is_threads_available(config):
+        if not threads.browser_enabled(config):
+            fix = f"unset {threads.BROWSER_ENV} (the Threads browser is switched off)"
+        else:
+            fix = ("install uv with Chrome, or `pip install playwright && "
+                   "python -m playwright install chromium`")
+        return _record(status="unconfigured", requires=requires, fix=fix)
+    detail = threads.describe_backend(config)
+    if "threads" in env.include_sources(config):
+        return _record(status=health.OK, requires=requires, detail=detail)
+    return _record(
+        status="opt-in", requires=requires, detail=detail,
+        fix="add threads to INCLUDE_SOURCES (or request it via --search threads)",
+        note="never auto-activates",
+    )
 
 
 def _telegram_record(config):
@@ -2462,6 +2486,9 @@ def _config_fingerprint(config: Dict[str, Any]) -> str:
         "include_sources": str(config.get("INCLUDE_SOURCES") or ""),
         "amazon_domain": str(config.get("LAST30DAYS_AMAZON_DOMAIN") or ""),
         "exclude_sources": str(config.get("EXCLUDE_SOURCES") or ""),
+        "threads_browser": _cfg_or_env("LAST30DAYS_THREADS_BROWSER"),
+        "threads_python": _cfg_or_env("LAST30DAYS_THREADS_PYTHON"),
+        "threads_country": _cfg_or_env("LAST30DAYS_THREADS_TRENDS_COUNTRY"),
         "trustpilot_no_browser": _cfg_or_env(trustpilot.NO_BROWSER_ENV),
         "telegram_sources": _cfg_or_env("TELEGRAM_SOURCES"),
         "xiaohongshu_api_base": str(config.get("XIAOHONGSHU_API_BASE") or ""),
