@@ -421,17 +421,3 @@ def fetch_discovery_listings(
             if not _shreddit_error_recovered(e, shreddit_successes)
         ]
     return {"items": unique, "errors": errors}
-
-
-def score_index(subreddits: List[str], depth: str = "default") -> Dict[str, Dict[str, int]]:
-    """Build a {post_id: {score, num_comments}} map from subreddit listings.
-
-    Used to backfill real scores onto posts discovered by a lane that carries
-    no engagement numbers.
-    """
-    index: Dict[str, Dict[str, int]] = {}
-    for p in fetch_listings(subreddits, depth=depth):
-        pid = p.get("metadata", {}).get("post_id") or _post_id(p["url"])
-        if pid:
-            index[pid] = {"score": p["score"], "num_comments": p["num_comments"]}
-    return index

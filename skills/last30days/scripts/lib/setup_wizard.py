@@ -38,15 +38,6 @@ from .private_files import replace_private_text, write_private_text
 logger = logging.getLogger(__name__)
 
 
-def is_first_run(config: Dict[str, Any]) -> bool:
-    """Return True if the setup wizard has not been completed.
-
-    Checks for SETUP_COMPLETE in the config dict. If it's not set
-    (None or empty string), the user hasn't gone through setup yet.
-    """
-    return not config.get("SETUP_COMPLETE")
-
-
 _WELCOME_TEXT = """Welcome to /last30days! I research any topic across Reddit, X, YouTube, TikTok, Digg, arXiv, Techmeme, HN, Polymarket & more - what people actually said in the last 30 days. Let's get you set up (~30s).
 
 I synthesize what people are actually saying right now across social, news, and market sources.

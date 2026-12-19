@@ -535,7 +535,6 @@ class TestHigh146XJudgeLowSignalExclusion:
         assert judgment["on_topic_ratio"] == pytest.approx(2 / 8)
         assert judgment["is_off_topic_flood"] is True
         assert x_judge.should_retry_x_search(corpus, "Rome", ranking_query=ranking_query, depth="default") is True
-        assert x_judge.prune_off_topic_items(corpus, "Rome", ranking_query=ranking_query) == on_topic_posts
 
         _, extracted = x_judge.promotable_handles(
             corpus, "Rome", ["spam1", "spam2", "romefan"], ranking_query=ranking_query,

@@ -9,7 +9,7 @@ from unittest import mock
 
 import pytest
 
-from lib import reddit, reddit_arctic, reddit_enrich, reddit_shreddit, snippet
+from lib import reddit, reddit_arctic, reddit_shreddit, snippet
 
 SENTENCES = (
     "The people who built these companies took real risks for decades and it paid off. "
@@ -104,17 +104,6 @@ def test_scrapecreators_search_enrichment_stores_clean_excerpts():
 
     excerpts = [comment["excerpt"] for comment in out[0]["top_comments"]]
     assert len(excerpts) == 2 and all(text.endswith("off years.") for text in excerpts)
-
-
-@pytest.mark.parametrize("position", [0, 1])
-def test_scrapecreators_enrichment_stores_clean_excerpts(position):
-    raw = [{"body": SENTENCES, "ups": 9, "author": f"a{i}", "permalink": f"/c{i}/"} for i in range(2)]
-    item = {"url": "https://www.reddit.com/r/elonmusk/comments/abc/x/"}
-
-    with mock.patch.object(reddit, "fetch_post_comments", return_value=raw):
-        out = reddit_enrich.enrich_reddit_item_sc(item, "dummy-key")
-
-    assert out["top_comments"][position]["excerpt"].endswith("off years.")
 
 
 def test_newline_or_tab_is_a_word_boundary_too():

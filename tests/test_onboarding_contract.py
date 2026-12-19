@@ -186,6 +186,8 @@ class TestOnboardingContract(unittest.TestCase):
             self.assertNotIn("Just-in-time X unlock", text, name)
         self.assertIn("Optional X omission", synthesis)
         self.assertIn("finish the useful findings first", synthesis)
+        section = synthesis[synthesis.index("Optional X omission"):][:1200]
+        self.assertIn("Do not open a modal", section)
 
     # --- Modal flow: the restored NUX, stages in order ---
 

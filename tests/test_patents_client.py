@@ -565,10 +565,6 @@ def test_without_a_test_transport_the_lane_sends_nothing_and_finds_nothing():
     assert run() == {"state": "none", "other_names": []}
 
 
-def test_source_name():
-    assert patents.SOURCE == "patents"
-
-
 def test_max_429_attempts_honours_one_retry_after_and_stops_on_second_429(monkeypatch):
     def make_429() -> urllib.error.HTTPError:
         headers = Message()

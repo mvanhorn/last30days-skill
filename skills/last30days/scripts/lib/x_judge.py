@@ -244,26 +244,3 @@ def should_retry_x_search(
 
     judgment = judge_x_corpus(items, topic, ranking_query=ranking_query)
     return judgment["is_off_topic_flood"]
-
-
-def prune_off_topic_items(
-    items: List[Dict[str, Any]],
-    topic: str,
-    *,
-    ranking_query: str = "",
-) -> List[Dict[str, Any]]:
-    """Prune off-topic items before the pool.
-
-    Eight on-topic items with 32 pruned → ok with 8.
-    Zero on-topic → no-results, not ok with 40 junk.
-
-    Args:
-        items: Retrieved X items
-        topic: The user topic
-        ranking_query: Optional ranking query
-
-    Returns:
-        Only on-topic items
-    """
-    judgment = judge_x_corpus(items, topic, ranking_query=ranking_query)
-    return judgment["on_topic_items"]

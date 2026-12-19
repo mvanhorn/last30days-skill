@@ -3166,11 +3166,6 @@ def _jobs_digest(report: schema.Report) -> dict | None:
     return digest if isinstance(digest, dict) and digest.get("roles") else None
 
 
-def _render_jobs_digest(report: schema.Report) -> list[str]:
-    """The digest section's lines; see ``_jobs_digest_block``."""
-    return _jobs_digest_block(report)[0]
-
-
 def _jobs_digest_block(report: schema.Report) -> tuple[list[str], set[str]]:
     """Render the board's role-unique digest as one flat list of roles.
 
@@ -6134,12 +6129,6 @@ def _clean_spoken(text: str) -> str:
     """Auto-caption text without speaker-change markers or escaped entities."""
     unescaped = html.unescape(str(text or ""))
     return " ".join(_CAPTION_ARTIFACTS.sub(" ", unescaped).split())
-
-
-def _content_quotes(item: schema.SourceItem, topic: str) -> list[str]:
-    """Lines said in a video or podcast, best first: YouTube/podcast transcript
-    highlights, or highlights drawn from a reel's or TikTok's spoken caption."""
-    return [text for text, _url in _content_quote_entries(item, topic)]
 
 
 def _content_quote_entries(item: schema.SourceItem, topic: str) -> list[tuple[str, str]]:

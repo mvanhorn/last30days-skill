@@ -2308,18 +2308,6 @@ def _ytdlp_comments_result(
     return comments, True
 
 
-def _fetch_video_comments_ytdlp(
-    video_id: str,
-    max_comments: int = 5,
-) -> List[Dict[str, Any]]:
-    """Comments for a video via yt-dlp (free, keyless), or [] on any failure.
-
-    Thin list-returning wrapper over ``_ytdlp_comments_result`` for callers
-    that don't need to tell a clean empty result from a failure.
-    """
-    return _ytdlp_comments_result(video_id, max_comments)[0]
-
-
 def _fetch_video_comments(
     video_id: str,
     token: str,

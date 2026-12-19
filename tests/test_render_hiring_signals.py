@@ -226,7 +226,7 @@ class JobsDigestRenderTests(unittest.TestCase):
         }
 
     def test_digest_block_carries_header_and_one_line_per_role(self):
-        block = render._render_jobs_digest(_board_report(self._board()))
+        block = render._jobs_digest_block(_board_report(self._board()))[0]
         self.assertEqual("## Jobs Digest", block[0])
         self.assertEqual(
             "- Board: Acme | greenhouse | 2,904 open roles | 658 posted 2026-05-16 to 2026-06-16",
@@ -261,7 +261,7 @@ class JobsDigestRenderTests(unittest.TestCase):
             "mode": "standard", "include": False, "signals": [],
             "rejected_job_keys": [fusion.candidate_key(report.items_by_source["jobs"][0])],
         }
-        block = "\n".join(render._render_jobs_digest(report))
+        block = "\n".join(render._jobs_digest_block(report)[0])
         self.assertNotIn("Analyst", block)
         self.assertIn("Money as a Service", block)
 

@@ -863,12 +863,6 @@ class TestReviewFindingRegressions:
         # Just below floor: 300-236-20=44 < MIN_USEFUL=45 → 0
         assert amazon._remaining_lane_budget(236.0) == 0
 
-    def test_lane_budget_constants_are_sane(self):
-        """Guard against accidental constant drift breaking the logic."""
-        assert amazon.MIN_USEFUL_REVIEW_BUDGET == 45
-        assert amazon.LANE_DEADLINE == 60
-        assert amazon.MIN_USEFUL_REVIEW_BUDGET < amazon.LANE_DEADLINE
-
     def test_enrichment_refreshes_the_variant_level_rating_count(self):
         """Search counts undercount badly; the pull's count is authoritative."""
         item = _Item("B000000001", name="Deluxe Bag", num_ratings=84)

@@ -2433,7 +2433,7 @@ class TestYtdlpMetadataOnlyFlags(unittest.TestCase):
         with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
              mock.patch.object(youtube_yt.subproc, "run_with_timeout",
                                return_value=self._result("{}")) as run_mock:
-            youtube_yt._fetch_video_comments_ytdlp("abc123")
+            youtube_yt._ytdlp_comments_result("abc123")
         self.assertIn("--ignore-no-formats-error", run_mock.call_args.args[0])
 
 

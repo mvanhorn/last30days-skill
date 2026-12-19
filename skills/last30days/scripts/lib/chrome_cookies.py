@@ -58,7 +58,6 @@ def _unlink_sqlite_temp_files(path: Optional[str]) -> None:
 
 _APP_SUPPORT = Path.home() / "Library" / "Application Support"
 CHROME_BASE_DIR = _APP_SUPPORT / "Google" / "Chrome"
-CHROME_COOKIES_DB = CHROME_BASE_DIR / "Default" / "Cookies"
 BRAVE_BASE_DIR = _APP_SUPPORT / "BraveSoftware" / "Brave-Browser"
 
 CHROMIUM_BROWSER_PROFILES: dict[str, tuple[Path, str]] = {
@@ -75,7 +74,6 @@ CHROME_SALT = b"saltysalt"
 CHROME_PBKDF2_ITERATIONS = 1003
 CHROME_KEY_LENGTH = 16
 CHROME_IV = b" " * 16
-CHROME_IV_HEX = "20" * 16
 
 
 def _gf_mul(a: int, b: int) -> int:
@@ -294,10 +292,6 @@ def _get_chromium_encryption_key(service_name: str) -> Optional[bytes]:
     except Exception as e:
         logger.info("Failed to get %s encryption key: %s", service_name, e)
         return None
-
-
-def _get_chrome_encryption_key() -> Optional[bytes]:
-    return _get_chromium_encryption_key("Chrome Safe Storage")
 
 
 def _derive_aes_key(passphrase: bytes) -> bytes:

@@ -203,30 +203,6 @@ def index_entry(
     return True
 
 
-def index_brief(
-    path: Path | str,
-    *,
-    db_path: Path | str = DEFAULT_LIBRARY_DB,
-) -> bool:
-    """Index one saved artifact, parsing it through ``scan_library``."""
-    source = _resolve_regular_source_path(path)
-    if source is None:
-        return False
-    if source.suffix.lower() == ".json":
-        entries, _ = library.scan_library(source.parent / ".missing", source.parent)
-    else:
-        entries, _ = library.scan_library(source.parent, source.parent / ".missing")
-    entry = next((item for item in entries if item.source_path == source), None)
-    if entry is None:
-        return False
-    target = Path(db_path).expanduser()
-    _ensure_private_directory(target.parent)
-    with _managed_connection(_connect(target)) as conn:
-        _upsert_entry(conn, entry)
-        conn.commit()
-    return True
-
-
 def search(
     query: str,
     *,

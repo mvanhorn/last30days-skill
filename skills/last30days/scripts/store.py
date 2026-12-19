@@ -1196,10 +1196,6 @@ def get_daily_cost(date: Optional[str] = None) -> float:
     return get_daily_usage(date)[0]
 
 
-def get_daily_unknown_cost_runs(date: Optional[str] = None) -> int:
-    return get_daily_usage(date)[1]
-
-
 def get_setting(key: str, default: Optional[str] = None) -> Optional[str]:
     """Get a setting value."""
     init_db()

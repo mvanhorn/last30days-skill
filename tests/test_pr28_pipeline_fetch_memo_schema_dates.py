@@ -1737,23 +1737,13 @@ class TestHigh034And035DatesParsing:
                 "  2026-04-01T12:34:56Z  ",
                 datetime(2026, 4, 1, 12, 34, 56, tzinfo=timezone.utc),
             ),
-        ],
-    )
-    def test_parse_date_iso_8601_variants_normalize_to_utc(self, raw, expected):
-        parsed = dates.parse_date(raw)
-        assert parsed == expected
-        assert parsed.tzinfo == timezone.utc
-
-    @pytest.mark.parametrize(
-        ("raw", "expected"),
-        [
             ("1768435200", datetime(2026, 1, 15, 0, 0, tzinfo=timezone.utc)),
             ("1710460800.5", datetime(2024, 3, 15, 0, 0, 0, 500000, tzinfo=timezone.utc)),
             ("946684800", datetime(2000, 1, 1, 0, 0, tzinfo=timezone.utc)),
             (1768435200, datetime(2026, 1, 15, 0, 0, tzinfo=timezone.utc)),
         ],
     )
-    def test_parse_date_preserves_valid_unix_epoch_seconds(self, raw, expected):
+    def test_parse_date_normalizes_iso_8601_and_unix_epoch_to_utc(self, raw, expected):
         parsed = dates.parse_date(raw)
         assert parsed == expected
         assert parsed.tzinfo == timezone.utc

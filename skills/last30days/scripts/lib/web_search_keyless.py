@@ -729,10 +729,6 @@ def parse_ddg(text: str, count: int) -> list[dict]:
     return items
 
 
-def _search_startpage(query: str, count: int, freshness: Optional[str] = None) -> list[dict]:
-    return _startpage_rung(query, count, freshness)[0]
-
-
 def _startpage_rung(
     query: str, count: int, freshness: Optional[str] = None,
     deadline_monotonic: Optional[float] = None,

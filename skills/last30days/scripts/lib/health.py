@@ -16,7 +16,6 @@ from __future__ import annotations
 import os
 import re
 import shutil
-import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -84,51 +83,6 @@ class SourceHealth:
     def usable(self) -> bool:
         """True when the source produced something worth keeping (ok/degraded)."""
         return self.state in (OK, DEGRADED)
-
-
-def probe_command(
-    command: list[str],
-    timeout: float = 5.0,
-) -> SourceHealth:
-    """Probe an external command, distinguishing missing/broken/timeout/ok.
-
-    Separating these is what lets the caller emit a correct repair prescription
-    instead of a generic "failed":
-      - ``missing``: the executable is not on PATH.
-      - ``broken``: on PATH but won't run — FileNotFoundError/OSError on exec, or
-        shell exit 126/127 (not-executable / not-found-after-resolution), the
-        signature of a stale interpreter shim after an upgrade.
-      - ``timeout``: exceeded ``timeout`` seconds.
-      - ``ok``: exited 0.
-      - ``error``: ran but exited non-zero for another reason.
-
-    The command should be side-effect-free (e.g. ``["gh", "auth", "status"]``);
-    callers pass a status/version subcommand, not a mutating one.
-    """
-    name = command[0] if command else ""
-    resolved = shutil.which(name) if name else None
-    if resolved is None:
-        return SourceHealth(name=name, state=MISSING, reason=f"{name or 'command'} not found on PATH")
-
-    try:
-        proc = subprocess.run(
-            [resolved, *command[1:]],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
-    except (FileNotFoundError, OSError) as exc:
-        return SourceHealth(name=name, state=BROKEN, reason=f"{name} present but won't execute: {exc}")
-    except subprocess.TimeoutExpired:
-        return SourceHealth(name=name, state=TIMEOUT, reason=f"{name} timed out after {timeout:g}s")
-
-    if proc.returncode == 0:
-        return SourceHealth(name=name, state=OK)
-    if proc.returncode in (126, 127):
-        return SourceHealth(name=name, state=BROKEN, reason=f"{name} not executable (exit {proc.returncode})")
-    detail = (proc.stderr or proc.stdout or "").strip().splitlines()
-    first = detail[0] if detail else f"exit {proc.returncode}"
-    return SourceHealth(name=name, state=ERROR, reason=f"{name}: {first}")
 
 
 PROBE_TIMEOUT = 5.0

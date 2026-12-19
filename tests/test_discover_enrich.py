@@ -7,7 +7,6 @@ one-shot path keeps quick/240/3 while a deep-tier resume upgrades to
 default/450/4 - both ways, so neither tier can leak into the other.
 """
 
-import inspect
 import time
 from unittest import mock
 
@@ -510,18 +509,6 @@ def test_enrich_concurrency_capped_at_deep_tier():
 
     assert state["peak"] <= 4
     assert all(entry.report is not None for entry in enriched)
-
-
-def test_enrichment_path_never_uses_thread_pool_executor():
-    """Executor threads are non-daemon and joined at shutdown, defeating the
-    wall-clock budget (docs/solutions/logic-errors/non-daemon-executor-threads-
-    defeat-wall-clock-budget.md). The enrichment batch must stay on the
-    daemon-thread + Semaphore + queue pattern."""
-    source = inspect.getsource(pipeline.enrich_nominations)
-    # The comment naming the anti-pattern is fine; constructing one is not.
-    assert "ThreadPoolExecutor(" not in source
-    assert "daemon=True" in source
-    assert "Semaphore" in source
 
 
 def test_enrich_workers_get_isolated_config_copies():

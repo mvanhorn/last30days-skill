@@ -1219,7 +1219,6 @@ class TestGreptileRound3Regressions:
         store.parent.mkdir()
         store.write_text("apps:\n  app:\n    bearer_token:\n      bearer: dummy-bearer-r3\n", encoding="utf-8")
 
-        assert not hasattr(backends, "_xurl_store_lacks_bearer")
         with mock.patch("lib.backends.which", side_effect=lambda n: "/usr/bin/xurl" if n == "xurl" else None), \
              mock.patch("lib.xurl_x.token_store_path", return_value=store), \
              mock.patch.object(

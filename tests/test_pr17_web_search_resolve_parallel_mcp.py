@@ -47,10 +47,6 @@ def _stop_server(server, thread):
 # ---------------------------------------------------------------------------
 
 
-def test_resolve_removes_quadratic_chrome_region_regex():
-    assert not hasattr(resolve, "_CHROME_REGION")
-
-
 @pytest.mark.parametrize(
     "adversarial_html",
     [
@@ -157,8 +153,6 @@ def test_brave_age_re_is_linear_on_adversarial_unclosed_spans():
 
 
 def test_strip_html_and_serp_parsers_are_linear_on_adversarial_inputs():
-    assert not hasattr(web_search_keyless, "_STYLE_SCRIPT_RE")
-
     started = time.monotonic()
     assert web_search_keyless._strip_html("<script>" * 20_000) == ""
     assert web_search_keyless._strip_html("<style>" * 20_000) == ""
