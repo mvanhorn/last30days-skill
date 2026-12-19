@@ -516,7 +516,7 @@ def test_read_reddit_session_cookie_prefers_token_v2(monkeypatch):
     monkeypatch.setattr(
         cookie_extract,
         "extract_cookies",
-        lambda *_args: {"token_v2": "new-token", "reddit_session": "old-token"},
+        lambda *_args, **_kwargs: {"token_v2": "new-token", "reddit_session": "old-token"},
     )
     value, status = env.read_reddit_session_cookie(
         {"REDDIT_FROM_BROWSER": "firefox"}
@@ -531,7 +531,7 @@ def test_read_reddit_session_cookie_keeps_legacy_cookie(monkeypatch):
     monkeypatch.setattr(
         cookie_extract,
         "extract_cookies",
-        lambda *_args: {"reddit_session": "old-token"},
+        lambda *_args, **_kwargs: {"reddit_session": "old-token"},
     )
     value, status = env.read_reddit_session_cookie(
         {"REDDIT_FROM_BROWSER": "firefox"}

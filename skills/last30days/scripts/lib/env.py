@@ -1316,12 +1316,13 @@ def read_reddit_session_cookie(
         return None, "unsupported-encryption"
     try:
         from . import cookie_extract
-        cookies = cookie_extract.extract_cookies(name, REDDIT_COOKIE_DOMAIN, list(REDDIT_COOKIE_NAMES))
+        cookies = cookie_extract.extract_cookies(
+            name, REDDIT_COOKIE_DOMAIN, list(REDDIT_COOKIE_NAMES), any_cookie=True
+        ) or {}
     except PermissionError:
         return None, "permission-denied"
     except Exception:
         return None, "error"
-    cookies = cookies or {}
     name_value = next(((name, cookies[name]) for name in REDDIT_COOKIE_NAMES if cookies.get(name)), None)
     if not name_value:
         return None, "not-logged-in"
