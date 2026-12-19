@@ -896,7 +896,11 @@ def _resolve_gh_user_token(
     *,
     timeout: float = 1.5,
 ) -> str | None:
-    """Resolve the stored gh token bound to ``login`` in memory only (never printed)."""
+    """Resolve the stored gh token bound to ``login`` in memory only (never printed).
+
+    Uses pipe-based capture (``capture_limit_bytes=None``) so ``subproc.run_with_timeout``
+    never writes the token to a disk-backed ``tempfile.TemporaryFile``.
+    """
     try:
         res = subproc.run_with_timeout(
             [gh_bin, "auth", "token", "--hostname", "github.com", "--user", login],
@@ -904,14 +908,14 @@ def _resolve_gh_user_token(
             env=gh_env,
             input_text="",
             cleanup_grace=0.5,
-            capture_limit_bytes=8192,
+            capture_limit_bytes=None,
         )
     except (subproc.SubprocTimeout, OSError):
         return None
     if res.returncode != 0:
         return None
     token = (res.stdout or "").strip()
-    if not token or "\n" in token or "\r" in token:
+    if not token or len(token) > 4096 or "\n" in token or "\r" in token:
         return None
     return token
 

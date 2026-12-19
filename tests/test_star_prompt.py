@@ -557,6 +557,29 @@ def test_star_repo_binds_token_to_verified_login_and_handles_errors_and_timeouts
     assert "not retried" in msg_to
 
 
+def test_resolve_gh_user_token_uses_in_memory_pipe_capture_never_tempfile():
+    captured_kwargs = []
+
+    def _fake_run(cmd, **kw):
+        captured_kwargs.append((cmd, kw))
+        return subproc.SubprocResult(returncode=0, stdout="gho_secret_token_value\n", stderr="")
+
+    with mock.patch.object(quality_nudge.subproc, "run_with_timeout", side_effect=_fake_run):
+        tok = quality_nudge._resolve_gh_user_token("/usr/bin/gh", {"GH_PROMPT_DISABLED": "1"}, "octocat")
+
+    assert tok == "gho_secret_token_value"
+    assert len(captured_kwargs) == 1
+    assert captured_kwargs[0][1].get("capture_limit_bytes") is None
+
+    # Oversized token output is rejected
+    with mock.patch.object(
+        quality_nudge.subproc,
+        "run_with_timeout",
+        return_value=subproc.SubprocResult(returncode=0, stdout="x" * 5000, stderr=""),
+    ):
+        assert quality_nudge._resolve_gh_user_token("/usr/bin/gh", {}, "octocat") is None
+
+
 @pytest.mark.parametrize(
     "argv",
     [

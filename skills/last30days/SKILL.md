@@ -252,6 +252,6 @@ After the response and required citations, stop and wait unless governing instru
 - Does not use Codex ChatGPT auth as an OpenAI credential, share keys between providers (`APIFY_API_TOKEN` never enables TikTok/ScrapeCreators), or log/write keys to output
 - Endpoint destinations follow configured provider base URLs; `--preflight` reports active/ignored overrides without printing secrets
 - HN and Polymarket need no key; TikTok/Instagram prefer `SCRAPECREATORS_API_KEY` (10,000 free calls, then PAYG), else `yt-dlp`; `LAST30DAYS_REDDIT_BACKEND=scrapecreators` makes it primary
-- `--agent` in slash arguments is skill-level guidance, not a Python CLI flag
+- Agent hosts invoke the slash-command skill contract; `--agent` is skill-level guidance, not a Python CLI flag
 
-**Bundled scripts:** `scripts/last30days.py`, `scripts/lib/`, and `lib/vendor/bird-search` (MIT). Review before first use.
+**Bundled scripts:** `scripts/last30days.py`, the `lib` folder, and `lib/vendor/bird-search` (MIT). Review before first use.
