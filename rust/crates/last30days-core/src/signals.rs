@@ -120,7 +120,7 @@ const VIEW_ENGAGEMENT_LOG_REFERENCE: f64 = 11.5;
 /// Returns the editorial signal-to-noise quality score for `source`.
 pub fn source_quality(source: &str) -> f64 {
     match source {
-        "arxiv" => 0.9,
+        "arxiv" | "fxmacrodata" => 0.9,
         "podcasts" => 0.88,
         "youtube" | "digg" | "techmeme" => 0.85,
         "hackernews" | "amazon" => 0.8,
@@ -156,6 +156,7 @@ fn is_no_engagement_score_source(source: &str) -> bool {
             | "stocktwits"
             | "telegram"
             | "arxiv"
+            | "fxmacrodata"
             | "techmeme"
             | "news_rss"
             | "dripstack"

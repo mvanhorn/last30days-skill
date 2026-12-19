@@ -35,6 +35,7 @@ HOST_PLAN_BACKFILL_SOURCES = (
     "devto",
     "v2ex",
     "juejin",
+    "fxmacrodata",
     "telegram",
     "trustpilot",
 )
@@ -160,6 +161,7 @@ SOURCE_CAPABILITIES = {
     "polymarket": {"market"},
     "stocktwits": {"social", "market", "finance_social"},
     "dripstack": {"reference", "analysis", "link"},
+    "fxmacrodata": {"reference", "market"},
     "digg": {"discussion", "social", "link"},
     "arxiv": {"reference", "analysis", "link"},
     "techmeme": {"discussion", "link", "reference"},

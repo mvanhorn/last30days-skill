@@ -41,6 +41,7 @@ from . import (
     digg,
     dripstack,
     entity_extract,
+    fxmacrodata,
     env,
     fetch_memo,
     github,
@@ -138,10 +139,10 @@ SEARCH_ALIAS = {
 MAX_SOURCE_FETCHES: dict[str, int] = {
     "x": 2, "jobs": 1, "linkedin": 1, "stocktwits": 1, "trustpilot": 1, "amazon": 1,
     "telegram": 1, "meta_ads": 1, "devto": 1, "v2ex": 1,
-    "juejin": 1, "podcasts": 1,
+    "juejin": 1, "podcasts": 1, "fxmacrodata": 1,
 }
 
-THIN_RETRY_EXEMPT: frozenset[str] = frozenset({"trustpilot", "perplexity", "meta_ads", "podcasts"})
+THIN_RETRY_EXEMPT: frozenset[str] = frozenset({"trustpilot", "perplexity", "meta_ads", "podcasts", "fxmacrodata"})
 
 STREAM_ARTIFACT_LIFT_KEYS: tuple[str, ...] = ("meta_ads_page", "meta_ads_tally")
 
@@ -714,6 +715,7 @@ MOCK_AVAILABLE_SOURCES = [
     "dripstack",
     "telegram",
     "devto",
+    "fxmacrodata",
     "v2ex",
     "juejin",
 ]
@@ -861,6 +863,12 @@ def available_sources(
         or config.get("_devto_tags")
     ):
         available.append("devto")
+    # FXMacroData (official macro releases) follows the same default-off
+    # policy. USD needs no key; FXMACRODATA_API_KEY only widens currencies.
+    if "fxmacrodata" in include_sources or (
+        requested_sources and "fxmacrodata" in requested_sources
+    ):
+        available.append("fxmacrodata")
     if "v2ex" in include_sources or (
         requested_sources and "v2ex" in requested_sources
     ):
@@ -2955,7 +2963,7 @@ def run(
             explicit=hiring_signals_mode or company_jobs_attached,
             topic=topic,
         )
-        for opt_in_source in ("devto", "v2ex", "juejin"):
+        for opt_in_source in ("devto", "v2ex", "juejin", "fxmacrodata"):
             _ensure_opt_in_source_in_plan(plan, available, opt_in_source)
     if ig_creator_feed and "drill-mode" not in plan.notes:
         _ensure_opt_in_source_in_plan(plan, available, "instagram")
@@ -8835,6 +8843,27 @@ def _retrieve_stream_impl(
                 return items, _outcome_artifact(schema.PARTIAL, detail)
             return items, _result_outcome_artifact(source, {"error": detail})
         return items, _result_outcome_artifact(source, result)
+    if source == "fxmacrodata":
+        # Currency detection keys off the full topic, not the narrowed
+        # per-subquery search_query (same rationale as stocktwits).
+        relevance_topic = raw_topic or topic or subquery.search_query
+        result = fxmacrodata.search_fxmacrodata(
+            relevance_topic, from_date, to_date, depth=depth,
+            api_key=(config or {}).get("FXMACRODATA_API_KEY"),
+        )
+        items = fxmacrodata.parse_fxmacrodata_response(result, query=relevance_topic)
+        problems = list(result["errors"])
+        if skipped := result["skipped"]:
+            problems.append(f"{', '.join(skipped)} requires FXMACRODATA_API_KEY")
+            if len(skipped) == len(result["currencies"]):
+                return items, _outcome_artifact(
+                    schema.SKIPPED_UNCONFIGURED, problems[-1], attempted=False,
+                )
+        if result.get("error"):
+            return items, _result_outcome_artifact(source, {"error": "; ".join(problems)})
+        if problems:
+            return items, _outcome_artifact(schema.PARTIAL, "; ".join(problems))
+        return items, {}
     if source == "stocktwits":
         result = stocktwits.search_stocktwits(
             raw_topic or topic or subquery.search_query, from_date, to_date, depth=depth)
