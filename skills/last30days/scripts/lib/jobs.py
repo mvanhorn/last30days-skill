@@ -2325,13 +2325,24 @@ def read_smartrecruiters_board(
         deadline,
         clock,
     )
-    info["board_cut_short"] = any(not isinstance(payload, dict) for payload in rest) or (
+    info["board_cut_short"] = _listing_incomplete(
+        [first, *rest], "content", SMARTRECRUITERS_PAGE_SIZE, min(total, SMARTRECRUITERS_ROW_CEILING),
+    ) or (
         "totalFound" not in first and len(items) >= SMARTRECRUITERS_PAGE_SIZE
     )
     for payload in rest:
         if isinstance(payload, dict):
             items.extend(parse_smartrecruiters_response(payload, slug))
     return items[:SMARTRECRUITERS_ROW_CEILING], info
+
+
+def _listing_incomplete(pages: list[Any], field: str, page_size: int, wanted: int) -> bool:
+    for index, page in enumerate(pages):
+        rows = page.get(field) if isinstance(page, dict) else None
+        expected = min(page_size, wanted - index * page_size)
+        if not isinstance(rows, list) or len(rows) < expected:
+            return True
+    return False
 
 
 def _workday_parts(token: str) -> tuple[str, str] | None:
@@ -2492,7 +2503,7 @@ def search_workday_board(
         deadline,
         clock,
     )
-    info["board_cut_short"] = any(not isinstance(payload, dict) for payload in rest)
+    info["board_cut_short"] = _listing_incomplete([first, *rest], "jobPostings", WORKDAY_PAGE_SIZE, wanted)
 
     items: list[dict[str, Any]] = []
     for payload in [first, *rest]:

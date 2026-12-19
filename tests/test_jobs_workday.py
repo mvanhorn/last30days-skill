@@ -168,6 +168,16 @@ class WorkdayListingTests(unittest.TestCase):
         # One page before the budget ran out, plus at most one in-flight call per worker.
         self.assertLessEqual(len(board.list_calls), 1 + jobs.WORKDAY_MAX_WORKERS)
 
+    def test_missing_empty_or_short_second_page_is_incomplete(self):
+        for second in ({}, {"jobPostings": []}, {"jobPostings": [_row(20)]}):
+            with self.subTest(second=second):
+                board = FakeBoard(40)
+                first = board.post(LIST_URL, {"offset": 0, "limit": 20})
+                with patch("lib.jobs.http.post", side_effect=[first, second]):
+                    items, info = jobs.search_workday_board(TOKEN)
+                self.assertEqual(len(items), 20 + len(second.get("jobPostings", [])))
+                self.assertTrue(info["board_cut_short"])
+
     def test_a_failed_later_page_is_recorded_as_cut_short(self):
         board = FakeBoard(45)
 
