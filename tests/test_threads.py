@@ -226,7 +226,9 @@ class TestBrowserCommand(unittest.TestCase):
         from pathlib import Path
         with tempfile.TemporaryDirectory() as tmp:
             os.environ["PLAYWRIGHT_BROWSERS_PATH"] = tmp
-            with mock.patch.object(threads.shutil, "which", return_value=None):
+            is_file = Path.is_file
+            with mock.patch.object(threads.shutil, "which", return_value=None), \
+                    mock.patch.object(Path, "is_file", lambda p: p.is_relative_to(tmp) and is_file(p)):
                 self.assertFalse(threads._find_browser())
                 folder = Path(tmp) / "chromium_headless_shell-1200" / "chrome-linux"
                 folder.mkdir(parents=True)
@@ -235,6 +237,19 @@ class TestBrowserCommand(unittest.TestCase):
                 binary.touch(mode=0o755)
                 self.assertEqual(threads._find_browser(), str(binary))
                 self.assertEqual(threads._child_env()["LAST30DAYS_THREADS_EXECUTABLE"], str(binary))
+
+
+class TestSystemChromium(unittest.TestCase):
+    def test_path_browser_reaches_helper(self):
+        for name in ("chromium", "chromium-browser"):
+            executable = "/usr/bin/" + name
+            with self.subTest(name=name), \
+                    mock.patch.object(threads.Path, "is_file", lambda path: path == threads.HELPER), \
+                    mock.patch.object(threads.shutil, "which", side_effect={name: executable}.get), \
+                    mock.patch.object(threads.importlib.util, "find_spec", return_value=object()), \
+                    mock.patch.dict(os.environ, {"PLAYWRIGHT_BROWSERS_PATH": "/no-browser-cache"}):
+                self.assertEqual(threads.browser_command({}), [sys.executable, str(threads.HELPER)])
+                self.assertEqual(threads._child_env()["LAST30DAYS_THREADS_EXECUTABLE"], executable)
 
 
 class TestHelperOutput(unittest.TestCase):

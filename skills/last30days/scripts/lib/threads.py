@@ -344,8 +344,7 @@ def _uv_path() -> Optional[str]:
 def _find_browser() -> Optional[str]:
     """Return an executable the helper can launch directly.
 
-    The helper tries Playwright's own Chromium, then ``channel="chrome"``
-    (an installed Google Chrome). ``uv run --with playwright`` installs the
+    The helper tries Playwright’s Chromium, then system Chrome or Chromium. ``uv run --with playwright`` installs the
     Python package only, never a browser, so uv on PATH alone is not enough.
     """
     custom = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "").strip()
@@ -382,7 +381,10 @@ def _find_browser() -> Optional[str]:
     for path in chrome:
         if path.is_file() and os.access(path, os.X_OK):
             return str(path)
-    return shutil.which("google-chrome") or shutil.which("google-chrome-stable")
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
+        if executable := shutil.which(name):
+            return executable
+    return None
 
 
 def browser_installed() -> bool:

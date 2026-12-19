@@ -264,7 +264,7 @@ What to expect: TikTok returns posts with views, likes, comments and captions; i
 
 ### Threads official API
 
-With a ScrapeCreators key or proxy, Threads keeps using ScrapeCreators. Without one, the browser sends your query to threads.com while logged out. Install Google Chrome and put `uv` on PATH, or run `python -m pip install playwright` and `python -m playwright install chromium`. The `uv` path downloads Playwright on demand. Set `LAST30DAYS_THREADS_BROWSER=off` to disable the browser.
+With a ScrapeCreators key or proxy, Threads keeps using ScrapeCreators. Without one, the browser sends your query to threads.com while logged out. Install Google Chrome or put `chromium` or `chromium-browser` on PATH. Add `uv` to PATH, or run `python -m pip install playwright` and `python -m playwright install chromium`. The `uv` path downloads Playwright on demand. Set `LAST30DAYS_THREADS_BROWSER=off` to disable the browser.
 
 You can use the optional official API alongside browser search or on its own with a user token. The engine sends API requests to `graph.threads.net`. Both tokens come from a Meta app with the Threads use case ([docs](https://developers.facebook.com/documentation/threads/)); the engine only reads, it never posts, replies or reads insights.
 
@@ -710,7 +710,7 @@ Relevant env vars:
 | --- | --- |
 | `LAST30DAYS_NATIVE_SEARCH=1` | Tells the engine your agent session has host-side web search; suppresses automatic selection of the keyless floor. Set automatically by the skill when web search is available. Leave unset when the agent has no web-search tool so the floor runs. |
 | `LAST30DAYS_SEARXNG_URL=<base-url>` | Optional. A SearXNG instance used as the keyless-search fallback rung when both DuckDuckGo and Startpage return nothing. |
-| `LAST30DAYS_THREADS_BROWSER=off` | Optional. Turns off the keyless Threads browser search (Playwright). The browser lane counts as available only when Playwright's Chromium (`python -m playwright install chromium`) or Google Chrome is installed. With `THREADS_ACCESS_TOKEN` set, Threads still runs through the official API keyword search. |
+| `LAST30DAYS_THREADS_BROWSER=off` | Optional. Turns off the keyless Threads browser search (Playwright). The browser lane counts as available only when Playwright's Chromium (`python -m playwright install chromium`), Google Chrome, or a system Chromium executable on PATH is available. With `THREADS_ACCESS_TOKEN` set, Threads still runs through the official API keyword search. |
 | `LAST30DAYS_THREADS_PYTHON` | Optional. Interpreter (path or name on PATH) that has `playwright` installed, used to run the Threads browser helper. Unset: the engine's own interpreter when it has Playwright, else `uv run --with playwright`. |
 | `THREADS_ACCESS_TOKEN` / `THREADS_APP_TOKEN` | Optional official Threads API tokens; see [Threads official API](#threads-official-api). |
 | `LAST30DAYS_THREADS_TRENDS_COUNTRY` | Optional. `US` (default) or `JP`: the country whose Threads trending topics `THREADS_APP_TOKEN` checks. |
