@@ -24,13 +24,12 @@ API: public, no auth. Search endpoint returns up to 30 items per query.
 from __future__ import annotations
 
 import datetime
-import json
 import re
 import sys
 import urllib.parse
 from typing import Any
 
-from . import http
+from . import dates, http
 
 _BASE_URL = "https://dripstack.xyz"
 _SEARCH_URL = f"{_BASE_URL}/api/v1/search"
@@ -52,8 +51,22 @@ def _log(msg: str) -> None:
         print(f"[DripStack] {msg}", file=sys.stderr)
 
 
-def _get_json(url: str, timeout: int = 20) -> dict[str, Any]:
+def _get_json(url: str, timeout: int = 20) -> Any:
     return http.get(url, headers={"User-Agent": _UA}, timeout=timeout, retries=2)
+
+
+def _published_day(value: Any) -> str | None:
+    # Compact calendar dates may arrive as JSON numbers instead of strings.
+    if isinstance(value, int) and 10_000_000 <= value <= 99_999_999:
+        value = str(value)
+    published = dates.parse_date(value)
+    return published.date().isoformat() if published else None
+
+
+def _text(value: Any) -> str:
+    if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+        return str(value).strip()
+    return ""
 
 
 def search_dripstack(
@@ -87,12 +100,14 @@ def search_dripstack(
         _log(f"search failed for '{topic}': {e}")
         return []
 
-    items = data.get("items") or []
+    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+        return []
+    items = [item for item in data["items"] if isinstance(item, dict)]
     if from_date or to_date:
         windowed = []
         dropped = 0
         for item in items:
-            published = str(item.get("publishedAt") or "")[:10]
+            published = _published_day(item.get("publishedAt"))
             if published and from_date and published < from_date:
                 dropped += 1
                 continue
@@ -123,12 +138,15 @@ def parse_dripstack_response(
     """
     parsed: list[dict[str, Any]] = []
     for i, item in enumerate(items):
-        title = (item.get("title") or "").strip()
-        subtitle = (item.get("subtitle") or "").strip()
-        snippet_text = (item.get("snippet") or "").strip()
-        pub_slug = (item.get("publicationSlug") or "").strip()
-        post_slug = (item.get("slug") or "").strip()
-        published_at = (item.get("publishedAt") or "")[:10] or None
+        if not isinstance(item, dict):
+            continue
+        title = _text(item.get("title"))
+        subtitle = _text(item.get("subtitle"))
+        snippet_text = _text(item.get("snippet"))
+        pub_slug = item.get("publicationSlug")
+        pub_slug = pub_slug.strip() if isinstance(pub_slug, str) else ""
+        post_slug = _text(item.get("slug"))
+        published_at = _published_day(item.get("publishedAt"))
 
         tweet = _TWEET_PUBLICATION.fullmatch(pub_slug)
         if tweet and _TWEET_ID.fullmatch(post_slug):
@@ -141,13 +159,15 @@ def parse_dripstack_response(
         raw_score = item.get("relevanceScore", 0)
         try:
             relevance = round(min(1.0, max(0.0, float(raw_score) / 100.0)), 2)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             relevance = 0.5
 
-        why_parts = item.get("whyMatched") or []
+        why_parts = item.get("whyMatched")
+        if not isinstance(why_parts, list):
+            why_parts = [why_parts]
         why_clean = [
-            w for w in why_parts
-            if "RRF" not in w and "Hybrid" not in w
+            w.strip() for w in why_parts
+            if isinstance(w, str) and w.strip() and "RRF" not in w and "Hybrid" not in w
         ]
         why_relevant = "; ".join(why_clean) if why_clean else f"DripStack newsletter match for: {query}"
 

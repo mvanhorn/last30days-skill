@@ -215,25 +215,8 @@ def _parse_date(item: Dict[str, Any]) -> Optional[str]:
     Handles taken_at as ISO string (e.g. "2026-02-26T16:00:00.000Z")
     or unix timestamp.
     """
-    ts = item.get("taken_at")
-    if not ts:
-        return None
-
-    if isinstance(ts, str):
-        try:
-            dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-            return dt.strftime("%Y-%m-%d")
-        except (ValueError, TypeError):
-            pass
-        if len(ts) >= 10 and not ts.strip().isdigit():
-            return ts[:10]
-
-    try:
-        return dates.timestamp_to_date(int(ts))
-    except (ValueError, TypeError):
-        pass
-
-    return None
+    published = dates.parse_date(item.get("taken_at"))
+    return published.date().isoformat() if published else None
 
 
 def _extract_hashtags(caption_text: str) -> List[str]:
@@ -797,7 +780,11 @@ def search_instagram(
 
     items = _parse_items(raw_items, core_topic)
 
-    in_range = [i for i in items if i["date"] and from_date <= i["date"] <= to_date]
+    # Google discovery requires a verified date. Keyword hits may stay undated.
+    in_range = [
+        item for item in items
+        if (from_date <= item["date"] <= to_date if item["date"] else not used_google_fallback)
+    ]
     out_of_range = len(items) - len(in_range)
     if used_google_fallback:
         items = in_range

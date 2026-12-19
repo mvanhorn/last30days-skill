@@ -8,7 +8,6 @@ API docs: https://scrapecreators.com/docs
 """
 
 import math
-import re
 from typing import Any, Dict, List, Optional
 
 from . import auth_safety, dates, http, log
@@ -65,6 +64,22 @@ def _parse_date(item: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+def _count(*values: Any) -> int:
+    """Use the first valid count, including an explicit zero."""
+    for value in values:
+        if isinstance(value, bool) or value is None:
+            continue
+        if isinstance(value, float) and not value.is_integer():
+            continue
+        try:
+            count = int(value)
+        except (ValueError, TypeError, OverflowError):
+            continue
+        if 0 <= count <= 2**63 - 1:
+            return count
+    return 0
+
+
 def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[str, Any]]:
     """Parse raw Threads items into normalized dicts."""
     items = []
@@ -92,10 +107,13 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
             handle = ""
             display_name = ""
 
-        likes = raw.get("like_count") or raw.get("likes") or 0
-        replies = raw.get("reply_count") or raw.get("replies") or 0
-        reposts = raw.get("repost_count") or raw.get("reposts") or 0
-        quotes = raw.get("quote_count") or raw.get("quotes") or 0
+        info = raw.get("text_post_app_info")
+        if not isinstance(info, dict):
+            info = {}
+        likes = _count(raw.get("like_count"), raw.get("likes"))
+        replies = _count(raw.get("reply_count"), raw.get("replies"), info.get("direct_reply_count"))
+        reposts = _count(raw.get("repost_count"), raw.get("reposts"), info.get("repost_count"))
+        quotes = _count(raw.get("quote_count"), raw.get("quotes"), info.get("quote_count"))
 
         date_str = _parse_date(raw)
 

@@ -166,8 +166,7 @@ def _extract_github_user(items: list[dict]) -> str:
         for match in _GITHUB_TEXT_USER_RE.findall(text):
             lower = match.lower()
             counts[lower] = counts.get(lower, 0) + 1
-    skip = {"topics", "explore", "settings", "orgs", "search", "features", "about", "pricing", "enterprise"}
-    counts = {k: v for k, v in counts.items() if k not in skip}
+    counts = {k: v for k, v in counts.items() if k not in _GITHUB_NON_OWNERS}
     if not counts:
         return ""
     return max(counts, key=counts.get)
@@ -286,7 +285,7 @@ _X_NON_ACCOUNTS = {
 _GITHUB_NON_OWNERS = {
     "topics", "explore", "settings", "orgs", "search", "features", "about",
     "pricing", "enterprise", "login", "join", "sponsors", "marketplace",
-    "apps", "collections", "trending", "site", "security", "customer-stories",
+    "apps", "collections", "trending", "site", "security", "customer-stories", "notifications",
 }
 
 
@@ -426,7 +425,6 @@ def official_site_socials(site: str, *, timeout: int = 10) -> dict[str, str]:
 
 def _extract_github_repos(items: list[dict]) -> list[str]:
     """Extract owner/repo strings from search results."""
-    skip_owners = {"topics", "explore", "settings", "orgs", "search", "features", "about", "pricing", "enterprise"}
     seen: set[str] = set()
     repos: list[str] = []
     for item in items:
@@ -435,7 +433,7 @@ def _extract_github_repos(items: list[dict]) -> list[str]:
         for pattern, source in ((_GITHUB_URL_REPO_RE, url), (_GITHUB_TEXT_REPO_RE, text)):
             for match in pattern.findall(source):
                 owner = match.split("/")[0].lower()
-                if owner in skip_owners:
+                if owner in _GITHUB_NON_OWNERS:
                     continue
                 lower = match.lower()
                 if lower not in seen:

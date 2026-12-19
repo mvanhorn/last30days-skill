@@ -7,9 +7,9 @@ Requires SCRAPECREATORS_API_KEY in config. 100 free API calls, then PAYG.
 API docs: https://scrapecreators.com/docs
 """
 
-import re
-import sys
-from typing import Any, Dict, List, Optional, Set
+from datetime import timezone
+from email.utils import parsedate_to_datetime
+from typing import Any, Dict, List, Optional
 
 from . import auth_safety, dates, http, log
 
@@ -39,6 +39,22 @@ def _extract_core_subject(topic: str) -> str:
 
 def _log(msg: str):
     log.source_log("Pinterest", msg, tty_only=False)
+
+
+def _created_day(value: Any) -> Optional[str]:
+    """Read a pin's UTC day, including Pinterest's RFC 2822 timestamps."""
+    published = dates.parse_date(value)
+    if published:
+        return published.date().isoformat()
+    if not isinstance(value, str):
+        return None
+    try:
+        published = parsedate_to_datetime(value)
+        if published.tzinfo is not None:
+            published = published.astimezone(timezone.utc)
+        return published.date().isoformat()
+    except (ValueError, TypeError, OverflowError):
+        return None
 
 
 def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[str, Any]]:
@@ -77,6 +93,7 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
 
         items.append({
             "pin_id": pin_id,
+            "date": _created_day(raw.get("created_at")),
             "description": description,
             "url": url,
             "author": author_name,
@@ -147,9 +164,10 @@ def search_pinterest(
 
     raw_items = data.get("pins") or data.get("results") or data.get("data") or data.get("items") or []
 
-    raw_items = raw_items[:config["results_per_page"]]
-
-    items = _parse_items(raw_items, core_topic)
+    items = [
+        item for item in _parse_items(raw_items, core_topic)
+        if item["date"] is None or from_date <= item["date"] <= to_date
+    ][:config["results_per_page"]]
 
     items.sort(key=lambda x: x["engagement"]["saves"], reverse=True)
 

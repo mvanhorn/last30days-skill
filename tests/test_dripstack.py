@@ -2,6 +2,8 @@
 
 from unittest import mock
 
+import pytest
+
 from lib import dripstack, pipeline
 
 
@@ -62,6 +64,49 @@ def test_search_drops_results_outside_the_window(monkeypatch):
     assert "old-post" not in slugs
     assert "nvidia-gpu-debt-backstop" in slugs
     assert "undated-post" in slugs  # undated results are kept, not guessed
+
+
+@pytest.mark.parametrize("body", [None, [], 3, "error", {"items": 5}, {"items": {"title": "x"}}])
+def test_malformed_search_body_is_empty(body):
+    with mock.patch.object(dripstack.http, "get", return_value=body):
+        assert dripstack.search_dripstack("Nvidia") == []
+
+
+def test_search_and_parser_use_the_same_publication_day():
+    rows = [
+        None, "bad", _api_item(publishedAt=20241231), _api_item(publishedAt=20250107),
+        _api_item(publishedAt="20250108"), _api_item(publishedAt=1735689600),
+        _api_item(publishedAt="2025-02-01T01:00:00+02:00"),
+        _api_item(publishedAt=20250201), _api_item(publishedAt={}),
+    ]
+    with mock.patch.object(dripstack.http, "get", return_value={"items": rows}):
+        items = dripstack.search_dripstack("Nvidia", "2025-01-01", "2025-01-31")
+        assert dripstack.search_dripstack("Nvidia") == rows[2:]
+    assert items == rows[3:7] + rows[8:]
+    parsed = dripstack.parse_dripstack_response(items)
+    assert [i["date"] for i in parsed] == [
+        "2025-01-07", "2025-01-08", "2025-01-01", "2025-01-31", None,
+    ]
+
+
+def test_malformed_fields_keep_usable_siblings_and_tweet_links():
+    rows = [
+        None, 4,
+        _api_item(title=123, subtitle=9, snippet=32, publicationSlug="twitter-Desk",
+                  slug=12345, whyMatched=[1, None, "Hybrid", "RRF", "AI capex"]),
+        _api_item(publicationSlug={}, slug=["bad"], publishedAt="bad timestamp", whyMatched=1),
+        _api_item(whyMatched="Matched title"),
+        _api_item(),
+    ]
+    tweet, malformed, single, valid = dripstack.parse_dripstack_response(rows, "AI")
+    assert (tweet["title"], tweet["body"], tweet["snippet"]) == ("123", "9", "32")
+    assert tweet["url"] == "https://x.com/Desk/status/12345"
+    assert tweet["why_relevant"] == "AI capex"
+    assert malformed["url"] == ""
+    assert malformed["date"] is None
+    assert malformed["why_relevant"] == "DripStack newsletter match for: AI"
+    assert single["why_relevant"] == "Matched title"
+    assert valid["title"] == "Nvidia GPU Debt Backstop"
 
 
 def test_search_failure_returns_empty_list(monkeypatch):

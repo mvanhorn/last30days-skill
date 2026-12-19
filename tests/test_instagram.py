@@ -1,5 +1,7 @@
 import unittest
+from unittest.mock import patch
 
+from lib import instagram
 from lib.instagram import _parse_items
 
 
@@ -185,6 +187,31 @@ class TestInstagramTakenAtDate(unittest.TestCase):
     def test_unix_timestamp_int_and_iso_string_still_work(self):
         self.assertEqual("2026-11-15", self._date(1794744000))
         self.assertEqual("2026-11-15", self._date("2026-11-15T12:00:00.000Z"))
+        self.assertEqual("2026-11-15", self._date(" 1794744000.0 "))
+        self.assertEqual("2026-11-15", self._date("2026-11-16T01:00:00+02:00"))
+
+    def test_unrecognized_values_stay_undated(self):
+        for value in ("12 Jan 2026", "2026-02-30", "2026-02-26 (posted)", True, {}, None):
+            with self.subTest(value=value):
+                self.assertIsNone(self._date(value))
+
+    def test_keyword_search_keeps_undated_reels_with_in_window_hits(self):
+        reels = [
+            {"id": "unknown", "taken_at": "12 Jan 2026"},
+            {"id": "current", "taken_at": "1750000000"},
+            {"id": "old", "taken_at": "2025-06-14"},
+        ]
+        with patch.object(instagram.http, "get", return_value={"reels": reels}):
+            result = instagram.search_instagram("Acme", "2025-06-15", "2025-06-15", token="fake")
+        self.assertEqual({i["video_id"]: i["date"] for i in result["items"]},
+                         {"unknown": None, "current": "2025-06-15"})
+
+    def test_google_fallback_still_requires_a_date(self):
+        with patch.object(instagram.http, "get", return_value={"reels": []}), patch.object(
+            instagram, "_google_reel_fallback", return_value=[{"id": "unknown"}],
+        ):
+            result = instagram.search_instagram("Acme", "2025-06-15", "2025-06-15", token="fake")
+        self.assertEqual(result["items"], [])
 
 
 class TestInstagramEngagementViews(unittest.TestCase):
