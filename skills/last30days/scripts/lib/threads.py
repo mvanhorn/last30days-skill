@@ -749,7 +749,7 @@ def search_threads(
     errors: List[str] = []
     api_posts: List[Dict[str, Any]] = []
     trend = None
-    use_trends = app_token_present(config)
+    use_trends = app_token_present(config) and dates.is_today(to_date)
 
     def api_lane() -> Dict[str, Any]:
         # Bounded on its own: never longer than the API lane budget, never

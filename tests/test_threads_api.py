@@ -1,6 +1,7 @@
 """Tests for the optional official Threads API lane (lib/threads.py)."""
 
 import sys
+from datetime import datetime, timezone
 import unittest
 from unittest import mock
 
@@ -196,6 +197,17 @@ class TestSearchThreadsWithApi(unittest.TestCase):
         self.assertNotIn("error", out)
         self.assertEqual(len(out["items"]), 1)
 
+    @mock.patch.object(threads.dates, "_local_now", new=lambda: datetime(2026, 11, 28, 12, tzinfo=timezone.utc))
+    def test_historical_search_skips_current_trends(self):
+        cfg = {threads.BROWSER_ENV: "off", threads.USER_TOKEN_ENV: USER_TOKEN,
+               threads.APP_TOKEN_ENV: APP_TOKEN}
+        with mock.patch.object(http, "get", return_value={"data": []}) as get:
+            out = threads.search_threads("Claude", "2024-01-01", "2024-01-31", config=cfg)
+        self.assertEqual(out, {"items": []})
+        self.assertEqual([call.args[0] for call in get.call_args_list],
+                         [threads.API_BASE + "/keyword_search"] * 2)
+
+    @mock.patch.object(threads.dates, "_local_now", new=lambda: datetime(2026, 11, 28, 12, tzinfo=timezone.utc))
     def test_trend_rides_on_the_result(self):
         cfg = {threads.BROWSER_ENV: "off", threads.USER_TOKEN_ENV: USER_TOKEN,
                threads.APP_TOKEN_ENV: APP_TOKEN}
@@ -206,6 +218,7 @@ class TestSearchThreadsWithApi(unittest.TestCase):
         self.assertEqual(out["trend"]["trend_id"], "9")
         self.assertIn("Threads trending (Claude Code)", out["items"][0]["why_relevant"])
 
+    @mock.patch.object(threads.dates, "_local_now", new=lambda: datetime(2026, 11, 28, 12, tzinfo=timezone.utc))
     def test_trend_label_survives_browser_copy_winning(self):
         browser_post = {"pk": "1", "code": "T9", "taken_at": 1795851801, "like_count": 7,
                         "caption": {"text": "claude code"}, "user": {"username": "bob"}}
