@@ -59,12 +59,16 @@ def test_documented_local_export_uses_runtime_skill_directory(tmp_path):
     )
     assert initial.returncode == 0, initial.stderr
     command = _engine_command(blocks[0])
+    assert "--mock" not in command
+    live = subprocess.run(
+        ["bash", "-ec", command],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30,
+    )
+    assert live.returncode == 2, live.stderr
+    assert "No matching cached report data" in live.stderr
+    assert not output.read_bytes()
     result = subprocess.run(
-        [
-            "bash", "-ec",
-            "SCOPE_FLAGS=(--mock --quick --search=reddit --no-browser-cookies)\n"
-            + command,
-        ],
+        ["bash", "-ec", command.replace("--cached-report", "--cached-report --mock", 1)],
         cwd=tmp_path,
         env=env,
         capture_output=True,
