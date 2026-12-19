@@ -1,7 +1,7 @@
 ---
 type: Explanation
-description: "Explain why semantic search results need a topic relevance threshold."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:59Z" }
+description: "Filter semantic search hits for topic relevance before rewarding engagement."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
 title: "A source whose search always answers needs its own topic bar before size counts"
 date: 2026-11-12
 category: design-patterns

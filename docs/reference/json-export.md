@@ -1,8 +1,8 @@
 ---
 type: Reference
 title: "Agent JSON export"
-description: "Describe the versioned machine-readable research export."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:42Z" }
+description: "Versioned JSON fields and usage for downstream research consumers."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
 ---
 
 # Agent JSON export

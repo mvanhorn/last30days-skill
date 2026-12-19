@@ -1,7 +1,7 @@
 ---
 type: Explanation
-description: "Explain how to avoid unwanted citation lists from web search."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:59Z" }
+description: "Isolate web searches to avoid citation lists imposed by the search tool."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
 title: "A trailing Sources: list comes from the web-search tool's citation contract; isolate the searches instead of out-ranking the contract"
 date: "2026-10-09"
 category: "design-patterns"

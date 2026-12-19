@@ -1,7 +1,7 @@
 ---
 type: Explanation
-description: "Explain how an expired browser session shadowed a live X session."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:59Z" }
+description: "An expired earlier browser session masked a valid X session."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
 title: "An expired x.com session in an earlier browser shadowed a live one, and bird reported it as \"Internal server error\""
 date: 2026-11-10
 category: integration-issues

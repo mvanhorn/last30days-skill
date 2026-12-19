@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: "Hermes setup guide for last30days"
-description: "Install and configure last30days for the Hermes agent."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:42Z" }
+description: "Steps for installing and using last30days with the Hermes agent."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
 ---
 
 # Hermes Setup Guide for last30days

@@ -1,7 +1,7 @@
 ---
 type: Explanation
-description: "Explain towncrier fragments and automated lockstep releases."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:59Z" }
+description: "Changelog fragments and release automation prevent version drift and merge conflicts."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
 title: Towncrier fragments + automated lockstep release PRs
 date: 2026-07-24
 category: docs/solutions/workflow-issues

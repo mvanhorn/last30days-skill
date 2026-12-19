@@ -1,7 +1,7 @@
 ---
 type: Explanation
-description: "Explain conventions for a persistent discovery topic queue."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:59Z" }
+description: "Persistent topic identity and status require coordinated queue and matching conventions."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
 title: "Persistent discovery topic queue: five interlocking design conventions"
 date: 2026-07-20
 category: architecture-patterns

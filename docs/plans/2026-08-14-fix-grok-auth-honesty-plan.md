@@ -1,3 +1,10 @@
+---
+type: Plan
+title: "Report Grok authentication status accurately"
+description: "Plan to distinguish expired Grok sessions from usable authentication."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
+---
+
 # Plan: Fix Grok Auth Honesty
 
 **Date:** 2026-08-14  

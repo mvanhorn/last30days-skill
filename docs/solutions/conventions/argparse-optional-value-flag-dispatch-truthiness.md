@@ -1,7 +1,7 @@
 ---
 type: Explanation
-description: "Explain how to dispatch optional-value argparse flags safely."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:59Z" }
+description: "Optional-value flags need presence checks because valid values can be falsy."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
 title: "Optional-value argparse flags: dispatch on 'is not None', never truthiness"
 date: 2026-07-12
 category: conventions

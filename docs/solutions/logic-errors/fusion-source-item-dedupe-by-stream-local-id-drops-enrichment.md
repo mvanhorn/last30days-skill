@@ -1,7 +1,7 @@
 ---
 type: Explanation
-description: "Explain how stream-local IDs caused fusion to drop enriched results."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:59Z" }
+description: "Deduplication by stream-local ID discarded enriched copies during fusion."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
 title: "Fusion de-duplicated source items by per-stream id, silently dropping the enriched copy of a thread"
 date: 2026-08-31
 category: docs/solutions/logic-errors

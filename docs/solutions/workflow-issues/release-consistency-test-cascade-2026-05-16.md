@@ -1,7 +1,7 @@
 ---
 type: Explanation
-description: "Explain release consistency tests that caused cascading CI failures."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:59Z" }
+description: "Release-time consistency checks caused unrelated open pull requests to fail."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
 title: Release-time consistency tests cause cascade CI failures across all open PRs
 date: 2026-05-16
 category: docs/solutions/workflow-issues

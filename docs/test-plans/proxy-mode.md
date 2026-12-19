@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: "Proxy mode live test plan"
-description: "Manually verify hosted proxy mode and its billing behavior."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:42Z" }
+description: "Manual checks for proxy-mode source routing and reported charges."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
 ---
 
 # Proxy mode: live test plan

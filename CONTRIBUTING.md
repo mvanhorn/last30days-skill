@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: "Contributing"
-description: "Explain setup, contribution, testing, and release practices."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:42Z" }
+description: "Covers development setup, pull requests, changelog fragments, tests, and releases."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
 ---
 
 # Contributing

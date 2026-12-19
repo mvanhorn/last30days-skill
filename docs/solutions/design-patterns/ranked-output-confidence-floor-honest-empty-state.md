@@ -1,7 +1,7 @@
 ---
 type: Explanation
-description: "Explain confidence floors and honest empty states in ranked output."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:59Z" }
+description: "A confidence floor prevents weak inputs from filling a top-N list."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
 title: "Ranked-output features need an explicit confidence floor with an honest empty state"
 date: 2026-07-12
 last_updated: 2026-07-20

@@ -1,8 +1,8 @@
 ---
 type: Reference
 title: "Contributors"
-description: "Recognize contributors and the work that inspired the project."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:42Z" }
+description: "Credits community contributors and ideas that influenced version 3."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
 ---
 
 # Contributors

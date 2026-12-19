@@ -1,3 +1,10 @@
+---
+type: Plan
+title: "Demote Grok CLI to an opt-in backup"
+description: "Plan to remove Grok CLI from automatic X backend selection while preserving explicit use."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
+---
+
 # feat(x): demote Grok CLI to opt-in backup
 
 Stop using the Grok CLI as the default X backend. A leftover `~/.grok/auth.json` must never steal the X lane. Grok stays as a pin-only backup: off unless LAST30DAYS_X_BACKEND=grok or --x-backend grok.

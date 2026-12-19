@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: "Search quality eval"
-description: "Run the optional local retrieval-quality evaluation."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:42Z" }
+description: "Local retrieval-quality comparison against a baseline revision."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:54:08Z" }
 ---
 
 # Search Quality Eval
