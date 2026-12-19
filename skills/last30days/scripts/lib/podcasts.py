@@ -1345,7 +1345,7 @@ def search_podcasts(
 
     kept_items.sort(key=lambda x: (-(x.get("engagement") or {}).get("views", 0), x.get("title", "")))
 
-    partial_vtt = bool(kept_items and vtt_attempted > 0 and vtt_failed == vtt_attempted and not vtt_map)
+    partial_vtt = vtt_failed > 0
     meta: Dict[str, Any] = {
         "checked": checked_count,
         "kept": len(kept_items),
@@ -1355,7 +1355,7 @@ def search_podcasts(
         "evergreen_used": evergreen_used,
         "partial_vtt": partial_vtt,
     }
-    if not kept_items and not search_error and not blocked:
+    if not kept_items and not search_error and not blocked and not partial_vtt:
         meta["reason"] = f"{checked_count} long-form videos checked; 0 matched topic/window"
         _log(meta["reason"])
     else:
@@ -1363,9 +1363,10 @@ def search_podcasts(
 
     payload: Dict[str, Any] = {
         "items": kept_items,
-        "error": search_error if not kept_items else None,
+        "error": search_error,
         "meta": meta,
     }
-    with _search_cache_lock:
-        _search_cache[cache_key] = payload
+    if not (search_error or blocked or partial_vtt):
+        with _search_cache_lock:
+            _search_cache[cache_key] = payload
     return payload

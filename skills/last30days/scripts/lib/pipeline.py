@@ -8668,25 +8668,26 @@ def _retrieve_stream_impl(
             meta = dict(res.get("meta") or {})
             err = res.get("error")
             artifact: dict[str, Any] = {"podcasts_meta": meta}
-            if err and not items:
+            if err and items:
+                artifact.update(_outcome_artifact(schema.PARTIAL, err))
+            elif err:
                 state = youtube_yt.classify_run_failure(err)
                 artifact["_error"] = err
-                artifact["_outcome"] = {"state": state, "detail": err}
-            elif meta.get("blocked") and items:
-                artifact["_outcome"] = {
-                    "state": schema.PARTIAL,
-                    "detail": "YouTube bot-check/rate-limit hit mid-run; kept partial podcast episodes",
-                }
-            elif meta.get("partial_vtt") and items:
-                artifact["_outcome"] = {
-                    "state": schema.PARTIAL,
-                    "detail": "Direct VTT caption fetches failed; kept chapter/description highlights",
-                }
+                artifact.update(_outcome_artifact(state, err))
+            elif meta.get("blocked"):
+                artifact.update(_outcome_artifact(
+                    schema.PARTIAL if items else schema.RATE_LIMITED,
+                    "YouTube bot-check/rate-limit hit mid-run; kept partial podcast episodes"
+                    if items else "YouTube bot-check/rate-limit blocked podcast search",
+                ))
+            elif meta.get("partial_vtt"):
+                artifact.update(_outcome_artifact(
+                    schema.PARTIAL if items else health.ERROR,
+                    "Direct VTT caption coverage incomplete; kept available highlights"
+                    if items else "Direct VTT caption coverage incomplete; no episodes retained",
+                ))
             elif not items and meta.get("reason"):
-                artifact["_outcome"] = {
-                    "state": schema.NO_RESULTS,
-                    "detail": str(meta["reason"]),
-                }
+                artifact["_source_outcome_detail"] = str(meta["reason"])
             return items, artifact
 
         with youtube_yt.ssh_host_scope(ssh_host):

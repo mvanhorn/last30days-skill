@@ -11,6 +11,43 @@ import last30days
 from lib import env, fusion, health, pipeline, planner, podcasts, schema, youtube_yt
 
 
+def test_clean_empty_podcast_search_reports_reason_without_failure():
+    reason = "2 long-form videos checked; 0 matched topic/window"
+    with patch.object(pipeline, "_resolve_ytdlp", return_value=(True, None)), \
+            patch.object(podcasts, "search_podcasts", return_value={"items": [], "meta": {"reason": reason}}):
+        report = pipeline.run(
+            topic="chip design", depth="quick", requested_sources=["podcasts"],
+            config={}, web_backend="none",
+        )
+    assert "podcasts" not in report.errors_by_source
+    assert report.source_status["podcasts"].state == schema.NO_RESULTS
+    assert report.source_status["podcasts"].detail == reason
+
+
+def test_caption_failure_with_no_survivors_is_not_clean_empty():
+    with patch.object(pipeline, "_resolve_ytdlp", return_value=(True, None)), \
+            patch.object(podcasts, "search_podcasts", return_value={"items": [], "meta": {"partial_vtt": True}}):
+        report = pipeline.run(
+            topic="chip design", depth="quick", requested_sources=["podcasts"],
+            config={}, web_backend="none",
+        )
+    assert report.source_status["podcasts"].state == health.ERROR
+    assert "caption" in report.errors_by_source["podcasts"]
+
+
+def test_partial_podcast_captions_keep_episodes():
+    response = {"items": [{"title": "Episode"}], "meta": {"partial_vtt": True}}
+    with patch.object(podcasts, "search_podcasts", return_value=response):
+        items, artifact = pipeline._retrieve_stream_impl(
+            topic="chips", source="podcasts", config={}, depth="quick",
+            date_range=("2026-11-01", "2026-11-28"), runtime=None, mock=False,
+            subquery=schema.SubQuery(label="primary", search_query="chips",
+                                     ranking_query="chips", sources=["podcasts"]),
+        )
+    assert items == response["items"]
+    assert artifact["_source_outcome"]["state"] == schema.PARTIAL
+
+
 class TestAvailabilityAndExclusions:
     def test_podcasts_requires_ytdlp_not_scrapecreators(self):
         cfg = {"SCRAPECREATORS_API_KEY": "sc_dummy"}
