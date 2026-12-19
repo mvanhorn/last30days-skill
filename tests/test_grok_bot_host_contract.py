@@ -156,6 +156,25 @@ class TestGrokBotProseFlow(unittest.TestCase):
         for field in ROW_FIELDS:
             self.assertIn(f"`{field}`", self.flow, field)
 
+    def test_flow_summary_matches_the_recipe(self):
+        """The flow's summary of the X recipe must not drift from grok-bot-x.md (#1927)."""
+        recipe = reference_text("grok-bot-x")
+        self.assertIn("follow `grok-bot-x.md` in full", self.flow)
+        self.assertNotIn("recipe in Research Execution", self.flow)
+        self.assertIn("One `topic` call per planned X query, at most 2", recipe)
+        self.assertIn("per planned X query (at most 2) a `topic` call", self.flow)
+        self.assertNotIn("one `topic` call", self.flow)
+        self.assertIn("Per handle the user explicitly passed with `--x-related`", recipe)
+        self.assertIn("per user-passed `--x-related` handle", self.flow)
+        example = recipe.split("```json\n", 1)[1].split("```", 1)[0]
+        top_level = re.findall(r'^  "([a-z_]+)":', example, flags=re.MULTILINE)
+        self.assertEqual(
+            {"schema", "generated_at", "topic", "window", "provider", "status", "calls"}, set(top_level),
+        )
+        envelope = self.flow.split("`last30days-x-posts/1` envelope (", 1)[1].split(")", 1)[0]
+        for field in top_level:
+            self.assertIn(f"`{field}`", envelope, field)
+
     def test_flow_names_the_x_for_grok_bot_plugin(self):
         """The connector is the marketplace "X for Grok Bot" plugin: the flow
         names it and keys the lane on its post-search tools, not on one
