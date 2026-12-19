@@ -242,8 +242,6 @@ def extract_claims(report: schema.Report) -> list[Claim]:
                     )
                 )
 
-        # Status assertions are accepted only when a short, explicit subject +
-        # copula + status occurs in the exact candidate text tied above.
         status_text = " ".join(part for part in (grounded.title, grounded.summary) if part)
         match = _STATUS_PATTERN.search(status_text)
         if match:
@@ -681,13 +679,15 @@ def _unsupported(
         checked_at=checked_at,
         source_url=claim.source_url,
         source_timestamp=claim.source_timestamp,
-        # No fresh evidence was obtained; the original source stays on
-        # source_url/source_timestamp and the evidence fields stay empty.
         evidence_url="",
         evidence_timestamp=None,
         original_value=claim.original_value,
         detail=detail,
     )
+
+
+def _is_enrichment_star_claim(claim: Claim) -> bool:
+    return claim.datum_kind == "github_stars" and claim.datum_key != "stars"
 
 
 def verify_report(
@@ -749,11 +749,7 @@ def verify_report(
                 )
             continue
 
-        if claim.datum_kind == "github_stars" and claim.datum_key != "stars":
-            # Candidate-enrichment star claim: the repo slug in datum_key is
-            # the refetch subject. The datum came from post-rerank enrichment,
-            # not the github search source, so it bypasses the grounding-item
-            # lookup and the per-source outcome gate.
+        if _is_enrichment_star_claim(claim):
             refetcher = dispatch.get("github")
             if refetcher is None:
                 verdicts.append(
@@ -772,8 +768,6 @@ def verify_report(
             try:
                 cached = point_cache.get(cache_key)
                 if cached:
-                    # Any snapshot for this repo is the star count, whether an
-                    # item-level claim ("stars") or a repo-keyed one fetched it.
                     refreshed = cached[1]
                 else:
                     refreshed = _coerce_refetched(
@@ -781,7 +775,7 @@ def verify_report(
                     )
                     point_cache[cache_key] = (claim.datum_key, refreshed)
                 verdicts.append(_point_verdict(claim, checked, refreshed))
-            except Exception as exc:  # verifier failures degrade to a typed verdict
+            except Exception as exc:
                 detail = f"Re-check failed: {exc}"
                 point_errors[cache_key] = detail
                 verdicts.append(_unsupported(claim, checked, detail))
@@ -843,13 +837,11 @@ def verify_report(
                     continue
                 point_cache[cache_key] = (claim.datum_key, refreshed)
             verdicts.append(_point_verdict(claim, checked, refreshed))
-        except Exception as exc:  # verifier failures degrade to a typed verdict
+        except Exception as exc:
             detail = f"Re-check failed: {exc}"
-            # A miss on one datum says nothing of the snapshot's other data.
             if not getattr(exc, "datum_only", False):
                 point_errors[cache_key] = detail
             elif cache_key not in point_cache and getattr(exc, "snapshot", None):
-                # Keep the fetched snapshot so sibling claims reuse it.
                 snapshot = exc.snapshot
                 raw_legacy_blocked = snapshot.get("legacy_blocked_repeats")
                 point_cache[cache_key] = (

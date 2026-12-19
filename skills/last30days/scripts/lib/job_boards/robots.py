@@ -60,8 +60,6 @@ class Rules:
                 and bounded[-1] not in ("\n", "\r")
                 and raw_text[MAX_ROBOTS_CHARS] not in ("\n", "\r")
             ):
-                # Discard a trailing line cut mid-rule by MAX_ROBOTS_CHARS so a
-                # shortened Allow/Disallow prefix never takes effect.
                 last_nl = max(bounded.rfind("\n"), bounded.rfind("\r"))
                 bounded = bounded[:last_nl] if last_nl != -1 else ""
         else:

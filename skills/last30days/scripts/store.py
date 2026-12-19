@@ -31,7 +31,6 @@ from lib.private_files import prepare_private_sqlite_files
 DB_DIR = Path.home() / ".local" / "share" / "last30days"
 DB_PATH = DB_DIR / "research.db"
 
-# Allow override for testing
 _db_override = None
 
 
@@ -191,7 +190,6 @@ _UPDATABLE_FINDING_COLUMNS = frozenset({
     "dismissed",
 })
 
-# Future migrations keyed by version number
 MIGRATIONS: Dict[int, str] = {
     2: """
 CREATE TABLE IF NOT EXISTS finding_sightings (
@@ -348,10 +346,6 @@ def _backfill_owner_sightings(conn: sqlite3.Connection) -> None:
         conn.execute("INSERT INTO settings (key, value) VALUES (?, '1')", (marker,))
 
 
-# --- Topics ---
-
-
-# Ledger dates survive aggregate ownership reassignment; references are a legacy fallback.
 _FINDING_TOPICS_SQL = """
 SELECT finding_id, topic_id,
        COALESCE(MIN(sighting_seen), MIN(legacy_first_seen)) AS first_seen
@@ -490,9 +484,6 @@ def get_topic(name: str) -> Optional[Dict[str, Any]]:
         conn.close()
 
 
-# --- Research Runs ---
-
-
 def record_run(
     topic_id: int,
     source_mode: str = "both",
@@ -506,8 +497,6 @@ def record_run(
     """Record a research run. Returns the run ID."""
     conn = _connect()
     try:
-        # A worker can flush its usage journal after topic deletion. Retain the
-        # identity across both tables so a late update cannot hit a newer run.
         cursor = conn.execute(
             """INSERT INTO research_runs
                (id, topic_id, run_date, source_mode, status, error_message,
@@ -570,9 +559,6 @@ def get_latest_completed_runs(topic_id: int, limit: int = 2) -> List[Dict[str, A
         conn.close()
 
 
-# --- Findings ---
-
-
 _SUPPORTS_RETURNING = sqlite3.sqlite_version_info >= (3, 35, 0)
 
 
@@ -599,9 +585,6 @@ def store_findings(
 
     Watchlist runs classify a URL by whether the topic has seen it before.
     """
-    # Collect findings that have a URL, preserving first-seen order while
-    # collapsing same-batch duplicate URLs so one run never self-conflicts on
-    # source_url or double-increments sighting_count.
     by_url: Dict[str, Dict[str, Any]] = {}
     for f in findings:
         url = f.get("source_url") or f.get("url")
@@ -631,8 +614,6 @@ def store_findings(
         conn.execute("BEGIN IMMEDIATE")
         topic_updated_count = None
         if count_by_topic:
-            # Check the same membership sources as _FINDING_TOPICS_SQL for
-            # this batch, before the upsert advances the latest run pointer.
             urls = list(by_url)
             placeholders = ",".join("?" for _ in urls)
             topic_updated_count = conn.execute(
@@ -644,8 +625,6 @@ def store_findings(
                       ))""",
                 (*urls, topic_id, topic_id, topic_id),
             ).fetchone()[0]
-        # A legacy latest-run link can be the only record of a topic's
-        # observation. Save it as a historical sighting before the upsert.
         conn.executemany(
             """INSERT INTO finding_sightings
                (finding_id, topic_id, source, source_url, source_title,
@@ -701,8 +680,6 @@ def store_findings(
                     updated_count += 1
             _record_sightings(conn, run_id, topic_id, with_urls, rows_by_url)
         else:
-            # SQLite < 3.35 fallback: BEGIN IMMEDIATE prevents concurrent
-            # inserts or deletes between this lookup and the upsert.
             urls = [url for url, _ in with_urls]
             placeholders = ",".join("?" for _ in urls)
             existing_urls = {
@@ -1002,13 +979,6 @@ def dismiss_finding(finding_id: int):
     update_finding(finding_id, dismissed=1)
 
 
-# --- Discovery topic queue ---
-
-# Conservative floor for fuzzy queue matching (overlap coefficient of entity
-# tokens via entity_extract.entity_overlap). Tunable: raise toward 1.0 for
-# stricter matching, lower for looser. Matching is annotate-only - a fuzzy
-# match stamps prior-surfacing context onto an incoming topic but NEVER merges
-# queue rows, so a too-loose threshold can mislabel a card yet never lose data.
 DISCOVERY_QUEUE_OVERLAP_THRESHOLD = 0.6
 
 
@@ -1202,9 +1172,6 @@ def mark_discovery_covered(name: str, as_of: str) -> Optional[Dict[str, Any]]:
         conn.close()
 
 
-# --- Cost Tracking ---
-
-
 def get_daily_usage(date: Optional[str] = None) -> tuple[float, int]:
     """Get the known cost and count of unknown-cost runs for one UTC day."""
     conn = _connect()
@@ -1227,13 +1194,6 @@ def get_daily_usage(date: Optional[str] = None) -> tuple[float, int]:
 def get_daily_cost(date: Optional[str] = None) -> float:
     """Get total token cost for a given day (default: today)."""
     return get_daily_usage(date)[0]
-
-
-def get_daily_unknown_cost_runs(date: Optional[str] = None) -> int:
-    return get_daily_usage(date)[1]
-
-
-# --- Settings ---
 
 
 def get_setting(key: str, default: Optional[str] = None) -> Optional[str]:
@@ -1305,9 +1265,6 @@ def parse_budget(raw: object) -> float:
     return 0.0 if value == 0 else value
 
 
-# --- Stats ---
-
-
 def get_stats() -> Dict[str, Any]:
     """Get overall database stats."""
     conn = _connect()
@@ -1337,7 +1294,6 @@ def get_stats() -> Dict[str, Any]:
             (week_ago,),
         ).fetchone()[0]
 
-        # Source breakdown
         sources = {}
         for row in conn.execute(
             "SELECT source, COUNT(*) as cnt FROM findings GROUP BY source"
@@ -1468,9 +1424,6 @@ def findings_from_report(
     return findings[:limit] if limit is not None else findings
 
 
-# --- CLI interface ---
-
-
 def _since_cutoff(value: str) -> str:
     if re.fullmatch(r"[0-9]+d", value) is None:
         raise argparse.ArgumentTypeError(
@@ -1478,7 +1431,6 @@ def _since_cutoff(value: str) -> str:
         )
     try:
         days = int(value[:-1])
-        # Use UTC to match SQLite's datetime('now') timestamps.
         return (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
     except (ValueError, OverflowError) as exc:
         raise argparse.ArgumentTypeError("duration is out of range") from exc
@@ -1517,7 +1469,6 @@ def main():
     parser = argparse.ArgumentParser(description="Query the last30days research database")
     sub = parser.add_subparsers(dest="command")
 
-    # query
     q = sub.add_parser("query", help="Query findings for a topic")
     q.add_argument("topic", help="Topic name")
     q.add_argument(
@@ -1528,18 +1479,15 @@ def main():
     )
     q.set_defaults(func=_cli_query)
 
-    # search
     s = sub.add_parser("search", help="Full-text search across findings")
     s.add_argument("query", help="Search query")
     s.add_argument("--limit", type=int, default=20, help="Max results")
     s.set_defaults(func=_cli_search)
 
-    # trending
     t = sub.add_parser("trending", help="Show trending topics")
     t.add_argument("--days", type=int, default=7, help="Look back N days")
     t.set_defaults(func=_cli_trending)
 
-    # stats
     st = sub.add_parser("stats", help="Show database stats")
     st.set_defaults(func=_cli_stats)
 
@@ -1548,7 +1496,6 @@ def main():
         parser.print_help()
         sys.exit(1)
 
-    # Ensure DB exists
     init_db()
     args.func(args)
 

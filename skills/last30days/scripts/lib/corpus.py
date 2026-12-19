@@ -190,9 +190,6 @@ def search(
                 date_confidence="high",
                 relevance_hint=score,
                 why_relevant=f"Matched local file {relative_path}",
-                # Leave empty so extract_best_snippet derives the matching
-                # window; a file-prefix snippet is preserved verbatim and can
-                # show unrelated intro text (and draw entity-miss demotion).
                 snippet="",
                 metadata={
                     "path": str(path),
@@ -242,9 +239,6 @@ def _display_path(path: Path | str, root: Path | None = None) -> str:
 
 
 def _iter_files(root: Path, notes: list[str] | None = None) -> Iterable[Path]:
-    # Bounded newest-first selection: keep only the newest MAX_FILES paths in a
-    # heap while walking, so registering a huge tree does not materialize every
-    # path before the caller's extraction cap applies.
     import heapq
 
     heap: list[tuple[int, str]] = []

@@ -132,3 +132,21 @@ def test_every_readme_lists_the_chinese_developer_sources() -> None:
         assert "`--search v2ex`" in vr and "INCLUDE_SOURCES=v2ex" in vr, path.name
         assert jr.count("|") == 3, path.name
         assert vr.count("|") == 3, path.name
+
+
+def test_every_readme_has_stars_badge_cta_repo_hosted_chart_and_star_check_disclosure() -> None:
+    for path in READMES.values():
+        text = path.read_text(encoding="utf-8")
+        assert "img.shields.io/github/stars/mvanhorn/last30days-skill" in text, path.name
+        assert 'href="https://github.com/mvanhorn/last30days-skill/stargazers"' in text, path.name
+        assert (
+            "raw.githubusercontent.com/mvanhorn/last30days-skill/star-history-assets/star-history-light.svg"
+            in text
+        ), path.name
+        assert (
+            "raw.githubusercontent.com/mvanhorn/last30days-skill/star-history-assets/star-history-dark.svg"
+            in text
+        ), path.name
+        assert "star-history.dera.page" not in text, path.name
+        for token in ("star-prompt.json", "LAST30DAYS_NO_STAR_PROMPT=1", "--dismiss-star-prompt", "--star-repo"):
+            assert token in text, f"{path.name}: missing {token}"

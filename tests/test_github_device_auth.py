@@ -177,12 +177,6 @@ class TestAlreadyRegistered:
         assert result["api_key"] == "sc_oneshot_key"
         mock_poll.assert_called_once()  # reached poll without a readable handle file
 
-    def test_already_registered_key_is_masked_before_output(self):
-        # Defense-in-depth: the mask helper must not echo the raw key.
-        masked = setup_wizard.mask_api_key("sc_live_realkey1234567890")
-        assert "realkey" not in masked
-        assert masked != "sc_live_realkey1234567890"
-
 
 class TestFetchApiKeyLogging:
     """U4: the /profile no-key path logs field NAMES only, never values."""

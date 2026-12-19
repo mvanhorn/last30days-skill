@@ -1,1 +1,0 @@
-Polymarket act-time freshness verification now pins multi-market non-binary outcomes and close dates to the saved `lead_market_id` (falling back safely to `matched_market.market_id` on older reports) instead of switching to the highest-volume sibling market on re-fetch.

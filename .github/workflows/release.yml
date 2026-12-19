@@ -4,8 +4,14 @@ on:
   push:
     tags:
       - "v*"
-  # tag-release.yml dispatches this because GITHUB_TOKEN tag pushes do not
-  # start other workflows.
+  # tag-release.yml calls this directly via workflow_call so tag creation and
+  # publishing run in one workflow without needing actions: write.
+  workflow_call:
+    inputs:
+      tag:
+        description: Tag to release (e.g. v3.18.2)
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       tag:
@@ -31,8 +37,9 @@ jobs:
       - name: Validate release tag format
         id: format
         env:
-          # Tag push uses ref_name (vX.Y.Z); dispatch from tag-release passes inputs.tag.
-          RAW_RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          # workflow_call inside a push-triggered caller keeps event_name == 'push',
+          # so prefer inputs.tag whenever present and fall back to github.ref_name.
+          RAW_RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
           if ! [[ "${RAW_RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -235,6 +242,7 @@ jobs:
   build-rust-core:
     needs: [validate]
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     permissions:
       contents: read
       id-token: write
@@ -244,24 +252,20 @@ jobs:
       matrix:
         include:
           - runner: macos-latest
-            platform: darwin-arm64
-            target: aarch64-apple-darwin
-            ext: ""
-          - runner: macos-latest
-            platform: darwin-amd64
-            target: x86_64-apple-darwin
+            artifact: darwin
+            targets: "darwin-arm64:aarch64-apple-darwin darwin-amd64:x86_64-apple-darwin"
             ext: ""
           - runner: ubuntu-latest
-            platform: linux-amd64
-            target: x86_64-unknown-linux-musl
+            artifact: linux-amd64
+            targets: "linux-amd64:x86_64-unknown-linux-musl"
             ext: ""
           - runner: ubuntu-24.04-arm
-            platform: linux-arm64
-            target: aarch64-unknown-linux-musl
+            artifact: linux-arm64
+            targets: "linux-arm64:aarch64-unknown-linux-musl"
             ext: ""
           - runner: windows-latest
-            platform: windows-amd64
-            target: x86_64-pc-windows-msvc
+            artifact: windows-amd64
+            targets: "windows-amd64:x86_64-pc-windows-msvc"
             ext: ".exe"
     steps:
       - name: Checkout
@@ -285,35 +289,38 @@ jobs:
       - name: Build release binary
         shell: bash
         env:
-          PLATFORM: ${{ matrix.platform }}
-          RUST_TARGET: ${{ matrix.target }}
+          TARGETS: ${{ matrix.targets }}
           BIN_EXT: ${{ matrix.ext }}
         run: |
           set -euo pipefail
-          if [[ "${RUST_TARGET}" == *-musl ]]; then
+          if [[ "${TARGETS}" == *-musl* ]]; then
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends musl-tools
             export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc
             export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc
           fi
-          rustup target add "${RUST_TARGET}"
-          cargo build --manifest-path rust/Cargo.toml --release --locked --target "${RUST_TARGET}"
           mkdir -p rust/dist
-          cp "rust/target/${RUST_TARGET}/release/last30days-core${BIN_EXT}" "rust/dist/last30days-core-${PLATFORM}${BIN_EXT}"
-          if [ -z "${BIN_EXT}" ]; then
-            chmod 0755 "rust/dist/last30days-core-${PLATFORM}"
-          fi
+          for entry in ${TARGETS}; do
+            PLATFORM="${entry%%:*}"
+            RUST_TARGET="${entry#*:}"
+            rustup target add "${RUST_TARGET}"
+            cargo build --manifest-path rust/Cargo.toml --release --locked --target "${RUST_TARGET}"
+            cp "rust/target/${RUST_TARGET}/release/last30days-core${BIN_EXT}" "rust/dist/last30days-core-${PLATFORM}${BIN_EXT}"
+            if [ -z "${BIN_EXT}" ]; then
+              chmod 0755 "rust/dist/last30days-core-${PLATFORM}"
+            fi
+          done
 
       - name: Attest last30days-core artifact provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: rust/dist/last30days-core-${{ matrix.platform }}${{ matrix.ext }}
+          subject-path: rust/dist/last30days-core-*
 
       - name: Upload last30days-core artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: rust-core-${{ matrix.platform }}
-          path: rust/dist/last30days-core-${{ matrix.platform }}${{ matrix.ext }}
+          name: rust-core-${{ matrix.artifact }}
+          path: rust/dist/last30days-core-*
 
   # Gather every platform artifact and attach to one GitHub release.
   release:
@@ -363,6 +370,25 @@ jobs:
           mv "${RUNNER_TEMP}/last30days-core-SHA256SUMS.txt" dist/last30days-core-SHA256SUMS.txt
           cat dist/last30days-core-SHA256SUMS.txt
 
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="${RUNNER_TEMP}/release-notes.md"
+          python3 .github/scripts/prepare_release.py --extract-notes "${RELEASE_VERSION}" > "${NOTES_FILE}"
+          if [ ! -s "${NOTES_FILE}" ]; then
+            echo "::error::Extracted release notes for ${RELEASE_VERSION} are empty."
+            exit 1
+          fi
+          PREV_TAG="$(git describe --tags --abbrev=0 --match 'v*' "${RELEASE_TAG}^" 2>/dev/null || true)"
+          if [ -n "${PREV_TAG}" ]; then
+            printf '\n\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n' \
+              "${REPOSITORY}" "${PREV_TAG}" "${RELEASE_TAG}" >> "${NOTES_FILE}"
+          fi
+
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -372,5 +398,5 @@ jobs:
             dist/last30days.skill \
             dist/last30days-pp-mcp-*.mcpb \
             dist/last30days-core-* \
-            --generate-notes \
+            --notes-file "${RUNNER_TEMP}/release-notes.md" \
             --verify-tag

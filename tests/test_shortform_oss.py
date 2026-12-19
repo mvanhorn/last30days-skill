@@ -249,6 +249,19 @@ class TestKeylessRungPolicy:
         assert urls == ["https://www.tiktok.com/@u/video/1"]
         assert backend == "ddg"
 
+    def test_explicit_web_backend_does_not_fall_back_on_failure(self):
+        cfg = {
+            "LAST30DAYS_WEB_BACKEND": "brave",
+            "BRAVE_API_KEY": "br",
+            "SERPER_API_KEY": "sp",
+        }
+        with mock.patch.object(shortform_oss, "_brave_links", side_effect=RuntimeError("brave down")) as brave, \
+             mock.patch.object(shortform_oss, "_serper_links", side_effect=AssertionError("serper called")), \
+             mock.patch("lib.web_search_keyless.keyless_search", side_effect=AssertionError("keyless called")):
+            urls, backend = shortform_oss.discover_urls("tiktok", "topic", cfg, 5)
+        brave.assert_called_once()
+        assert (urls, backend) == ([], "none")
+
 
 class TestInstagramFallbackErrorSurfaces:
     """Without a token the paid loop never runs, so the OSS error must surface."""

@@ -103,6 +103,30 @@ def test_project_description_survives_normalization_for_local_ranking():
     assert card.metadata["repo_description"] == "Repo description"
 
 
+def test_one_issue_leading_both_searches_appears_once_on_both_cards():
+    [project] = github.search_github_project(["alice/own"], START, END, token="dummy-token")
+    for item in (project, _person_item("own-repo")):
+        assert item["snippet"].count("Real issue") == 1
+        assert 'Open issue (enhancement, by reactions): "Real issue" (5 reactions, 9 comments)' in item["snippet"]
+
+
+def test_unlabelled_open_issues_are_described_by_their_actual_sort(monkeypatch):
+    def fetch(url, **kwargs):
+        data = _fake_json(url, **kwargs)
+        if "/search/issues" in url:
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+            if "label:enhancement" in query["q"][0]:
+                return {"total_count": 0, "items": []}
+            if query["sort"] == ["comments"]:
+                data["items"][0].update(html_url="https://github.com/alice/own/issues/2", title="Release plans")
+        return data
+
+    monkeypatch.setattr(github, "_fetch_json", fetch)
+    [item] = github.search_github_project(["alice/own"], START, END, token="dummy-token")
+    assert 'Open issue (by reactions): "Real issue"' in item["snippet"]
+    assert 'Open issue (by comments): "Release plans"' in item["snippet"]
+
+
 @pytest.mark.parametrize("mode", ["project", "own-repo", "recent-push"])
 def test_repo_cards_label_the_combined_open_issue_and_pr_count(mode):
     if mode == "project":

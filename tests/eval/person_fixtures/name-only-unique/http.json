@@ -1,0 +1,104 @@
+{
+  "format": "person-fixture/v1",
+  "treg": {
+    "people_name": [
+      {
+        "profile_url": "https://www.linkedin.com/in/wendell-strand-ferries",
+        "name": "Wendell Strand",
+        "headline": "Head of Partnerships at Saltmarsh Ferries"
+      },
+      {
+        "profile_url": "https://www.linkedin.com/in/wendell-strandberg",
+        "name": "Wendell Strandberg",
+        "headline": "Harbor pilot at Port of Eastwick"
+      }
+    ],
+    "profiles": {
+      "wendell-strand-ferries": {
+        "publicIdentifier": "wendell-strand-ferries",
+        "linkedinUrl": "https://www.linkedin.com/in/wendell-strand-ferries",
+        "firstName": "Wendell",
+        "lastName": "Strand",
+        "headline": "Head of Partnerships at Saltmarsh Ferries",
+        "currentPosition": [
+          {
+            "position": "Head of Partnerships",
+            "companyName": "Saltmarsh Ferries",
+            "startDate": {
+              "text": "Feb 2023"
+            },
+            "endDate": {
+              "text": "Present"
+            }
+          }
+        ],
+        "experience": [
+          {
+            "position": "Head of Partnerships",
+            "companyName": "Saltmarsh Ferries",
+            "startDate": {
+              "text": "Feb 2023"
+            },
+            "endDate": {
+              "text": "Present"
+            }
+          }
+        ],
+        "education": [],
+        "websites": []
+      }
+    },
+    "posts": {
+      "wendell-strand-ferries": [
+        {
+          "id": "7410000000000000031",
+          "linkedinUrl": "https://www.linkedin.com/posts/wendell-strand-ferries_fixture-activity-7410000000000000031",
+          "content": "Saltmarsh Ferries adds a summer route.",
+          "author": {
+            "name": "Wendell Strand",
+            "publicIdentifier": "wendell-strand-ferries"
+          },
+          "postedAt": {
+            "date": "2026-06-28T09:00:00.000Z"
+          },
+          "engagement": {
+            "likes": 12,
+            "comments": 2,
+            "shares": 0
+          }
+        }
+      ]
+    },
+    "google": {
+      "Wendell Strand site:x.com": [
+        {
+          "url": "https://x.com/wstrand_fx",
+          "title": "Wendell Strand (@wstrand_fx) / X",
+          "snippet": "Partnerships at Saltmarsh Ferries."
+        },
+        {
+          "url": "https://x.com/wstrand_fx/status/1",
+          "title": "Wendell Strand on X",
+          "snippet": ""
+        }
+      ],
+      "Wendell Strand github": [
+        {
+          "url": "https://github.com/wstrand-fixture",
+          "title": "Wendell Strand wstrand-fixture",
+          "snippet": ""
+        },
+        {
+          "url": "https://github.com/wstrand-fixture/tides",
+          "title": "wstrand-fixture/tides",
+          "snippet": ""
+        },
+        {
+          "url": "https://github.com/wendell-s",
+          "title": "Wendell Stranden wendell-s",
+          "snippet": "A near-miss name."
+        }
+      ]
+    }
+  }
+}

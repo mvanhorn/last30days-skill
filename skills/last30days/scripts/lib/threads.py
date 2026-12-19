@@ -8,7 +8,6 @@ API docs: https://scrapecreators.com/docs
 """
 
 import math
-import re
 from typing import Any, Dict, List, Optional
 
 from . import auth_safety, dates, http, log
@@ -23,7 +22,6 @@ def _sc_base() -> str:
     from . import env
     return f"{env.get_scrapecreators_base_url()}/v1/threads"
 
-# Depth configurations: how many results to fetch
 DEPTH_CONFIG = {
     "quick":   {"results": 10},
     "default": {"results": 20},
@@ -66,6 +64,22 @@ def _parse_date(item: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+def _count(*values: Any) -> int:
+    """Use the first valid count, including an explicit zero."""
+    for value in values:
+        if isinstance(value, bool) or value is None:
+            continue
+        if isinstance(value, float) and not value.is_integer():
+            continue
+        try:
+            count = int(value)
+        except (ValueError, TypeError, OverflowError):
+            continue
+        if 0 <= count <= 2**63 - 1:
+            return count
+    return 0
+
+
 def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[str, Any]]:
     """Parse raw Threads items into normalized dicts."""
     items = []
@@ -82,7 +96,6 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
         if isinstance(text, dict):
             text = text.get("text", "")
 
-        # Author extraction
         user = raw.get("user") or raw.get("author") or {}
         if isinstance(user, dict):
             handle = user.get("username") or user.get("handle") or ""
@@ -94,15 +107,16 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
             handle = ""
             display_name = ""
 
-        # Engagement metrics
-        likes = raw.get("like_count") or raw.get("likes") or 0
-        replies = raw.get("reply_count") or raw.get("replies") or 0
-        reposts = raw.get("repost_count") or raw.get("reposts") or 0
-        quotes = raw.get("quote_count") or raw.get("quotes") or 0
+        info = raw.get("text_post_app_info")
+        if not isinstance(info, dict):
+            info = {}
+        likes = _count(raw.get("like_count"), raw.get("likes"))
+        replies = _count(raw.get("reply_count"), raw.get("replies"), info.get("direct_reply_count"))
+        reposts = _count(raw.get("repost_count"), raw.get("reposts"), info.get("repost_count"))
+        quotes = _count(raw.get("quote_count"), raw.get("quotes"), info.get("quote_count"))
 
         date_str = _parse_date(raw)
 
-        # Build URL
         code = raw.get("code") or raw.get("shortcode") or ""
         url = raw.get("url") or raw.get("share_url") or ""
         if not url and code:
@@ -110,7 +124,6 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
         elif not url and handle and post_id:
             url = f"https://www.threads.net/@{handle}/post/{post_id}"
 
-        # Relevance: position-based + engagement boost (similar to bluesky)
         rank_score = max(0.3, 1.0 - (i * 0.02))
         engagement_boost = min(0.2, math.log1p(likes + reposts) / 40)
         text_relevance = _compute_relevance(core_topic, text)
@@ -180,7 +193,6 @@ def search_threads(
         _log(f"ScrapeCreators error: {type(e).__name__}: {safe_err}")
         return {"items": [], "error": f"{type(e).__name__}: {safe_err}"}
 
-    # Extract items from response (try common SC response shapes)
     raw_items = (
         data.get("items")
         or data.get("data")
@@ -190,13 +202,10 @@ def search_threads(
         or []
     )
 
-    # Limit to configured count
     raw_items = raw_items[:config["results"]]
 
-    # Parse items
     items = _parse_items(raw_items, core_topic)
 
-    # Date filter
     in_range = [i for i in items if i["date"] and from_date <= i["date"] <= to_date]
     out_of_range = len(items) - len(in_range)
     if in_range:
@@ -206,7 +215,6 @@ def search_threads(
     else:
         _log(f"No posts within date range, keeping all {len(items)}")
 
-    # Sort by engagement (likes) descending
     items.sort(key=lambda x: x["engagement"]["likes"], reverse=True)
 
     _log(f"Found {len(items)} Threads posts")

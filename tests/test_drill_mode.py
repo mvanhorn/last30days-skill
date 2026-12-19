@@ -387,7 +387,7 @@ def test_public_drill_verdict_cannot_export_private_claims_or_corroboration(tmp_
     memory.mkdir()
     raw = memory / "openclaw-raw.md"
     raw.write_text(render.render_full(report), encoding="utf-8")
-    entry = library._parse_markdown(raw)
+    entry = library.parse_markdown_file(raw, source_format="markdown")
     publish_many = mock.Mock(return_value={})
     monkeypatch.setattr("lib.html_publish.publish_html_documents", publish_many)
     monkeypatch.setattr("lib.html_publish.publish_html", mock.Mock(return_value={"url": "https://example.test/index"}))

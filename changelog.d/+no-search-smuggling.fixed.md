@@ -1,1 +1,1 @@
-Query plans and web search supplements no longer smuggle a guessed answer, price, sentiment, or winner into their search strings unless the user asked for that angle.
+The planner and web search instructions now tell agents to keep guesses about prices, sentiment, or winners out of queries while preserving constraints you specify.

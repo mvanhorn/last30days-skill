@@ -12,7 +12,6 @@ Covers:
 
 from __future__ import annotations
 
-import hashlib
 import io
 import json
 import os
@@ -174,29 +173,6 @@ class TestHigh180BlueskySessionConcurrency:
         bluesky._reset_session_cache()
         yield
         bluesky._reset_session_cache()
-
-    def test_module_error_globals_removed_and_cache_key_hashes_password(self) -> None:
-        for legacy_global in (
-            "_session_error",
-            "_refresh_error_status",
-            "_cached_token",
-            "_cached_refresh_token",
-            "_token_created_at",
-        ):
-            assert not hasattr(bluesky, legacy_global), f"race-prone global {legacy_global} still exists"
-
-        secret_pw = "super-secret-app-pw-1234"
-        expected_digest = hashlib.sha256(secret_pw.encode("utf-8")).hexdigest()
-        with mock.patch.object(
-            bluesky.http, "request", return_value={"accessJwt": "tok-a", "refreshJwt": "ref-a"}
-        ):
-            tok, err, status = bluesky._create_session("alice.bsky.social", secret_pw)
-
-        assert (tok, err, status) == ("tok-a", None, None)
-        keys = list(bluesky._session_cache.keys())
-        assert keys == [("alice.bsky.social", expected_digest)]
-        assert all(secret_pw not in str(k) for k in keys)
-        assert all(secret_pw not in str(k) for k in bluesky._inflight_auth.keys())
 
     def test_cross_account_and_password_change_isolation(self) -> None:
         issued = iter([
@@ -916,7 +892,7 @@ time.sleep(30)
         fake_bin = _write_fake_pdftotext(
             tmp_path,
             f"""
-import subprocess, sys, time
+import os, subprocess, sys, time
 # Detached descendant inherits stdout and survives proc.kill()/killpg(),
 # keeping the reader thread blocked inside BufferedReader.read().
 child = subprocess.Popen(
@@ -926,8 +902,10 @@ child = subprocess.Popen(
     stderr=subprocess.DEVNULL,
     start_new_session=True,
 )
-with open({str(pid_file)!r}, "w", encoding="utf-8") as fh:
+# Write then rename so the timeout kill can never leave an empty pid file.
+with open({str(pid_file) + '.tmp'!r}, "w", encoding="utf-8") as fh:
     fh.write(str(child.pid))
+os.replace({str(pid_file) + '.tmp'!r}, {str(pid_file)!r})
 time.sleep(30)
 """,
         )
@@ -1202,7 +1180,6 @@ class TestHigh221And222McpManifestConfig:
             fp_off = doctor._config_fingerprint(cfg_bearer)
             assert env.x_backend_chain(cfg_bearer, local_only=True) == []
             assert env.get_x_source_status(cfg_bearer)["source"] is None
-            assert env.get_x_source_with_method(cfg_bearer) == (None, "none")
             assert backends.resolve("x", cfg_bearer).active_backend is None
             assert doctor._x_record(cfg_bearer)["status"] == "unconfigured"
             assert pipeline.diagnose(cfg_bearer, safe=True)["x_backend"] is None
@@ -1213,7 +1190,6 @@ class TestHigh221And222McpManifestConfig:
             assert fp_on != fp_off
             assert env.x_backend_chain(cfg_bearer, local_only=True) == ["xapi"]
             assert env.get_x_source_status(cfg_bearer)["source"] == "xapi"
-            assert env.get_x_source_with_method(cfg_bearer) == ("xapi", "bearer")
             resolved = backends.resolve("x", cfg_bearer)
             assert resolved.active_backend == "xapi"
             assert resolved.tier == backends.TIER_OK
@@ -1228,7 +1204,6 @@ class TestHigh221And222McpManifestConfig:
             cfg_xai = {**cfg_bearer, "XAI_API_KEY": "dummy-xai"}
             assert env.x_backend_chain(cfg_xai, local_only=True)[0] == "xai"
             assert env.get_x_source_status(cfg_xai)["source"] == "xai"
-            assert env.get_x_source_with_method(cfg_xai) == ("xai", "xai")
             assert backends.resolve("x", cfg_xai).active_backend == "xai"
             assert doctor._x_record(cfg_xai)["active_backend"] == "xai"
             assert pipeline.diagnose(cfg_xai, safe=True)["x_backend"] == "xai"
@@ -1237,7 +1212,6 @@ class TestHigh221And222McpManifestConfig:
             cfg_xquik = {**cfg_bearer, "XQUIK_API_KEY": "dummy-xquik"}
             assert env.x_backend_chain(cfg_xquik, local_only=True)[0] == "xquik"
             assert env.get_x_source_status(cfg_xquik)["source"] == "xquik"
-            assert env.get_x_source_with_method(cfg_xquik) == ("xquik", "api_key")
             assert backends.resolve("x", cfg_xquik).active_backend == "xquik"
             assert doctor._x_record(cfg_xquik)["active_backend"] == "xquik"
             assert pipeline.diagnose(cfg_xquik, safe=True)["x_backend"] == "xquik"

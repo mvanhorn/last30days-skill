@@ -29,26 +29,14 @@ SEARCH_LIMIT = {
 # two at a time and a rate-limited call is retried with backoff.
 _SEARCH_WORKERS = 2
 _SEARCH_ATTEMPTS = 3
-# Most aliases and related names a plan may give (planner.py validates it).
 HINT_CAP = 5
 
-# Max events to return after merge + dedup + re-ranking
 RESULT_CAP = {
     "quick": 5,
     "default": 15,
     "deep": 25,
 }
 
-# The selection rule. A market is live ("in band") under PRICE_CEILING with
-# MIN_DAYS_TO_CLOSE or more days left and at or above its floor:
-# RACE_PRICE_FLOOR when the subject (or a related name) is itself an outcome
-# of a mutually exclusive race of RACE_MIN_OUTCOMES or more live outcomes,
-# PRICE_FLOOR for anything else, including the brackets of a race the event
-# title names the subject in ("OpenAI IPO Closing Market Cap"). An
-# event scores ln(1 + money traded on its live entity markets), plus
-# CONTENDER_BONUS when one of them is a top-CONTENDER_TOP outcome of such a
-# race with at least CONTENDER_MIN_VOLUME traded on its own market. An event
-# of more than GAME_SHEET_MARKETS markets contributes one market.
 PRICE_CEILING = 0.97
 PRICE_FLOOR = 0.03
 RACE_PRICE_FLOOR = 0.005
@@ -70,7 +58,6 @@ def _extract_core_subject(topic: str) -> str:
     Strips common prefixes like 'last 7 days', 'what are people saying about', etc.
     """
     topic = topic.strip()
-    # Remove common leading phrases
     prefixes = [
         r"^last \d+ days?\s+",
         r"^what(?:'s| is| are) (?:people saying about|happening with|going on with)\s+",
@@ -83,48 +70,27 @@ def _extract_core_subject(topic: str) -> str:
     return topic.strip()
 
 
-# Words that are too generic to serve as the sole topic-match signal.
-# If ALL core words from the topic are in this set, we skip filtering (can't meaningfully filter).
-# But if some words are informative and some are generic, we require at least one informative word.
 _NOISE_WORDS = frozenset({
-    # Articles, prepositions, conjunctions
     "the", "a", "an", "in", "on", "at", "of", "for", "and", "or", "to", "is", "are",
     "was", "were", "will", "be", "by", "with", "from", "as", "it", "its", "not", "no",
     "but", "if", "so", "do", "has", "had", "have", "this", "that", "what", "who",
-    # Directional / geographic terms that cause false matches
     "west", "east", "north", "south", "central", "southern", "northern", "eastern", "western",
-    # Common sports / category terms
     "champion", "championship", "league", "division", "conference", "cup", "series",
     "team", "game", "match", "season", "win", "winner", "finals",
-    # Common geographic / place nouns that cause false matches
-    # "club" -> Athletic Club, Racing Club; "island" -> Epstein's Island, Rhode Island
     "club", "island", "city", "park", "hill", "lake", "bay", "beach", "valley",
     "river", "mountain", "county", "state", "village", "town", "point", "creek",
     "springs", "heights", "ridge", "bridge", "harbor", "port", "station", "center",
     "square", "field", "forest", "garden", "tower", "school", "church", "camp",
     "ranch", "crossing", "shore", "rock", "summit", "falls", "grove", "haven",
-    # Generic tech terms — see _DOMAIN_WORDS below, which is folded in here
-    # Generic prediction market terms
     "market", "odds", "prediction", "forecast", "chance", "probability",
-    # Comparison-query conjunctions — should not count as informative filter tokens
-    # when the topic is "X vs Y vs Z"
     "vs", "versus",
 })
 
-# Generic tech terms that match too broadly to be the sole signal for a NARROW
-# topic ("cli" -> any CLI tool market; "ai" -> every AI market), but which ARE
-# the subject when the topic is a domain sweep rather than one product. Kept
-# separate from the rest of _NOISE_WORDS — the directional/sports/place words
-# there exist to PREVENT false matches ("NFC West" vs a "Kanye West" search),
-# so they must never be used as a positive signal.
 _DOMAIN_WORDS = frozenset({
     "cli", "mcp", "protocol", "tool", "app", "code", "model", "ai", "api",
     "software", "plugin", "skill", "agent", "bot", "search", "research",
 })
 
-# Soft residue left after stripping domain words from a sweep topic
-# ("AI frontier developments"). Domain-word fallback may fire when these are
-# the only informative leftovers. Distinctive terms like "benchmark" block it.
 _SWEEP_RESIDUE = frozenset({
     "frontier", "developments", "development", "news", "trends", "trend",
     "latest", "industry", "space", "ecosystem", "landscape", "overview",
@@ -660,8 +626,6 @@ def search_polymarket(
     errors: List[str] = []
     _run_searches(terms, limit, events, errors, deadline)
 
-    # A related name is searched unless the pool already holds a race it is
-    # an outcome of; a game prop naming the player is no award race.
     race_labels = []
     for event in events.values():
         live = _live_markets(event)
@@ -700,11 +664,9 @@ def _format_price_movement(market: Dict[str, Any]) -> Optional[str]:
         (abs(market.get("oneMonthPriceChange") or 0), market.get("oneMonthPriceChange"), "this month"),
     ]
 
-    # Pick the largest absolute change
     changes.sort(key=lambda x: x[0], reverse=True)
     abs_change, raw_change, period = changes[0]
 
-    # Skip if change is less than 1% (noise)
     if abs_change < 0.01:
         return None
 
@@ -729,7 +691,6 @@ def _price_movement_points(market: Dict[str, Any]) -> Optional[List[Any]]:
     changes = [(c, p) for c, p in changes if isinstance(c, (int, float)) and not isinstance(c, bool)]
     if not changes:
         return None
-    # Stable sort: the shorter period wins a tie, as in _format_price_movement.
     change, period = sorted(changes, key=lambda pair: -abs(pair[0]))[0]
     if abs(change) < 0.01:
         return None
@@ -742,8 +703,6 @@ def _price_movement_points(market: Dict[str, Any]) -> Optional[List[Any]]:
 # is no one's price.
 _MAX_MIDPOINT_SPREAD = 0.10
 _BOOK_FIELDS = ("bestBid", "bestAsk", "spread")
-# The most a mutually exclusive (negRisk) set's Yes prices may sum to and
-# still be shown as one distribution.
 _MAX_EXCLUSIVE_YES_TOTAL = 1.10
 
 
@@ -776,7 +735,6 @@ def _quoted_price(market: Dict[str, Any], midpoint: float) -> Optional[float]:
     raw_spread = _optional_float(market.get("spread"))
     if bid is not None and ask is not None and bid > 0 and ask >= bid:
         spread = raw_spread if (raw_spread is not None and raw_spread >= 0) else ask - bid
-        # Float noise: an ask of 0.13 over a bid of 0.03 is a 0.10 spread.
         if round(spread, 6) <= _MAX_MIDPOINT_SPREAD:
             return midpoint
     last = _optional_float(market.get("lastTradePrice"))
@@ -830,14 +788,12 @@ def _parse_outcome_prices(market: Dict[str, Any], *, book_aware: bool = True) ->
     return result
 
 
-# Longest name _shorten_question keeps when a question has no shorter subject.
 _MAX_QUESTION_NAME_CHARS = 80
 _UNBROKEN_NAME_CHARS = 40
 
 
 def _question_subject(q: str) -> Optional[str]:
     """The subject of a "Will X win/be/..." question, or None."""
-    # Common patterns: "Will X win/be/...", "X wins/loses..."
     m = re.match(r"^Will\s+(.+?)\s+(?:win|be|make|reach|have|lose|qualify|advance|strike|agree|pass|sign|get|become|remain|stay|leave|survive|next)\b", q, re.IGNORECASE)
     if m:
         return m.group(1).strip()
@@ -872,7 +828,6 @@ def _whole_question_name(q: str) -> str:
         if " " in head:
             text = head.rsplit(" ", 1)[0].rstrip(" ,;:-")
         else:
-            # One unbroken run has no word boundary to cut at.
             text = q[:_UNBROKEN_NAME_CHARS]
     return re.sub(r"^(?:a|an|the)\s+", "", text, flags=re.I)
 
@@ -993,7 +948,6 @@ _MONTH_NAMES = (
     "January|February|March|April|May|June|July|August|September|October|"
     "November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec"
 )
-# "by December 31, 2026", "before March 31": a deadline, not "on" a day.
 _DEADLINE = re.compile(
     rf"\b(?:by|before)\s+(?:the\s+end\s+of\s+)?({_MONTH_NAMES})\.?\s+(\d{{1,2}})"
     r"(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?",
@@ -1038,7 +992,6 @@ def _today() -> str:
     return datetime.datetime.now(datetime.timezone.utc).date().isoformat()
 
 
-# A deadline rung priced under this says only that the date is too soon.
 _LIVE_RUNG_PRICE = 0.05
 
 
@@ -1063,7 +1016,6 @@ def _ladder_ends(
     return ends if len(stems) == 1 else None
 
 
-# The most outcomes one odds line carries.
 ODDS_LINE_OUTCOMES = 3
 
 
@@ -1298,9 +1250,6 @@ _SERIES_DROP_WORDS = frozenset(
     | {"will", "the", "a", "an", "in", "on", "by", "from", "to", "of", "between",
        "and", "be", "before", "after", "through", "until", "week", "month"}
 )
-# A recurring count market: "Elon Musk # tweets November 6 - November 13,
-# 2026?", "How many times will X say ...", "... post 260-279 tweets ...",
-# "What will X say during ...", "X mentions ...".
 _COUNT_SERIES = re.compile(
     r"#\s*(?:of\s+)?(?:tweets|posts|mentions|truths)\b"
     r"|\b(?:how many|number of)\s+(?:times|tweets|posts|mentions)\b"
@@ -1598,12 +1547,10 @@ def parse_polymarket_response(
     today = to_date or _today()
     matcher = EntityMatcher(topic, hints) if topic else None
 
-    # Pass one: each event's live markets and, with a topic, its entity markets.
     prepared = []
     analyses: Dict[int, _EventEntities] = {}
     filtered_count = 0
     for event in events:
-        # Filter: skip closed/resolved events
         if not include_closed:
             if event.get("closed", False):
                 continue
@@ -1660,7 +1607,6 @@ def parse_polymarket_response(
             entity = _headline_entity(live or chosen, today)
         chosen_ids = {id(m.market) for m in chosen}
 
-        # Sort markets by volume (most liquid first)
         def market_volume(m):
             try:
                 return float(m.get("volume", 0) or 0)
@@ -1668,24 +1614,12 @@ def parse_polymarket_response(
                 return 0
         active_markets.sort(key=market_volume, reverse=True)
 
-        # Take top market for the event
         top_market = active_markets[0]
-        # The market whose outcomes and question the odds show: the subject's
-        # own when matched, so a busier sibling with its own outcome labels
-        # ("O 11.5" for another team) never speaks for it.
         shown_market = entity.market if entity is not None else top_market
 
-        # Parse outcome prices - for multi-market events with Yes/No binary
-        # sub-markets, synthesize from market questions to show actual
-        # team/entity probabilities instead of a single market's Yes/No
         outcome_prices = _parse_outcome_prices(shown_market)
-        # The market question each outcome was named from, None for a label.
         outcome_questions: List[Optional[str]] = [None] * len(outcome_prices)
-        # The market each outcome is priced in.
         outcome_markets: List[Dict[str, Any]] = [shown_market] * len(outcome_prices)
-        # Whether the sub-markets are Yes/No is read from the raw outcome
-        # labels, so a malformed or unpriced top market still leads to its
-        # priced siblings.
         raw_top_outcomes = [
             str(name).strip().lower()
             for name in _json_list(shown_market.get("outcomes"))
@@ -1714,9 +1648,6 @@ def parse_polymarket_response(
                 outcome_prices = [(_shorten_question(q), p) for q, p, _m in synth_outcomes]
                 outcome_questions = [q for q, _p, _m in synth_outcomes]
                 outcome_markets = [m for _q, _p, m in synth_outcomes]
-                # Only one bracket of a negRisk set can resolve Yes, so its
-                # Yes prices sum to about 1. A set still well over 1 after
-                # the book check is no distribution to show.
                 yes_total = sum(p for _q, p, _m in synth_outcomes)
                 if mutually_exclusive and yes_total > _MAX_EXCLUSIVE_YES_TOTAL:
                     impossible_set = True
@@ -1725,7 +1656,6 @@ def parse_polymarket_response(
                         f"Yes prices sum to {yes_total:.2f}"
                     )
 
-        # The subject's own markets lead the outcome list, in price order.
         if chosen and outcome_prices:
             rows = list(zip(outcome_prices, outcome_questions, outcome_markets))
             if outcome_questions[0] is not None:
@@ -1738,13 +1668,10 @@ def parse_polymarket_response(
                 outcome_questions = [q for _priced, q, _m in rows]
                 outcome_markets = [m for _priced, _q, m in rows]
 
-        # The market the item speaks for: the subject's own with a topic.
         lead_market = entity.market if entity is not None else top_market
 
-        # Format price movement
         price_movement = _format_price_movement(lead_market)
 
-        # Volume and liquidity - prefer event-level (more stable), fall back to market-level
         event_volume1mo = _safe_float(event.get("volume1mo"))
         event_volume1wk = _safe_float(event.get("volume1wk"))
         event_liquidity = _safe_float(event.get("liquidity"))
@@ -1752,19 +1679,16 @@ def parse_polymarket_response(
         volume24hr = _safe_float(event.get("volume24hr")) or _safe_float(top_market.get("volume24hr"))
         liquidity = event_liquidity or _safe_float(top_market.get("liquidity"))
 
-        # Event URL
         url = f"https://polymarket.com/event/{slug}" if slug else f"https://polymarket.com/event/{event_id}"
 
-        # Date: use updatedAt from event
         updated_at = event.get("updatedAt", "")
         date_str = None
         if updated_at:
             try:
-                date_str = updated_at[:10]  # YYYY-MM-DD
+                date_str = updated_at[:10]
             except (IndexError, TypeError):
                 pass
 
-        # End date for the market
         end_date = lead_market.get("endDate")
         if end_date:
             try:
@@ -1772,19 +1696,16 @@ def parse_polymarket_response(
             except (IndexError, TypeError):
                 end_date = None
 
-        # Volume signal: log-scaled monthly volume (most stable signal)
         vol_raw = event_volume1mo or event_volume1wk or volume24hr
-        vol_score = min(1.0, math.log1p(vol_raw) / 16)  # ~$9M = 1.0
+        vol_score = min(1.0, math.log1p(vol_raw) / 16)
 
-        # Liquidity signal
-        liq_score = min(1.0, math.log1p(liquidity) / 14)  # ~$1.2M = 1.0
+        liq_score = min(1.0, math.log1p(liquidity) / 14)
 
-        # Price movement: daily weighted more than monthly
         day_change = abs(lead_market.get("oneDayPriceChange") or 0) * 3
         week_change = abs(lead_market.get("oneWeekPriceChange") or 0) * 2
         month_change = abs(lead_market.get("oneMonthPriceChange") or 0)
         max_change = max(day_change, week_change, month_change)
-        movement_score = min(1.0, max_change * 5)  # 20% change = 1.0
+        movement_score = min(1.0, max_change * 5)
 
         market_quality = (
             0.50 * vol_score +
@@ -1792,8 +1713,6 @@ def parse_polymarket_response(
             0.15 * movement_score +
             0.10 * event_competitive
         )
-        # How firmly the event is about the subject: the subject named, then a
-        # related name leading a race; an event with no live market counts less.
         if entity is None:
             match_strength = 0.5
         else:
@@ -1802,7 +1721,6 @@ def parse_polymarket_response(
                 match_strength *= 0.6
         relevance = min(1.0, match_strength * (0.75 + 0.25 * market_quality))
 
-        # After the ordering above, which reads the subject names.
         outcome_prices = _own_outcome_labels(
             outcome_prices,
             outcome_questions,
@@ -1823,8 +1741,6 @@ def parse_polymarket_response(
                 title, top_market, outcome_prices, outcome_questions, outcome_markets,
             )
 
-        # Normal display payloads stay compact. Verification requests the
-        # complete snapshot so topic-promoted outcomes remain re-checkable.
         top_outcomes = outcome_prices if include_all_outcomes else outcome_prices[:3]
         remaining = len(outcome_prices) - 3
         if remaining < 0:
@@ -1833,10 +1749,6 @@ def parse_polymarket_response(
             title, shown_market, outcome_prices, outcome_questions, outcome_markets, today,
         )
         if impossible_set:
-            # The event stays as evidence, with no odds line or listed
-            # outcomes. Verification still sees each market's quote. The
-            # subject's own outcome of the race keeps its headline: its price
-            # is that market's own quote, not read off the bogus set.
             odds = None
             if entity is None or not entity.race_outcome:
                 headline = None
@@ -1901,7 +1813,6 @@ def parse_polymarket_response(
         _log(f"Filtered {filtered_count} events that do not name '{topic}'")
 
     if matcher is not None:
-        # The selection rule decides the order, and the cap comes after it.
         items.sort(key=lambda x: (x["selection_tier"], x["selection_score"]), reverse=True)
     else:
         items.sort(key=lambda x: x["relevance"], reverse=True)
@@ -1971,9 +1882,6 @@ def _resolve_value_in_map(
     if target in normalized_values:
         return normalized_values[target]
     if not has_suffix and base not in blocked_repeats:
-        # Resolve an unsuffixed name against \x1f0 only when no sibling
-        # occurrence exists; when multiple occurrences share the label, an
-        # unsuffixed name cannot identify which market it came from.
         prefix = f"{base}\x1f"
         occ_keys = [key for key in normalized_values if key.startswith(prefix)]
         if occ_keys == [f"{base}\x1f0"]:
@@ -2188,9 +2096,6 @@ def refetch_datum(item: Any, datum_key: str) -> dict[str, Any]:
         )
     elif slug_match:
         if not expected_id:
-            # No event id anywhere: slug equality alone cannot verify event
-            # identity, so fail closed (unsupported) instead of re-deriving a
-            # verdict from whatever event currently owns the slug.
             raise ValueError(
                 "Polymarket item carries no event id; slug equality alone "
                 "cannot verify event identity"
@@ -2244,22 +2149,12 @@ def refetch_datum(item: Any, datum_key: str) -> dict[str, Any]:
             event = None
     if not isinstance(event, dict):
         raise KeyError("Polymarket event was not found")
-    # Mixed events: an active event can carry resolved child markets whose
-    # high volume would win the parse and swap the outcome labels. Only fall
-    # back to closed markets when nothing is active (fully resolved event -
-    # the stale-odds transition verification exists to catch).
     markets = event.get("markets") or []
     has_active = any(
         isinstance(m, dict) and m.get("active", True) and not m.get("closed", False)
         for m in markets
     )
     live_event_markets = _live_markets(event, include_closed=not has_active)
-    # Build market_values directly from eligible child markets before checking
-    # whether parse_polymarket_response produced display rows: if one market
-    # resolves while the only open sibling has zero liquidity, or a two-market
-    # event drops to one active Yes/No market without outcome_market_ids,
-    # saved market_id claims must still verify using the same Yes extraction
-    # rule parse_polymarket_response applies when saving multi-market outcomes.
     event_open = event.get("active", True) and not event.get("closed", False)
     all_dict_markets = [m for m in markets if isinstance(m, dict)]
     all_mid_counts: dict[str, int] = {}
@@ -2356,9 +2251,6 @@ def refetch_datum(item: Any, datum_key: str) -> dict[str, Any]:
     values: dict[str, Any] = {}
     outcome_pairs = refreshed.get("outcome_prices") or []
     _record_outcome_values(values, outcome_pairs, overwrite=True)
-    # Reports saved by older builds hold each market under its old cut name.
-    # Keep them in a separate map so legacy cut names are tried only after
-    # current names (including occurrence-0 collapse on current names).
     questions = refreshed.get("outcome_questions") or []
     legacy_pairs = [
         (
@@ -2369,12 +2261,6 @@ def refetch_datum(item: Any, datum_key: str) -> dict[str, Any]:
     ]
     legacy_values: dict[str, Any] = {}
     _record_outcome_values(legacy_values, legacy_pairs, overwrite=True)
-    # A repeated name is told apart by its rank among the priced markets. When
-    # the book check drops one market carrying that name, the ranks shift and a
-    # saved occurrence could read a sibling's price, so repeated names of a
-    # dropped market are not answered at all. Track current and legacy dropped
-    # labels separately so a dropped market's legacy cut cannot block an
-    # unrelated current outcome name.
     sibling_event_markets = [
         m for m in live_event_markets if isinstance(m, dict) and m.get("question")
     ]
@@ -2404,12 +2290,6 @@ def refetch_datum(item: Any, datum_key: str) -> dict[str, Any]:
             if group_title:
                 dropped_current.add(group_title.casefold())
         dropped_legacy.add(_legacy_shorten_question(question).strip().casefold())
-    # If another child market could have claimed a label via its current label,
-    # shortened subject, legacy cut, or groupItemTitle (only when it has a
-    # question subject), an older report without outcome_market_ids could have
-    # saved that other market under that label. Purge such cross-market
-    # ambiguous labels from both values and legacy_values so label-only
-    # verification returns unsupported instead of switching markets.
     active_question_markets = [
         m
         for m in markets
@@ -2518,8 +2398,6 @@ def refetch_datum(item: Any, datum_key: str) -> dict[str, Any]:
     }
     if value is None:
         missing = DatumNotFound(f"Polymarket datum {datum_key!r} was not found")
-        # The event was fetched; sibling claims read this snapshot instead of
-        # fetching it again.
         missing.snapshot = snapshot
         raise missing
     return {"value": value, **snapshot}

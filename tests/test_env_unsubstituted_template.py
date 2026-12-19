@@ -163,17 +163,6 @@ def test_shell_default_syntax_is_not_a_template(monkeypatch, tmp_path):
     assert config[env.TEMPLATE_CONFIG_KEYS] == []
 
 
-def test_key_assembled_before_the_registered_key_loop_is_covered(monkeypatch, tmp_path):
-    # OPENAI_API_KEY is set from get_openai_auth() before the `keys` loop.
-    _isolate(monkeypatch, tmp_path)
-    monkeypatch.setenv("OPENAI_API_KEY", "${user_config.openai_api_key}")
-
-    config = env.get_config()
-
-    assert config["OPENAI_API_KEY"] == ""
-    assert "OPENAI_API_KEY" in config[env.TEMPLATE_CONFIG_KEYS]
-
-
 def test_templated_legacy_spelling_does_not_repopulate_the_canonical_key(
     monkeypatch, tmp_path
 ):

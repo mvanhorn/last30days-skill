@@ -1478,3 +1478,55 @@ def test_high173_sitemap_on_site_skips_post_download_dns_by_default_and_honors_c
         ) is None
     finally:
         detect.resolves_public.cache_clear()
+
+
+def test_robots_rules_discards_trailing_line_cut_mid_rule_by_max_chars():
+    header = "User-agent: *\n"
+    rule_line = "Disallow: /jobs/secret\n"
+    cut_prefix = "Disallow: /jobs"
+    pad_len = robots.MAX_ROBOTS_CHARS - len(header) - len(cut_prefix)
+    # Build a comment padding ending in '\n' so `rule_line` starts at MAX_ROBOTS_CHARS - len(cut_prefix).
+    padding = "#" + ("x" * (pad_len - 2)) + "\n"
+    text = header + padding + rule_line
+    assert text[:robots.MAX_ROBOTS_CHARS].endswith(cut_prefix)
+
+    rules = robots.Rules(text)
+    assert rules.rules == []
+    assert rules.allows("/jobs/open") is True
+    assert rules.allows("/jobs/secret") is True
+
+    # A rule that finishes right at the boundary (newline at MAX_ROBOTS_CHARS) is kept.
+    exact_pad_len = robots.MAX_ROBOTS_CHARS - len(header) - len("Disallow: /jobs/secret")
+    exact_text = header + "#" + ("x" * (exact_pad_len - 2)) + "\nDisallow: /jobs/secret\n"
+    exact_rules = robots.Rules(exact_text)
+    assert exact_rules.allows("/jobs/secret") is False
+    assert exact_rules.allows("/jobs/open") is True
+
+
+def test_sitemap_job_urls_rejects_off_site_and_private_robots_sitemaps(monkeypatch):
+    monkeypatch.setattr(sitemap, "_resolves_public", lambda name: name != "internal.acme.com")
+    fake_rules = robots.Rules(
+        "Sitemap: https://evil.example/jobs/sitemap.xml\n"
+        "Sitemap: http://169.254.169.254/jobs/sitemap.xml\n"
+        "Sitemap: https://internal.acme.com/jobs/sitemap.xml\n"
+        "Sitemap: https://jobs.acme.com/en/jobs/sitemap.xml\n"
+    )
+    valid_xml = (
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        "<url><loc>https://jobs.acme.com/jobs/12345-staff-engineer</loc></url>"
+        "</urlset>"
+    )
+    fetched: list[str] = []
+
+    def fake_get_text(url: str, **_kw):
+        fetched.append(url)
+        return valid_xml
+
+    with patch.object(robots, "rules_for", return_value=fake_rules):
+        with patch.object(jobs.http, "get_text", side_effect=fake_get_text):
+            host, urls, missed = sitemap.job_urls(["jobs.acme.com"], deadline=time.monotonic() + 5)
+
+    assert host == "jobs.acme.com"
+    assert fetched == ["https://jobs.acme.com/en/jobs/sitemap.xml"]
+    assert urls == [("https://jobs.acme.com/jobs/12345-staff-engineer", "")]
+    assert missed is False

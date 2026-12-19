@@ -771,3 +771,15 @@ def test_live_record_keeps_the_current_date(monkeypatch):
     out = trustpilot.search_trustpilot("Waymo", D1, D2, explicit_domain="waymo.com")
     # get_date_range(1) is (yesterday, today); a live record is dated today.
     assert trustpilot.parse_trustpilot_response(out)[0]["date"] == dates.get_date_range(1)[1]
+
+
+def test_normalize_name_uses_nfc_and_preserves_non_ascii_brand_distinctions():
+    # Canonically equivalent NFC and NFD accented forms fold identically.
+    assert trustpilot._normalize_name("Caf\u00e9") == trustpilot._normalize_name("Cafe\u0301") == "caf\u00e9"
+    # Full-width forms and ligatures stay distinct (NFC, not NFKC).
+    assert trustpilot._normalize_name("\uff21\uff22\uff23") != trustpilot._normalize_name("ABC")
+    assert trustpilot._normalize_name("\ufb01nance") != trustpilot._normalize_name("finance")
+    # Non-ASCII brand symbols are retained rather than stripped like ASCII punctuation.
+    assert trustpilot._normalize_name("Brand\u2605") != trustpilot._normalize_name("Brand")
+    assert trustpilot._normalize_name("Brand\u2122") != trustpilot._normalize_name("Brand")
+    assert trustpilot._normalize_name("My-Brand!") == "mybrand"

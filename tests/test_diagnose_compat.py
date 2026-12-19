@@ -204,13 +204,23 @@ class DiagnoseShapeCompat(unittest.TestCase):
         self.assertEqual(DIAGNOSE_TOP_KEYS, set(payload.keys()))
 
     def test_amazon_backend_names_the_serving_backend(self):
-        treg_key = {"TREG_API_KEY": "dummy-treg-secret-000"}
+        # treg serves only with consent: the disclosure accepted or amazon in
+        # INCLUDE_SOURCES. The key alone reports no treg backend (v5).
+        bare_key = {"TREG_API_KEY": "dummy-treg-secret-000"}
+        treg_key = {**bare_key, "TREG_DISCLOSURE": "accepted"}
         cases = (
             ("bright data ready", True, {}, "brightdata"),
             ("treg wins over bright data", True, treg_key, "treg"),
             ("bright data serves the store treg cannot", True,
              {**treg_key, "LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.co.uk"}, "brightdata"),
             ("treg only", False, treg_key, "treg"),
+            ("treg opted in through INCLUDE_SOURCES", False,
+             {**bare_key, "INCLUDE_SOURCES": "amazon"}, "treg"),
+            ("treg key, disclosure unanswered", False, bare_key, None),
+            ("treg key, disclosure declined", False,
+             {**bare_key, "TREG_DISCLOSURE": "declined"}, None),
+            ("declined treg key leaves bright data serving", True,
+             {**bare_key, "TREG_DISCLOSURE": "declined"}, "brightdata"),
             ("treg on another store", False,
              {**treg_key, "LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.co.uk"}, None),
             ("neither", False, {}, None),

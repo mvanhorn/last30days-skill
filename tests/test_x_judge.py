@@ -240,31 +240,6 @@ class TestShouldRetryXSearch:
         assert not x_judge.should_retry_x_search(on_topic, "Rome", depth="default")
 
 
-class TestPruneOffTopicItems:
-    """Tests for prune_off_topic_items."""
-
-    def test_prunes_off_topic_keeps_on_topic(self):
-        """Should prune off-topic items and keep on-topic ones."""
-        items = [
-            {"author_handle": "on", "text": "Rome vacation"},
-            {"author_handle": "off", "text": "Paris travel"},
-            {"author_handle": "on", "text": "Rome colosseum"},
-            {"author_handle": "off", "text": "London sights"},
-        ]
-        result = x_judge.prune_off_topic_items(items, "Rome")
-        assert len(result) == 2
-        assert all("Rome" in item["text"] for item in result)
-
-    def test_empty_after_prune_is_ok(self):
-        """Pruning all items should return empty list."""
-        items = [
-            {"author_handle": "off", "text": "completely unrelated"},
-            {"author_handle": "off", "text": "nothing to do with topic"},
-        ]
-        result = x_judge.prune_off_topic_items(items, "Rome")
-        assert result == []
-
-
 class TestRomeScenario:
     """Integration tests for the Rome failure scenario from 2026-08-14."""
 

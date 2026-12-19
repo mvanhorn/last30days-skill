@@ -1,1 +1,0 @@
-Research photos, carousels and videos from named Instagram accounts with an opt-in feed lookup. A direct ScrapeCreators key retrieves one recent page per account, and the report includes posts within the research window.

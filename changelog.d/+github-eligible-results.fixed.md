@@ -1,1 +1,0 @@
-GitHub issue and pull request searches fill the result limit with matches for the research topic and date window. Reports identify who merged a PR when available, distinguish closed proposals, and link project reviews and community replies. Descriptions stay visible when screenshots or hidden template comments precede the author's text.

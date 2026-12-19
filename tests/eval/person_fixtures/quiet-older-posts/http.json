@@ -1,0 +1,126 @@
+{
+  "format": "person-fixture/v1",
+  "treg": {
+    "people_company": [
+      {
+        "profile_url": "https://www.linkedin.com/in/ilse-tamberg-corvel",
+        "name": "Ilse Tamberg",
+        "headline": "Head of Forecasting at Corvel Analytics"
+      }
+    ],
+    "profiles": {
+      "ilse-tamberg-corvel": {
+        "publicIdentifier": "ilse-tamberg-corvel",
+        "linkedinUrl": "https://www.linkedin.com/in/ilse-tamberg-corvel",
+        "firstName": "Ilse",
+        "lastName": "Tamberg",
+        "headline": "Head of Forecasting at Corvel Analytics",
+        "currentPosition": [
+          {
+            "position": "Head of Forecasting",
+            "companyName": "Corvel Analytics",
+            "startDate": {
+              "text": "Apr 2022"
+            },
+            "endDate": {
+              "text": "Present"
+            }
+          }
+        ],
+        "experience": [
+          {
+            "position": "Head of Forecasting",
+            "companyName": "Corvel Analytics",
+            "startDate": {
+              "text": "Apr 2022"
+            },
+            "endDate": {
+              "text": "Present"
+            }
+          },
+          {
+            "position": "Senior Analyst",
+            "companyName": "Brindle Insurance Group",
+            "startDate": {
+              "text": "Aug 2017"
+            },
+            "endDate": {
+              "text": "Mar 2022"
+            }
+          }
+        ],
+        "education": [
+          {
+            "schoolName": "Harrowgate College",
+            "degree": "MS",
+            "fieldOfStudy": "Statistics",
+            "startDate": {
+              "year": 2015,
+              "text": "2015"
+            },
+            "endDate": {
+              "year": 2017,
+              "text": "2017"
+            }
+          }
+        ],
+        "websites": []
+      }
+    },
+    "posts": {
+      "ilse-tamberg-corvel": [
+        {
+          "id": "7410000000000000001",
+          "linkedinUrl": "https://www.linkedin.com/posts/ilse-tamberg-corvel_fixture-activity-7410000000000000001",
+          "content": "Notes from our spring demand-planning review.",
+          "author": {
+            "name": "Ilse Tamberg",
+            "publicIdentifier": "ilse-tamberg-corvel"
+          },
+          "postedAt": {
+            "date": "2026-04-18T09:00:00.000Z"
+          },
+          "engagement": {
+            "likes": 12,
+            "comments": 2,
+            "shares": 0
+          }
+        },
+        {
+          "id": "7410000000000000002",
+          "linkedinUrl": "https://www.linkedin.com/posts/ilse-tamberg-corvel_fixture-activity-7410000000000000002",
+          "content": "Why we retired our weekly forecast deck.",
+          "author": {
+            "name": "Ilse Tamberg",
+            "publicIdentifier": "ilse-tamberg-corvel"
+          },
+          "postedAt": {
+            "date": "2026-02-03T09:00:00.000Z"
+          },
+          "engagement": {
+            "likes": 12,
+            "comments": 2,
+            "shares": 0
+          }
+        },
+        {
+          "id": "7410000000000000003",
+          "linkedinUrl": "https://www.linkedin.com/posts/ilse-tamberg-corvel_fixture-activity-7410000000000000003",
+          "content": "Hiring a forecasting analyst for the Corvel data team.",
+          "author": {
+            "name": "Ilse Tamberg",
+            "publicIdentifier": "ilse-tamberg-corvel"
+          },
+          "postedAt": {
+            "date": "2025-11-21T09:00:00.000Z"
+          },
+          "engagement": {
+            "likes": 12,
+            "comments": 2,
+            "shares": 0
+          }
+        }
+      ]
+    }
+  }
+}

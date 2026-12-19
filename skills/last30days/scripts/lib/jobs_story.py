@@ -14,11 +14,7 @@ from typing import Iterable
 
 MAX_TERMS = 4
 MAX_TERM_CHARS = 40
-# A derived phrase longer than this reads as a sentence, which no job
-# title or description repeats.
 MAX_DERIVED_WORDS = 3
-# A term shorter than this is matched as a whole word ("AI" is not in
-# "Maintenance"); a longer one anywhere in the text.
 WHOLE_WORD_UNDER = 5
 
 GENERIC_WORDS = frozenset("""
@@ -93,7 +89,6 @@ def derive_terms(search_queries: Iterable[str], excluded_names: Iterable[str]) -
             or word.isdigit()
             for word in cleaned
         ]
-        # Two or more capitalized words in a row, among the words kept.
         index = 0
         while index < len(cleaned):
             end = index
@@ -108,7 +103,6 @@ def derive_terms(search_queries: Iterable[str], excluded_names: Iterable[str]) -
             if not drop:
                 segment.append(word)
             if drop or token != word:
-                # A dropped word or a mark of punctuation ends the phrase.
                 found.extend(_phrase(segment))
                 segment = []
         found.extend(_phrase(segment))

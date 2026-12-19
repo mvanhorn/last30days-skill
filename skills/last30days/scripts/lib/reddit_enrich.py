@@ -174,7 +174,6 @@ def extract_reddit_path(url: str) -> Optional[str]:
                 or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in candidate)
             ):
                 return None
-    # Tail segments after /r/<sub>/comments/<id> or /comments/<id> are at most slug + comment_id.
     tail_start = 4 if ref.subreddit else 2
     if len(segments) < tail_start or len(segments) > tail_start + 2:
         return None
@@ -239,7 +238,6 @@ def parse_thread_data(data: Any) -> Dict[str, Any]:
     if not isinstance(data, list) or len(data) < 1:
         return result
 
-    # First element is submission listing
     submission_listing = data[0]
     if isinstance(submission_listing, dict):
         listing_data = submission_listing.get("data")
@@ -262,10 +260,9 @@ def parse_thread_data(data: Any) -> Dict[str, Any]:
                     "created_utc": _coerce_timestamp(sub_data.get("created_utc")),
                     "permalink": raw_permalink if isinstance(raw_permalink, str) else None,
                     "title": title,
-                    "selftext": _coerce_text(sub_data.get("selftext"))[:500],  # Truncate
+                    "selftext": _coerce_text(sub_data.get("selftext"))[:500],
                 }
 
-    # Second element is comments listing
     if len(data) >= 2:
         comments_listing = data[1]
         if isinstance(comments_listing, dict):
@@ -273,7 +270,7 @@ def parse_thread_data(data: Any) -> Dict[str, Any]:
             children = comments_data.get("children") if isinstance(comments_data, dict) else None
             if isinstance(children, list):
                 for child in children:
-                    if not isinstance(child, dict) or child.get("kind") != "t1":  # t1 = comment
+                    if not isinstance(child, dict) or child.get("kind") != "t1":
                         continue
                     c_data = child.get("data")
                     if not isinstance(c_data, dict):
@@ -287,10 +284,9 @@ def parse_thread_data(data: Any) -> Dict[str, Any]:
                         "score": _coerce_int(c_data.get("score"), default=0),
                         "created_utc": _coerce_timestamp(c_data.get("created_utc")),
                         "author": _coerce_author(c_data.get("author")),
-                        "body": body[:600],  # Truncate; the stored excerpt is cut cleanly from this
+                        "body": body[:600],
                         "permalink": raw_permalink if isinstance(raw_permalink, str) else None,
                     }
-                    # Reddit says whether the thread's own poster wrote this.
                     if isinstance(c_data.get("is_submitter"), bool):
                         comment["is_submitter"] = c_data["is_submitter"]
                     result["comments"].append(comment)
@@ -336,13 +332,11 @@ def get_top_comments(comments: List[Dict], limit: int = 10) -> List[Dict[str, An
     if not isinstance(comments, list):
         return []
 
-    # Filter out non-dicts and deleted/removed
     valid = [
         c for c in comments
         if isinstance(c, dict) and c.get("author") not in ("[deleted]", "[removed]")
     ]
 
-    # Sort by score descending
     sorted_comments = sorted(
         valid,
         key=lambda c: _coerce_int(c.get("score"), default=0),
@@ -371,14 +365,13 @@ def extract_comment_insights(comments: List[Dict], limit: int = 7) -> List[str]:
         return []
     insights = []
 
-    for comment in comments[:limit * 2]:  # Look at more comments than we need
+    for comment in comments[:limit * 2]:
         if not isinstance(comment, dict):
             continue
         body = _coerce_text(comment.get("body")).strip()
         if not body or len(body) < 30:
             continue
 
-        # Skip low-value patterns
         skip_patterns = [
             r'^(this|same|agreed|exactly|yep|nope|yes|no|thanks|thank you)\.?$',
             r'^lol|lmao|haha',
@@ -388,10 +381,8 @@ def extract_comment_insights(comments: List[Dict], limit: int = 7) -> List[str]:
         if any(re.match(p, body.lower()) for p in skip_patterns):
             continue
 
-        # Truncate to first meaningful sentence or ~150 chars
         insight = body[:150]
         if len(body) > 150:
-            # Try to find a sentence boundary
             for i, char in enumerate(insight):
                 if char in '.!?' and i > 50:
                     insight = insight[:i+1]
@@ -417,7 +408,6 @@ def comments_through(item: Dict[str, Any], to_date: Optional[str]) -> Dict[str, 
         created = None
         if isinstance(comment, dict):
             created = dates.parse_date(comment.get("date")) or dates.parse_date(comment.get("created_utc"))
-        # Older stored replies can lack a date. Keep their existing attribution.
         if created is None or created.date().isoformat() <= to_date:
             kept.append(comment)
     if len(kept) == len(comments):
@@ -449,7 +439,6 @@ def enrich_reddit_item(
     """
     url = item.get("url", "")
 
-    # Fetch thread data (RedditRateLimitError propagates to caller)
     thread_data = fetch_thread_data(url, mock_thread_data, timeout=timeout, retries=retries)
     if not thread_data:
         return item
@@ -458,7 +447,6 @@ def enrich_reddit_item(
     submission = parsed.get("submission")
     comments = parsed.get("comments", [])
 
-    # Update engagement metrics
     if submission:
         item["engagement"] = {
             "score": submission.get("score"),
@@ -466,84 +454,12 @@ def enrich_reddit_item(
             "upvote_ratio": submission.get("upvote_ratio"),
         }
 
-        # Update date from actual data
         created_utc = submission.get("created_utc")
         if created_utc:
             item["date"] = _safe_timestamp_to_date(created_utc)
 
-    # Get top comments
     top_comments = get_top_comments(comments)
     item["top_comments"] = stored_top_comments(top_comments)
-
-    # Extract insights
-    item["comment_insights"] = extract_comment_insights(top_comments)
-
-    return item
-
-
-def enrich_reddit_item_sc(
-    item: Dict[str, Any],
-    token: str,
-    timeout: int = 30,
-) -> Dict[str, Any]:
-    """Enrich a Reddit item using ScrapeCreators comment API.
-
-    No rate limit risk. Uses 1 credit per call.
-
-    Args:
-        item: Reddit item dict (already has engagement from search)
-        token: ScrapeCreators API key
-        timeout: HTTP timeout
-
-    Returns:
-        Enriched item with top_comments and comment_insights
-    """
-    from . import reddit as reddit_mod
-
-    url = item.get("url", "")
-    if not url:
-        return item
-
-    raw_comments = reddit_mod.fetch_post_comments(url, token)
-    if not isinstance(raw_comments, list) or not raw_comments:
-        return item
-
-    dict_comments = [c for c in raw_comments if isinstance(c, dict)]
-    if not dict_comments:
-        return item
-
-    top_comments = []
-    for c in dict_comments[:10]:
-        body = _coerce_text(c.get("body"))
-        if not body or body in ("[deleted]", "[removed]"):
-            continue
-
-        score = _first_int(c.get("ups"), c.get("score"), default=0)
-        author = _coerce_author(c.get("author"))
-        raw_permalink = c.get("permalink")
-        permalink = raw_permalink if isinstance(raw_permalink, str) else ""
-        comment_url = f"https://reddit.com{permalink}" if permalink else ""
-
-        top_comments.append({
-            "score": score,
-            "date": _safe_timestamp_to_date(c.get("created_utc")) if c.get("created_utc") else None,
-            "author": author,
-            "body": body[:300],
-            "excerpt": snippet.cut_quote(body),
-            "url": comment_url,
-        })
-
-    top_comments.sort(key=lambda c: _coerce_int(c.get("score"), default=0), reverse=True)
-
-    item["top_comments"] = []
-    for c in top_comments:
-        item["top_comments"].append({
-            "score": c.get("score", 0),
-            "date": c.get("date"),
-            "author": c.get("author", ""),
-            "excerpt": c.get("excerpt", ""),
-            "url": c.get("url", ""),
-        })
 
     item["comment_insights"] = extract_comment_insights(top_comments)
 
