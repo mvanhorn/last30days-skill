@@ -513,10 +513,12 @@ def render_text(preflight: dict[str, Any]) -> str:
         lines.append("- Endpoint overrides active: " + _format_names(endpoint_overrides))
     if ignored_endpoint_overrides:
         lines.append("- Endpoint overrides ignored: " + _format_names(ignored_endpoint_overrides))
+    from . import quality_nudge
     if (
         not network.get("hosted_mode")
         and commands.get("gh", {}).get("status") == "available"
         and any(w.get("kind") == "star_prompt_state" for w in conditional_writes)
+        and quality_nudge.can_probe_github_star()
     ):
         lines.append(
             "- Star check: one-time read-only github.com/user/starred check via gh on 5th+ run "

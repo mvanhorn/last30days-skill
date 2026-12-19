@@ -409,7 +409,7 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 **التخزين المحلي:** إذا ضبطت `LAST30DAYS_STORE=1`، تحفظ النتائج في قاعدة SQLite باسم `research.db` داخل مجلد الحفظ الفعلي، مع أولوية `--save-dir` على `LAST30DAYS_MEMORY_DIR`، وإن لم يحدد مجلد للحفظ فالموقع هو `~/.local/share/last30days/research.db`، وتفعيل التخزين لا يرفع قاعدة البيانات إلى خدمة بعيدة، وتشرح [CONFIGURATION.md](CONFIGURATION.md#--store-flag) كيفية الاحتفاظ بالبيانات وحذفها بعد إيقاف العمليات التي تستخدم القاعدة
 
-**فحص نجمة GitHub.** بعد 5+ تشغيلات تفاعلية خلال يومين أو أكثر، يحتفظ المحرك بعداد محلي في `~/.config/last30days/star-prompt.json`، وإذا كان `gh` مسجلاً بحساب `github.com` شخصي، يُجري فحصاً واحداً للقراءة فقط `GET /user/starred/mvanhorn/last30days-skill` (دون إرسال أي مواضيع أو بيانات بحث) لعدم سؤال من منحوا نجمة بالفعل. لا يتم التنفيذ عبر `--star-repo` إلا بعد موافقة صريحة. عيّن `LAST30DAYS_NO_STAR_PROMPT=1` أو شغّل `--dismiss-star-prompt` للتعطيل.
+**فحص نجمة GitHub.** تحسب التشغيلات التفاعلية المؤهلة عداداً محلياً في `~/.config/last30days/star-prompt.json` منذ التشغيل الأول. في التشغيل الخامس أو أكثر خلال يومين أو أكثر، إذا كان `gh` مسجلاً بحساب `github.com` شخصي، يُجري المحرك فحصاً واحداً للقراءة فقط `GET /user/starred/mvanhorn/last30days-skill` (دون إرسال أي مواضيع أو بيانات بحث) لتخطي الحسابات التي منحت نجمة بالفعل؛ وإلا يعرض رابط المستودع مرة واحدة. لا يعمل `--star-repo` إلا بعد موافقة صريحة. عيّن `LAST30DAYS_NO_STAR_PROMPT=1` أو `DO_NOT_TRACK=1` أو شغّل `--dismiss-star-prompt` للتعطيل.
 
 ## سجل النجوم على GitHub
 

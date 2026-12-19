@@ -396,7 +396,7 @@ Beceri varsayılan olarak tamamen bilgisayarınızda çalışır; çağırdığ�
 
 **Yerel depo.** `LAST30DAYS_STORE=1` olduğunda bulgular etkin kayıt dizinindeki `research.db` SQLite veritabanında tutulur (`--save-dir`, `LAST30DAYS_MEMORY_DIR` değerinden önceliklidir). Etkin kayıt dizini yoksa `~/.local/share/last30days/research.db` kullanılır. Depoyu etkinleştirmek veritabanını uzak hizmete yüklemez. Saklama ve silme ayrıntıları, silmeden önce veritabanını kullananları durdurma dahil, [CONFIGURATION.md](CONFIGURATION.md#--store-flag) içindedir.
 
-**GitHub yıldız kontrolü.** 2+ güne yayılan 5+ etkileşimli çalıştırmadan sonra motor `~/.config/last30days/star-prompt.json` içinde yerel bir sayaç tutar ve `gh` kişisel bir `github.com` hesabıyla oturum açmışsa, zaten yıldız vermiş kullanıcılara sormamak için tek seferlik salt okunur `GET /user/starred/mvanhorn/last30days-skill` kontrolü yapar (konu veya araştırma verisi gönderilmez). `--star-repo` ile yıldız verme yalnızca açık onaydan sonra çalışır. Kapatmak için `LAST30DAYS_NO_STAR_PROMPT=1` ayarlayın veya `--dismiss-star-prompt` çalıştırın.
+**GitHub yıldız kontrolü.** Uygun etkileşimli çalıştırmalar ilk çalıştırmadan itibaren `~/.config/last30days/star-prompt.json` içinde yerel bir sayaç tutar. 2+ güne yayılan 5. ve sonraki çalıştırmalarda `gh` kişisel bir `github.com` hesabıyla oturum açmışsa, zaten yıldız vermiş hesapları atlamak için tek seferlik salt okunur `GET /user/starred/mvanhorn/last30days-skill` kontrolü yapılır (konu veya veri gönderilmez); aksi halde tek seferlik bağlantı gösterilir. `--star-repo` yalnızca açık onaydan sonra çalışır. `LAST30DAYS_NO_STAR_PROMPT=1`, `DO_NOT_TRACK=1` veya `--dismiss-star-prompt` ile kapatılır.
 
 ## Yıldız geçmişi
 

@@ -396,7 +396,7 @@ By default the skill runs entirely on your machine — no data leaves except to 
 
 **Local store.** When `LAST30DAYS_STORE=1` is set, findings are persisted to a local SQLite database named `research.db` inside the effective save directory (`--save-dir` takes precedence over `LAST30DAYS_MEMORY_DIR`). If no save directory is in effect, the database is `~/.local/share/last30days/research.db`. Enabling the store does not upload its database to a remote service. See [CONFIGURATION.md](CONFIGURATION.md#--store-flag) for retention details and purge instructions, including stopping database users before deletion.
 
-**GitHub star check.** After 5+ interactive runs across 2+ days, the engine tracks a local counter in `~/.config/last30days/star-prompt.json` and, if `gh` is signed into a personal `github.com` account, runs one read-only `GET /user/starred/mvanhorn/last30days-skill` check (no topic or research data is sent) so already-starred users are never asked. Starring via `--star-repo` runs only after explicit confirmation. Set `LAST30DAYS_NO_STAR_PROMPT=1` or run `--dismiss-star-prompt` to disable.
+**GitHub star check.** Qualifying interactive runs track a local counter in `~/.config/last30days/star-prompt.json` from the first run. On the 5th+ run across 2+ days, if `gh` is signed into a personal `github.com` account, the engine runs one read-only `GET /user/starred/mvanhorn/last30days-skill` check (no topic or research data is sent) to skip accounts that already starred; otherwise it falls back to a one-time repo link. Starring via `--star-repo` runs only after explicit confirmation. Set `LAST30DAYS_NO_STAR_PROMPT=1`, `DO_NOT_TRACK=1`, or run `--dismiss-star-prompt` to disable.
 
 ## Star History
 

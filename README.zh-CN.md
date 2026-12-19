@@ -395,7 +395,7 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 **本地存储。** 设置 `LAST30DAYS_STORE=1` 后，研究结果会保存到实际使用的保存目录内名为 `research.db` 的本地 SQLite 数据库中（`--save-dir` 优先于 `LAST30DAYS_MEMORY_DIR`）。如果没有使用保存目录，数据库位于 `~/.local/share/last30days/research.db`。启用存储不会将该数据库上传到远程服务。保留期限与清理方法详见 [CONFIGURATION.md](CONFIGURATION.md#--store-flag)，其中包括删除前停止所有使用该数据库的进程。
 
-**GitHub Star 检查。** 在跨 2 天以上完成 5 次以上交互运行后，引擎会在 `~/.config/last30days/star-prompt.json` 中记录本地计数；如果 `gh` 已登录个人 `github.com` 账号，仅执行一次只读 `GET /user/starred/mvanhorn/last30days-skill` 检查（不发送任何主题或研究数据），避免打扰已点 Star 的用户。通过 `--star-repo` 点 Star 仅在用户明确确认后执行。设置 `LAST30DAYS_NO_STAR_PROMPT=1` 或运行 `--dismiss-star-prompt` 可完全关闭。
+**GitHub Star 检查。** 符合条件的交互运行会从首次运行起在 `~/.config/last30days/star-prompt.json` 中记录本地计数。在跨 2 天以上达到第 5 次及以上运行时，如果 `gh` 已登录个人 `github.com` 账号，引擎会执行一次只读 `GET /user/starred/mvanhorn/last30days-skill` 检查（不发送任何主题或研究数据）以跳过已点 Star 的账号；否则仅显示一次仓库链接。通过 `--star-repo` 点 Star 仅在用户明确确认后执行。设置 `LAST30DAYS_NO_STAR_PROMPT=1`、`DO_NOT_TRACK=1` 或运行 `--dismiss-star-prompt` 可完全关闭。
 
 ## Star 历史
 
@@ -405,7 +405,7 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mvanhorn/last30days-skill/star-history-assets/star-history-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/mvanhorn/last30days-skill/star-history-assets/star-history-light.svg" />
-    <img alt="Star History Chart" src="https://raw.githubusercontent.com/mvanhorn/last30days-skill/star-history-assets/star-history-light.svg" />
+    <img alt="Star 历史图" src="https://raw.githubusercontent.com/mvanhorn/last30days-skill/star-history-assets/star-history-light.svg" />
   </picture>
 </a>
 

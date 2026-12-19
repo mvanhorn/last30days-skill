@@ -10,13 +10,14 @@ logic and the message framing live here.
 
 from contextlib import contextmanager
 from datetime import date
-import errno
 import json
 import os
 from pathlib import Path
 import re
 import shutil
 import stat
+import sys
+import time
 from typing import Iterator, List, Mapping, Optional
 
 from . import env, health, http, prescriptions, private_files, subproc, x_envelope
@@ -519,10 +520,16 @@ STAR_PROMPT_MIN_RUNS = 5
 STAR_PROMPT_MIN_ACTIVE_SOURCES = 3
 STAR_PROMPT_MIN_ITEMS = 10
 STAR_PROMPT_MAX_STATE_BYTES = 4096
+STAR_PROMPT_LOCK_ATTEMPTS = 5
+STAR_PROMPT_LOCK_SLEEP_S = 0.05
 
 _GITHUB_LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 _HTTP_STATUS_RE = re.compile(r"^HTTP/[0-9.]+\s+(\d{3})\b")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+class _StarPromptLockBusy(OSError):
+    """Raised when the star-prompt lock cannot be acquired within its bound."""
 
 
 def _star_prompt_state_path(config_dir: Path | None) -> Path | None:
@@ -531,14 +538,41 @@ def _star_prompt_state_path(config_dir: Path | None) -> Path | None:
     return config_dir / STAR_PROMPT_FILENAME
 
 
+def _validate_dir_chain_before_create(target_dir: Path) -> Path:
+    """Validate existing ancestors before creating any directory or lock file."""
+    is_junction = getattr(os.path, "isjunction", None)
+    probe = target_dir if target_dir.is_absolute() else (Path.cwd() / target_dir)
+    # Check target_dir and every existing ancestor for symlinks/junctions.
+    existing_ancestor: Path | None = None
+    for candidate in (probe, *probe.parents):
+        if is_junction is not None and is_junction(candidate):
+            raise OSError(f"Refusing to traverse junction directory: {candidate}")
+        try:
+            st = os.lstat(candidate)
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(st.st_mode):
+            if os.name != "posix":
+                raise OSError(f"Refusing to traverse symlink directory: {candidate}")
+        elif not stat.S_ISDIR(st.st_mode):
+            raise OSError(f"Expected a directory ancestor: {candidate}")
+        if existing_ancestor is None:
+            existing_ancestor = candidate
+    if os.name == "posix" and existing_ancestor is not None:
+        private_files._resolve_trusted_parent_dir(existing_ancestor)
+    return probe
+
+
 @contextmanager
 def _star_prompt_lock(config_dir: Path) -> Iterator[None]:
-    """Serialize star-prompt read-modify-write across concurrent runs."""
-    config_dir.mkdir(parents=True, exist_ok=True)
-    lock_path = config_dir / STAR_PROMPT_LOCK_FILENAME
+    """Bounded cross-process lock for star-prompt state updates."""
+    validated_dir = _validate_dir_chain_before_create(config_dir)
+    validated_dir.mkdir(parents=True, exist_ok=True)
     if os.name == "posix":
-        trusted_parent = private_files._resolve_trusted_parent_dir(config_dir)
+        trusted_parent = private_files._resolve_trusted_parent_dir(validated_dir)
         lock_path = trusted_parent / STAR_PROMPT_LOCK_FILENAME
+    else:
+        lock_path = validated_dir / STAR_PROMPT_LOCK_FILENAME
     private_files._reject_symlink_or_nonregular(lock_path)
 
     flags = (
@@ -557,7 +591,17 @@ def _star_prompt_lock(config_dir: Path) -> Iterator[None]:
 
             if hasattr(os, "fchmod"):
                 os.fchmod(fd, 0o600)
-            fcntl.flock(fd, fcntl.LOCK_EX)
+            acquired = False
+            for attempt in range(STAR_PROMPT_LOCK_ATTEMPTS):
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    acquired = True
+                    break
+                except BlockingIOError:
+                    if attempt + 1 < STAR_PROMPT_LOCK_ATTEMPTS:
+                        time.sleep(STAR_PROMPT_LOCK_SLEEP_S)
+            if not acquired:
+                raise _StarPromptLockBusy(f"Star prompt lock busy: {lock_path}")
             try:
                 yield
             finally:
@@ -565,11 +609,18 @@ def _star_prompt_lock(config_dir: Path) -> Iterator[None]:
         else:
             import msvcrt
 
-            os.lseek(fd, 0, os.SEEK_SET)
-            if os.fstat(fd).st_size == 0:
-                os.write(fd, b"\0")
-                os.lseek(fd, 0, os.SEEK_SET)
-            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            acquired = False
+            for attempt in range(STAR_PROMPT_LOCK_ATTEMPTS):
+                try:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                    acquired = True
+                    break
+                except OSError:
+                    if attempt + 1 < STAR_PROMPT_LOCK_ATTEMPTS:
+                        time.sleep(STAR_PROMPT_LOCK_SLEEP_S)
+            if not acquired:
+                raise _StarPromptLockBusy(f"Star prompt lock busy: {lock_path}")
             try:
                 yield
             finally:
@@ -597,8 +648,7 @@ def _read_star_prompt_state(path: Path) -> tuple[dict | None, bool]:
     closed rather than resetting damaged state into a fresh offer.
     """
     try:
-        if os.name == "posix" and path.parent.exists():
-            private_files._resolve_trusted_parent_dir(path.parent)
+        _validate_dir_chain_before_create(path.parent)
         private_files._reject_symlink_or_nonregular(path)
     except OSError:
         return None, False
@@ -634,16 +684,19 @@ def _read_star_prompt_state(path: Path) -> tuple[dict | None, bool]:
 
     if not isinstance(payload, dict):
         return None, False
-    if payload.get("version") != STAR_PROMPT_SCHEMA_VERSION:
+    version = payload.get("version")
+    if type(version) is not int or version != STAR_PROMPT_SCHEMA_VERSION:
         return None, False
     runs = payload.get("runs")
-    if isinstance(runs, bool) or not isinstance(runs, int) or runs < 0:
+    if type(runs) is not int or runs < 0:
         return None, False
     dismissed = payload.get("dismissed")
-    if not isinstance(dismissed, bool):
+    if type(dismissed) is not bool:
         return None, False
     first_run_date = payload.get("first_run_date")
     if first_run_date is not None and not _validate_iso_date(first_run_date):
+        return None, False
+    if runs > 0 and first_run_date is None:
         return None, False
 
     return {
@@ -656,13 +709,25 @@ def _read_star_prompt_state(path: Path) -> tuple[dict | None, bool]:
 
 def _write_star_prompt_state(path: Path, state: dict) -> bool:
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        validated_dir = _validate_dir_chain_before_create(path.parent)
+        validated_dir.mkdir(parents=True, exist_ok=True)
         private_files.replace_private_text(
-            path,
+            validated_dir / path.name,
             json.dumps(state, indent=2, sort_keys=True) + "\n",
         )
         return True
     except OSError:
+        return False
+
+
+def _has_interactive_signal(environ: Mapping[str, str] | None = None) -> bool:
+    """Require either a recognized interactive agent host or a real terminal TTY."""
+    source = os.environ if environ is None else environ
+    if env.agent_host_signal(source):
+        return True
+    try:
+        return bool(sys.stdin.isatty() and sys.stdout.isatty())
+    except Exception:
         return False
 
 
@@ -679,20 +744,66 @@ def _is_non_interactive_host_env(
         return True
     if env.is_grok_bot_host(config, source):
         return True
+    if env._truthy(source.get("CI")) or env._truthy(source.get("GITHUB_ACTIONS")):
+        return True
+    if not _has_interactive_signal(source):
+        return True
     return False
+
+
+def is_star_prompt_eligible(
+    args: object | None,
+    config: dict | None,
+    *,
+    is_preflight: bool = False,
+    config_dir: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> bool:
+    """Shared eligibility predicate for both --preflight and post-render runtime."""
+    target_dir = env.CONFIG_DIR if config_dir is None else config_dir
+    if target_dir is None:
+        return False
+    source = os.environ if environ is None else environ
+    if _is_non_interactive_host_env(config, source):
+        return False
+    if args is not None:
+        if getattr(args, "mock", False):
+            return False
+        if getattr(args, "record_fixtures", None):
+            return False
+        if getattr(args, "cached_report", False):
+            return False
+        if getattr(args, "discover", None) is not None:
+            return False
+        if getattr(args, "hiring_signals", False):
+            return False
+        if getattr(args, "no_research_persistence", False):
+            return False
+        if getattr(args, "output", None):
+            return False
+        emit = getattr(args, "emit", "compact")
+        if is_preflight:
+            # --preflight --emit=json formats preflight JSON, not research JSON.
+            if emit not in {"compact", "json"}:
+                return False
+        elif emit != "compact":
+            return False
+    return True
 
 
 def would_write_star_prompt_state(
     config: dict | None,
     *,
+    args: object | None = None,
+    is_preflight: bool = False,
     config_dir: Path | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> bool:
     """Side-effect-free check for --preflight: True if a run may update star-prompt.json."""
     target_dir = env.CONFIG_DIR if config_dir is None else config_dir
-    if target_dir is None:
-        return False
-    if _is_non_interactive_host_env(config, environ):
+    if not is_star_prompt_eligible(
+        args, config, is_preflight=is_preflight, config_dir=target_dir, environ=environ,
+    ):
         return False
     path = _star_prompt_state_path(target_dir)
     if path is None:
@@ -705,36 +816,10 @@ def would_write_star_prompt_state(
     return True
 
 
-def _is_star_prompt_suppressed(
-    args: object,
-    config: dict | None,
-    *,
-    config_dir: Path | None = None,
-    environ: Mapping[str, str] | None = None,
-) -> bool:
-    target_dir = env.CONFIG_DIR if config_dir is None else config_dir
-    if target_dir is None:
-        return True
-    source = os.environ if environ is None else environ
-    if _is_non_interactive_host_env(config, source):
-        return True
-    if env._truthy(source.get("CI")) or env._truthy(source.get("GITHUB_ACTIONS")):
-        return True
-    if getattr(args, "mock", False):
-        return True
-    if getattr(args, "record_fixtures", None):
-        return True
-    if getattr(args, "discover", None) is not None:
-        return True
-    if getattr(args, "hiring_signals", False):
-        return True
-    if getattr(args, "no_research_persistence", False):
-        return True
-    if getattr(args, "output", None):
-        return True
-    if getattr(args, "emit", "compact") != "compact":
-        return True
-    return False
+def can_probe_github_star(environ: Mapping[str, str] | None = None) -> bool:
+    """True when a personal github.com gh CLI is eligible for the read-only star check."""
+    gh_bin, gh_env = _gh_env_for_star_check(environ)
+    return bool(gh_bin and gh_env is not None)
 
 
 def _gh_env_for_star_check(
@@ -772,10 +857,9 @@ def _parse_http_status(stdout: str) -> int | None:
 
 
 def _split_http_body(stdout: str) -> str:
-    if "\r\n\r\n" in stdout:
-        return stdout.split("\r\n\r\n", 1)[1]
-    if "\n\n" in stdout:
-        return stdout.split("\n\n", 1)[1]
+    normalized = (stdout or "").replace("\r\n", "\n").replace("\r", "\n")
+    if "\n\n" in normalized:
+        return normalized.split("\n\n", 1)[1]
     return ""
 
 
@@ -803,6 +887,33 @@ def _resolve_gh_login(gh_bin: str, gh_env: dict[str, str], *, timeout: float = 1
     if isinstance(login, str) and _GITHUB_LOGIN_RE.fullmatch(login):
         return login
     return None
+
+
+def _resolve_gh_user_token(
+    gh_bin: str,
+    gh_env: dict[str, str],
+    login: str,
+    *,
+    timeout: float = 1.5,
+) -> str | None:
+    """Resolve the stored gh token bound to ``login`` in memory only (never printed)."""
+    try:
+        res = subproc.run_with_timeout(
+            [gh_bin, "auth", "token", "--hostname", "github.com", "--user", login],
+            timeout=timeout,
+            env=gh_env,
+            input_text="",
+            cleanup_grace=0.5,
+            capture_limit_bytes=8192,
+        )
+    except (subproc.SubprocTimeout, OSError):
+        return None
+    if res.returncode != 0:
+        return None
+    token = (res.stdout or "").strip()
+    if not token or "\n" in token or "\r" in token:
+        return None
+    return token
 
 
 def _probe_github_star_status(
@@ -857,9 +968,10 @@ def evaluate_star_prompt(
 ) -> str | None:
     """Update local run count and return a one-time STAR_OFFER stderr marker or None.
 
-    Claims dismissal under a cross-process lock BEFORE probing GitHub or
-    returning a marker so concurrent runs never double-prompt and damaged or
-    unwritable state always fails closed.
+    Checks terminal state (dismissed or damaged) before creating or acquiring
+    any lock file, then rechecks under a bounded cross-process lock and claims
+    dismissal before probing GitHub so concurrent runs never double-prompt and
+    lock contention never stalls completed research.
     """
     if exit_code != 0:
         return None
@@ -869,11 +981,16 @@ def evaluate_star_prompt(
     ):
         return None
     target_dir = env.CONFIG_DIR if config_dir is None else config_dir
-    if _is_star_prompt_suppressed(args, config, config_dir=target_dir, environ=environ):
+    if not is_star_prompt_eligible(args, config, config_dir=target_dir, environ=environ):
         return None
     assert target_dir is not None
     state_path = _star_prompt_state_path(target_dir)
     if state_path is None:
+        return None
+
+    # Fast terminal check before creating or locking .star-prompt.lock.
+    pre_state, pre_ok = _read_star_prompt_state(state_path)
+    if not pre_ok or (pre_state is not None and pre_state.get("dismissed")):
         return None
 
     today_str = (today or date.today()).isoformat()
@@ -922,6 +1039,11 @@ def dismiss_star_prompt(*, config_dir: Path | None = None) -> tuple[bool, str]:
         return False, "Cannot dismiss star prompt: LAST30DAYS_CONFIG_DIR is disabled."
     state_path = _star_prompt_state_path(target_dir)
     assert state_path is not None
+    pre_state, pre_ok = _read_star_prompt_state(state_path)
+    if not pre_ok:
+        return False, f"Cannot update star prompt state safely: {state_path}"
+    if pre_state is not None and pre_state.get("dismissed"):
+        return True, f"Star prompt already dismissed ({state_path})."
     try:
         with _star_prompt_lock(target_dir):
             state, ok = _read_star_prompt_state(state_path)
@@ -946,13 +1068,14 @@ def star_repo_via_gh(
     config_dir: Path | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> tuple[int, str]:
-    """Star mvanhorn/last30days-skill via authenticated gh after explicit user consent."""
+    """Star mvanhorn/last30days-skill via authenticated gh after explicit user consent.
+
+    Verifies the active github.com account BEFORE mutating local state and binds
+    the PUT strictly to that verified login's stored gh token in child env only
+    so an external account switch cannot star from a different account.
+    """
     if expected_login is not None and not _GITHUB_LOGIN_RE.fullmatch(expected_login):
         return 2, "Invalid --expected-login value."
-
-    target_dir = env.CONFIG_DIR if config_dir is None else config_dir
-    if target_dir is not None:
-        dismiss_star_prompt(config_dir=target_dir)
 
     gh_bin, gh_env = _gh_env_for_star_check(environ)
     if not gh_bin or gh_env is None:
@@ -967,6 +1090,16 @@ def star_repo_via_gh(
             f"Active gh account (@{login}) does not match confirmed account (@{expected_login}). "
             f"Star manually at {STAR_PROMPT_URL}",
         )
+
+    # Bind the PUT request strictly to the verified account token in memory only.
+    bound_token = _resolve_gh_user_token(gh_bin, gh_env, login, timeout=2.0)
+    if not bound_token:
+        return (
+            1,
+            f"Could not bind GitHub token for @{login}. Star manually at {STAR_PROMPT_URL}",
+        )
+    put_env = dict(gh_env)
+    put_env["GH_TOKEN"] = bound_token
 
     try:
         res = subproc.run_with_timeout(
@@ -983,7 +1116,7 @@ def star_repo_via_gh(
                 "Content-Length: 0",
             ],
             timeout=4.0,
-            env=gh_env,
+            env=put_env,
             input_text="",
             cleanup_grace=0.5,
             capture_limit_bytes=16384,
@@ -991,6 +1124,15 @@ def star_repo_via_gh(
     except (subproc.SubprocTimeout, OSError):
         return 1, f"GitHub star request timed out or failed (not retried). Star manually at {STAR_PROMPT_URL}"
 
+    target_dir = env.CONFIG_DIR if config_dir is None else config_dir
     if res.returncode == 0 and _parse_http_status(res.stdout) == 204:
-        return 0, f"Starred {STAR_PROMPT_REPO} on GitHub as @{login}."
+        dismiss_note = ""
+        if target_dir is not None:
+            ok, err_msg = dismiss_star_prompt(config_dir=target_dir)
+            if not ok:
+                dismiss_note = f" (warning: could not save local dismissal: {err_msg})"
+        return 0, f"Starred {STAR_PROMPT_REPO} on GitHub as @{login}.{dismiss_note}"
+
+    if target_dir is not None:
+        dismiss_star_prompt(config_dir=target_dir)
     return 1, f"Could not star {STAR_PROMPT_REPO} via gh. Star manually at {STAR_PROMPT_URL}"

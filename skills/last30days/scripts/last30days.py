@@ -731,9 +731,9 @@ def _add_preflight_research_writes(
             research_writes.append({
                 "kind": "corpus_cache" + kind_suffix, "path": str(env.CONFIG_DIR / corpus.CACHE_FILENAME),
             })
-        if not mcp_preflight and not args.mock and not args.record_fixtures and not args.cached_report:
+        if not mcp_preflight:
             from lib import quality_nudge
-            if quality_nudge.would_write_star_prompt_state(config):
+            if quality_nudge.would_write_star_prompt_state(config, args=args, is_preflight=True):
                 preflight["conditional_writes"].append({
                     "kind": "star_prompt_state",
                     "path": str(env.CONFIG_DIR / quality_nudge.STAR_PROMPT_FILENAME),
@@ -4900,6 +4900,36 @@ def _star_prompt_report_metrics(
     return len(active_sources), total_items
 
 
+def _emit_star_prompt_after_render(
+    args: argparse.Namespace,
+    config: dict[str, object],
+    *,
+    report: schema.Report,
+    entity_reports: list[tuple[str, schema.Report]] | None,
+    exit_code: int,
+    today: object = None,
+) -> None:
+    try:
+        from lib import quality_nudge
+        active_sources_count, total_items = _star_prompt_report_metrics(report, entity_reports)
+        star_offer = quality_nudge.evaluate_star_prompt(
+            args,
+            config,
+            exit_code=exit_code,
+            active_sources_count=active_sources_count,
+            total_items=total_items,
+            today=today,
+        )
+        if star_offer:
+            try:
+                sys.stderr.write(f"\n{star_offer}\n")
+                sys.stderr.flush()
+            except OSError:
+                pass
+    except Exception:
+        pass
+
+
 def _quality_research_results(report, diag, yt_fetch_stats):
     youtube_items = report.items_by_source.get("youtube") or []
     instagram_items = report.items_by_source.get("instagram") or []
@@ -6631,24 +6661,13 @@ def _main(
         if x_omission:
             sys.stderr.write(f"\n{x_omission}\n")
             sys.stderr.flush()
-    try:
-        from lib import quality_nudge
-        active_sources_count, total_items = _star_prompt_report_metrics(report, entity_reports)
-        star_offer = quality_nudge.evaluate_star_prompt(
-            args,
-            config,
-            exit_code=exit_code,
-            active_sources_count=active_sources_count,
-            total_items=total_items,
-        )
-        if star_offer:
-            try:
-                sys.stderr.write(f"\n{star_offer}\n")
-                sys.stderr.flush()
-            except OSError:
-                pass
-    except Exception:
-        pass
+    _emit_star_prompt_after_render(
+        args,
+        config,
+        report=report,
+        entity_reports=entity_reports,
+        exit_code=exit_code,
+    )
     return exit_code
 
 

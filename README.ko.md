@@ -396,7 +396,7 @@ PR을 열려면 [CONTRIBUTING.md](CONTRIBUTING.md)를, 커뮤니티 기여자 �
 
 **로컬 저장소.** `LAST30DAYS_STORE=1`이 설정되어 있으면 결과는 저장 디렉터리 안의 `research.db`라는 로컬 SQLite 데이터베이스에 저장됩니다(`--save-dir`이 `LAST30DAYS_MEMORY_DIR`보다 우선합니다). 저장 디렉터리가 지정되지 않았다면 데이터베이스는 `~/.local/share/last30days/research.db`에 만들어집니다. 저장 기능을 켜도 데이터베이스가 외부 서비스로 업로드되지는 않습니다. 보존 기간과 삭제 방법(삭제 전에 데이터베이스를 쓰는 프로세스를 먼저 종료하는 방법 포함)은 [CONFIGURATION.md](CONFIGURATION.md#--store-flag)를 참고하세요.
 
-**GitHub 스타 확인.** 2일 이상에 걸쳐 5회 이상 대화형 실행 후 엔진은 `~/.config/last30days/star-prompt.json`에 로컬 카운터를 기록하며, `gh`가 개인 `github.com` 계정에 로그인되어 있으면 이미 스타를 누른 사용자에게 묻지 않도록 읽기 전용 `GET /user/starred/mvanhorn/last30days-skill`을 1회 확인합니다(주제나 리서치 데이터는 전송되지 않음). `--star-repo` 실행은 명시적 동의 후에만 동작합니다. 비활성화하려면 `LAST30DAYS_NO_STAR_PROMPT=1`을 설정하거나 `--dismiss-star-prompt`를 실행하세요.
+**GitHub 스타 확인.** 조건에 맞는 대화형 실행은 첫 실행부터 `~/.config/last30days/star-prompt.json`에 로컬 카운터를 기록합니다. 2일 이상에 걸쳐 5회 이상 실행 시 `gh`가 개인 `github.com` 계정에 로그인되어 있으면 읽기 전용 `GET /user/starred/mvanhorn/last30days-skill`을 1회 확인해(주제나 데이터 전송 없음) 이미 스타를 누른 계정은 건너뛰며, 그렇지 않으면 저장소 링크를 1회 표시합니다. `--star-repo`는 명시적 동의 후에만 실행됩니다. `LAST30DAYS_NO_STAR_PROMPT=1`, `DO_NOT_TRACK=1` 또는 `--dismiss-star-prompt`로 비활성화할 수 있습니다.
 
 ## 스타 추이
 

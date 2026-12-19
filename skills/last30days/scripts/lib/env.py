@@ -745,6 +745,7 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         ('LAST30DAYS_LIBRARY_CONTEXT', 'on'),
         ('LAST30DAYS_AUTO_CAPTURE', 'on'),
         (NO_STAR_PROMPT_VAR, None),
+        ('DO_NOT_TRACK', None),
         ('LAST30DAYS_HOOK_DEBUG', None),
         ('LAST30DAYS_PUBLISH_PASSWORD', None),
         ('OPENAI_MODEL_PIN', None),
@@ -943,8 +944,9 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
             config[key] = os.environ.get(key) or merged_env.get(key, default)
 
     # Global star-prompt opt-out cannot be undone by a project .env file.
-    if _truthy(file_env.get(NO_STAR_PROMPT_VAR)) and not os.environ.get(NO_STAR_PROMPT_VAR):
-        config[NO_STAR_PROMPT_VAR] = file_env.get(NO_STAR_PROMPT_VAR)
+    for opt_out_key in (NO_STAR_PROMPT_VAR, 'DO_NOT_TRACK'):
+        if _truthy(file_env.get(opt_out_key)) and not os.environ.get(opt_out_key):
+            config[opt_out_key] = file_env.get(opt_out_key)
 
     # Backward-compat: ScrapeCreators' own examples and tutorials use the
     # SCRAPE_CREATORS_API_KEY spelling (with underscore between SCRAPE and
@@ -1698,7 +1700,7 @@ def star_prompt_disabled(config: dict[str, Any] | None = None, environ: Any = No
     source = os.environ if environ is None else environ
     if _truthy(source.get(NO_STAR_PROMPT_VAR)) or _truthy(source.get('DO_NOT_TRACK')):
         return True
-    if config and _truthy(config.get(NO_STAR_PROMPT_VAR)):
+    if config and (_truthy(config.get(NO_STAR_PROMPT_VAR)) or _truthy(config.get('DO_NOT_TRACK'))):
         return True
     return False
 

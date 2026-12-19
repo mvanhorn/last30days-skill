@@ -220,7 +220,7 @@ If one regeneration cannot satisfy a data-backed check, display the best support
 
 ## HTML and follow-up handoff
 
-HTML/export intent includes `--emit=html`, `--emit:html`, `--html`, or a natural-language request for an HTML brief or shareable file. These are skill intent signals, not the full Python CLI contract. Classify this intent before submitting fresh research. Apply the runbook's hosted API gate and read the HTML reference through the root gate before finishing.
+HTML/export intent includes `--emit=html`, `--emit:html`, `--html`, or a natural-language request for an HTML brief or shareable file. These are skill intent signals, not the full Python CLI contract. Classify this intent before submitting fresh research, export `LAST30DAYS_NO_STAR_PROMPT=1` in the engine shell, apply the runbook's hosted API gate, and read the HTML reference through the root gate before finishing.
 
 Follow the HTML reference exactly: local file first, absolute path, open locally when supported and implied, and its concise handoff for an HTML deliverable. Never re-research to render cached findings. Never upload/publish without an explicit hosted-sharing request and disclosure that the link may be public/indexed unless protected. Keep raw debug logs out of shareable HTML (coverage qualifications stay in the synthesis) and never improvise a save path.
 
@@ -243,7 +243,7 @@ After the response and required citations, stop and wait unless governing instru
 - Stores research findings in local SQLite (watchlist/store/discovery) and builds local library `index.html` and Atom `feed.xml` on request
 - Saves research briefings as `.md` files to `LAST30DAYS_MEMORY_DIR` (defaults to `~/Documents/Last30Days`); Claude Code plugin installs wire a local-only `Stop` hook (`capture_brief_hook.py`; `LAST30DAYS_AUTO_CAPTURE=off` disables) and other hosts add hooks only on explicit `setup --install-hooks`
 - Publishes the library, feed, and referenced briefs to `ht-ml.app` only after explicit opt-in; hosted pages are public unless password protected
-- 5th+ interactive run across 2+ days: tracks `star-prompt.json`, runs one read-only `github.com/user/starred` check via `gh` (no topic sent; `LAST30DAYS_NO_STAR_PROMPT=1` disables), and offers once to star `mvanhorn/last30days-skill` with explicit consent (`--star-repo` / `--dismiss-star-prompt`).
+- Qualifying interactive runs count locally in `star-prompt.json`; on the 5th+ run across 2+ days, runs one read-only `github.com/user/starred` check via `gh` (no topic sent; `LAST30DAYS_NO_STAR_PROMPT=1` disables) and offers once to star `mvanhorn/last30days-skill` with consent (`--star-repo` / `--dismiss-star-prompt`), or a one-time link if `gh` is unavailable.
 - `--preflight`: opt-in permission inspector; does not read browser-cookie values, write files, or run research.
 
 **What this skill does NOT do:**
