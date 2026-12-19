@@ -206,6 +206,33 @@ class TestInstagramTakenAtDate(unittest.TestCase):
         self.assertEqual({i["video_id"]: i["date"] for i in result["items"]},
                          {"unknown": None, "current": "2025-06-15"})
 
+    def test_outside_window_reels_cannot_take_paid_transcript_slots(self):
+        old = {"id": "old", "taken_at": "2025-06-14", "play_count": 10000}
+        new = {"id": "new", "taken_at": "2025-06-15", "play_count": 1}
+        future = {"id": "later", "taken_at": "2025-06-16", "play_count": 9000}
+        with (
+            patch.object(instagram, "_user_reels", return_value=[future, {"id": "unknown"}]),
+            patch.object(instagram, "expand_instagram_queries", return_value=["Acme", "Acme news"]),
+            patch.object(instagram.http, "get", side_effect=[{"reels": [old]}, {"reels": [new]}]),
+            patch.object(instagram, "fetch_captions", return_value={}) as captions,
+        ):
+            result = instagram.search_and_enrich(
+                "Acme", "2025-06-15", "2025-06-15", token="fake", ig_creators=["acme"],
+            )
+        captions.assert_called_once()
+        self.assertEqual([i["video_id"] for i in captions.call_args.args[0]], ["new", "unknown"])
+        self.assertEqual([i["video_id"] for i in result["items"]], ["new", "unknown"])
+
+    def test_all_stale_reels_skip_paid_transcripts(self):
+        with patch.object(instagram.http, "get", return_value={"reels": [
+            {"id": "old", "taken_at": "2025-06-14"},
+        ]}), patch.object(instagram, "fetch_captions", return_value={}) as captions:
+            result = instagram.search_and_enrich(
+                "Acme", "2025-06-15", "2025-06-15", token="fake", depth="quick",
+            )
+        captions.assert_not_called()
+        self.assertEqual(result["items"], [])
+
     def test_google_fallback_still_requires_a_date(self):
         with patch.object(instagram.http, "get", return_value={"reels": []}), patch.object(
             instagram, "_google_reel_fallback", return_value=[{"id": "unknown"}],

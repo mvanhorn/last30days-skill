@@ -786,16 +786,9 @@ def search_instagram(
         if (from_date <= item["date"] <= to_date if item["date"] else not used_google_fallback)
     ]
     out_of_range = len(items) - len(in_range)
-    if used_google_fallback:
-        items = in_range
-        if out_of_range:
-            _log(f"Filtered {out_of_range} Google reels outside date range")
-    elif in_range:
-        items = in_range
-        if out_of_range:
-            _log(f"Filtered {out_of_range} reels outside date range")
-    else:
-        _log(f"No reels within date range, keeping all {len(items)}")
+    items = in_range
+    if out_of_range:
+        _log(f"Filtered {out_of_range} reels outside date range")
 
     items.sort(key=lambda x: x.get("engagement", {}).get("views") or 0, reverse=True)
 
@@ -936,6 +929,8 @@ def search_and_enrich(
             raw_items = _user_reels(creator, token, deadline=deadline, cancel=cancel)
             parsed = _parse_items(raw_items, core_topic)
             for item in parsed:
+                if item["date"] and not from_date <= item["date"] <= to_date:
+                    continue
                 vid = item.get("video_id", "")
                 if vid and vid not in seen_ids:
                     seen_ids.add(vid)
