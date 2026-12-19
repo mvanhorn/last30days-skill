@@ -401,12 +401,15 @@ def keyless_search(
     deadline_monotonic: Optional[float] = None,
     cancel: Optional[threading.Event] = None,
     accept_result: Optional[Callable[[dict], bool]] = None,
+    filter_searxng_dates: bool = False,
 ) -> tuple[list[dict], dict]:
     """Run keyless web search; returns (items, artifact). Never raises.
 
     ``deadline_monotonic`` bounds every page fetch, and no further rung starts
     once it passes or ``cancel`` is set.
     ``accept_result`` filters each rung before deciding whether it served.
+    Grounding checks SearXNG publication dates before the cap. URL discovery
+    leaves ``filter_searxng_dates`` off because it dates the destination itself.
 
     ``freshness`` (``day``/``week``/``month``/``year``) asks each HTML rung for
     results from that recent period only. The artifact's ``keyless_rungs``
@@ -434,6 +437,13 @@ def keyless_search(
             return True
         return deadline_monotonic is not None and time.monotonic() >= deadline_monotonic
 
+    current = date_range[1] >= datetime.now(timezone.utc).date().isoformat()
+
+    def accept_dated_result(item: dict) -> bool:
+        published = item.get("date")
+        eligible = date_range[0] <= published <= date_range[1] if published else current
+        return eligible and (accept_result is None or accept_result(item))
+
     searxng_attempted = False
     searxng_state: Optional[str] = None
     with http.tee_failures() as run_failures:
@@ -444,7 +454,8 @@ def keyless_search(
                 searxng_attempted = True
                 searxng_outcome: dict[str, str] = {}
                 items = _search_searxng(
-                    query, count, searxng_url, accept_result=accept_result,
+                    query, count, searxng_url,
+                    accept_result=accept_dated_result if filter_searxng_dates else accept_result,
                     time_range=_searxng_time_range(date_range),
                     outcome=searxng_outcome, **bound,
                 )
@@ -469,7 +480,7 @@ def keyless_search(
             used = rung
             if items:
                 break
-    if date_range[1] >= datetime.now(timezone.utc).date().isoformat():
+    if current:
         for item in items:
             item["metadata"] = {"date_window_basis": "keyless_current"}
     artifact = {

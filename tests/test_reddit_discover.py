@@ -266,6 +266,17 @@ class TestSearxngConfigHandoff:
         assert floor.refs[0].title == "IQ3 quantization notes"
         assert floor.refs[0].provenance == {"web"}
 
+    def test_config_passes_searxng_first_without_unrelated_fields(self):
+        seen = []
+
+        def search(query, date_range, config, **kwargs):
+            seen.append(config)
+            return [_hit("https://www.reddit.com/r/LocalLLaMA/comments/1sx9abc/x/", "IQ3 thread")], {}
+
+        settings = {"LAST30DAYS_SEARXNG_URL": "https://sx.example", "LAST30DAYS_SEARXNG_FIRST": "1"}
+        reddit_discover.web_refs("IQ3 quantization", search=search, config={**settings, "other": "unused"})
+        assert seen == [settings]
+
     def test_config_passed_to_search_is_scoped_without_secrets(self):
         seen_configs = []
 

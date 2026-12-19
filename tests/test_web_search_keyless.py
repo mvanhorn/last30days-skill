@@ -6,7 +6,7 @@ from unittest import mock
 
 import pytest
 
-from lib import health, http, normalize, web_search_keyless
+from lib import grounding, health, http, normalize, web_search_keyless
 
 _DDG_HTML = """
 <div class="result">
@@ -94,6 +94,39 @@ class TestKeylessSearch:
         kept = normalize.normalize_source_items("grounding", items, *window)
         assert [item.url for item in kept] == ["https://sx.example/a"]
 
+    @pytest.mark.parametrize("historical", [True, False])
+    def test_grounding_filters_before_searxng_limit(self, historical):
+        end = _dt.date(2020, 3, 26) if historical else _dt.datetime.now(_dt.timezone.utc).date()
+        window = ((end - _dt.timedelta(days=2)).isoformat(), end.isoformat())
+        rows = [{"url": f"https://sx.example/{i}", "title": "Old", "publishedDate": "2010-01-01"}
+                for i in range(5)]
+        if historical:
+            rows.append({"url": "https://sx.example/undated", "title": "Undated"})
+        rows.append({"url": "https://sx.example/current", "title": "Current", "publishedDate": end.isoformat()})
+        cfg = {"LAST30DAYS_SEARXNG_URL": "https://sx.example", "LAST30DAYS_SEARXNG_FIRST": "1"}
+        with mock.patch.object(http, "get_text") as get_text, \
+             mock.patch.object(http, "get", return_value={"results": rows}):
+            items, artifact = grounding.web_search("topic", window, cfg, backend="keyless")
+        get_text.assert_not_called()
+        assert artifact["resultCount"] == 1
+        assert [item["id"] for item in items] == ["WK1"]
+        kept = normalize.normalize_source_items("grounding", items, *window)
+        assert [item.url for item in kept] == ["https://sx.example/current"]
+
+    def test_stale_only_searxng_falls_back_to_current_undated_html(self):
+        today = _dt.datetime.now(_dt.timezone.utc).date().isoformat()
+        payload = {"results": [{"url": "https://sx.example/old", "title": "Old", "publishedDate": "2010-01-01"}]}
+        cfg = {"LAST30DAYS_SEARXNG_URL": "https://sx.example", "LAST30DAYS_SEARXNG_FIRST": "1"}
+        with mock.patch.object(http, "get_text", return_value=_DDG_HTML), \
+             mock.patch.object(http, "get", return_value=payload) as get:
+            items, artifact = grounding.web_search("topic", (today, today), cfg, backend="keyless")
+        get.assert_called_once()
+        assert artifact["keyless_searxng"] == "empty"
+        assert artifact["keyless_backend"] == "ddg"
+        kept = normalize.normalize_source_items("grounding", items, today, today)
+        assert len(kept) == 2
+        assert all(item.date_confidence == "low" for item in kept)
+
     def test_searxng_first_current_hint_is_not_a_date_guarantee(self):
         today = _dt.datetime.now(_dt.timezone.utc).date()
         window = ((today - _dt.timedelta(days=2)).isoformat(), today.isoformat())
@@ -101,11 +134,13 @@ class TestKeylessSearch:
         cfg = {"LAST30DAYS_SEARXNG_URL": "https://sx.example", "LAST30DAYS_SEARXNG_FIRST": "yes"}
         with mock.patch.object(http, "get_text") as get_text, \
              mock.patch.object(http, "get", return_value=payload) as get:
-            items, artifact = web_search_keyless.keyless_search("site:reddit.com topic", window, cfg)
+            items, artifact = grounding.web_search("site:reddit.com topic", window, cfg, backend="keyless")
         get_text.assert_not_called()
         assert "time_range=month" in get.call_args[0][0]
         assert artifact["keyless_rungs"] == {}
         assert items[0]["metadata"] == {"date_window_basis": "keyless_current"}
+        kept = normalize.normalize_source_items("grounding", items, *window)
+        assert len(kept) == 1 and kept[0].date_confidence == "low"
 
     @pytest.mark.parametrize("html", [_DDG_HTML, None])
     def test_searxng_first_falls_back_only_once(self, html):

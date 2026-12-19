@@ -581,6 +581,8 @@ def _web_search_with(
         )
     elif backend == "keyless":
         keyless_kwargs: dict = {}
+        if config.get("LAST30DAYS_SEARXNG_URL"):
+            keyless_kwargs["filter_searxng_dates"] = True
         if effective_deadline is not None:
             keyless_kwargs["deadline_monotonic"] = effective_deadline
         if effective_cancel is not None:
