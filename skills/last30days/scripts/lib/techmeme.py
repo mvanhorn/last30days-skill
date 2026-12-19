@@ -134,7 +134,7 @@ def _build_search_args(
 ) -> List[str]:
     query = topic
     clause = _date_clause(from_date, to_date)
-    if clause and "date:" not in topic:
+    if clause and not any(token.startswith("date:") for token in topic.split()):
         query = f"{topic} {clause}"
     args = [CLI_BIN, "search", "--json"]
     if pages > 1:
