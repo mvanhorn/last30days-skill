@@ -171,7 +171,11 @@ def _get(path: str, params: Dict[str, Any], token: str, raw_token: Any,
             detail = f"{detail} {body[:300]}"
         safe = auth_safety.scrub_secrets(detail, (raw_token, token))
         return {"error": f"{type(exc).__name__}: {safe}"}
-    return data if isinstance(data, dict) else {"error": "non-object JSON response"}
+    if not isinstance(data, dict):
+        return {"error": "non-object JSON response"}
+    if data.get("error"):
+        return {"error": auth_safety.scrub_secrets(str(data["error"]), (raw_token, token))}
+    return data
 
 
 def _to_web_shape(post: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -238,7 +242,7 @@ def keyword_search(
     config: Dict[str, Any],
     deadline: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Recent then top keyword-search posts. {"posts": [...], "error"?: str}."""
+    """Return keyword posts and identify each failed search mode."""
     raw = (config or {}).get(USER_TOKEN_ENV)
     token, err = auth_safety.normalize_header_token(raw)
     if err:
@@ -261,15 +265,15 @@ def keyword_search(
             params["until"] = until
         data = _get("keyword_search", params, token, raw, deadline)
         if data.get("error"):
-            errors.append(str(data["error"]))
+            errors.append(f"{search_type}: {data['error']}")
             continue
         for post in data.get("data") or []:
             shaped = _to_web_shape(post)
             if shaped:
                 posts.append(shaped)
     out: Dict[str, Any] = {"posts": posts}
-    if errors and not posts:
-        out["error"] = errors[0]
+    if errors:
+        out["error"] = "; ".join(errors)
     _log(f"keyword_search '{query}': {len(posts)} posts")
     return out
 
@@ -320,6 +324,7 @@ def matching_trend(
     if posts_data.get("error"):
         # Posts need advanced Trending Topics access; the trend still counts.
         _log("trend posts unavailable (needs advanced Trending Topics access)")
+        return {"trend": trend, "posts": [], "partial_error": f"Trend posts: {posts_data['error']}"}
     else:
         for post in posts_data.get("data") or []:
             shaped = _to_web_shape(post)
@@ -729,8 +734,8 @@ def search_threads(
     """Use ScrapeCreators if configured, otherwise browser and official API.
 
     Returns:
-        Dict with 'items' list, optional 'error', and 'trend' when the topic
-        matches a Threads trending topic (THREADS_APP_TOKEN).
+        Dict with 'items', 'error' on failure, 'partial_error' when posts
+        survive a failure, and 'trend' on a trending topic match.
     """
     config = config or {}
     if token is not None or config.get("SCRAPECREATORS_API_KEY"):
@@ -776,7 +781,7 @@ def search_threads(
             data = _run_helper(cmd, cfg, config)
             posts = data.get("posts") or []
             browser_posts = posts if isinstance(posts, list) else []
-            if data.get("error") and not browser_posts:
+            if data.get("error"):
                 _log(f"Browser error: {data['error']}")
                 errors.append(str(data["error"]))
         api_out = api_future.result() if api_future is not None else {}
@@ -793,6 +798,9 @@ def search_threads(
         api_posts.extend(trending.get("posts") or [])
         if trending.get("error"):
             _log(f"Trending topics error: {trending['error']}")
+            errors.append(f"Trending topics: {trending['error']}")
+        if trending.get("partial_error"):
+            errors.append(trending["partial_error"])
 
     raw_items = _merge_posts(browser_posts, api_posts)
     if not raw_items:
@@ -821,6 +829,8 @@ def search_threads(
     items = items[:cfg["results"]]
     _log(f"Found {len(items)} Threads posts")
     out = {"items": items}
+    if errors:
+        out["partial_error" if items else "error"] = "; ".join(errors)
     if trend:
         out["trend"] = trend
     return out
