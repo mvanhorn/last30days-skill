@@ -6,7 +6,7 @@ import urllib.parse
 
 import pytest
 
-from lib import devto, normalize, pipeline
+from lib import devto, fetch_memo, normalize, pipeline
 
 
 TODAY = datetime.date(2026, 10, 11)
@@ -15,13 +15,6 @@ TODAY = datetime.date(2026, 10, 11)
 @pytest.fixture(autouse=True)
 def _fixed_today(monkeypatch):
     monkeypatch.setattr(devto, "_today", lambda: TODAY)
-
-
-@pytest.fixture(autouse=True)
-def _fresh_cache():
-    devto.clear_cache()
-    yield
-    devto.clear_cache()
 
 
 def _article(article_id, title, *, tags=("ai",), published="2026-10-05T12:00:00Z", reactions=5, comments=2):
@@ -294,11 +287,30 @@ def test_partial_failure_keeps_results_and_total_failure_reports_error(monkeypat
     assert [a["id"] for a in partial["articles"]] == [1]
     assert "error" not in partial
 
-    devto.clear_cache()
+    fetch_memo.reset()
     _install(monkeypatch, FakeApi(fail={"tag", "search"}))
     failed = devto.search_devto("rust async", "2026-09-11", "2026-10-11", tags=["rust"])
     assert failed["articles"] == []
     assert "tag feed down" in failed["error"] and "search down" in failed["error"]
+
+
+def test_separate_runs_refresh_articles_and_comments(monkeypatch):
+    api = _install(monkeypatch, FakeApi())
+
+    def search():
+        return devto.search_devto("rust", "2026-09-11", "2026-10-11", tags=["rust"], search_query="")
+
+    with fetch_memo.run_scope():
+        assert search()["articles"] == []
+        assert devto._fetch_comments("1") == []
+        api.tags["rust"] = [_article(1, "Rust", tags=("rust",))]
+        api.comments["1"] = [{"body_html": "Updated"}]
+        with fetch_memo.run_scope():
+            assert [a["id"] for a in search()["articles"]] == [1]
+            assert devto._fetch_comments("1")[0]["text"] == "Updated"
+        assert search()["articles"] == []
+        assert devto._fetch_comments("1") == []
+    assert len(api.calls) == 6
 
 
 def test_identical_requests_are_fetched_once(monkeypatch):
