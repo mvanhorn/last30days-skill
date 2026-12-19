@@ -800,7 +800,7 @@ def _dedupe_matches(matches: list[LibrarySearchMatch]) -> list[LibrarySearchMatc
             match.published_date,
             match.headline.casefold(),
             match.source_kind,
-            match.source_path,
+            match.url if match.source_kind == "store" else match.source_path,
         )
         if key not in seen:
             seen.add(key)
