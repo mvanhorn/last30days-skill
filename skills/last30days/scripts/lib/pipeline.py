@@ -4990,11 +4990,14 @@ def _finalize_items_by_source(
             for item in items:
                 item.metadata = reddit_enrich.comments_through(item.metadata, to_date)
         if source == "devto" and items and not mock:
+            cutoff = dates.historical_cutoff(to_date)
+            if cutoff:
+                enrichment_request["comment_cutoff"] = cutoff
             matched, replayed = http.fixture_source_replay(enrichment_request)
             if matched:
                 items = _merge_replayed_enrichment(items, replayed)
             elif time.monotonic() < finalization_deadline:
-                devto.enrich_source_items(items, deadline=finalization_deadline)
+                devto.enrich_source_items(items, deadline=finalization_deadline, cutoff=cutoff)
                 http.fixture_source_record(enrichment_request, schema.to_dict(items))
             else:
                 http.fixture_source_record(enrichment_request, [])
