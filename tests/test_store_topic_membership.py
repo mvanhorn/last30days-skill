@@ -81,6 +81,23 @@ def _create_legacy_findings(path):
     return old
 
 
+def test_delta_distinguishes_unrecorded_legacy_sightings_from_empty_runs(tmp_path):
+    path = tmp_path / "legacy.db"
+    _create_legacy_findings(path)
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE research_runs SET findings_new=2 WHERE id=1")
+    with store.scoped_db(path):
+        store.init_db()
+        first = store.record_run(1)
+        store.store_findings(first, 1, [{"source": "reddit", "source_url": "https://example.test/legacy/1"}])
+        assert store.compute_topic_delta(1)["status"] == "insufficient_history"
+        empty = store.record_run(1)
+        store.store_findings(empty, 1, [])
+        delta = store.compute_topic_delta(1)
+        assert delta["status"] == "ok"
+        assert delta["dropped"] == 1
+
+
 @pytest.mark.parametrize("resighted_before_upgrade", [False, True])
 def test_backfill_preserves_legacy_date_when_same_topic_resights(tmp_path, resighted_before_upgrade):
     path = tmp_path / "legacy.db"
