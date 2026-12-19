@@ -16,6 +16,27 @@ def clear_telegram_page_cap(monkeypatch):
     monkeypatch.delenv("TELEGRAM_MAX_PAGES", raising=False)
 
 
+def test_telegram_channels_from_file_respect_environment_and_opt_in(tmp_path, monkeypatch):
+    from lib import env
+
+    settings = tmp_path / ".env"
+    settings.write_text("SCRAPECREATORS_API_KEY=dummy-key\nTELEGRAM_SOURCES=alpha_channel\n")
+    settings.chmod(0o600)
+    monkeypatch.setattr(env, "CONFIG_FILE", settings)
+    monkeypatch.delenv("TELEGRAM_SOURCES", raising=False)
+    monkeypatch.delenv("INCLUDE_SOURCES", raising=False)
+    monkeypatch.delenv("EXCLUDE_SOURCES", raising=False)
+    policy = env.ConfigLoadPolicy(load_secret_stores=False)
+    config = env.get_config(policy)
+    assert telegram._get_channel_sources(config) == ["alpha_channel"]
+    assert "telegram" not in pipeline.available_sources(config)
+    monkeypatch.setenv("TELEGRAM_SOURCES", "beta_channel")
+    monkeypatch.setenv("INCLUDE_SOURCES", "telegram")
+    config = env.get_config(policy)
+    assert telegram._get_channel_sources(config) == ["beta_channel"]
+    assert "telegram" in pipeline.available_sources(config)
+
+
 # ---- handle parsing ----
 
 @pytest.mark.parametrize("raw,expected", [
