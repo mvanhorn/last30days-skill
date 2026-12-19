@@ -208,6 +208,19 @@ python3 skills/last30days/scripts/last30days.py "MCP servers" \
 
 ### Source requirements
 
+**Missing Instagram counts.** The keyless extractor can return a post without
+like or comment counts. Missing counts remain unknown. To supplement them,
+set `LAST30DAYS_INSTAGRAM_METRICS=tensorust` in the process environment.
+This also applies to scheduled watchlist runs inheriting that environment.
+Leave it unset to disable external metric lookups.
+
+When enabled, each Instagram extraction batch can send one canonical public
+post URL to Tensorust's free API. The request excludes search terms,
+captions, cookies and API keys. Existing counts, explicit nulls and views
+are left alone. Public visibility and rate limits can prevent a lookup.
+For comparing several profiles, the [interactive post tool](https://tools.tensorust.com/instagram-posts?channel=workflow)
+offers a separate paid comparison. The integration never uses a paid pass.
+
 For a request such as `/last30days What photos and carousels did @example share on Instagram this month?`, the host can pass `--ig-creators=example --ig-creator-feed`. The Instagram lane reads one recent feed page per named account with a direct `SCRAPECREATORS_API_KEY`. It keeps posts dated within the requested window, so older posts beyond the first page can be missed. Video transcripts and opt-in comments use separate requests.
 
 The source table covers the engine's research sources and optional comment or transcription layers. Availability depends on the keys, tools, and opt-ins below; listing a source does not enable it. Ask `/last30days` to include a source, or use the engine flags for scripting and development.
