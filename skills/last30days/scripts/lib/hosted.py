@@ -236,6 +236,18 @@ def _handle_clarify(resp: dict) -> int:
     question = resp.get("question") or "The API needs a clarification before searching."
     options = resp.get("options") or []
     queries = _angle_queries(resp)
+    if os.environ.get("LAST30DAYS_MCP_CLARIFY") == "1":
+        choices = []
+        for index, query in queries.items():
+            label = options[index - 1] if isinstance(options, list) and index <= len(options) else query
+            choices.append({"label": label if isinstance(label, str) else query, "clarify_angle": query})
+        print(json.dumps({
+            "status": "needs_clarification",
+            "question": str(question),
+            "options": choices,
+            "clarify_broadly": True,
+        }))
+        return EXIT_CLARIFY
     _err(f"Clarification needed before this search runs: {question}")
     for index, option in enumerate(options, 1):
         label = option if isinstance(option, str) else json.dumps(option)
