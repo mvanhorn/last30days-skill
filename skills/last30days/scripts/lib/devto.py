@@ -26,14 +26,13 @@ from __future__ import annotations
 import datetime
 import html
 import re
-import threading
 import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeout
 from typing import Any
 
-from . import dates, http, log
+from . import dates, fetch_memo, http, log
 from .relevance import token_overlap_relevance
 
 ARTICLES_URL = "https://dev.to/api/articles"
@@ -99,36 +98,26 @@ def _window_days(from_date: str | None, to_date: str | None) -> int:
         return 30
 
 
-_RESPONSE_CACHE: dict[str, list[dict[str, Any]]] = {}
-_URL_LOCKS: dict[str, threading.Lock] = {}
-_LOCKS_GUARD = threading.Lock()
-
-
-def clear_cache() -> None:
-    with _LOCKS_GUARD:
-        _RESPONSE_CACHE.clear()
-        _URL_LOCKS.clear()
-
-
 def _get_list(
     url: str, headers: dict[str, str] | None = None, deadline: float | None = None,
 ) -> list[dict[str, Any]]:
-    with _LOCKS_GUARD:
-        lock = _URL_LOCKS.setdefault(url, threading.Lock())
-    with lock:
-        if url not in _RESPONSE_CACHE:
-            data = http.request(
-                "GET", url, headers=headers, timeout=15, retries=2,
-                deadline_monotonic=min(
-                    time.monotonic() + REQUEST_DEADLINE_SECONDS,
-                    deadline if deadline is not None else float("inf"),
-                ),
-                owned_get=True,
-            )
-            if not isinstance(data, list):
-                raise ValueError(f"unexpected dev.to response shape: {type(data).__name__}")
-            _RESPONSE_CACHE[url] = [row for row in data if isinstance(row, dict)]
-        return [dict(row) for row in _RESPONSE_CACHE[url]]
+    end = time.monotonic() + REQUEST_DEADLINE_SECONDS
+    if deadline is not None:
+        end = min(end, deadline)
+
+    def fetch() -> list[dict[str, Any]]:
+        data = http.request(
+            "GET", url, headers=headers, timeout=15, retries=2,
+            deadline_monotonic=end, owned_get=True,
+        )
+        if not isinstance(data, list):
+            raise ValueError(f"unexpected dev.to response shape: {type(data).__name__}")
+        return [row for row in data if isinstance(row, dict)]
+
+    return fetch_memo.fetch_once(
+        ("devto", url, tuple(sorted((headers or {}).items()))), fetch,
+        timeout=max(0.0, end - time.monotonic()),
+    )
 
 
 def _published(article: dict[str, Any]) -> str:
