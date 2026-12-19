@@ -86,9 +86,19 @@ def test_rejected_override_is_not_reported_as_active(monkeypatch):
 
 
 @pytest.mark.parametrize(
+    "host",
+    ["host.docker.internal.evil.example", "gateway.docker.internal.evil.example"],
+)
+def test_docker_host_gateway_aliases_require_exact_host(host):
+    assert not providers._is_loopback(host)
+
+
+@pytest.mark.parametrize(
     "value",
     [
         "http://localhost:4000/v1",
+        "http://host.docker.internal:4000/v1",
+        "http://gateway.docker.internal:4000/v1",
         "http://127.0.0.1:4000/v1",
         "http://127.0.0.2:4000/v1",
         "http://[::1]:4000/v1",
