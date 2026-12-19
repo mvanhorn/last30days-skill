@@ -497,6 +497,7 @@ def _search_pages(
     data: List[Dict[str, Any]] = []
     users: Dict[str, Dict[str, Any]] = {}
     truncated = False
+    page_error = None
     page_params = dict(params)
     page_params["max_results"] = _page_size(count)
     max_pages = max(1, -(-count // MIN_PAGE_RESULTS))
@@ -513,11 +514,15 @@ def _search_pages(
         try:
             response = _get(token, url, dict(page_params), deadline, **({"cancel": cancel} if cancel is not None else {}))
         except _XApiFailure as exc:
-            if data and str(exc) == ERR_TIMED_OUT:
+            if not data:
+                raise
+            if str(exc) == ERR_TIMED_OUT:
                 _log(f"search deadline reached mid-walk; keeping {len(data)} posts")
                 truncated = True
-                break
-            raise
+            else:
+                page_error = str(exc)
+                _log(f"pagination stopped; keeping {len(data)} posts: {page_error}")
+            break
         page = response.get("data") or []
         if isinstance(page, list):
             data.extend(t for t in page if isinstance(t, dict))
@@ -532,6 +537,7 @@ def _search_pages(
         "data": data[:count],
         "includes": {"users": list(users.values())},
         "truncated": truncated,
+        "page_error": page_error,
     }
 
 
@@ -636,9 +642,11 @@ def _run_search_with_status(
         warnings.append(DEADLINE_DETAIL)
     items = parse_v2_response(response, topic, (from_date, to_date), id_prefix=id_prefix)
     result: Dict[str, Any] = {"items": items}
+    if response.get("page_error"):
+        result["error"] = response["page_error"]
     if warnings:
         result["warning"] = "; ".join(warnings)
-    return result, bool(items or warnings)
+    return result, bool(items or warnings or result.get("error"))
 
 
 def search_x(
