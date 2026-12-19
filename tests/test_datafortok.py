@@ -182,6 +182,31 @@ def test_unusable_reply_falls_back_for_just_that_url(bad, fallback):
     fallback.assert_called_once_with("tiktok", [URL_A], None, None)
 
 
+@pytest.mark.parametrize(("field", "value"), [
+    ("plays", "1200"),
+    ("likes", True),
+    ("comments", float("inf")),
+    ("shares", -1),
+    ("durationSeconds", float("nan")),
+])
+def test_invalid_metrics_fall_back_before_search_sort(field, value, fallback, monkeypatch):
+    def post(url, body, **kwargs):
+        result = _result(body["url"].rsplit("/", 1)[-1])
+        if body["url"] == URL_A:
+            target = result if field == "durationSeconds" else result["stats"]
+            target[field] = value
+        return _job([result])
+
+    monkeypatch.setattr(shortform_oss, "discover_urls", lambda *a, **kw: ([URL_A, URL_B], "mock"))
+    monkeypatch.setattr(shortform_oss, "creator_urls", lambda *a, **kw: [])
+    monkeypatch.setattr(http, "post", post)
+    result = shortform_oss.search(
+        "tiktok", "new thing", "2025-01-01", "2026-12-31", "quick", {"DATAFORTOK_API_KEY": KEY},
+    )
+    assert [item["url"] for item in result["items"]] == [URL_B]
+    fallback.assert_called_once_with("tiktok", [URL_A], None, None)
+
+
 def test_reserve_time_for_ytdlp(fallback):
     now = time.monotonic()
     with mock.patch.object(http, "post", side_effect=http.DeadlineExceeded()) as post:

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import json
+import math
 import os
 import re
 import threading
@@ -673,7 +674,18 @@ def dft_to_ytdlp_shape(result: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if not video_id:
         return None
     author = result.get("author") if isinstance(result.get("author"), dict) else {}
-    stats = result.get("stats") if isinstance(result.get("stats"), dict) else {}
+    stats = result.get("stats")
+    if stats is None:
+        stats = {}
+    if not isinstance(stats, dict):
+        return None
+    metrics = (stats.get("plays"), stats.get("likes"), stats.get("comments"),
+               stats.get("shares"), result.get("durationSeconds"))
+    for value in metrics:
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, (float, int)) or value < 0 or not math.isfinite(value):
+            return None
     created = dates.parse_date(str(result.get("createdAt") or ""))
     return {
         "id": video_id,
