@@ -647,3 +647,20 @@ def test_preflight_without_templates_keeps_the_ready_shape():
     assert preflight["status"] == "ready"
     assert preflight["action_items"] == []
     assert "Unsubstituted config template" not in permission_preflight.render_text(preflight)
+
+
+def test_preflight_reports_action_needed_for_unsubstituted_placeholder_from_get_config(
+    monkeypatch, tmp_path,
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(env, "CONFIG_FILE", None)
+    monkeypatch.setenv("GEMINI_API_KEY", "${user_config.gemini_api_key}")
+
+    with mock.patch.object(env, "_load_keychain", return_value={}), \
+         mock.patch.object(env, "_load_pass", return_value={}):
+        config = env.get_config(policy=env.ConfigLoadPolicy(browser_cookies="plan_only"))
+
+    assert not config.get("GEMINI_API_KEY")
+    preflight = permission_preflight.build(config, _diag())
+    assert preflight["status"] == "action_needed"
+    assert any("GEMINI_API_KEY" in item for item in preflight["action_items"])

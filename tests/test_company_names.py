@@ -20,10 +20,6 @@ from lib.company_names import (  # noqa: E402
 FIXTURE = ROOT / "tests" / "fixtures" / "ppubs_lists.json"
 
 
-def test_three_values():
-    assert (CONFIRMED, NAME_MATCHED, NEITHER) == ("confirmed", "name-matched", "neither")
-
-
 @pytest.mark.parametrize(
     "raw, key",
     [
@@ -41,6 +37,39 @@ def test_three_values():
 )
 def test_name_key(raw, key):
     assert name_key(raw) == key
+
+
+@pytest.mark.parametrize(
+    "raw, key",
+    [
+        ("The Boeing Company", "boeing"),
+        ("The OpenAI, Inc.", "openai"),
+        ("THE Trade Desk, Inc.", "trade desk"),
+        ("Save the Children, Inc.", "save the children"),
+        ("Theater Group LLC", "theater group"),
+        ("The, Inc.", "the"),
+        ("The", "the"),
+    ],
+)
+def test_name_key_drops_only_a_leading_whole_word_the(raw, key):
+    assert name_key(raw) == key
+
+
+@pytest.mark.parametrize(
+    "applicant, company",
+    [
+        ("The Boeing Company", "Boeing"),
+        ("OpenAI, Inc.", "The OpenAI, Inc."),
+        ("The OpenAI, Inc.", "OpenAI, Inc."),
+        ("The Trade Desk, Inc.", "Trade Desk"),
+    ],
+)
+def test_a_leading_the_does_not_prevent_a_company_match(applicant, company):
+    assert classify_applicant(applicant, company) == CONFIRMED
+
+
+def test_an_internal_the_still_separates_names():
+    assert classify_applicant("Save the Children", "Save Children") == NEITHER
 
 
 @pytest.mark.parametrize("applicant", ["Apple Inc.", "APPLE INC.", "Apple, Inc."])
@@ -95,6 +124,8 @@ CASES = [
     ("Acme Licensing LLC", "Acme", [], NAME_MATCHED),
     ("Acme Property Group", "Acme", [], NAME_MATCHED),
     ("Acme Mix LLC", "Acme", [], NAME_MATCHED),
+    ("Acme Mix Inc.", "Acme", [], NAME_MATCHED),
+    ("Acme Civil LLC", "Acme", [], NAME_MATCHED),
     ("Group Acme", "Acme", [], NEITHER),
 ]
 
@@ -173,3 +204,8 @@ def test_real_data_confirmed_is_the_key_or_a_structure_extension(company):
 def test_real_data_keeps_name_matched_names(company):
     kinds = [classify_applicant(name, company) for name in _names_for(company)]
     assert NAME_MATCHED in kinds
+
+
+def test_name_key_folds_diacritics():
+    assert name_key("ŌURA") == name_key("Oura")
+    assert name_key("Société Générale") == "societe generale"

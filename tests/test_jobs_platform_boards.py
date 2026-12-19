@@ -13,6 +13,7 @@ from __future__ import annotations
 import copy
 import json
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
 import pytest
@@ -199,12 +200,14 @@ def test_an_ibm_search_page_parses_to_rows():
 # --- the paged read -------------------------------------------------------------
 
 
-def _pages(total, page_size, *, fail_at=None):
+def _pages(total, page_size, *, fail_at=None, on_request=None):
     asked = []
 
     def page(offset):
         def call(_deadline):
             asked.append(offset)
+            if on_request:
+                on_request(offset)
             if fail_at is not None and offset == fail_at:
                 raise http.HTTPError("HTTP 429", status_code=429)
             rows = [
@@ -240,6 +243,46 @@ def test_no_page_after_a_failed_one_is_kept_and_the_earlier_pages_all_are():
     assert info["board_cut_short"]
     # Paging stops after the failed page: at most the pages already in flight.
     assert max(asked) <= 1000 + 4 * 100
+
+
+def test_a_slow_failure_bounds_read_ahead_and_keeps_earlier_pages():
+    next_page = Event()
+    overshoot = Event()
+
+    def on_request(offset):
+        if offset == 200:
+            assert next_page.wait(5)
+            assert not overshoot.wait(0.1)
+        elif offset == 300:
+            next_page.set()
+        elif offset > 300:
+            overshoot.set()
+
+    asked, page, parse = _pages(2000, 100, fail_at=200, on_request=on_request)
+    items, info = jobs._read_newest_first(
+        page, parse, page_size=100, row_ceiling=7000, window_start=None,
+        deadline=jobs.time.monotonic() + 30, workers=2,
+    )
+    assert sorted(asked) == [0, 100, 200, 300]
+    assert [row["id"] for row in items] == [f"r{n}" for n in range(200)]
+    assert info["board_cut_short"]
+
+
+def test_an_unexpected_parser_error_stops_later_pages():
+    asked, page, parse = _pages(2000, 100)
+
+    def failing_parser(payload):
+        rows, total = parse(payload)
+        if rows[0]["id"] == "r200":
+            raise ValueError("unexpected parser error")
+        return rows, total
+
+    with pytest.raises(ValueError, match="unexpected parser error"):
+        jobs._read_newest_first(
+            page, failing_parser, page_size=100, row_ceiling=7000, window_start=None,
+            deadline=jobs.time.monotonic() + 30, workers=2,
+        )
+    assert max(asked) <= 300
 
 
 def test_a_board_that_serves_fewer_rows_a_page_than_asked_is_read_in_part():
@@ -1004,23 +1047,14 @@ def test_a_kula_board_that_times_out_raises_the_timeout_not_a_shape_error():
 
 
 def test_an_unexpected_error_on_one_page_stops_the_later_pages_too():
-    asked, page, parse = _pages(2000, 100)
-    base = page
-
     def failing(offset):
-        call = base(offset)
+        if offset == 1000:
+            raise ValueError("unexpected page error")
 
-        def wrapped(deadline):
-            if offset == 1000:
-                asked.append(offset)
-                raise ValueError("unexpected page error")
-            return call(deadline)
-        return wrapped
-
-    with pytest.raises(ValueError):
+    asked, page, parse = _pages(2000, 100, on_request=failing)
+    with pytest.raises(ValueError, match="unexpected page error"):
         jobs._read_newest_first(
-            failing, parse, page_size=100, row_ceiling=7000, window_start=None,
+            page, parse, page_size=100, row_ceiling=7000, window_start=None,
             deadline=jobs.time.monotonic() + 30, workers=4,
         )
-    # Paging stops after the failed page: at most the pages already in flight, as for an HTTP failure.
-    assert max(asked) <= 1000 + 4 * 100
+    assert max(asked) <= 1000 + 3 * 100

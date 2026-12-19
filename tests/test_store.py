@@ -1133,11 +1133,11 @@ def test_cost_migration_preserves_known_spend_and_marks_legacy_zero_unknown(tmp_
     store.init_db()
     store.init_db()
     assert store.get_daily_cost() == 1.25
-    assert store.get_daily_unknown_cost_runs() == 1
+    assert store.get_daily_usage()[1] == 1
     assert store.remove_topic("Legacy")
     assert store.get_latest_completed_runs(topic["id"]) == []
     assert store.get_daily_cost() == 1.25
-    assert store.get_daily_unknown_cost_runs() == 1
+    assert store.get_daily_usage()[1] == 1
 
 
 def test_record_discovery_surfacing_inserts_fresh_row(temp_db):

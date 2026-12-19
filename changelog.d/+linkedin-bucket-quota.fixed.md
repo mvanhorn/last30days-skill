@@ -1,1 +1,0 @@
-- Reserve result slots for the covering LinkedIn search window even when the first page fills the narrow window’s quota.

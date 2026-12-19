@@ -531,8 +531,6 @@ def resolve_runtime(config: dict[str, Any], depth: str) -> tuple[schema.Provider
     xai_key = config.get("XAI_API_KEY")
 
     if provider_name == "auto":
-        # An xAI lane served by the API-key proxy ranks after every provider
-        # the user holds a key for.
         xai_proxied = xai_key == proxy.SENTINEL
         if google_key:
             provider_name = "gemini"
@@ -657,9 +655,6 @@ def extract_json(text: str) -> dict[str, Any]:
         if not match:
             raise
         value = json.loads(match.group(0))
-    # Valid JSON is not always an object (Gemini's JSON mode allows a
-    # top-level array). Callers read it with .get(), so a list, null, or
-    # number must fail here, where their ValueError fallback catches it.
     if not isinstance(value, dict):
         raise ValueError(f"Expected a JSON object, got {type(value).__name__}")
     return value

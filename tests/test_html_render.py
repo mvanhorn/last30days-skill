@@ -263,6 +263,31 @@ class HtmlRenderBehaviorTests(unittest.TestCase):
         for tag in ("<a ", "<em>", "<table", "<script>"):
             self.assertNotIn(tag, rendered)
 
+    def test_reopened_ordered_lists_keep_numbering(self):
+        for separator in ("\n\n", "\n   - detail\n"):
+            with self.subTest(separator=separator):
+                md = separator.join(("1. First", "2. Second", "3. Third"))
+                rendered = html_render._markdown_to_html(md)
+                self.assertIn("<ol>\n<li>First</li>", rendered)
+                self.assertIn('<ol start="2">\n<li>Second</li>', rendered)
+                self.assertIn('<ol start="3">\n<li>Third</li>', rendered)
+
+    def test_escaped_ordered_marker_keeps_numbering(self):
+        rendered = html_render._markdown_to_html("1\\. First\n\n2\\. Second")
+        self.assertIn('<ol start="2">\n<li>Second</li>', rendered)
+
+    def test_ordered_list_start_normalization_and_length_limit(self):
+        for digits, tag in (
+            ("0", '<ol start="0">'),
+            ("٠٠٧", '<ol start="7">'),
+            ("9" * 9, '<ol start="999999999">'),
+            ("9" * 10, "<ol>"),
+            ("9" * 5000, "<ol>"),
+        ):
+            with self.subTest(length=len(digits)):
+                rendered = html_render._markdown_to_html(f"{digits}. item")
+                self.assertEqual(rendered, f"{tag}\n<li>item</li>\n</ol>")
+
     def test_list_free_markers_inside_code_are_left_alone(self):
         rendered = html_render._markdown_to_html("```\n• keep\n1\\. keep\n```")
         self.assertIn("• keep", rendered)
@@ -287,7 +312,7 @@ class HtmlRenderBehaviorTests(unittest.TestCase):
             "└─ 🌐 Web: 1 result\n"
             "<!-- END PASS-THROUGH FOOTER -->"
         )
-        body = html_render._wrap_engine_footer(html_render._markdown_to_html(md))
+        body = html_render._markdown_to_html(md)
         self.assertIn('<div class="engine-footer"><pre>✅ All agents reported back!', body)
         self.assertIn("├─ 🔵 X: 2 posts", body)
         self.assertIn("└─ 🌐 Web: 1 result", body)
@@ -302,7 +327,7 @@ class HtmlRenderBehaviorTests(unittest.TestCase):
             "---\n"
             "```"
         )
-        body = html_render._wrap_engine_footer(html_render._markdown_to_html(md))
+        body = html_render._markdown_to_html(md)
         self.assertIn('<div class="engine-footer"><pre>---\n✅ All agents reported back!', body)
         self.assertIn("├─ 🔵 X: 2 posts", body)
         self.assertIn("└─ 🌐 Web: 1 result", body)
@@ -326,6 +351,14 @@ class HtmlRenderBehaviorTests(unittest.TestCase):
         rendered = html_render.render_html(_report("AI agent frameworks", []))
         self.assertIn("topic: AI agent frameworks", rendered)
         self.assertIn("/last30days AI agent frameworks", rendered)
+        self.assertIn('href="https://github.com/mvanhorn/last30days-skill"', rendered)
+        # Ensure publishable digit scrubbing leaves the static attribution link intact
+        # while still scrubbing long social post IDs in body content.
+        scrubbed = html_render.scrub_publishable_digit_runs(
+            rendered + '<a href="https://x.com/user/status/1234567890123456789">post</a>'
+        )
+        self.assertIn('href="https://github.com/mvanhorn/last30days-skill"', scrubbed)
+        self.assertNotIn("1234567890123456789", scrubbed)
 
     def test_parseability(self):
         _assert_parses(self, html_render.render_html(_report("parse me", ["One"])))
@@ -395,7 +428,6 @@ class HtmlRenderBehaviorTests(unittest.TestCase):
         """
         md = "intro\n\n<!-- META: <img src=x onerror=alert(1)> -->\n\nmore"
         body = html_render._markdown_to_html(md)
-        body = html_render._wrap_engine_footer(body)
         body = html_render._promote_meta_marker(body)
         self.assertNotIn("<img", body)
         self.assertIn("&lt;img src=x onerror=alert(1)&gt;", body)

@@ -207,6 +207,17 @@ def _no_reddit_kept_thread_comments():
 
 
 @pytest.fixture(autouse=True)
+def _treg_calls_are_paid(monkeypatch):
+    """treg tries ``<route>:free`` before the paid call on its free routes,
+    which would add a request to every recorded treg exchange. Default to the
+    paid call alone; the free calls' own tests in ``test_treg.py`` open the
+    routes again."""
+    from lib import treg
+
+    monkeypatch.setattr(treg, "FREE_ROUTES", frozenset())
+
+
+@pytest.fixture(autouse=True)
 def _no_company_lookup_network(monkeypatch):
     """The company lookup needs no key and runs for every company-shaped topic,
     so any in-process engine run would reach Wikidata. Default its HTTP seam to

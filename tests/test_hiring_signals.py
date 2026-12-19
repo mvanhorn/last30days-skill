@@ -65,6 +65,23 @@ class HiringSignalsTests(unittest.TestCase):
         self.assertEqual("startup", summary["company_size_tier"])
         self.assertTrue(summary["include"])
 
+    def test_mega_cap_brand_names_in_job_description_do_not_make_startup_mega_cap(self):
+        items = [
+            job(
+                "Founding Enterprise Solutions Engineer",
+                "Trusted by Microsoft and Google for SSO, SOC 2, and enterprise procurement.",
+                "Sales",
+            ),
+            job(
+                "Security Platform Engineer",
+                "Build enterprise security and audit workflows trusted by Microsoft and Google.",
+                "Engineering",
+            ),
+        ]
+        summary = hiring_signals.analyze(items, explicit=False, topic="Listen Labs")
+        self.assertEqual("startup", summary["company_size_tier"])
+        self.assertTrue(summary["include"])
+
     def test_explicit_mode_keeps_low_confidence_signal(self):
         items = [job("Customer Success Manager", "support enterprise customers", "Success")]
         summary = hiring_signals.analyze(items, explicit=True, topic="Acme")
@@ -215,6 +232,17 @@ class BoilerplateThemeTests(unittest.TestCase):
         self.assertEqual({"infrastructure and reliability"},
                          themes_of(themed, "Data Center Program Manager") & KEYWORD_THEMES)
         self.assertEqual({"data and analytics"}, themes_of(themed, "Data Analyst") & KEYWORD_THEMES)
+
+    def test_hyphenated_departments_theme_like_spaced_ones(self):
+        themed = hiring_signals._theme_items([
+            job("Engineer", "Engineer\nBuild things.", "Machine-Learning"),
+            job("Technician", "Technician\nMaintain racks.", "Data-Center"),
+        ])
+        self.assertEqual({"ai and machine learning"},
+                         themes_of(themed, "Engineer") & KEYWORD_THEMES)
+        data_center = themes_of(themed, "Technician") & KEYWORD_THEMES
+        self.assertEqual({"infrastructure and reliability"}, data_center)
+        self.assertNotIn("data and analytics", themes_of(themed, "Technician"))
 
 
 class DistinctEvidenceTests(unittest.TestCase):

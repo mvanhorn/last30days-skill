@@ -40,34 +40,19 @@ _HASHTAG_RE = re.compile(r"#(\w+)")
 
 _DEPTH_URLS = {"quick": 8, "default": 12, "deep": 20}
 _ENRICH_TIMEOUT = 180
-# Extraction runs one yt-dlp per post (this many at a time), so a stalled
-# post loses only itself.
 _ENRICH_BATCH = 1
 _ENRICH_WORKERS = 4
 
-# TikTok creator expansion: (creators listed, videos listed per creator).
 _DEPTH_CREATORS = {"quick": (3, 5), "default": (5, 8), "deep": (8, 12)}
-# A creator listing reads this many times the kept count, then keeps the most viewed.
 _CREATOR_LIST_FACTOR = 3
 
-# Discovery freshness. LAST30DAYS_SHORTFORM_FRESHNESS (env or config):
-#   "on" (default) asks every backend for recent results,
-#   "off" sends the unfiltered requests,
-#   a comma list (e.g. "serper,exa") turns it on for those backends only.
-# Backends: serper (tbs=qdr:m), brave (freshness=pm), exa (startPublishedDate
-# = window start), searxng (time_range=month), and pinned parallel and
-# parallel-mcp (window start). Brave cards often lack
-# page_age, so each switch exists to A/B the recall cost per backend.
 FRESHNESS_ENV = "LAST30DAYS_SHORTFORM_FRESHNESS"
 
-# TikTok creator expansion. LAST30DAYS_SHORTFORM_CREATOR_EXPANSION (env or
-# config): "on" (default) or "off", so the A/B harness can measure its lift.
 EXPANSION_ENV = "LAST30DAYS_SHORTFORM_CREATOR_EXPANSION"
 
 # Instagram media ids carry milliseconds since this epoch in their top bits.
 _IG_EPOCH_MS = 1314220021721
 _IG_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-# Ids that decode before 2016 are not plausible post dates.
 _MIN_ID_TS = datetime(2016, 1, 1, tzinfo=timezone.utc).timestamp()
 
 
@@ -85,8 +70,6 @@ def _bounded_timeout(base: float, deadline: float | None) -> float:
     return max(1.0, min(base, deadline - time.monotonic()))
 
 
-# Relative filters ("past month") fit only a window that ends about today
-# and spans no more than a month.
 _RELATIVE_FRESHNESS_SLACK_DAYS = 2
 _RELATIVE_FRESHNESS_MAX_DAYS = 31
 
@@ -308,8 +291,6 @@ def discover_urls(
     used = "none"
     q = discovery_query(kind, query)
 
-    # An explicit choice applies to this optional discovery path too. Do not
-    # fall through to another (possibly paid) provider when it fails.
     from . import env
     selected = env.web_backend(config)
     if selected != "auto":
@@ -438,11 +419,6 @@ def discover_urls(
         except Exception as e:
             _log(kind, f"Brave discovery error: {e}")
 
-    # The keyless floor follows the same policy the availability gate used:
-    # when the host has native search (LAST30DAYS_NATIVE_SEARCH), the floor is
-    # off, so a failed paid rung must not fall through to it either. A host
-    # that passed --shortform-urls already searched; the floor (slow, usually
-    # bot-blocked) would only repeat that search worse.
     if not urls and not _stopped(deadline, cancel):
         from . import shortform_envelope
         from .env import keyless_web_allowed
@@ -508,8 +484,6 @@ def creator_urls(
         "%(.{id,title,view_count})j",
         f"https://www.tiktok.com/@{handle}",
     ]
-    # Same routing as the YouTube source: local yt-dlp, or the SSH host when
-    # LAST30DAYS_YOUTUBE_SSH_HOST is set (proxy flag folds in too).
     cmd = youtube_yt.wrap_ytdlp_cmd(cmd)
     try:
         result = subproc.run_with_timeout(
@@ -539,7 +513,6 @@ def creator_urls(
             continue
         views = entry.get("view_count")
         out.append((views if isinstance(views, int) else -1, url))
-    # Stable: equal (or unknown) view counts keep the newest-first listing order.
     out.sort(key=lambda pair: pair[0], reverse=True)
     return [url for _views, url in out[:count]]
 
@@ -627,7 +600,6 @@ def _enrich_batch(
         "-a",
         "-",
     ]
-    # Same routing as the YouTube source (see creator_urls).
     cmd = youtube_yt.wrap_ytdlp_cmd(cmd)
     budget = _bounded_timeout(_ENRICH_TIMEOUT, deadline)
     try:
@@ -725,8 +697,6 @@ def search(
     urls: List[str] = []
     explicit = [h.lstrip("@").strip().lower() for h in (creators or []) if h]
 
-    # Host-found URLs (--shortform-urls): post URLs lead, held to the same
-    # id-date filter; they widen the hydration budget by up to one cap.
     from . import shortform_envelope
     host_env = shortform_envelope.from_config(config)
     host_posts = host_env.posts(kind) if host_env else []
@@ -764,9 +734,6 @@ def search(
         if u not in urls and u not in stale:
             urls.append(u)
 
-    # Creator expansion (TikTok). Host creator profiles are listed first and
-    # always (the host named them); with expansion on, every handle seen in
-    # discovery or in a host post URL, stale videos included, is a lead too.
     if kind == "tiktok":
         max_creators, per_creator = _DEPTH_CREATORS.get(depth, _DEPTH_CREATORS["default"])
         leads: List[Tuple[str, bool]] = [(h, True) for h in host_creators]
@@ -798,7 +765,6 @@ def search(
             return {"items": [], "error": "oss discovery found only posts outside the date window"}
         from .env import keyless_web_allowed
         if host_env is None and backend == "none" and not keyless_web_allowed(config):
-            # Native-search host: its own search is the discovery source.
             return {"items": [], "error": "oss discovery empty (the host passed no --shortform-urls)"}
         return {"items": [], "error": "oss discovery empty"}
 
@@ -821,7 +787,6 @@ def search(
         off_topic = 0
         for item in items:
             if _post_id(kind, item.get("url") or "") in host_ids or str(item.get("video_id")) in host_ids:
-                # Host input is untrusted: it must clear the topic bar itself.
                 if (item.get("relevance") or 0) < RELEVANCE_FLOOR:
                     off_topic += 1
                     continue

@@ -139,7 +139,6 @@ def _is_url_only_dedupe(
     if item.source == "jobs":
         return True
     if item.source == "instagram" and (item.metadata or {}).get("instagram_media_type"):
-        # Named feeds can publish different photos and albums with identical captions.
         return True
     if item.source == "polymarket":
         if (item.metadata or {}).get("matched_market"):
@@ -170,11 +169,6 @@ def dedupe_items(items: list[schema.SourceItem], threshold: float = 0.7) -> list
     different questions. Unmatched Polymarket items share the same URL pass so
     mixed matched/unmatched copies of one event merge and never survive together.
     """
-    # Pass 1: collapse exact normalized-URL duplicates in-order, merging
-    # enrichment/counts/metadata from later copies without mutating caller inputs.
-    # Reused Polymarket slug URLs carrying distinct known event_ids (and ID-less
-    # copies at those URLs) get disjoint keys so conflicting events never merge
-    # or bridge through an ID-less copy.
     poly_eids = fusion.polymarket_event_ids_by_url(items)
     conflicted_poly_urls = {url for url, eids in poly_eids.items() if len(eids) > 1}
     url_index: dict[tuple[str, str], int] = {}
@@ -195,7 +189,6 @@ def dedupe_items(items: list[schema.SourceItem], threshold: float = 0.7) -> list
             cloned_indices.add(existing_idx)
         fusion.merge_source_items(collapsed[existing_idx], item)
 
-    # Pass 2: fuzzy near-duplicate removal on remaining distinct-URL items.
     mode = rust_accel.engine_mode()
     use_rust = mode == "rust" or (mode == "auto" and len(collapsed) >= 12)
     if use_rust:

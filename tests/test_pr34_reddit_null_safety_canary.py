@@ -4,7 +4,7 @@ Covers:
 - HIGH-118: Non-dict JSON payloads and non-list/non-dict nested structures across
   all Arctic Shift functions in `lib/reddit_arctic.py`.
 - HIGH-120: ScrapeCreators null/non-list/non-dict payloads and score/field
-  coercion in `lib/reddit.py` (and `lib/reddit_enrich.py:enrich_reddit_item_sc`).
+  coercion in `lib/reddit.py`.
 - HIGH-132: Null, non-dict, non-list, non-string, bool, NaN, Inf, and huge-int
   inputs in `lib/reddit_enrich.py` (`parse_thread_data`, `get_top_comments`,
   `stored_top_comments`, `extract_comment_insights`) and via
@@ -801,31 +801,6 @@ class TestHigh120ScrapeCreatorsNullSafety:
         assert by_author["[deleted]"]["url"] == ""
         assert by_author["[deleted]"]["date"] is None
         assert "top_comments" not in enriched["R2"]
-
-    def test_enrich_reddit_item_sc_coerces_scores_and_survives_malformed_comments(self):
-        item = {"url": "https://www.reddit.com/r/test/comments/abc1/post/"}
-        raw_comments = [
-            None,
-            "bad",
-            {"body": "null score", "ups": None, "score": None, "author": "u_null"},
-            {"body": "zero ups", "ups": 0, "score": 9, "author": "u_zero"},
-            {"body": "bool score", "ups": True, "score": None, "author": "u_bool"},
-            {"body": "string score", "ups": "18", "author": "u_str", "created_utc": 10**20},
-            {"body": 54321, "ups": 4, "author": None, "permalink": 123},
-        ]
-        with mock.patch.object(reddit, "fetch_post_comments", return_value=raw_comments):
-            out = reddit_enrich.enrich_reddit_item_sc(item, "dummy-token")
-        scores = [(c["author"], c["score"]) for c in out["top_comments"]]
-        assert scores == [
-            ("u_str", 18),
-            ("[deleted]", 4),
-            ("u_null", 0),
-            ("u_zero", 0),
-            ("u_bool", 0),
-        ]
-        assert out["top_comments"][0]["date"] is None
-        assert out["top_comments"][1]["url"] == ""
-        assert out["top_comments"][1]["excerpt"] == "54321"
 
     def test_discover_subreddits_and_extract_helpers_handle_malformed_fields(self):
         results = [

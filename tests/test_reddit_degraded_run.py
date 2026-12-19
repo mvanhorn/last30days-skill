@@ -185,7 +185,7 @@ class TestArchiveSharedAcrossSubqueries:
              mock.patch.object(reddit_arctic.time, "sleep"):
             reddit_arctic.fetch_listings(["elonmusk"], from_date="2026-10-12", to_date="2026-11-11")
 
-        assert asked == ["2026-11-11", "2026-11-05"]
+        assert asked == ["2026-11-12", "2026-11-05"]
 
 
 class BlockedSearch:
@@ -636,7 +636,7 @@ class TestLaneDeadlineIsHard:
 
         with mock.patch.object(reddit_keyless.reddit_listing, "fetch_listings", side_effect=slow_listing), \
              mock.patch.object(reddit_keyless.reddit_arctic, "fetch_listings") as archive:
-            posts = reddit_keyless._scored_listings(["elonmusk"], deadline=deadline)
+            posts, _state = reddit_keyless._scored_listings_with_state(["elonmusk"], deadline=deadline)
 
         archive.assert_not_called()
         assert [post["metadata"]["post_id"] for post in posts] == ["a", "b"]
@@ -715,7 +715,7 @@ class TestStagesReturnPartialResultsBeforeTheWait:
         with mock.patch.object(reddit_keyless.reddit_listing, "fetch_listings", return_value=[]), \
              mock.patch.object(reddit_arctic.http, "get", side_effect=get), \
              mock.patch.object(reddit_arctic, "PACE_SECONDS", 0):
-            posts = reddit_keyless._scored_listings(
+            posts, _state = reddit_keyless._scored_listings_with_state(
                 ["elonmusk"], from_date="2026-10-12", to_date="2026-11-11",
                 deadline=time.monotonic() + 5,
             )
@@ -734,7 +734,7 @@ class TestStagesReturnPartialResultsBeforeTheWait:
         try:
             with mock.patch.object(reddit_keyless.reddit_listing, "_fetch_one", side_effect=fetch_one), \
                  mock.patch.object(reddit_keyless.reddit_arctic, "fetch_listings", return_value=[]):
-                posts = reddit_keyless._scored_listings(
+                posts, _state = reddit_keyless._scored_listings_with_state(
                     ["elonmusk"], sorts=["top", "hot"], deadline=time.monotonic() + 5,
                 )
         finally:

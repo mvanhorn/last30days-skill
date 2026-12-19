@@ -12,11 +12,6 @@ import re
 from collections import Counter
 from collections.abc import Iterable
 
-# A sentence found under this many distinct titles of a board is company or
-# role-family text, not something one role says. Counting a title in a
-# department once (however many cities or postings carry it) makes one fixed
-# number work for a three-role board and a 2,900-role one; below three nothing
-# is removed.
 BOILERPLATE_MIN_ROLES = 3
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"“(])")

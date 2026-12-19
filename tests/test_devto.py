@@ -1,6 +1,7 @@
 """dev.to source: tag and search retrieval, relevance gating, comments."""
 
 import datetime
+import time
 import urllib.parse
 
 import pytest
@@ -419,33 +420,6 @@ def test_doctor_reports_devto_as_opt_in_until_enabled():
     assert doctor._devto_record({"INCLUDE_SOURCES": "devto"})["status"] == "ok"
 
 
-def _plan(sources):
-    from lib import schema
-
-    return schema.QueryPlan(
-        intent="concept",
-        freshness_mode="balanced_recent",
-        cluster_mode="none",
-        raw_topic="claude code",
-        subqueries=[schema.SubQuery(label="primary", search_query="claude code",
-                                    ranking_query="q", sources=list(sources), weight=1.0)],
-        source_weights={source: 1.0 for source in sources},
-    )
-
-
-def test_activated_devto_joins_a_host_plan_that_omits_it():
-    plan = _plan(["hackernews"])
-    pipeline._ensure_opt_in_source_in_plan(plan, ["hackernews", "devto"], "devto")
-    assert "devto" in plan.subqueries[0].sources
-    assert "devto" in plan.source_weights
-
-
-def test_inactive_devto_is_not_added_to_a_plan():
-    plan = _plan(["hackernews"])
-    pipeline._ensure_opt_in_source_in_plan(plan, ["hackernews"], "devto")
-    assert plan.subqueries[0].sources == ["hackernews"]
-
-
 def test_doctor_never_live_probes_devto():
     from lib import doctor
 
@@ -475,9 +449,13 @@ def test_requests_carry_a_total_deadline(monkeypatch):
         return []
 
     monkeypatch.setattr(devto.http, "request", capture)
+    before = time.monotonic()
     devto._get_list("https://dev.to/api/articles?tag=rust")
+    after = time.monotonic()
     assert seen["owned_get"] is True
-    assert seen["deadline_monotonic"] is not None
+    deadline = seen["deadline_monotonic"]
+    assert isinstance(deadline, float)
+    assert before < deadline <= after + devto.REQUEST_DEADLINE_SECONDS
 
 
 def test_enrichment_stops_waiting_at_its_time_limit(monkeypatch):
@@ -499,14 +477,3 @@ def test_enrichment_stops_waiting_at_its_time_limit(monkeypatch):
     release.set()
     assert elapsed < 2
     assert not items[0].metadata.get("top_comments")
-
-
-def test_existing_devto_route_is_left_alone():
-    from lib import schema
-
-    plan = _plan(["hackernews"])
-    plan.subqueries.append(schema.SubQuery(label="focused", search_query="claude code hooks",
-                                           ranking_query="q", sources=["devto"], weight=1.0))
-    pipeline._ensure_opt_in_source_in_plan(plan, ["hackernews", "devto"], "devto")
-    assert plan.subqueries[0].sources == ["hackernews"]
-    assert plan.subqueries[1].sources == ["devto"]

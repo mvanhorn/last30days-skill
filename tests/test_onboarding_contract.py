@@ -186,6 +186,8 @@ class TestOnboardingContract(unittest.TestCase):
             self.assertNotIn("Just-in-time X unlock", text, name)
         self.assertIn("Optional X omission", synthesis)
         self.assertIn("finish the useful findings first", synthesis)
+        section = synthesis[synthesis.index("Optional X omission"):][:1200]
+        self.assertIn("Do not open a modal", section)
 
     # --- Modal flow: the restored NUX, stages in order ---
 
@@ -197,12 +199,96 @@ class TestOnboardingContract(unittest.TestCase):
             "your browser's x.com cookies",  # cookie-consent modal
             "Want to add TikTok and Instagram?",  # SC offer
             "Which ScrapeCreators sources?",  # source opt-in
+            "Sign in to treg with GitHub for LinkedIn and Amazon?",  # treg offer
             "What do you want to research first?",  # topic picker
         ]
         idxs = [self.modal.find(a) for a in anchors]
         for a, i in zip(anchors, idxs):
             self.assertGreater(i, -1, f"modal flow missing stage anchor: {a!r}")
         self.assertEqual(idxs, sorted(idxs), "modal flow stages are out of order")
+
+    # --- treg offer: after ScrapeCreators in every path; the offer is the disclosure ---
+
+    def _treg_block(self):
+        start = self.step0.index("**treg offer (")
+        return self.step0[start:self.step0.index("\n---", start)]
+
+    def test_treg_offer_discloses_what_it_unlocks_sends_and_bills(self):
+        block = self._treg_block()
+        for needle in (
+            "LinkedIn posts and people",
+            "Amazon reviews for shopping questions",
+            "Sign-in uses your GitHub account",
+            "search queries",
+            "person names, employers and LinkedIn handles",
+            "billed to your treg team's balance",
+            "LinkedIn runs by default",
+        ):
+            self.assertIn(needle, block, needle)
+        lowered = block.lower()
+        for word in ("free", "grant", "bonus", "credit", "\u2014", "\u2013"):
+            self.assertNotIn(word, lowered, word)
+
+    def test_treg_offer_signs_in_stores_then_records_acceptance(self):
+        block = self._treg_block()
+        # The skill names the installer without a download-and-execute pipe
+        # (the Hermes curl_pipe_shell rule); CONFIGURATION.md has the command.
+        self.assertIn("`https://treg.to/install.sh`", block)
+        self.assertNotIn("| sh", block)
+        self.assertIn("only after the user agrees", block)
+        login = block.index("treg login --github --source last30days")
+        store = block.index("setup --store-key TREG_API_KEY")
+        accept = block.index("setup --treg-disclosure accepted")
+        self.assertLess(login, store)
+        self.assertLess(store, accept)
+        self.assertIn('only after the first prints `"persisted": true`', block)
+        self.assertIn("Never ask for, paste, or echo the key", block)
+        # The key moves from treg's file to the engine's writer in one pipe,
+        # never through the model.
+        self.assertIn(".treg/config.json", block)
+
+    def test_treg_skip_writes_nothing_and_is_never_consent(self):
+        block = self._treg_block()
+        self.assertIn("On skip, no, or no answer: write nothing. A skip is never consent", block)
+        self.assertIn("whether that key was saved, declined, or failed", block)
+
+    def test_existing_key_question_is_asked_once_and_recorded(self):
+        block = self._treg_block()
+        existing = block[block.index("**Existing key.**"):]
+        self.assertIn("`treg-disclosure-pending`", existing)
+        self.assertIn("setup --treg-disclosure accepted", existing)
+        self.assertIn("An explicit no: `setup --treg-disclosure declined`", existing)
+        self.assertIn("never asked again", existing)
+        self.assertIn("No answer writes nothing", existing)
+        self.assertIn("Research continues either way", existing)
+        runbook = reference_text("research-runbook")
+        self.assertIn("If its stderr prints `treg-disclosure-pending`", runbook)
+
+    def test_treg_step_follows_scrapecreators_in_every_path(self):
+        # Modal: Step 5b sits after the source opt-in and before the picker,
+        # and is not gated on a saved ScrapeCreators key.
+        step5b = self.modal.index("**Step 5b: treg offer.**")
+        self.assertLess(self.modal.index("**Step 5:"), step5b)
+        self.assertLess(step5b, self.modal.index("**Step 6:"))
+        self.assertIn("(5) source opt-in modal → (5b) treg offer modal → (6)", self.modal)
+        self.assertIn("source opt-in → treg offer → first-topic picker", self.step0)
+        # Prose: 4c after 4 and 4b, whatever the ScrapeCreators answer.
+        step4c = self.prose.index("**4c. treg offer (after step 4 or 4b, whatever the ScrapeCreators answer).**")
+        self.assertLess(self.prose.index("**4b."), step4c)
+        self.assertLess(step4c, self.prose.index("**5. Complete."))
+        self.assertNotIn("AskUserQuestion", self.prose)
+        # Grok Bot runs the prose steps, 4c included.
+        self.assertIn("Run steps 4, 4b, and 4c of the Non-Modal Prose Flow", self.grok)
+        # Manual: the jump to Step 6 goes through Step 5b.
+        self.assertIn("then run Step 5b and continue to Step 6", self.modal)
+        self.assertIn("`TREG_API_KEY` - LinkedIn and amazon.com, paid per call: see the **treg offer** above.", self.manual)
+
+    def test_deferred_onboarding_resumes_the_treg_offer(self):
+        self.assertIn("treg offer, retry prompt, and first-topic picker", self.step0)
+        self.assertIn("then the Step 5b treg offer.**", self.step0)
+        self.assertEqual(2, self.modal.count("in the same run after the findings, then Step 5b;"))
+        self.assertIn("then the treg offer (step 4c)", self.prose)
+        self.assertIn("then treg sign-in", self.text)
 
     def test_modal_uses_askuserquestion(self):
         self.assertIn("AskUserQuestion", self.modal)
@@ -597,6 +683,15 @@ class TestOnboardingContract(unittest.TestCase):
         x_question = self.prose.split("Otherwise ask. Example:", 1)[1].split("**Wait for the answer.**", 1)[0]
         self.assertNotIn("reddit", x_question.lower())
 
+    def test_modal_summary_offers_reddit_after_either_x_answer(self):
+        """The flow summary matches the Skip X branch and reddit-session.md (#1927)."""
+        summary = self.step0.split("**Modal requirement:**", 1)[1].split("\n", 1)[0]
+        self.assertIn("Reddit session (X yes or skip)", summary)
+        self.assertNotIn("X yes only", self.step0)
+        self.assertIn("(yes or skip)", reference_text("reddit-session"))
+        skip_x = self.modal.split('"Skip X - just the CLIs"', 1)[1].split('"xAI API key for X instead"', 1)[0]
+        self.assertIn("take the root Reddit session offer route", skip_x)
+
     def test_grok_bot_flow_never_offers_the_reddit_session(self):
         self.assertNotIn("cookie", self.grok.lower())
         self.assertNotIn("reddit-session", self.grok)
@@ -678,3 +773,11 @@ def test_resolve_browser_consent_reads_only_configuration(
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_skip_without_a_topic_resumes_the_treg_offer_after_the_first_report():
+    from tests.skill_contract import reference_text
+
+    wizard = reference_text("setup-wizard")
+    skip = wizard[wizard.index("**If the user picks Skip for now:**"):].split("\n", 1)[0]
+    assert "Otherwise continue to Step 6, then resume Step 4, Step 5 (if a key is saved) and Step 5b after that first report." in skip

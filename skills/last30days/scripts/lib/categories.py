@@ -250,8 +250,6 @@ CATEGORY_PEERS: dict[str, _CategoryEntry] = {
 }
 
 
-# Single-word patterns are mostly brands whose plural is another word ("SunOS",
-# "yoga asanas"), so only compound terms and these generic words take an "s".
 _PLURAL_WORDS = frozenset({"stablecoin"})
 
 
@@ -273,9 +271,6 @@ def detect_category(topic: Optional[str]) -> Optional[str]:
     lowered = topic.lower()
     for category_id, entry in CATEGORY_PEERS.items():
         for pattern in entry["patterns"]:
-            # Word-boundary match: "ai agent" must not fire on "Dubai agents"
-            # or "Thai agents". Substring matching classified those as
-            # ai_agent_framework and routed discovery to LangChain subreddits.
             pluralizes = " " in pattern or pattern in _PLURAL_WORDS
             plural = "s?" if pluralizes else ""
             if re.search(rf"(?<![a-z0-9]){re.escape(pattern)}{plural}(?![a-z0-9])", lowered):

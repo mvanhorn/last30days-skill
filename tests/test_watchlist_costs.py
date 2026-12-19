@@ -148,7 +148,7 @@ def test_late_usage_for_removed_run_does_not_overwrite_a_new_run(isolated_store)
     removed_run = store.record_run(third["id"], status="running")
     store.update_run(removed_run, status="completed")
     assert store.remove_topic("Third")
-    assert store.get_daily_unknown_cost_runs() == 1
+    assert store.get_daily_usage()[1] == 1
 
     replacement = store.add_topic("Replacement")
     assert replacement["id"] == third["id"]
@@ -159,7 +159,7 @@ def test_late_usage_for_removed_run_does_not_overwrite_a_new_run(isolated_store)
     ) == {"new": 0, "updated": 0}
     store.update_run(removed_run, token_cost=1.25, cost_unknown=0)
     assert store.get_daily_cost() == pytest.approx(1.50)
-    assert store.get_daily_unknown_cost_runs() == 0
+    assert store.get_daily_usage()[1] == 0
     assert store.get_latest_completed_runs(replacement["id"])[0]["token_cost"] == 0.25
     assert store.get_stats()["runs_7d"] == 1
     assert not store.search_findings("discarded")
@@ -188,7 +188,7 @@ def test_prelaunch_setup_failure_does_not_block_later_research(
         with pytest.raises(OSError):
             watchlist._run_topic(topic)
 
-    assert store.get_daily_unknown_cost_runs() == 0
+    assert store.get_daily_usage()[1] == 0
     assert store.get_daily_cost() == 0
     watchlist.cmd_run_one(SimpleNamespace(topic="First"))
     output = json.loads(capsys.readouterr().out)

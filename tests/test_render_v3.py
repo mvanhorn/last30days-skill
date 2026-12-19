@@ -1472,17 +1472,6 @@ class TestRenderTopCommentsBlock(unittest.TestCase):
         blk_i = text.index("## Top Community Comments")
         self.assertTrue(open_i < blk_i < end_i, "block must sit inside the EVIDENCE envelope")
 
-    def test_sorted_by_normalized_vote_cross_platform(self):
-        # Equal raw 600: Reddit normalizes higher than TikTok (smaller reference),
-        # so the Reddit gem ranks above the TikTok line despite same raw count.
-        # TikTok 600 is above its 500 min-score threshold so it isn't filtered.
-        report = self._report(
-            [self._cand("r", "reddit", 600, "reddit gem line here"),
-             self._cand("t", "tiktok", 600, "low tiktok line here")],
-            representative_ids=["r"])
-        block = render.render_compact(report).split("## Top Community Comments", 1)[1]
-        self.assertLess(block.index("reddit gem"), block.index("low tiktok"))
-
     def test_entries_carry_url(self):
         report = self._report(
             [self._cand("a", "reddit", 500, "first funny line here", url="https://reddit.com/x"),

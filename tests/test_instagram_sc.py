@@ -11,62 +11,6 @@ from unittest.mock import MagicMock, patch
 # Add lib to path
 
 from lib import instagram
-from lib.relevance import tokenize as _tokenize
-
-
-class TestTokenize(unittest.TestCase):
-    """Tests for tokenize() from relevance module."""
-
-    def test_strips_stopwords(self):
-        tokens = _tokenize("how to use the AI tools")
-        self.assertNotIn("how", tokens)
-        self.assertNotIn("the", tokens)
-        self.assertNotIn("to", tokens)
-
-    def test_expands_synonyms(self):
-        tokens = _tokenize("ai tools")
-        self.assertTrue("artificial" in tokens or "intelligence" in tokens)
-
-    def test_removes_single_char(self):
-        tokens = _tokenize("a b c python")
-        self.assertNotIn("a", tokens)
-        self.assertNotIn("b", tokens)
-        self.assertIn("python", tokens)
-
-    def test_lowercases(self):
-        tokens = _tokenize("Python REACT")
-        self.assertIn("python", tokens)
-        self.assertIn("react", tokens)
-
-    def test_strips_punctuation(self):
-        tokens = _tokenize("hello, world!")
-        self.assertIn("hello", tokens)
-        self.assertIn("world", tokens)
-
-
-class TestComputeRelevance(unittest.TestCase):
-    """Tests for _compute_relevance()."""
-
-    def test_exact_match_high(self):
-        rel = instagram._compute_relevance("claude code", "Claude Code tricks and tips")
-        self.assertGreaterEqual(rel, 0.8)
-
-    def test_partial_match_lower(self):
-        rel = instagram._compute_relevance("claude code tips", "Best AI tools for coding")
-        self.assertLess(rel, 0.5)
-
-    def test_hashtag_boost(self):
-        base = instagram._compute_relevance("claude code", "random video about stuff")
-        boosted = instagram._compute_relevance("claude code", "random video about stuff", ["claudecode", "ai"])
-        self.assertGreater(boosted, base)
-
-    def test_no_match_returns_zero(self):
-        rel = instagram._compute_relevance("quantum physics", "cat dancing video")
-        self.assertEqual(rel, 0.0)
-
-    def test_empty_query_returns_default(self):
-        rel = instagram._compute_relevance("", "Some video title")
-        self.assertEqual(rel, 0.5)
 
 
 class TestInstagramDepthConfig(unittest.TestCase):

@@ -312,6 +312,25 @@ class EntityGroundingTests(unittest.TestCase):
     def test_entity_grounded_is_case_insensitive_without_caller_preprocessing(self):
         self.assertTrue(rerank._entity_grounded("HERMES agent rocks", "Hermes Agent"))
 
+    def test_ascii_head_token_requires_a_whole_word(self):
+        self.assertFalse(rerank._entity_grounded("Striped fabric and textile care", "Stripe payments"))
+        self.assertFalse(rerank._entity_grounded("Pinstripe suits are back", "Stripe payments"))
+        self.assertFalse(rerank._entity_grounded("Stripé fabric", "Stripe payments"))
+        self.assertTrue(rerank._entity_grounded("Stripe chargebacks explained", "Stripe payments"))
+        self.assertTrue(rerank._entity_grounded("stripe's new api and stripe-cli", "Stripe payments"))
+        self.assertTrue(rerank._entity_grounded("Paying via #stripe", "Stripe payments"))
+
+    def test_ascii_head_token_next_to_cjk_text_still_grounds(self):
+        self.assertTrue(rerank._entity_grounded("Stripe支付", "Stripe payments"))
+        self.assertTrue(rerank._entity_grounded("使用Stripe支付", "Stripe payments"))
+        self.assertTrue(rerank._entity_grounded("Stripeの決済", "Stripe payments"))
+        self.assertTrue(rerank._entity_grounded("Stripe×Shopify integration", "Stripe payments"))
+        self.assertTrue(rerank._entity_grounded("Stripe÷2 split billing", "Stripe payments"))
+
+    def test_non_ascii_head_token_keeps_substring_matching(self):
+        self.assertTrue(rerank._entity_grounded("支付宝平台发布新功能", "支付宝平台"))
+        self.assertTrue(rerank._entity_grounded("新的支付宝平台", "支付宝平台"))
+
     def test_fallback_skips_demotion_for_empty_text_candidates(self):
         empty = self._candidate("", "")
         rerank._apply_fallback_scores([empty], primary_entity="Hermes Agent")

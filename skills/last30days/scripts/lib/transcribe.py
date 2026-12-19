@@ -37,7 +37,7 @@ from . import auth_safety, env, health, http, log, public_host, subproc, usage
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024
 MAX_DOWNLOAD_SIZE_ARG = "200M"
-CHUNK_SECONDS = 600  # 10-minute chunks when splitting is required
+CHUNK_SECONDS = 600
 _PROXY_MAX_HEADER_BYTES = 64 * 1024
 _PROXY_MAX_REQUEST_BODY_BYTES = 1024 * 1024
 _PROXY_CHUNK_BYTES = 65536
@@ -702,7 +702,6 @@ def _acquire_audio(source: str, workdir: str, timeout: float) -> Optional[str]:
         demuxer = _detect_safe_audio_demuxer(raw)
 
     out = os.path.join(abs_workdir, "audio.mp3")
-    # Mono, 16kHz, 32kbps keeps speech intelligible while shrinking the file.
     ffmpeg_cmd = [
         "ffmpeg",
         "-nostdin",
@@ -749,7 +748,6 @@ def _chunk_audio(audio_path: str, workdir: str) -> list[str]:
         "-c", "copy",
         pattern,
     ]):
-        # Fall back to the single (oversized) file; the provider may still accept it.
         return [audio_path]
     chunks = sorted(
         os.path.join(abs_workdir, f) for f in os.listdir(abs_workdir) if f.startswith("chunk_")
@@ -787,9 +785,6 @@ def _transcribe_chunk(
         try:
             text = _post_audio(name, path, key, timeout=timeout)
         except Exception as exc:  # noqa: BLE001 - any provider failure -> try the next
-            # Surface the failing provider + error (e.g. Groq's Cloudflare 403,
-            # "error code: 1010") under LAST30DAYS_DEBUG instead of silently
-            # degrading to an empty transcript (#983).
             safe_exc = auth_safety.scrub_secrets(repr(exc), (key,))
             log.debug(f"transcribe: provider {name} failed on a chunk: {safe_exc}")
             text = None

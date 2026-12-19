@@ -1,0 +1,65 @@
+{
+  "name": "hedged-with-links",
+  "description": "A name-only likely match whose profile lists an X account, a GitHub account and a personal site. The profile is used like a confirmed one: its posts are read, its links are shown and feed the X and GitHub lanes, and the report labels it a likely match. Everything here is hand-written and fictional.",
+  "topic": "Anouk Verhaegen",
+  "as_of_date": "2026-07-10",
+  "lookback_days": 30,
+  "depth": "quick",
+  "fixture_sources": [
+    "grounding",
+    "linkedin_profile"
+  ],
+  "web_backend": "brave",
+  "config": {
+    "BRAVE_API_KEY": "fixture-key",
+    "TREG_API_KEY": "fixture-treg-key",
+    "INCLUDE_SOURCES": "linkedin"
+  },
+  "person": {
+    "person": true
+  },
+  "public_hosts": [
+    "anouk-verhaegen.example"
+  ],
+  "plan": {
+    "intent": "general",
+    "freshness_mode": "balanced_recent",
+    "cluster_mode": "none",
+    "raw_topic": "Anouk Verhaegen",
+    "subqueries": [
+      {
+        "label": "primary",
+        "search_query": "Anouk Verhaegen",
+        "ranking_query": "What has Anouk Verhaegen done lately?",
+        "sources": [
+          "grounding"
+        ],
+        "weight": 1
+      }
+    ],
+    "source_weights": {
+      "grounding": 1
+    },
+    "notes": [
+      "person-fixture-plan"
+    ]
+  },
+  "expect": {
+    "identity_status": "hedged",
+    "linkedin_status": "checked",
+    "derived_handles": {
+      "x": "anouk_vh_fx",
+      "github": "anouk-vh-fixture",
+      "site": "https://anouk-verhaegen.example"
+    },
+    "profile_contains": [
+      "- Identity: not verified, matched on name only;",
+      "Links found on the profile",
+      "LinkedIn: checked, posts read."
+    ],
+    "profile_excludes": [
+      "profile only; its posts were not read"
+    ],
+    "forbidden": []
+  }
+}

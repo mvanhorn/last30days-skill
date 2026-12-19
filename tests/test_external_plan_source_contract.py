@@ -216,6 +216,26 @@ def test_host_plan_backfill_only_adds_available_lanes():
     assert plan.subqueries[0].sources == ["reddit"]
 
 
+@pytest.mark.parametrize("config, requested, backfilled", [
+    ({"TREG_API_KEY": "k", "TREG_DISCLOSURE": "accepted"}, None, False),
+    ({"TREG_API_KEY": "k", "TREG_DISCLOSURE": "accepted", "INCLUDE_SOURCES": "linkedin"}, None, True),
+    ({"TREG_API_KEY": "k", "TREG_DISCLOSURE": "accepted"}, ["reddit", "linkedin"], True),
+    ({"SCRAPECREATORS_API_KEY": "k", "INCLUDE_SOURCES": "linkedin"}, None, True),
+])
+def test_host_plan_backfills_linkedin_only_when_asked_for(config, requested, backfilled):
+    # An accepted treg key alone makes LinkedIn available, but the host decides
+    # when it is relevant: leaving it out of the plan keeps it off.
+    available = ["reddit", "linkedin"]
+    plan = planner._sanitize_plan(
+        plan_with(["reddit"]), "best bluetooth speaker", available, None, "default",
+        honor_plan_sources=True,
+    )
+    pipeline._ensure_unplanned_lanes_in_host_plan(
+        plan, available, config=config, requested_sources=requested,
+    )
+    assert ("linkedin" in plan.subqueries[0].sources) is backfilled
+
+
 def test_host_plan_backfill_skips_paid_decision_lanes():
     plan = planner._sanitize_plan(
         plan_with(["reddit"]), "test topic", ["reddit", "amazon", "meta_ads"], None, "default",
@@ -445,3 +465,74 @@ def test_unavailable_lanes_do_not_consume_external_plan_slots():
         ("part-2", ["reddit"]),
         ("part-3", ["hackernews"]),
     ]
+
+
+# -- accepted treg key (v5 defaults) ------------------------------------------
+
+TREG_ACCEPTED = {"TREG_API_KEY": "treg-test-token", "TREG_DISCLOSURE": "accepted"}
+
+
+def _run_accepted(topic, *, plan=None, requested_sources=None, depth="default", config=None):
+    # Not mock mode: mock runs treat every source as available.
+    with patch.object(pipeline.brightdata, "is_available", return_value=False), \
+            patch.object(pipeline, "_retry_thin_sources"), \
+            patch.object(pipeline, "_retrieve_stream", return_value=([], {})) as retrieve:
+        report = pipeline.run(
+            topic=topic, config=dict(config or TREG_ACCEPTED), mock=False, web_backend="none",
+            depth=depth, external_plan=plan, requested_sources=requested_sources,
+        )
+    return report, {call.kwargs["source"] for call in retrieve.call_args_list}
+
+
+@pytest.mark.parametrize("topic", ["Dana Okafor", "the 2026 election", "Kubernetes operators"])
+@pytest.mark.parametrize("depth", ["quick", "default"])
+def test_accepted_treg_without_a_plan_never_runs_amazon(topic, depth):
+    # The engine planner and fallback plan expand to every available source,
+    # so Amazon must not be available without a per-run request.
+    report, fetched = _run_accepted(topic, depth=depth)
+    assert "amazon" not in fetched
+    assert all("amazon" not in sq.sources for sq in report.query_plan.subqueries)
+    if depth == "default":  # quick keeps a smaller source budget
+        assert "linkedin" in fetched
+
+
+def test_accepted_treg_shopping_host_plan_with_search_amazon_runs_amazon():
+    report, fetched = _run_accepted(
+        "best air fryer", plan=plan_with(["reddit"]),
+        requested_sources=["reddit", "amazon"],
+    )
+    assert "amazon" in fetched
+
+
+def test_accepted_treg_excluded_lanes_are_never_fetched():
+    config = {**TREG_ACCEPTED, "EXCLUDE_SOURCES": "linkedin,amazon"}
+    _report, fetched = _run_accepted(
+        "best air fryer", plan=plan_with(["reddit"]),
+        requested_sources=["reddit", "amazon", "linkedin"], config=config,
+    )
+    assert not {"amazon", "linkedin"} & fetched
+
+
+def test_runbook_sends_amazon_on_a_person_topic_only_for_an_employer_product():
+    from tests.skill_contract import reference_text
+
+    runbook = reference_text("research-runbook")
+    step = runbook[runbook.index("### Step 0.5e"):runbook.index("### Step 0.5f")]
+    skip = step[step.index("**Skip this step if:**"):]
+    assert "the topic is a person with no product on Amazon" in skip.split("\n", 1)[0]
+    # The person's name is never the keyword; only the employer's product line.
+    assert "never their bare name" in step
+    assert '| "Dana Okafor" (nothing on Amazon) | No |' in step
+    flag_row = next(line for line in runbook.splitlines() if line.startswith("| `--amazon-query="))
+    assert "only for a product they make or sell" in flag_row
+    # The host relies on --diagnose, never on reading .env for the disclosure.
+    availability = step[step.index("**Availability first.**"):].split("\n", 1)[0]
+    assert "amazon_backend" in availability and ".env" not in availability
+
+
+def test_runbook_names_linkedin_only_for_professional_topics():
+    from tests.skill_contract import reference_text
+
+    runbook = reference_text("research-runbook")
+    primary = next(line for line in runbook.splitlines() if line.startswith("- **Primary: include every"))
+    assert "Name `linkedin` only for professional topics" in primary

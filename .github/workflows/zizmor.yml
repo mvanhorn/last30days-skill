@@ -8,6 +8,12 @@ on:
 
 permissions: {}
 
+# Superseded PR scans are cancelled. Pushes to main get a per-run group so
+# they are never cancelled or replaced while pending.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   zizmor:
     runs-on: ubuntu-latest

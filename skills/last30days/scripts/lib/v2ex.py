@@ -41,8 +41,6 @@ TOPIC_URL = "https://www.v2ex.com/t/{id}"
 SEARCH_SIZE = {"quick": 10, "default": 20, "deep": 40}
 ENRICH_LIMIT = 3
 MAX_COMMENTS = 5
-# Same bar as dev.to search hits: SOV2EX matches every term somewhere in the
-# topic, but a term buried in a long job post is not a topic about it.
 SEARCH_RELEVANCE_FLOOR = 0.25
 REQUEST_DEADLINE_SECONDS = 20.0
 ENRICH_WAIT_SECONDS = 25.0
@@ -170,7 +168,6 @@ def parse_v2ex_response(response: dict[str, Any], query: str = "") -> list[dict[
             "title": _clean(topic.get("title")),
             "url": TOPIC_URL.format(id=topic.get("id")),
             "author": str(topic.get("member") or ""),
-            # SOV2EX timestamps are UTC without an offset.
             "date": str(topic.get("created") or "")[:10] or None,
             "text": content[:TEXT_LIMIT] + "..." if len(content) > TEXT_LIMIT else content,
             "engagement": {"replies": replies},
@@ -274,12 +271,9 @@ def enrich_source_items(
             item = futures[future]
             count, comments = result
             item.engagement = {**(item.engagement or {}), "replies": max(count, int((item.engagement or {}).get("replies") or 0))}
-            # Scores were set before enrichment; fusion ranks on this one, so
-            # the refreshed count must reach it (as fusion's own merge does).
             item.engagement_score = signals.engagement_score(item)
             item.metadata["top_comments"] = _remap_comments(
                 comments,
-                # V2EX replies carry no votes; the absent score stays None.
                 score_keys=("score",),
                 excerpt_keys=("text", "excerpt"),
                 preserve_absent_score=True,
@@ -287,7 +281,6 @@ def enrich_source_items(
     except FuturesTimeout:
         _log("reply enrichment hit its time limit; keeping the replies that arrived")
     finally:
-        # Never block report finalization on a straggling reply fetch.
         executor.shutdown(wait=False, cancel_futures=True)
     attached = sum(1 for item in targets if item.metadata.get("top_comments"))
     _log(f"attached replies to {attached} of {len(targets)} top topics")

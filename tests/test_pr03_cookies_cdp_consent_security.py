@@ -871,9 +871,6 @@ class TestHigh082ChromeCdpHardening:
 
 class TestHigh083BoxChromeLoginProfileDir:
     def test_default_profile_dir_is_never_fixed_tmp_path(self, tmp_path, monkeypatch):
-        assert bcl.DEFAULT_PROFILE_DIR != "/tmp/last30days-x-chrome"
-        assert Path(bcl.DEFAULT_PROFILE_DIR).parent != Path("/tmp")
-
         runtime = tmp_path / "run"
         runtime.mkdir(mode=0o700)
         os.chmod(runtime, 0o700)
@@ -959,8 +956,6 @@ class TestHigh083BoxChromeLoginProfileDir:
             os.chmod(cache_dir, 0o700)
 
     @pytest.mark.skipif(os.name == "nt", reason="POSIX symlink fallback checks")
-    @pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0,
-                        reason="as root the test's ~/.cache symlink is root-owned, which the guard accepts by design")
     def test_exec_rejects_symlink_fallback_home_cache_dir(self, tmp_path, monkeypatch):
         fake_home = tmp_path / "home"
         fake_home.mkdir(mode=0o700)

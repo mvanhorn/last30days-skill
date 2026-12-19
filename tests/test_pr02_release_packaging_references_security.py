@@ -307,6 +307,28 @@ def test_release_workflow_structure_permissions_pinning_and_zizmor_safety() -> N
 
     assert checkout_count == 5
 
+    on_cfg = workflow.get("on", workflow.get(True))
+    assert "workflow_call" in on_cfg
+    assert "tag" in on_cfg["workflow_call"]["inputs"]
+    format_step = next(s for s in jobs["validate"]["steps"] if s.get("id") == "format")
+    assert format_step["env"]["RAW_RELEASE_TAG"] == "${{ inputs.tag || github.ref_name }}"
+
+    rust_matrix = jobs["build-rust-core"]["strategy"]["matrix"]["include"]
+    macos_entries = [row for row in rust_matrix if row["runner"] == "macos-latest"]
+    assert len(macos_entries) == 1
+    assert "darwin-arm64:aarch64-apple-darwin" in macos_entries[0]["targets"]
+    assert "darwin-amd64:x86_64-apple-darwin" in macos_entries[0]["targets"]
+
+    release_steps = jobs["release"]["steps"]
+    assert any(
+        "prepare_release.py --extract-notes" in s.get("run", "") for s in release_steps
+    )
+    create_release_step = next(
+        s for s in release_steps if s.get("name") == "Create GitHub release"
+    )
+    assert '--notes-file "${RUNNER_TEMP}/release-notes.md"' in create_release_step["run"]
+    assert "--generate-notes" not in create_release_step["run"]
+
     mcpb_build_step = next(
         s for s in jobs["build-mcpb"]["steps"] if s.get("name") == "Build MCP binary"
     )

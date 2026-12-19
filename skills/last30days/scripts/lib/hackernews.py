@@ -19,7 +19,6 @@ from . import dates, http, log
 from .query import extract_core_subject
 from .relevance import token_overlap_relevance
 
-# Common HN prefixes that can cause false-positive keyword matches
 _HN_PREFIXES = re.compile(r"^(Tell HN|Show HN|Ask HN|Launch HN)\s*:\s*", re.IGNORECASE)
 
 ALGOLIA_SEARCH_URL = "https://hn.algolia.com/api/v1/search"
@@ -105,11 +104,8 @@ def search_hackernews(
     count = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["default"])
     fetch_count = count * HN_OVERFETCH_MULTIPLIER
     from_ts = _date_to_unix(from_date)
-    to_ts = _date_to_unix(to_date) + 86400  # Include the end date
+    to_ts = _date_to_unix(to_date) + 86400
 
-    # Use extracted core subject instead of raw topic for cleaner Algolia matching.
-    # Strip quotes/edge punctuation before and after core extraction so planner-quoted
-    # proper nouns like '"Claude Code"' never leak unbalanced quotes into optionalWords.
     core_flat = _normalize_query(topic)
     _log(f"Searching for '{core_flat}' (raw: '{topic}', since {from_date}, count={count})")
 
@@ -274,8 +270,6 @@ def _title_matches_query(title: str, query: str, author: str = "") -> bool:
         return True
     stripped = _HN_PREFIXES.sub("", title).strip()
     check_text = stripped.lower()
-    # Normalise the query the same way search_hackernews does so post-filter
-    # tokens line up with what Algolia actually saw.
     query_words = [w for w in _normalize_query(query).lower().split() if w]
     if not query_words:
         return True
@@ -299,7 +293,6 @@ def parse_hackernews_response(response: Dict[str, Any], query: str = "") -> List
         hits = _story_hits(response)
     except ValueError:
         return []
-    # Post-filter: remove items where query only matched an HN prefix like "Tell HN:"
     if query:
         before = len(hits)
         hits = [
@@ -330,12 +323,10 @@ def parse_hackernews_response(response: Dict[str, Any], query: str = "") -> List
             except (OSError, OverflowError, ValueError):
                 pass
 
-        # Article URL vs HN discussion URL
         article_url = hit.get("url") or ""
         hn_url = _hn_item_url(object_id)
 
-        # Relevance: blend Algolia rank with token-overlap content matching
-        rank_score = max(0.3, 1.0 - (i * 0.02))  # 1.0 -> 0.3 over 35 items
+        rank_score = max(0.3, 1.0 - (i * 0.02))
         engagement_boost = min(0.2, math.log1p(points) / 40)
         if query:
             content_score = token_overlap_relevance(query, f"{hit.get('title', '')} {text}")
@@ -367,7 +358,6 @@ def _hn_item_url(item_id: Any) -> str:
     return f"https://news.ycombinator.com/item?id={item_id}"
 
 
-# Ordering is optional, so a slow Firebase must not hold up the report.
 FIREBASE_KIDS_TIMEOUT = 5
 FIREBASE_KIDS_RETRIES = 2
 FIREBASE_KIDS_BUDGET = 8.0
@@ -381,8 +371,6 @@ def _fetch_hn_kids(object_id: str) -> Optional[List[Any]]:
     endpoint returns `kids` in the same order the HN thread UI shows.
     """
     url = f"{FIREBASE_ITEM_URL}/{object_id}.json"
-    # Comment order is a refinement over comments Algolia already returned, so a
-    # Firebase failure must not reach the pipeline's sink and mark HN degraded.
     try:
         with http.capture_failures():
             data = http.request(
@@ -451,9 +439,6 @@ def _fetch_item_comments(
 
     children = data.get("children", [])
 
-    # Filter to actual comments. Prefer HN's Firebase `kids` order (#1285);
-    # Algolia children have null points, so a points sort is a no-op and leaves
-    # earliest-posted replies first. Fall back to points only when kids is unavailable.
     real_comments = []
     for child in children:
         if not isinstance(child, dict) or not child.get("text") or not child.get("author"):
@@ -471,8 +456,6 @@ def _fetch_item_comments(
 
     comments = []
     insights = []
-    # A quote links to where it was said: the comment's own permalink, else the
-    # story's discussion page -- never the article URL.
     discussion_url = _hn_item_url(object_id)
     for c in real_comments[:max_comments]:
         text = _strip_html(c.get("text", ""))
@@ -485,7 +468,6 @@ def _fetch_item_comments(
             "url": _hn_item_url(comment_id) if comment_id else discussion_url,
             **({"date": c["date"]} if c["date"] else {}),
         })
-        # First sentence as insight
         first_sentence = text.split(". ")[0].split("\n")[0][:200]
         if first_sentence:
             insights.append(first_sentence)
@@ -514,7 +496,6 @@ def enrich_top_stories(
     limit = ENRICH_LIMITS.get(depth, ENRICH_LIMITS["default"])
     as_of = dates.historical_cutoff(to_date)
 
-    # Sort by points to enrich the most popular stories
     by_points = sorted(
         range(len(items)),
         key=lambda i: items[i].get("engagement", {}).get("points") or 0,
@@ -525,9 +506,6 @@ def enrich_top_stories(
     _log(f"Enriching top {len(to_enrich)} stories with comments")
 
     with ThreadPoolExecutor(max_workers=5) as executor:
-        # submit_with_context, not executor.submit: a plain submit drops the
-        # pipeline's capture_failures() sink, so failed or rate-limited item
-        # fetches would vanish and the HN source would look fully enriched.
         futures = {
             http.submit_with_context(
                 executor,

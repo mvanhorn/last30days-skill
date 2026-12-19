@@ -34,17 +34,12 @@ from .relevance import token_overlap_relevance
 
 BASE = "https://www.reddit.com"
 
-# Post caps per run by depth.
 DEPTH_LIMITS = {"quick": 10, "default": 25, "deep": 50}
-# Global search pages per depth (about 7 posts per page).
 GLOBAL_PAGE_CAPS = {"quick": 2, "default": 4, "deep": 8}
-# Targeted subreddits get one page each.
 SUB_PAGE_CAP = 1
 MAX_WORKERS = 4
 SEARCH_TIMEOUT = 15
 
-# A recognizable page has post result units or Reddit's explicit no-results
-# unit. Anything else (challenge page, changed markup) is a lane failure.
 RESULTS_MARKER = 'view-events="search/view/post"'
 NO_RESULTS_MARKER = 'view-events="search/view/no_results"'
 
@@ -64,11 +59,6 @@ _NEXT_PAGE = re.compile(
 )
 
 
-# Run state. Reddit answers this endpoint with HTTP 403 "blocked by network
-# security" (or a challenge page) for some networks, for every query alike, so
-# the first such answer stops the remaining searches of the command instead of
-# spending a rate-limit token on each subreddit. The lane is dispatched with
-# the raw topic for every subquery, so one search also serves them all.
 class _StreamCollector:
     """Thread-safe per-stream buffer so earlier pages survive a timeout."""
 
@@ -196,8 +186,6 @@ def unrecognized_body(text: str) -> Optional[str]:
     if NO_RESULTS_MARKER in text:
         return None
     if RESULTS_MARKER in text:
-        # Marker kept but tracking context changed shape: a clean zero-result
-        # parse would hide the drift, so treat it as a lane failure.
         if _post_units(text):
             return None
         return "Reddit search result units no longer parse"
@@ -245,8 +233,6 @@ def _post_units(html_text: str) -> List[Tuple[int, Dict[str, Any]]]:
             continue
         action = ctx.get("action_info")
         post = ctx.get("post")
-        # A field that is no longer an object is drift: skip the unit, and a
-        # page left with none is flagged by unrecognized_body.
         if not isinstance(action, dict) or not isinstance(post, dict):
             continue
         if action.get("type") == "post" and post.get("id"):
@@ -298,8 +284,6 @@ def parse_page(html_text: str, query: str = "") -> Tuple[List[Dict[str, Any]], O
 
         ts_match = _TIMEAGO.search(chunk)
         ts = ts_match.group(1) if ts_match else None
-        # First counter of each kind wins: this post's own counters precede any
-        # that belong to a skipped (malformed) neighbour sharing the chunk.
         counts: Dict[str, int] = {}
         for number, label in _COUNTER.findall(chunk):
             counts.setdefault(label, int(number))
@@ -351,7 +335,7 @@ def _fetch_page(
         kwargs["deadline_monotonic"] = deadline
     try:
         return http.reddit_keyless_get_text_retry_429(url, **kwargs)
-    except Exception as e:  # defensive: one bad page must not sink the run
+    except Exception as e:
         _log(f"search fetch failed for {url}: {e}")
         return None, str(e)
 
@@ -408,7 +392,6 @@ def _result_timeout(batch_size: int, pages: int = 1) -> float:
 
 
 def _time_filter(from_date: Optional[str], to_date: Optional[str]) -> str:
-    # Same mapping as the ScrapeCreators path; falls back to "month".
     from .reddit import _window_to_time_filter
     return _window_to_time_filter(from_date or "", to_date or "")
 
@@ -486,10 +469,6 @@ def search(
             unique, complete = _search_uncached_with_status(
                 query, depth, subs, time_filter, global_pages, deadline, inflight=slot,
             )
-            # Only cache complete non-empty runs or network-wide blocks;
-            # partial runs from a timeout stay uncached so later callers with
-            # more time can fetch all pages, while concurrent waiters can still
-            # fall back to the salvaged posts if they have no time left.
             if (complete and unique) or (unique is not None and _blocked_reason):
                 with _run_lock:
                     _run_results[key] = unique
@@ -503,7 +482,7 @@ def search(
                         _run_inflight.pop(key, None)
                 if slot is not None:
                     slot.done.set()
-    except Exception as e:  # defensive: discovery must never raise into the pipeline
+    except Exception as e:
         _log(f"search failed: {e}")
         return []
 
@@ -529,10 +508,6 @@ def _search_uncached_with_status(
         complete = True
         executor = ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(jobs)))
         try:
-            # submit_with_context, not executor.submit: a plain submit starts the
-            # worker with an empty context, dropping the pipeline's
-            # capture_failures() sink so a 429/403 or a challenge page is
-            # silently discarded (issue #899).
             collectors = [_StreamCollector() for _ in jobs]
             if inflight is not None:
                 inflight.set_collectors(collectors)
@@ -567,7 +542,6 @@ def _search_uncached_with_status(
                         + (f" (kept {len(salvaged)} posts from earlier pages)" if salvaged else "")
                     )
         finally:
-            # Under a deadline a stream still queued or running is not waited for.
             executor.shutdown(wait=deadline is None, cancel_futures=deadline is not None)
 
         unique = _merge_streams(streams, limit)
@@ -575,7 +549,7 @@ def _search_uncached_with_status(
         if not unique and _blocked_reason:
             _failed_reason = _blocked_reason
         return unique, complete
-    except Exception as e:  # defensive: discovery must never raise into the pipeline
+    except Exception as e:
         _log(f"search failed: {e}")
         return None, False
 
