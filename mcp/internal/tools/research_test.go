@@ -228,6 +228,42 @@ func TestResearchHandlerSaveFalseSuppressesExportAndResearchPersistence(t *testi
 	}
 }
 
+func TestResearchHostedClarification(t *testing.T) {
+	t.Setenv(engine.CacheEnvOverride, t.TempDir())
+	script := `import sys,os
+assert os.environ["LAST30DAYS_MCP_CLARIFY"] == "1"
+assert sys.argv[-2:] == ["--", "mercury"]
+if sys.argv[-3].startswith("--clarify-"):
+    print(sys.argv[-3])
+else:
+    print('{"status":"needs_clarification","question":"Which?","options":[{"label":"Planet","clarify_angle":"--planet news"}],"clarify_broadly":true}')
+    sys.exit(3)
+`
+	handler := makeResearchHandler(Config{Version: "test-clarification", EngineFS: fstest.MapFS{
+		"last30days.py": {Data: []byte(script)},
+	}})
+	for _, tc := range []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{"topic": "mercury"}, ""},
+		{map[string]any{"topic": "mercury", "clarify_angle": "--planet news"}, "--clarify-angle=--planet news"},
+		{map[string]any{"topic": "mercury", "clarify_broadly": true}, "--clarify-broadly"},
+	} {
+		res, err := handler(context.Background(), newCallToolRequest(tc.args))
+		if err != nil || res == nil || res.IsError {
+			t.Fatalf("result = %+v, err = %v", res, err)
+		}
+		if tc.want == "" {
+			if res.StructuredContent == nil || !strings.Contains(resultText(res), "--planet news") || !strings.Contains(resultText(res), "clarify_broadly") {
+				t.Fatalf("missing choices: %+v", res)
+			}
+		} else if strings.TrimSpace(resultText(res)) != tc.want {
+			t.Fatalf("unexpected argv: %+v", res)
+		}
+	}
+}
+
 func TestResearchHandlerValidationErrorsAreToolErrors(t *testing.T) {
 	// Validation failures are returned as MCP tool errors (not Go errors)
 	// so Claude sees a structured failure with a readable message rather
@@ -243,6 +279,9 @@ func TestResearchHandlerValidationErrorsAreToolErrors(t *testing.T) {
 		{"blank topic", map[string]any{"topic": "   "}, "non-empty string"},
 		{"invalid emit", map[string]any{"topic": "OpenAI", "emit": "json"}, "must be 'compact' or 'html'"},
 		{"non-bool save", map[string]any{"topic": "OpenAI", "save": "yes"}, "save must be a boolean"},
+		{"bad angle", map[string]any{"topic": "OpenAI", "clarify_angle": " "}, "non-empty string"},
+		{"bad broad", map[string]any{"topic": "OpenAI", "clarify_broadly": "yes"}, "must be a boolean"},
+		{"both", map[string]any{"topic": "OpenAI", "clarify_angle": "AI", "clarify_broadly": true}, "mutually exclusive"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

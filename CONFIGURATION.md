@@ -113,6 +113,8 @@ To revisit setup, ask the skill to set up a source; deleting the global `.env` a
 
 ## MCP host controls
 
+If hosted research returns `needs_clarification`, ask the user to choose an option. Repeat the same topic with the selected option's `clarify_angle`, or set `clarify_broadly=true` to search the original topic broadly. These inputs are mutually exclusive. If the chosen label has no angle, use it to refine the topic and start a new search.
+
 MCP research defaults to `save=false`. The tool returns the report to your client and skips the local report export, last-run and report caches, corpus text cache, and SQLite findings. Set `save=true` to enable the engine's configured persistence. Engine installation and source diagnostics can still use local caches.
 
 These variables configure the local Go MCP server and are read from its process environment, not from the engine's `.env` files:
