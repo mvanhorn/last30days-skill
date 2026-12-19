@@ -2,7 +2,10 @@
 
 import json
 import sqlite3
+import sys
 import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -16,20 +19,19 @@ from lib import schema
 @pytest.fixture
 
 
-def temp_db():
+def temp_db(tmp_path):
     """Create a temporary database for testing."""
-    with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as f:
-        db_path = Path(f.name)
-    
+    db_path = tmp_path / "test_store.db"
+
     # Override the database path
     original_override = store._db_override
     store._db_override = db_path
-    
+
     # Initialize fresh database
     store.init_db()
-    
+
     yield db_path
-    
+
     # Cleanup
     store._db_override = original_override
     if db_path.exists():
@@ -225,17 +227,12 @@ def test_findings_from_report_includes_polymarket(sample_report):
 
 
 def test_findings_from_report_respects_limit(sample_report):
-    """Test that limit parameter works correctly."""
+    """The limit applies across ranked and supplemental sources."""
     findings = store.findings_from_report(sample_report, limit=2)
-    
-    # Should have at most 2 items per source
-    source_counts = {}
-    for f in findings:
-        source = f["source"]
-        source_counts[source] = source_counts.get(source, 0) + 1
-    
-    for count in source_counts.values():
-        assert count <= 2
+    assert [(f["source"], f["source_url"]) for f in findings] == [
+        ("reddit", "https://reddit.com/r/test/1"),
+        ("x", "https://x.com/test/status/1"),
+    ]
 
 
 def test_findings_from_report_handles_empty_sources():
@@ -323,6 +320,39 @@ def test_findings_from_report_handles_missing_fields():
     assert f["engagement_score"] == 0.0
     assert f["relevance_score"] == 0.5
     assert f["summary"] == "Content"  # Falls back to body
+
+
+def test_findings_from_report_merges_duplicate_url_scores(sample_report):
+    """Duplicate candidate URLs merge higher engagement and relevance into the first finding."""
+    duplicate_candidate = schema.Candidate(
+        candidate_id="c-r2",
+        item_id="R2",
+        source="reddit",
+        title="Duplicate Reddit Post",
+        url="https://reddit.com/r/test/1",
+        snippet="Higher engagement copy",
+        subquery_labels=["secondary"],
+        native_ranks={"reddit": 2},
+        local_relevance=0.95,
+        freshness=100,
+        engagement=125.0,
+        source_quality=0.8,
+        rrf_score=0.9,
+        final_score=0.95,
+        explanation="Duplicate copy with higher engagement",
+        source_items=[],
+    )
+    sample_report.ranked_candidates.append(duplicate_candidate)
+
+    findings = store.findings_from_report(sample_report)
+    reddit_findings = [
+        f for f in findings if f["source_url"] == "https://reddit.com/r/test/1"
+    ]
+    assert len(reddit_findings) == 1
+    assert reddit_findings[0]["source_title"] == "Test Reddit Post"
+    assert reddit_findings[0]["engagement_score"] == 125.0
+    assert reddit_findings[0]["relevance_score"] == 0.95
+
 
 # === Tests for store_findings() ===
 
@@ -485,6 +515,119 @@ def test_store_findings_upserts_on_concurrent_duplicate_url(temp_db, monkeypatch
     assert rows[0][0] == 9.0  # engagement upgraded via max()
     assert rows[0][1] == 2  # sighting_count bumped by the conflict update
     assert run_counts == (0, 1)  # research_runs counters not inflated
+
+
+def test_store_findings_collapses_duplicate_urls_within_batch(temp_db):
+    """Duplicate URLs within the same batch must not self-conflict or inflate sighting_count."""
+    topic = store.add_topic("Test Topic")
+    run1 = store.record_run(topic["id"], source_mode="v3")
+    batch = [
+        {
+            "source": "reddit",
+            "source_url": "https://reddit.com/dup",
+            "source_title": "First",
+            "engagement_score": 25.0,
+            "relevance_score": 0.6,
+        },
+        {
+            "source": "reddit",
+            "source_url": "https://reddit.com/dup",
+            "source_title": "Second",
+            "engagement_score": 10.0,
+            "relevance_score": 0.9,
+        },
+    ]
+
+    counts1 = store.store_findings(run1, topic["id"], batch)
+    assert counts1 == {"new": 1, "updated": 0}
+
+    conn = sqlite3.connect(str(temp_db))
+    finding_row = conn.execute(
+        "SELECT source_title, engagement_score, relevance_score, sighting_count "
+        "FROM findings WHERE source_url = ?",
+        ("https://reddit.com/dup",),
+    ).fetchone()
+    sighting_row = conn.execute(
+        "SELECT engagement_score, relevance_score FROM finding_sightings WHERE source_url = ?",
+        ("https://reddit.com/dup",),
+    ).fetchone()
+    conn.close()
+
+    assert finding_row == ("First", 25.0, 0.9, 1)
+    assert sighting_row == (25.0, 0.9)
+
+    run2 = store.record_run(topic["id"], source_mode="v3")
+    counts2 = store.store_findings(run2, topic["id"], batch)
+    assert counts2 == {"new": 0, "updated": 1}
+
+    conn = sqlite3.connect(str(temp_db))
+    sighting_count = conn.execute(
+        "SELECT sighting_count FROM findings WHERE source_url = ?",
+        ("https://reddit.com/dup",),
+    ).fetchone()[0]
+    conn.close()
+    assert sighting_count == 2
+
+
+def test_store_findings_conflict_upsert_coalesces_null_engagement(temp_db, monkeypatch):
+    """Conflict upsert against a row with NULL engagement_score must upgrade to the new score."""
+    topic = store.add_topic("Test Topic")
+    run1 = store.record_run(topic["id"], source_mode="v3")
+    conn = sqlite3.connect(str(temp_db))
+    conn.execute(
+        "INSERT INTO findings (run_id, topic_id, source, source_url, source_title, engagement_score) "
+        "VALUES (?, ?, 'reddit', 'https://reddit.com/null-eng', 'Null Eng', NULL)",
+        (run1, topic["id"]),
+    )
+    conn.commit()
+    conn.close()
+
+    real_connect = store._connect
+    dedup_prefix = (
+        "SELECT id, source_url, engagement_score FROM findings WHERE source_url IN"
+    )
+
+    class StaleReadConn:
+        def __init__(self, wrapped):
+            self._conn = wrapped
+
+        def execute(self, sql, params=()):
+            if sql.strip().startswith(dedup_prefix):
+                return self._conn.execute(
+                    "SELECT id, source_url, engagement_score FROM findings WHERE 0"
+                )
+            return self._conn.execute(sql, params)
+
+        def __getattr__(self, name):
+            return getattr(self._conn, name)
+
+    monkeypatch.setattr(
+        store, "_connect", lambda *a, **k: StaleReadConn(real_connect(*a, **k))
+    )
+
+    run2 = store.record_run(topic["id"], source_mode="v3")
+    counts = store.store_findings(
+        run2,
+        topic["id"],
+        [
+            {
+                "source": "reddit",
+                "source_url": "https://reddit.com/null-eng",
+                "source_title": "Null Eng",
+                "engagement_score": 14.0,
+            }
+        ],
+    )
+    assert counts == {"new": 0, "updated": 1}
+
+    conn = sqlite3.connect(str(temp_db))
+    score = conn.execute(
+        "SELECT engagement_score FROM findings WHERE source_url = ?",
+        ("https://reddit.com/null-eng",),
+    ).fetchone()[0]
+    conn.close()
+    assert score == 14.0
+
 
 
 def test_store_findings_skips_items_without_url(temp_db):
@@ -765,6 +908,47 @@ def test_add_topic_with_search_queries(temp_db):
     assert json.loads(topic["search_queries"]) == ["query1", "query2"]
 
 
+def test_persist_report_preserves_existing_watchlist_settings(temp_db, sample_report):
+    import last30days as cli
+
+    topic = store.add_topic(
+        sample_report.topic,
+        search_queries=["custom research query"],
+        schedule="0 8 * * 1",
+    )
+    before = store.get_topic(sample_report.topic)
+
+    counts = cli.persist_report(sample_report, store_db=temp_db)
+
+    after = store.get_topic(sample_report.topic)
+    assert after == before
+    assert after["id"] == topic["id"]
+    assert counts["new"] > 0
+    assert store.get_new_findings(topic["id"])
+
+
+def test_persist_report_creates_a_missing_watchlist_topic(temp_db, sample_report):
+    import last30days as cli
+
+    assert store.get_topic(sample_report.topic) is None
+
+    counts = cli.persist_report(sample_report, store_db=temp_db)
+
+    topic = store.get_topic(sample_report.topic)
+    assert topic["schedule"] == "0 8 * * *"
+    assert counts["new"] > 0
+
+
+def test_add_topic_still_updates_explicit_watchlist_configuration(temp_db):
+    first = store.add_topic("Configured topic", search_queries=["old"], schedule="0 8 * * 1")
+
+    updated = store.add_topic("Configured topic", search_queries=["new"], schedule="0 9 * * 2")
+
+    assert updated["id"] == first["id"]
+    assert json.loads(updated["search_queries"]) == ["new"]
+    assert updated["schedule"] == "0 9 * * 2"
+
+
 def test_remove_topic_cascades_findings(temp_db, sample_report):
     """Test that removing a topic deletes its findings and runs."""
     topic = store.add_topic("Test Topic")
@@ -791,6 +975,22 @@ def test_remove_topic_cascades_findings(temp_db, sample_report):
     assert finding_count == 0
     assert run_count == 0
     conn.close()
+
+
+def test_removed_run_usage_preserves_utc_day(temp_db):
+    topic = store.add_topic("Recorded topic")
+    with sqlite3.connect(temp_db) as conn:
+        conn.executemany(
+            "INSERT INTO research_runs (topic_id, run_date, token_cost, cost_unknown) VALUES (?, ?, ?, ?)",
+            [
+                (topic["id"], "2025-03-05 23:59:59", 0.5, 1),
+                (topic["id"], "2025-03-06 00:00:00", 1.25, 0),
+            ],
+        )
+    assert store.remove_topic("Recorded topic")
+    assert store.get_daily_usage("2025-03-05") == (0.5, 1)
+    assert store.get_daily_usage("2025-03-06") == (1.25, 0)
+    assert store.get_daily_usage("2025-03-07") == (0, 0)
 
 
 def test_list_topics(temp_db):
@@ -851,8 +1051,8 @@ def test_get_new_findings_filters_by_date(temp_db, sample_report):
 # === Tests for the discovery topic queue (migration 3, U6) ===
 
 
-def test_init_db_reaches_migration_3_with_discovery_topics_table(temp_db):
-    """A fresh database lands on migration 3 with the queue table present."""
+def test_init_db_reaches_migration_5_with_discovery_topics_table(temp_db):
+    """A fresh database lands on migration 5 with the queue table present."""
     conn = sqlite3.connect(str(temp_db))
     version = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
     table = conn.execute(
@@ -863,7 +1063,7 @@ def test_init_db_reaches_migration_3_with_discovery_topics_table(temp_db):
     }
     conn.close()
 
-    assert version == 3
+    assert version == 5
     assert table is not None
     assert {
         "id", "name", "normalized_name", "entity_key", "domain",
@@ -872,7 +1072,7 @@ def test_init_db_reaches_migration_3_with_discovery_topics_table(temp_db):
     } <= columns
 
 
-def test_migration_2_db_upgrades_to_3_without_data_loss(tmp_path, monkeypatch):
+def test_migration_2_db_upgrades_to_5_without_data_loss(tmp_path, monkeypatch):
     """A database built at migration 2 gains the queue table without losing rows."""
     db_path = tmp_path / "research.db"
     monkeypatch.setattr(store, "_db_override", db_path)
@@ -881,7 +1081,11 @@ def test_migration_2_db_upgrades_to_3_without_data_loss(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "MIGRATIONS", {2: full_migrations[2]})
     store.init_db()
     topic = store.add_topic("Preexisting Topic")
-    run_id = store.record_run(topic["id"], source_mode="v3")
+    with sqlite3.connect(db_path) as conn:
+        run_id = conn.execute(
+            "INSERT INTO research_runs (topic_id, run_date, source_mode) VALUES (?, datetime('now'), 'v3')",
+            (topic["id"],),
+        ).lastrowid
     store.store_findings(run_id, topic["id"], [{
         "source": "reddit",
         "source_url": "https://reddit.com/preexisting",
@@ -900,13 +1104,40 @@ def test_migration_2_db_upgrades_to_3_without_data_loss(tmp_path, monkeypatch):
     store.init_db()
 
     conn = sqlite3.connect(str(db_path))
-    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 3
+    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 5
     assert conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='discovery_topics'"
     ).fetchone() is not None
     assert conn.execute("SELECT COUNT(*) FROM topics").fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM findings").fetchone()[0] == 1
     conn.close()
+
+
+def test_cost_migration_preserves_known_spend_and_marks_legacy_zero_unknown(tmp_path, monkeypatch):
+    db_path = tmp_path / "research.db"
+    monkeypatch.setattr(store, "_db_override", db_path)
+    full_migrations = store.MIGRATIONS
+    monkeypatch.setattr(store, "MIGRATIONS", {key: value for key, value in full_migrations.items() if key < 4})
+    store.init_db()
+    topic = store.add_topic("Legacy")
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executemany(
+            "INSERT INTO research_runs (topic_id, run_date, token_cost) VALUES (?, datetime('now'), ?)",
+            [(topic["id"], 0), (topic["id"], 1.25)],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    monkeypatch.setattr(store, "MIGRATIONS", full_migrations)
+    store.init_db()
+    store.init_db()
+    assert store.get_daily_cost() == 1.25
+    assert store.get_daily_usage()[1] == 1
+    assert store.remove_topic("Legacy")
+    assert store.get_latest_completed_runs(topic["id"]) == []
+    assert store.get_daily_cost() == 1.25
+    assert store.get_daily_usage()[1] == 1
 
 
 def test_record_discovery_surfacing_inserts_fresh_row(temp_db):
@@ -1117,6 +1348,54 @@ def test_record_discovery_surfacing_same_run_ref_is_idempotent(temp_db):
     assert retry == first
 
 
+def test_record_discovery_surfacing_same_run_ref_is_idempotent_concurrently(temp_db, monkeypatch):
+    real_connect = store._connect
+    barrier = threading.Barrier(2)
+
+    class CoordinatedConnection:
+        def __init__(self, conn):
+            self._conn = conn
+
+        def execute(self, sql, params=()):
+            if sql.strip().startswith("INSERT INTO discovery_topics"):
+                barrier.wait(timeout=5)
+            return self._conn.execute(sql, params)
+
+        def __getattr__(self, name):
+            return getattr(self._conn, name)
+
+    monkeypatch.setattr(store, "init_db", lambda: None)
+    monkeypatch.setattr(
+        store,
+        "_connect",
+        lambda *args, **kwargs: CoordinatedConnection(real_connect(*args, **kwargs)),
+    )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [
+            pool.submit(
+                store.record_discovery_surfacing,
+                "Gemma 4 chat templates",
+                domain="AI agents",
+                run_ref="run-1",
+                as_of="2026-11-30",
+            )
+            for _ in range(2)
+        ]
+        rows = [future.result(timeout=10) for future in futures]
+
+    assert [row["surface_count"] for row in rows] == [1, 1]
+    conn = sqlite3.connect(str(temp_db))
+    try:
+        count = conn.execute(
+            "SELECT surface_count FROM discovery_topics WHERE normalized_name = ?",
+            (store._normalize_discovery_name("Gemma 4 chat templates"),),
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    assert count == 1
+
+
 def test_record_discovery_surfacing_guard_is_per_run_not_global(temp_db):
     """A later run with a DIFFERENT run_ref still increments: the idempotency
     guard binds to one run identity, never to the row."""
@@ -1291,3 +1570,63 @@ def test_persist_report_with_scoped_store_writes_inside_save_dir(tmp_path, sampl
     # The shared store saw no findings from the scoped run.
     with sqlite3.connect(shared) as conn:
         assert conn.execute("SELECT COUNT(*) FROM findings").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("value", ["7dd", "-1d", "d", "7", "1w", "7D", ""])
+def test_store_query_since_rejects_malformed_durations(value, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["store.py", "query", "Test", f"--since={value}"])
+    monkeypatch.setattr(
+        store, "init_db", lambda: pytest.fail("malformed --since reached database setup")
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        store.main()
+
+    assert exc_info.value.code == 2
+    assert "non-negative integer duration" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("1000000000d", id="timedelta-overflow"),
+        pytest.param("10000000d", id="datetime-underflow"),
+    ],
+)
+def test_store_query_since_rejects_out_of_range_durations(value, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["store.py", "query", "Test", f"--since={value}"])
+    monkeypatch.setattr(
+        store, "init_db", lambda: pytest.fail("out-of-range --since reached database setup")
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        store.main()
+
+    assert exc_info.value.code == 2
+    assert "argument --since: duration is out of range" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("0d", "2026-11-30"), ("7d", "2026-11-23"), ("30d", "2026-10-31")],
+)
+def test_store_query_since_accepts_non_negative_day_durations(
+    value, expected, monkeypatch
+):
+    class FixedDateTime:
+        @staticmethod
+        def now(tz):
+            return datetime(2026, 11, 30, tzinfo=timezone.utc)
+
+    seen = []
+    monkeypatch.setattr(store, "datetime", FixedDateTime)
+    monkeypatch.setattr(store, "init_db", lambda: None)
+    monkeypatch.setattr(store, "get_topic", lambda name: {"id": 1, "name": name})
+    monkeypatch.setattr(
+        store, "get_new_findings", lambda topic_id, since: seen.append(since) or []
+    )
+    monkeypatch.setattr(sys, "argv", ["store.py", "query", "Test", f"--since={value}"])
+
+    store.main()
+
+    assert seen == [expected]

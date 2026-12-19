@@ -5,6 +5,8 @@ every step of which is shorter than the ~42s Reddit actually requires, so each
 retry re-429s and the source is reported dead when it was only early.
 """
 
+from datetime import datetime, timezone
+
 from lib import http
 
 
@@ -13,7 +15,7 @@ class TestRetryDelayFromHeaders:
         assert http.retry_delay_from_headers({"Retry-After": "17"}, 3.0) == 17.0
 
     def test_falls_back_to_x_ratelimit_reset(self):
-        # The header Reddit actually sends on search/RSS 429s.
+        # The header Reddit actually sends on anonymous search 429s.
         assert http.retry_delay_from_headers({"x-ratelimit-reset": "42"}, 3.0) == 42.0
 
     def test_retry_after_wins_over_ratelimit_reset(self):
@@ -21,8 +23,8 @@ class TestRetryDelayFromHeaders:
         assert http.retry_delay_from_headers(headers, 3.0) == 5.0
 
     def test_real_reddit_429_headers(self):
-        # Captured verbatim from an anonymous GET to
-        # https://www.reddit.com/search.rss?q=... on 2026-08-23.
+        # Captured verbatim from an anonymous keyless Reddit search GET
+        # on 2026-08-23.
         headers = {
             "x-ratelimit-used": "1",
             "x-ratelimit-remaining": "0.0",
@@ -36,8 +38,9 @@ class TestRetryDelayFromHeaders:
         assert http.retry_delay_from_headers({}, 7.5) == 7.5
         assert http.retry_delay_from_headers(None, 7.5) == 7.5
 
-    def test_unparseable_values_use_fallback(self):
-        # Retry-After may be an HTTP-date rather than a delta-seconds integer.
+    def test_expired_date_and_unparseable_values_use_fallback(self, monkeypatch):
+        now = datetime(2026, 10, 22, tzinfo=timezone.utc).timestamp()
+        monkeypatch.setattr(http.time, "time", lambda: now)
         assert http.retry_delay_from_headers({"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}, 4.0) == 4.0
         assert http.retry_delay_from_headers({"x-ratelimit-reset": ""}, 4.0) == 4.0
 

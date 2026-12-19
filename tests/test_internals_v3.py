@@ -7,7 +7,7 @@ any of these functions would silently degrade output quality.
 
 import unittest
 
-from lib import planner, rerank, render, signals, schema
+from lib import dates, planner, rerank, render, signals, schema
 
 
 def _item(source: str = "reddit", **kwargs) -> schema.SourceItem:
@@ -109,10 +109,10 @@ class TestAssessDataFreshness(unittest.TestCase):
         self.assertIsNotNone(result)
 
     def test_many_recent_items_returns_none(self):
-        from datetime import date
-        today = date.today().isoformat()
-        items = [_item(published_at=today) for _ in range(10)]
-        report = self._report({"reddit": items})
+        report = self._report({})
+        report.items_by_source["reddit"] = [
+            _item(published_at=report.range_to) for _ in range(10)
+        ]
         result = render._assess_data_freshness(report)
         self.assertIsNone(result)
 
@@ -405,9 +405,14 @@ class TestDaysAgoZeroFalsy(unittest.TestCase):
         )
 
     def test_items_from_today_count_as_recent(self):
-        from datetime import date
-        today = date.today().isoformat()
-        report = self._report_with_items([today] * 5)
+        report = self._report_with_items(["2026-03-17"] * 5)
+        self.assertEqual(
+            [0] * 5,
+            [
+                dates.days_ago(item.published_at, reference_date=report.range_to)
+                for item in report.items_by_source["reddit"]
+            ],
+        )
         warning = render._assess_data_freshness(report)
         self.assertIsNone(warning, f"Items from today should be recent, got warning: {warning}")
 
@@ -459,11 +464,7 @@ class TestGenericEngagementFormatter(unittest.TestCase):
     def test_xiaohongshu_engagement_not_garbled(self):
         item = _item(source="xiaohongshu", engagement={"likes": 500, "views": 10000})
         result = render._format_engagement(item)
-        if result is not None:
-            self.assertNotIn("likes500", result, "Key used as value prefix")
-            self.assertNotIn("views10000", result, "Key used as value prefix")
-            # Should contain numeric values, not dict keys as numbers
-            self.assertIn("500", result)
+        self.assertEqual(result, "[500likes, 10,000views]")
 
 if __name__ == "__main__":
     unittest.main()
@@ -564,4 +565,3 @@ class TestXaiModelDefault(unittest.TestCase):
         from lib import providers
         self.assertIn("grok-4", providers.XAI_DEFAULT,
                       f"XAI_DEFAULT should be a grok-4 model, got: {providers.XAI_DEFAULT}")
-

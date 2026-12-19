@@ -7,13 +7,13 @@ this engine's stdlib extractor). This module shells out to it and pulls the
 
 Deliberate constraints (see docs/plans/2026-08-31 X plan):
 
-* **Soft dependency.** Activation is gated on ``shutil.which("agentcookie")``
-  resolving on the agent subprocess PATH, exactly like the other CLI-gated
-  optional sources (Digg, yt-dlp). A binary that is absent is not an error.
+* **Soft dependency, explicit consent.** Activation requires ``AGENTCOOKIE=on``
+  or affirmative ``BROWSER_CONSENT``, plus ``shutil.which("agentcookie")``
+  resolving on the agent subprocess PATH. A binary that is absent is not an error.
 * **``AGENTCOOKIE=off`` disables it** regardless of PATH.
-* **Independent of ``FROM_BROWSER``.** Reading the sidecar is not a browser
-  extraction, so it runs even when ``FROM_BROWSER`` is unset (the state in
-  which the in-process browser extractor stays off).
+* **Explicit cookie refusal wins.** ``BROWSER_CONSENT=false`` or
+  ``FROM_BROWSER=off`` disables this source, even with ``AGENTCOOKIE=on``.
+  A native ``FROM_BROWSER`` selection alone does not authorize the sidecar.
 * We call ``agentcookie cookies --domain .x.com --json`` and parse its stdout.
   We never open ``cookies-plain.db`` directly, never import an ``agentcookie``
   Python package, and never add a Python dependency on it.
@@ -37,17 +37,8 @@ AGENTCOOKIE_BIN = "agentcookie"
 X_COOKIE_DOMAIN = ".x.com"
 X_COOKIE_NAMES = ("auth_token", "ct0")
 
-# agentcookie writes its config (including its role: "source" or "sink") here.
-# A SINK receives cookies delivered from another machine; on Darwin, a sink is
-# an "extra host" that gets the extra cookie lookups even though it is not a
-# Mac mini. Reading this file is a plain filesystem read — NEVER a subprocess —
-# so a MacBook (source/unknown role) never spawns agentcookie just to be
-# classified (see the AE8 no-subprocess contract). Override the path for tests
-# or non-default installs with AGENTCOOKIE_CONFIG.
 _DEFAULT_CONFIG_PATH = Path.home() / ".config" / "agentcookie" / "config.json"
 
-# The sidecar read shells out to another process; keep it bounded so a hung
-# agentcookie never stalls config loading.
 _TIMEOUT_SECONDS = 10
 
 
@@ -55,20 +46,60 @@ def _log(msg: str) -> None:
     log.source_log("agentcookie", msg, tty_only=False)
 
 
-def is_disabled(config: Optional[Dict[str, Any]] = None) -> bool:
-    """True when ``AGENTCOOKIE=off`` in config/env disables the sidecar."""
-    raw = ""
-    if config is not None:
-        raw = config.get("AGENTCOOKIE") or ""
-    if not raw:
-        from . import env
+def _has_pinned_browser_selection(from_browser: Any) -> bool:
+    """True when FROM_BROWSER pins specific browser(s) rather than unset/'auto'/'off'."""
+    value = str(from_browser or "").strip().lower()
+    return bool(value) and value not in {"auto", "off"}
 
-        raw = env.read_secret_env("AGENTCOOKIE") or ""
-    return str(raw).strip().lower() == "off"
+
+def is_disabled(config: Optional[Dict[str, Any]] = None) -> bool:
+    """True when sidecar consent is absent, explicitly refused, or bypassed by a browser pin."""
+    from . import env
+
+    env_consent = {
+        name: env.read_secret_env(name)
+        for name in ("BROWSER_CONSENT", "FROM_BROWSER")
+    }
+    if env.cookie_access_denied(env_consent):
+        return True
+    if config is not None and env.cookie_access_denied(config):
+        return True
+
+    env_setting = str(env.read_secret_env("AGENTCOOKIE") or "").strip().lower()
+    cfg_setting = (
+        str(config.get("AGENTCOOKIE") or "").strip().lower()
+        if config is not None
+        else ""
+    )
+    if env_setting == "off" or cfg_setting == "off":
+        return True
+
+    if config is not None:
+        setting = cfg_setting or env_setting
+        consent = (
+            config["BROWSER_CONSENT"]
+            if config.get("BROWSER_CONSENT") is not None
+            else env_consent["BROWSER_CONSENT"]
+        )
+        from_browser = (
+            config.get("FROM_BROWSER")
+            if (config.get("FROM_BROWSER") or "").strip()
+            else env_consent["FROM_BROWSER"]
+        )
+    else:
+        setting = env_setting
+        consent = env_consent["BROWSER_CONSENT"]
+        from_browser = env_consent["FROM_BROWSER"]
+
+    if setting == "on":
+        return False
+    if _has_pinned_browser_selection(from_browser):
+        return True
+    return not env._truthy(consent)
 
 
 def is_available(config: Optional[Dict[str, Any]] = None) -> bool:
-    """True when the sidecar could be used: on PATH and not disabled.
+    """True when the sidecar could be used: consented, on PATH, not refused.
 
     PATH-only, side-effect free (no subprocess). Safe for the doctor /
     preflight prediction path — it reads no cookies, only whether the binary
@@ -174,7 +205,6 @@ def read_x_cookies(config: Optional[Dict[str, Any]] = None) -> Optional[Dict[str
         return None
 
     if result.returncode != 0:
-        # stderr may carry a reason; do not echo it (it can contain values).
         _log(f"exited {result.returncode}; skipping")
         return None
 

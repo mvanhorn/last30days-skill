@@ -45,20 +45,54 @@ import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import dates, http, log
+from . import dates, health, http, log
 
-SC_BASE = "https://api.scrapecreators.com/v1/facebook/adLibrary"
+_DEFAULT_SC_BASE = "https://api.scrapecreators.com/v1/facebook/adLibrary"
+SC_BASE = _DEFAULT_SC_BASE
 
-SEARCH_ADS_URL = f"{SC_BASE}/search/ads"
-SEARCH_COMPANIES_URL = f"{SC_BASE}/search/companies"
-COMPANY_ADS_URL = f"{SC_BASE}/company/ads"
-AD_TRANSCRIPT_URL = f"{SC_BASE}/ad/transcript"
+_DEFAULT_SEARCH_ADS_URL = f"{_DEFAULT_SC_BASE}/search/ads"
+_DEFAULT_SEARCH_COMPANIES_URL = f"{_DEFAULT_SC_BASE}/search/companies"
+_DEFAULT_COMPANY_ADS_URL = f"{_DEFAULT_SC_BASE}/company/ads"
+_DEFAULT_AD_TRANSCRIPT_URL = f"{_DEFAULT_SC_BASE}/ad/transcript"
+
+SEARCH_ADS_URL = _DEFAULT_SEARCH_ADS_URL
+SEARCH_COMPANIES_URL = _DEFAULT_SEARCH_COMPANIES_URL
+COMPANY_ADS_URL = _DEFAULT_COMPANY_ADS_URL
+AD_TRANSCRIPT_URL = _DEFAULT_AD_TRANSCRIPT_URL
+
+
+def _sc_base() -> str:
+    if SC_BASE != _DEFAULT_SC_BASE:
+        return SC_BASE
+    from . import env
+    return f"{env.get_scrapecreators_base_url()}/v1/facebook/adLibrary"
+
+
+def _search_ads_url() -> str:
+    if SEARCH_ADS_URL != _DEFAULT_SEARCH_ADS_URL:
+        return SEARCH_ADS_URL
+    return f"{_sc_base()}/search/ads"
+
+
+def _search_companies_url() -> str:
+    if SEARCH_COMPANIES_URL != _DEFAULT_SEARCH_COMPANIES_URL:
+        return SEARCH_COMPANIES_URL
+    return f"{_sc_base()}/search/companies"
+
+
+def _company_ads_url() -> str:
+    if COMPANY_ADS_URL != _DEFAULT_COMPANY_ADS_URL:
+        return COMPANY_ADS_URL
+    return f"{_sc_base()}/company/ads"
+
+
+def _ad_transcript_url() -> str:
+    if AD_TRANSCRIPT_URL != _DEFAULT_AD_TRANSCRIPT_URL:
+        return AD_TRANSCRIPT_URL
+    return f"{_sc_base()}/ad/transcript"
 
 DEFAULT_COUNTRY = "US"
 
-# Discovery only needs live creatives to identify the advertiser, and asking
-# for live ones keeps that call cheap and current. The window fetch is the
-# opposite case: see the module docstring.
 DISCOVERY_STATUS = "ACTIVE"
 ENRICHMENT_STATUS = "ALL"
 
@@ -73,8 +107,6 @@ DEPTH_CONFIG: Dict[str, Dict[str, int]] = {
     "deep": {"pages": 4, "transcripts": 5},
 }
 
-# Whole-lane wall clock. Pagination bounds the request COUNT, not time, so
-# each request is additionally clamped to what is left of this.
 LANE_BUDGET_SECONDS = 120.0
 REQUEST_TIMEOUT = 30.0
 MIN_REQUEST_TIMEOUT = 5.0
@@ -91,19 +123,14 @@ FATAL_STATUS_CODES = frozenset({401, 402, 403, 429})
 # probe returned 1,467 unrelated advertisers for one such topic.
 MIN_MATCH_TOKEN = 4
 
-# Absolute pagination bound, independent of the depth cap.
 MAX_PAGES_HARD = 10
 
-# Resolution outcomes carried on the tally so the footer can tell an honest
-# empty from a wrong-entity match.
 RESOLVED = "resolved"
 UNRESOLVED = "unresolved"
 NO_CANDIDATES = "no_candidates"
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
-# A promo code is only recognized when the copy actually calls it one. Model
-# numbers and SKUs ("E-325") share the token shape and must not match.
 _PROMO_RE = re.compile(
     r"\b(?:promo|discount|coupon)?\s*code\s*[:\-]?\s*([A-Za-z0-9]{4,12})\b",
     re.IGNORECASE,
@@ -112,9 +139,6 @@ _PROMO_RE = re.compile(
 
 def _log(msg: str) -> None:
     log.source_log("Meta Ads", msg, tty_only=False)
-
-
-# --------------------------------------------------------------- matching
 
 
 def _tokens(text: str) -> List[str]:
@@ -137,9 +161,6 @@ def _compact(text: str) -> str:
     return "".join(_tokens(text))
 
 
-# How an advertiser page name matched the topic, strongest first. Resolution
-# prefers a whole tier over ad volume: volume measures how much a page is
-# spending, never whether it is the right company.
 MATCH_EXACT = "exact"
 MATCH_TOKEN = "token"
 MATCH_CONTAINED = "contained"
@@ -183,11 +204,6 @@ def match_strength(topic: str, name: str) -> str:
     if any(tok in topic_compact for tok in name_tokens):
         return MATCH_CONTAINED
     return MATCH_NONE
-
-
-def names_match(topic: str, name: str) -> bool:
-    """True when an advertiser page name plausibly belongs to the topic."""
-    return match_strength(topic, name) != MATCH_NONE
 
 
 def _group_advertisers(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -239,7 +255,6 @@ def _match_rarity(topic: str, name: str, spread: Dict[str, int]) -> int:
     name_tokens = _match_tokens(name)
     shared = topic_tokens & name_tokens
     if not shared:
-        # Containment match: score the word that did the containing.
         shared = {
             tok for tok in topic_tokens if tok in _compact(name)
         } | {tok for tok in name_tokens if tok in _compact(topic)}
@@ -294,8 +309,6 @@ def _head_token(topic: str) -> str:
     for token in eligible:
         if token not in NOISE_WORDS:
             return token
-    # Every word was a descriptor, so there is no identity to key on; fall
-    # back to the leading word rather than matching anything at all.
     return eligible[0] if eligible else ""
 
 
@@ -379,18 +392,10 @@ def resolve_page(
             g
             for strength, g in scored
             if strength == tier
-            # An exact normalized-name match is unambiguous, so it is never
-            # second-guessed: the guard below exists for the weaker tiers,
-            # where a shared word is the only thing holding the match up.
             and (tier == MATCH_EXACT or not _is_category_only(topic, g["name"], spread))
         ]
         if not group:
             continue
-        # Within a tier: the most distinctive matched word first, then the
-        # page accounting for the most of the topic, and only then ad volume.
-        # Two pages can share a brand word while one also matches the rest of
-        # the topic, and that one is the better answer however much the other
-        # is spending.
         group.sort(
             key=lambda g: (
                 _match_rarity(topic, g["name"], spread),
@@ -400,9 +405,6 @@ def resolve_page(
             )
         )
         winner = group[0]
-        # Runner-ups come from every tier that matched at all: a weaker
-        # same-name-family page is exactly what a reader checking a
-        # questionable resolution wants to see.
         runner_ups = [
             g["name"]
             for strength, g in scored
@@ -410,9 +412,6 @@ def resolve_page(
         ][:2]
         return winner, runner_ups, "", tier
     return None, [], (ordered[0]["name"] if ordered else ""), MATCH_NONE
-
-
-# ----------------------------------------------------------- ad row fields
 
 
 def _envelope_rows(response: Any) -> List[Dict[str, Any]]:
@@ -570,9 +569,6 @@ def build_item(row: Dict[str, Any], page: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-# ------------------------------------------------------------ HTTP helpers
-
-
 class _Budget:
     """Monotonic wall-clock budget shared by every call in one lane run."""
 
@@ -608,6 +604,10 @@ class _StopFetching(Exception):
     and are reported as a partial result rather than thrown away.
     """
 
+    def __init__(self, message: str, outcome_state: Optional[str] = None) -> None:
+        super().__init__(message)
+        self.outcome_state = outcome_state
+
 
 def _call(
     url: str,
@@ -623,7 +623,7 @@ def _call(
     limit and spends the lane budget sleeping between attempts.
     """
     if budget.exhausted():
-        raise _StopFetching("lane budget exhausted")
+        raise _StopFetching("lane budget timed out (exhausted)", outcome_state=health.TIMEOUT)
     try:
         response = http.get(
             url,
@@ -638,19 +638,17 @@ def _call(
         status = exc.status_code
         message = f"HTTP {status}: {exc}" if status else str(exc)
         if status in FATAL_STATUS_CODES:
-            # Credential- or account-scoped: every later call fails the same
-            # way, so the lane ends and keeps nothing.
             raise _Fatal(message, status) from exc
-        # Anything else (a 5xx, a bad gateway partway through pagination) is
-        # about this one request. Stop fetching, but keep the creatives
-        # already retrieved rather than discarding paid-for work.
-        raise _StopFetching(message) from exc
+        if (
+            exc.outcome_state == health.TIMEOUT
+            and "timed out" not in message.lower()
+            and "timeout" not in message.lower()
+        ):
+            message = f"timed out: {message}"
+        raise _StopFetching(message, outcome_state=exc.outcome_state) from exc
     except Exception as exc:  # noqa: BLE001 - an unclassifiable transport failure
         raise _Fatal(f"{type(exc).__name__}: {exc}") from exc
     return response if isinstance(response, dict) else {}
-
-
-# ------------------------------------------------------------ lane stages
 
 
 def _discover(
@@ -661,7 +659,7 @@ def _discover(
     Returns ``(page, runner_ups, top_unmatched, state, strength)``.
     """
     response = _call(
-        SEARCH_ADS_URL,
+        _search_ads_url(),
         {
             "query": topic,
             "country": country,
@@ -681,11 +679,7 @@ def _discover(
         )
         return page, runner_ups, "", RESOLVED, strength
 
-    companies = _call(SEARCH_COMPANIES_URL, {"query": topic}, token, budget)
-    # Reshape company rows into the same shape resolve_page reads, so the
-    # fallback gets the identical exact-before-partial tiering. Taking the
-    # first name that merely matched would let this path resolve a lookalike
-    # the primary path would have rejected.
+    companies = _call(_search_companies_url(), {"query": topic}, token, budget)
     company_rows = [
         {"page_id": str(row.get("page_id") or "").strip(),
          "page_name": str(row.get("name") or "").strip()}
@@ -749,11 +743,10 @@ def _fetch_window(
         if cursor:
             params["cursor"] = cursor
         try:
-            response = _call(COMPANY_ADS_URL, params, token, budget)
+            response = _call(_company_ads_url(), params, token, budget)
         except (_Fatal, _StopFetching) as exc:
-            # Whatever the reason, the creatives already fetched were paid for
-            # and are valid: a rate limit or expired credential says "stop
-            # calling", not "the pages that already returned 200 were wrong".
+            if not rows:
+                raise
             stop = str(exc)
             interruption = str(exc)
             more = True
@@ -821,16 +814,11 @@ def _add_transcripts(
     if cap <= 0:
         return 0, ""
     transcribed = 0
-    # The cap bounds paid REQUESTS, not successes. Counting only successes
-    # would keep calling for every remaining video creative whenever the
-    # upstream has no transcript available -- each of those still costs a
-    # credit, so a page of silent video ads would blow through the run's whole
-    # documented credit ceiling while the tally still read zero.
     candidates = [item for item in items if item.get("has_video")][:cap]
     for item in candidates:
         try:
             response = _call(
-                AD_TRANSCRIPT_URL,
+                _ad_transcript_url(),
                 {"id": item["id"]},
                 token,
                 budget,
@@ -868,9 +856,6 @@ def _empty_tally(state: str, **extra: Any) -> Dict[str, Any]:
     }
     tally.update(extra)
     return tally
-
-
-# ------------------------------------------------------------ public entry
 
 
 def search_meta_ads(
@@ -925,20 +910,24 @@ def search_meta_ads(
             page, country, from_date, to_date, cfg["pages"], token, budget
         )
         items, still_running = _classify(rows, page, from_date, to_date)
-        transcribed, transcript_interruption = _add_transcripts(
-            items, cfg["transcripts"], token, budget
-        )
+        if interruption:
+            transcribed, transcript_interruption = 0, ""
+        else:
+            transcribed, transcript_interruption = _add_transcripts(
+                items, cfg["transcripts"], token, budget
+            )
         interruption = interruption or transcript_interruption
     except (_Fatal, _StopFetching) as exc:
-        # Nothing was salvageable: either a credential/account failure, or the
-        # clock ran out before the advertiser was even resolved.
         _log(f"Lane stopped: {exc}")
-        return {
+        outcome: Dict[str, Any] = {
             "ads": [],
             "page": None,
             "tally": _empty_tally(UNRESOLVED),
             "error": str(exc),
         }
+        if getattr(exc, "outcome_state", None):
+            outcome["outcome_state"] = exc.outcome_state
+        return outcome
 
     placements: List[str] = []
     promo_codes: List[str] = []
@@ -969,9 +958,6 @@ def search_meta_ads(
 
     result: Dict[str, Any] = {"ads": items, "page": page, "tally": tally}
     if interruption:
-        # Keep what came back. Thin coverage caused by our own clock or one
-        # failed request must not read as a finding about how much the
-        # advertiser is running.
         result["partial"] = True
         result["error"] = interruption
 

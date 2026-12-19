@@ -1,6 +1,7 @@
 import socket
 import urllib.error
-from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 
@@ -12,7 +13,6 @@ from lib import (
     pipeline,
     reddit,
     reddit_listing,
-    reddit_rss,
     render,
     schema,
     youtube_yt,
@@ -150,22 +150,8 @@ def test_reddit_nested_worker_propagates_failure_capture(mock_urlopen, _mock_sle
     assert failures[-1].outcome_state == schema.RATE_LIMITED
 
 
-def _reddit_429(url="https://www.reddit.com/search.rss"):
+def _reddit_429(url="https://www.reddit.com/svc/shreddit/search/"):
     return urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
-
-
-@patch("lib.http.time.sleep")
-@patch("lib.http.urllib.request.urlopen")
-def test_reddit_rss_fanout_propagates_failure_capture(mock_urlopen, _mock_sleep):
-    # get_text launders the 429 into None; the sink is what must survive the
-    # ThreadPoolExecutor hop into the feed workers (issue #899).
-    mock_urlopen.side_effect = _reddit_429()
-
-    with http.capture_failures() as failures:
-        posts = reddit_rss.search_rss("test topic", depth="quick")
-
-    assert posts == []
-    assert failures[-1].outcome_state == schema.RATE_LIMITED
 
 
 @patch("lib.http.time.sleep")
@@ -481,7 +467,7 @@ def test_footer_and_synthesis_note_surface_failed_source():
     # evidence blocks (## Partial Coverage), NOT as a user-facing footer line -
     # zero-item sources are dropped from the emoji tree (see test_render_footer).
     assert "## Partial Coverage" in text
-    assert "Do not interpret a failed source as no discussion" in text
+    assert "A failed source is not evidence of no discussion" in text
     assert "🔵 X: rate-limited: HTTP 429 after retry budget (run doctor for fixes)" not in text
 
 
@@ -529,6 +515,21 @@ def test_strict_exit_returns_3_for_degraded_run(capsys):
     rc = cli._strict_exit_code(report, None, {"LAST30DAYS_STRICT_EXIT": "1"})
     assert rc == 3
     assert "strict-exit: degraded sources: x" in capsys.readouterr().err
+
+
+def test_strict_discovery_flushes_report_before_degraded_receipt(monkeypatch):
+    streams = MagicMock()
+    monkeypatch.setattr(cli, "sys", SimpleNamespace(stdout=streams.stdout, stderr=streams.stderr))
+    source_status = {"x": _outcome("x", schema.AUTH_FAILED)}
+    assert cli._discovery_strict_exit_code(source_status, {}) == 0
+    assert streams.mock_calls == []
+
+    assert cli._discovery_strict_exit_code(source_status, {"LAST30DAYS_STRICT_EXIT": "1"}) == 3
+    assert streams.mock_calls == [
+        call.stdout.flush(),
+        call.stderr.write("[last30days] strict-exit: degraded sources: x\n"),
+        call.stderr.flush(),
+    ]
 
 
 def test_strict_exit_treats_payment_required_as_degraded(capsys):

@@ -6,12 +6,27 @@ import threading
 import random
 from typing import Optional
 
-from .render import _skill_version
+from . import log
 
-# Check if we're in a real terminal (not captured by Claude Code)
-IS_TTY = sys.stderr.isatty()
+try:
+    IS_TTY = bool(sys.stderr is not None and sys.stderr.isatty())
+except OSError:
+    IS_TTY = False
 
-# ANSI color codes
+
+def _stderr_supports_utf8(stream=None) -> bool:
+    """Return False when stderr declares a non-UTF encoding (e.g. cp1252, ascii)."""
+    target = sys.stderr if stream is None else stream
+    encoding = getattr(target, "encoding", None)
+    if not isinstance(encoding, str) or not encoding:
+        return True
+    normalized = encoding.lower().replace("_", "-")
+    return normalized in ("utf-8", "utf8", "utf-16", "utf16", "utf-32", "utf32") or normalized.startswith("utf-")
+
+
+def _write_stderr(text: str, *, flush: bool = True) -> None:
+    log.safe_stderr_write(text, flush=flush)
+
 class Colors:
     PURPLE = '\033[95m'
     BLUE = '\033[94m'
@@ -36,7 +51,6 @@ BANNER = f"""{Colors.PURPLE}{Colors.BOLD}
 
 MINI_BANNER = f"""{Colors.PURPLE}{Colors.BOLD}/last30days{Colors.RESET} {Colors.DIM}· researching...{Colors.RESET}"""
 
-# Fun status messages for each phase
 REDDIT_MESSAGES = [
     "Diving into Reddit threads...",
     "Scanning subreddits for gold...",
@@ -80,9 +94,9 @@ TIKTOK_MESSAGES = [
 ]
 
 INSTAGRAM_MESSAGES = [
-    "Searching Instagram Reels...",
+    "Searching Instagram...",
     "Finding what's trending on Instagram...",
-    "Scanning Instagram for relevant reels...",
+    "Scanning Instagram for relevant posts...",
 ]
 
 HN_MESSAGES = [
@@ -118,9 +132,13 @@ SOURCE_COMPLETION_ORDER = [
     "reddit",
     "x",
     "youtube",
+    "podcasts",
     "tiktok",
     "instagram",
     "hackernews",
+    "devto",
+    "v2ex",
+    "juejin",
     "bluesky",
     "truthsocial",
     "polymarket",
@@ -129,6 +147,7 @@ SOURCE_COMPLETION_ORDER = [
     "digg",
     "arxiv",
     "techmeme",
+    "news_rss",
     "trustpilot",
     "amazon",
     "meta_ads",
@@ -138,9 +157,13 @@ SOURCE_COMPLETION_META = {
     "reddit": ("Reddit", "thread", "threads", Colors.YELLOW),
     "x": ("X", "post", "posts", Colors.CYAN),
     "youtube": ("YouTube", "video", "videos", Colors.RED),
+    "podcasts": ("Podcasts", "episode", "episodes", Colors.PURPLE),
     "tiktok": ("TikTok", "video", "videos", Colors.PURPLE),
-    "instagram": ("Instagram", "reel", "reels", Colors.PURPLE),
+    "instagram": ("Instagram", "post", "posts", Colors.PURPLE),
     "hackernews": ("HN", "story", "stories", Colors.YELLOW),
+    "devto": ("dev.to", "article", "articles", Colors.GREEN),
+    "v2ex": ("V2EX", "topic", "topics", Colors.GREEN),
+    "juejin": ("Juejin", "article", "articles", Colors.BLUE),
     "bluesky": ("Bluesky", "post", "posts", Colors.BLUE),
     "truthsocial": ("Truth Social", "post", "posts", Colors.CYAN),
     "polymarket": ("Polymarket", "market", "markets", Colors.GREEN),
@@ -149,6 +172,7 @@ SOURCE_COMPLETION_META = {
     "digg": ("Digg", "cluster", "clusters", Colors.YELLOW),
     "arxiv": ("arXiv", "paper", "papers", Colors.RED),
     "techmeme": ("Techmeme", "headline", "headlines", Colors.CYAN),
+    "news_rss": ("News RSS", "story", "stories", Colors.CYAN),
     "trustpilot": ("Trustpilot", "review", "reviews", Colors.GREEN),
     "amazon": ("Amazon", "product", "products", Colors.YELLOW),
     "meta_ads": ("Meta Ads", "creative", "creatives", Colors.BLUE),
@@ -208,18 +232,16 @@ Some examples of what you can do:
 Just start with "last30" and talk to me like normal.
 """
 
-# Shorter promo for single missing key
 PROMO_SINGLE_KEY = {
     "reddit": "\n💡 Unlock TikTok and Instagram with SCRAPECREATORS_API_KEY - 10,000 free calls, no CC - scrapecreators.com\n",
     "x": "\n💡 Unlock X: log into x.com in your browser, then re-run. "
          "Firefox works on all platforms. Safari works on macOS (detected automatically). "
-         "Chrome, Brave, Edge, Arc, Vivaldi, Opera, or Chromium on macOS require "
+         "Chrome, Brave, Edge, Arc, Dia, Vivaldi, Opera, or Chromium on macOS require "
          "FROM_BROWSER=auto in .env (Keychain dialog). On Windows only Firefox is supported. "
          "Or add AUTH_TOKEN/CT0 or XAI_API_KEY.\n",
     "web": "\n💡 You can unlock native grounded web search with BRAVE_API_KEY or SERPER_API_KEY.\n",
 }
 
-# Bird auth help (for local users with vendored Bird CLI)
 BIRD_AUTH_HELP = f"""
 {Colors.YELLOW}Bird authentication failed.{Colors.RESET}
 
@@ -236,8 +258,8 @@ To fix this:
 2. Or set XAI_API_KEY for the xAI fallback backend
 """
 
-# Spinner frames
 SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
+ASCII_SPINNER_FRAMES = ['|', '/', '-', '\\']
 DOTS_FRAMES = ['   ', '.  ', '.. ', '...']
 
 
@@ -251,46 +273,42 @@ class Spinner:
         self.thread: Optional[threading.Thread] = None
         self.frame_idx = 0
         self.shown_static = False
-        self.quiet = quiet  # Suppress non-TTY start message (still shows ✓ completion)
+        self.quiet = quiet
 
     def _spin(self):
+        frames = SPINNER_FRAMES if _stderr_supports_utf8() else ASCII_SPINNER_FRAMES
         while self.running:
-            frame = SPINNER_FRAMES[self.frame_idx % len(SPINNER_FRAMES)]
-            sys.stderr.write(f"\r{self.color}{frame}{Colors.RESET} {self.message}  ")
-            sys.stderr.flush()
+            frame = frames[self.frame_idx % len(frames)]
+            _write_stderr(f"\r{self.color}{frame}{Colors.RESET} {self.message}  ")
             self.frame_idx += 1
             time.sleep(0.08)
 
     def start(self):
         self.running = True
         if IS_TTY:
-            # Real terminal - animate
             self.thread = threading.Thread(target=self._spin, daemon=True)
             self.thread.start()
         else:
-            # Not a TTY (Claude Code) - just print once
             if not self.shown_static and not self.quiet:
-                sys.stderr.write(f"⏳ {self.message}\n")
-                sys.stderr.flush()
+                prefix = "⏳" if _stderr_supports_utf8() else "->"
+                _write_stderr(f"{prefix} {self.message}\n")
                 self.shown_static = True
 
     def update(self, message: str):
         self.message = message
         if not IS_TTY and not self.shown_static:
-            # Print update in non-TTY mode
-            sys.stderr.write(f"⏳ {message}\n")
-            sys.stderr.flush()
+            prefix = "⏳" if _stderr_supports_utf8() else "->"
+            _write_stderr(f"{prefix} {message}\n")
 
     def stop(self, final_message: str = ""):
         self.running = False
         if self.thread:
             self.thread.join(timeout=0.2)
         if IS_TTY:
-            # Clear the line in real terminal
-            sys.stderr.write("\r" + " " * 80 + "\r")
+            _write_stderr("\r" + " " * 80 + "\r", flush=not final_message)
         if final_message:
-            sys.stderr.write(f"✓ {final_message}\n")
-        sys.stderr.flush()
+            ok_glyph = "✓" if _stderr_supports_utf8() else "[ok]"
+            _write_stderr(f"{ok_glyph} {final_message}\n")
 
 
 class ProgressDisplay:
@@ -305,13 +323,20 @@ class ProgressDisplay:
             self._show_banner()
 
     def _show_banner(self):
+        utf8 = _stderr_supports_utf8()
         if IS_TTY:
-            sys.stderr.write(MINI_BANNER + "\n")
-            sys.stderr.write(f"{Colors.DIM}Topic: {Colors.RESET}{Colors.BOLD}{self.topic}{Colors.RESET}\n\n")
+            banner = (
+                MINI_BANNER
+                if utf8
+                else f"{Colors.PURPLE}{Colors.BOLD}/last30days{Colors.RESET} {Colors.DIM}- researching...{Colors.RESET}"
+            )
+            _write_stderr(
+                banner + "\n"
+                + f"{Colors.DIM}Topic: {Colors.RESET}{Colors.BOLD}{self.topic}{Colors.RESET}\n\n"
+            )
         else:
-            # Simple text for non-TTY
-            sys.stderr.write(f"/last30days · researching: {self.topic}\n")
-        sys.stderr.flush()
+            sep = "·" if utf8 else "-"
+            _write_stderr(f"/last30days {sep} researching: {self.topic}\n")
 
     def start_reddit(self):
         msg = random.choice(REDDIT_MESSAGES)
@@ -372,7 +397,7 @@ class ProgressDisplay:
 
     def end_instagram(self, count: int):
         if self.spinner:
-            self.spinner.stop(f"{Colors.PURPLE}Instagram{Colors.RESET} Found {count} reels")
+            self.spinner.stop(f"{Colors.PURPLE}Instagram{Colors.RESET} Found {count} posts")
 
     def start_hackernews(self):
         msg = random.choice(HN_MESSAGES)
@@ -435,26 +460,28 @@ class ProgressDisplay:
             _format_completion_part(source, source_counts.get(source, 0), tty=IS_TTY)
             for source in ordered_sources
         ]
+        ok_glyph = "✓" if _stderr_supports_utf8() else "[ok]"
         if IS_TTY:
-            sys.stderr.write(f"\n{Colors.GREEN}{Colors.BOLD}✓ Research complete{Colors.RESET} ")
-            sys.stderr.write(f"{Colors.DIM}({elapsed:.1f}s){Colors.RESET}\n")
-            sys.stderr.write("  " + "  ".join(parts))
-            sys.stderr.write("\n\n")
+            _write_stderr(
+                f"\n{Colors.GREEN}{Colors.BOLD}{ok_glyph} Research complete{Colors.RESET} "
+                f"{Colors.DIM}({elapsed:.1f}s){Colors.RESET}\n"
+                + "  " + "  ".join(parts)
+                + "\n\n"
+            )
         else:
-            sys.stderr.write(f"✓ Research complete ({elapsed:.1f}s) - {', '.join(parts)}\n")
-        sys.stderr.flush()
+            _write_stderr(f"{ok_glyph} Research complete ({elapsed:.1f}s) - {', '.join(parts)}\n")
 
     def show_cached(self, age_hours: float = None):
         if age_hours is not None:
             age_str = f" ({age_hours:.1f}h old)"
         else:
             age_str = ""
-        sys.stderr.write(f"{Colors.GREEN}⚡{Colors.RESET} {Colors.DIM}Using cached results{age_str} - use --refresh for fresh data{Colors.RESET}\n\n")
-        sys.stderr.flush()
+        bolt = "⚡" if _stderr_supports_utf8() else "*"
+        _write_stderr(f"{Colors.GREEN}{bolt}{Colors.RESET} {Colors.DIM}Using cached results{age_str} - use --refresh for fresh data{Colors.RESET}\n\n")
 
     def show_error(self, message: str):
-        sys.stderr.write(f"{Colors.RED}✗ Error:{Colors.RESET} {message}\n")
-        sys.stderr.flush()
+        err_glyph = "✗" if _stderr_supports_utf8() else "[x]"
+        _write_stderr(f"{Colors.RED}{err_glyph} Error:{Colors.RESET} {message}\n")
 
     def start_web_only(self):
         """Show web-only mode indicator."""
@@ -470,13 +497,15 @@ class ProgressDisplay:
     def show_web_only_complete(self):
         """Show completion for web-only mode."""
         elapsed = time.time() - self.start_time
+        ok_glyph = "✓" if _stderr_supports_utf8() else "[ok]"
         if IS_TTY:
-            sys.stderr.write(f"\n{Colors.GREEN}{Colors.BOLD}✓ Ready for web search{Colors.RESET} ")
-            sys.stderr.write(f"{Colors.DIM}({elapsed:.1f}s){Colors.RESET}\n")
-            sys.stderr.write(f"  {Colors.GREEN}Web:{Colors.RESET} assistant will search blogs, docs & news\n\n")
+            _write_stderr(
+                f"\n{Colors.GREEN}{Colors.BOLD}{ok_glyph} Ready for web search{Colors.RESET} "
+                f"{Colors.DIM}({elapsed:.1f}s){Colors.RESET}\n"
+                f"  {Colors.GREEN}Web:{Colors.RESET} assistant will search blogs, docs & news\n\n"
+            )
         else:
-            sys.stderr.write(f"✓ Ready for web search ({elapsed:.1f}s)\n")
-        sys.stderr.flush()
+            _write_stderr(f"{ok_glyph} Ready for web search ({elapsed:.1f}s)\n")
 
     def show_promo(self, missing: str = "both", diag: dict = None):
         """Show NUX / promotional message for missing API keys.
@@ -485,146 +514,19 @@ class ProgressDisplay:
             missing: 'both', 'all', 'reddit', or 'x' - which keys are missing
             diag: Optional diagnostics dict for dynamic source status
         """
+        text = ""
         if missing in ("both", "all"):
-            sys.stderr.write(_build_nux_message(diag))
+            text = _build_nux_message(diag)
         elif missing in PROMO_SINGLE_KEY:
-            sys.stderr.write(PROMO_SINGLE_KEY[missing])
-        sys.stderr.flush()
+            text = PROMO_SINGLE_KEY[missing]
+        if text:
+            if not _stderr_supports_utf8():
+                text = text.replace("✓", "[ok]").replace("✗", "[x]").replace("💡", "Tip:")
+            _write_stderr(text)
 
     def show_bird_auth_help(self):
         """Show Bird authentication help."""
         if IS_TTY:
-            sys.stderr.write(BIRD_AUTH_HELP)
+            _write_stderr(BIRD_AUTH_HELP)
         else:
-            sys.stderr.write(BIRD_AUTH_HELP_PLAIN)
-        sys.stderr.flush()
-
-
-def show_diagnostic_banner(diag: dict):
-    """Show pre-flight source status banner when sources are missing.
-
-    Args:
-        diag: Dict from pipeline.diagnose() with available_sources, x_backend,
-            bird status, provider availability, and native web backend info.
-    """
-    available_sources = set(diag.get("available_sources") or [])
-    has_reddit = "reddit" in available_sources
-    has_scrapecreators = diag.get("has_scrapecreators", False)
-    has_x = "x" in available_sources
-    has_youtube = "youtube" in available_sources
-    has_web = "grounding" in available_sources
-    has_xiaohongshu = "xiaohongshu" in available_sources
-    x_backend = diag.get("x_backend")
-    native_web_backend = diag.get("native_web_backend")
-
-    # If everything is available, no banner needed
-    if has_reddit and has_x and has_youtube and has_web:
-        return
-
-    lines = []
-
-    if IS_TTY:
-        lines.append(f"{Colors.DIM}┌─────────────────────────────────────────────────────┐{Colors.RESET}")
-        _header = f"/last30days v{_skill_version()} - Source Status"
-        lines.append(f"{Colors.DIM}│{Colors.RESET} {Colors.BOLD}{_header}{Colors.RESET}{' ' * (52 - len(_header))}{Colors.DIM}│{Colors.RESET}")
-        lines.append(f"{Colors.DIM}│{Colors.RESET}                                                     {Colors.DIM}│{Colors.RESET}")
-
-        # Reddit
-        if has_reddit and has_scrapecreators:
-            lines.append(f"{Colors.DIM}│{Colors.RESET}  {Colors.GREEN}✅ Reddit{Colors.RESET}    — full threads with comments          {Colors.DIM}│{Colors.RESET}")
-        elif has_reddit:
-            lines.append(f"{Colors.DIM}│{Colors.RESET}  {Colors.GREEN}✅ Reddit{Colors.RESET}    — public threads (titles + scores)   {Colors.DIM}│{Colors.RESET}")
-        else:
-            lines.append(f"{Colors.DIM}│{Colors.RESET}  {Colors.RED}❌ Reddit{Colors.RESET}    — unavailable                         {Colors.DIM}│{Colors.RESET}")
-
-        # X/Twitter
-        if has_x:
-            username = diag.get("bird_username", "")
-            label = f"Bird ({username})" if x_backend == "bird" and username else str(x_backend or "xai").upper()
-            lines.append(f"{Colors.DIM}│{Colors.RESET}  {Colors.GREEN}✅ X/Twitter{Colors.RESET} — {label}                          {Colors.DIM}│{Colors.RESET}")
-        else:
-            lines.append(f"{Colors.DIM}│{Colors.RESET}  {Colors.RED}❌ X/Twitter{Colors.RESET} — No X auth or fallback key        {Colors.DIM}│{Colors.RESET}")
-            if diag.get("bird_installed"):
-                lines.append(f"{Colors.DIM}│{Colors.RESET}     └─ Add AUTH_TOKEN/CT0 or XAI_API_KEY      {Colors.DIM}│{Colors.RESET}")
-            else:
-                lines.append(f"{Colors.DIM}│{Colors.RESET}     └─ Needs Node.js 22+ (Bird is bundled)           {Colors.DIM}│{Colors.RESET}")
-
-        # YouTube
-        if has_youtube:
-            lines.append(f"{Colors.DIM}│{Colors.RESET}  {Colors.GREEN}✅ YouTube{Colors.RESET}   — yt-dlp found                      {Colors.DIM}│{Colors.RESET}")
-        else:
-            lines.append(f"{Colors.DIM}│{Colors.RESET}  {Colors.RED}❌ YouTube{Colors.RESET}   — yt-dlp not installed                {Colors.DIM}│{Colors.RESET}")
-            lines.append(f"{Colors.DIM}│{Colors.RESET}     └─ Fix: brew install yt-dlp (free)                {Colors.DIM}│{Colors.RESET}")
-
-        # Xiaohongshu (only show when configured)
-        if has_xiaohongshu:
-            lines.append(f"{Colors.DIM}│{Colors.RESET}  {Colors.GREEN}✅ Xiaohongshu{Colors.RESET} — API connected + logged in         {Colors.DIM}│{Colors.RESET}")
-
-        # Web
-        if has_web:
-            backend = native_web_backend or "native"
-            lines.append(f"{Colors.DIM}│{Colors.RESET}  {Colors.GREEN}✅ Web{Colors.RESET}       — {backend} API                       {Colors.DIM}│{Colors.RESET}")
-        else:
-            lines.append(f"{Colors.DIM}│{Colors.RESET}  {Colors.YELLOW}⚡ Web{Colors.RESET}       — Add BRAVE_API_KEY or SERPER_API_KEY {Colors.DIM}│{Colors.RESET}")
-
-        lines.append(f"{Colors.DIM}│{Colors.RESET}                                                     {Colors.DIM}│{Colors.RESET}")
-        lines.append(f"{Colors.DIM}│{Colors.RESET}  Config: {Colors.BOLD}~/.config/last30days/.env{Colors.RESET}                  {Colors.DIM}│{Colors.RESET}")
-        lines.append(f"{Colors.DIM}└─────────────────────────────────────────────────────┘{Colors.RESET}")
-    else:
-        # Plain text for non-TTY (Claude Code / Codex)
-        lines.append("┌─────────────────────────────────────────────────────┐")
-        _header_plain = f"/last30days v{_skill_version()} - Source Status"
-        lines.append(f"│ {_header_plain}{' ' * (52 - len(_header_plain))}│")
-        lines.append("│                                                     │")
-
-        if has_reddit and has_scrapecreators:
-            lines.append("│  ✅ Reddit    — full threads with comments          │")
-        elif has_reddit:
-            lines.append("│  ✅ Reddit    — public threads (titles + scores)   │")
-        else:
-            lines.append("│  ❌ Reddit    — unavailable                         │")
-
-        if has_x:
-            lines.append("│  ✅ X/Twitter — available                            │")
-        else:
-            lines.append("│  ❌ X/Twitter — No X auth or fallback key          │")
-            if diag.get("bird_installed"):
-                lines.append("│     └─ Add AUTH_TOKEN/CT0 or XAI_API_KEY           │")
-            else:
-                lines.append("│     └─ Needs Node.js 22+ (Bird is bundled)           │")
-
-        if has_youtube:
-            lines.append("│  ✅ YouTube   — yt-dlp found                        │")
-        else:
-            lines.append("│  ❌ YouTube   — yt-dlp not installed                │")
-            lines.append("│     └─ Fix: brew install yt-dlp (free)                │")
-
-        if has_xiaohongshu:
-            lines.append("│  ✅ Xiaohongshu — API connected + logged in         │")
-
-        if has_web:
-            backend = native_web_backend or "native"
-            lines.append(f"│  ✅ Web       — {backend} API available{' ' * max(0, 13 - len(backend))}│")
-        else:
-            lines.append("│  ⚡ Web       — Add BRAVE_API_KEY or SERPER_API_KEY │")
-
-        lines.append("│                                                     │")
-        lines.append("│  Config: ~/.config/last30days/.env                  │")
-        lines.append("└─────────────────────────────────────────────────────┘")
-
-    sys.stderr.write("\n".join(lines) + "\n\n")
-    sys.stderr.flush()
-
-
-def print_phase(phase: str, message: str):
-    """Print a phase message."""
-    colors = {
-        "reddit": Colors.YELLOW,
-        "x": Colors.CYAN,
-        "process": Colors.PURPLE,
-        "done": Colors.GREEN,
-        "error": Colors.RED,
-    }
-    color = colors.get(phase, Colors.RESET)
-    sys.stderr.write(f"{color}▸{Colors.RESET} {message}\n")
-    sys.stderr.flush()
+            _write_stderr(BIRD_AUTH_HELP_PLAIN)

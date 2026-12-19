@@ -64,7 +64,7 @@ class CliV3Tests(unittest.TestCase):
         )
         self.assertEqual(0, result.returncode, result.stderr)
         payload = json.loads(result.stdout)
-        self.assertEqual("1.3", payload["schema_version"])
+        self.assertEqual("1.4", payload["schema_version"])
         self.assertEqual("test topic", payload["query"])
         self.assertIn("results", payload)
         self.assertIn("clusters", payload)
@@ -113,6 +113,68 @@ class CliV3Tests(unittest.TestCase):
         self.assertIn("Invalid --plan schema", result.stderr)
         self.assertNotIn("fallback-plan", result.stderr)
 
+    def test_stdin_plan_cache_tracks_content_across_input_forms(self):
+        plan_a = {
+            "intent": "product",
+            "freshness_mode": "balanced_recent",
+            "cluster_mode": "market",
+            "subqueries": [{
+                "label": "primary",
+                "search_query": "espresso grinders",
+                "ranking_query": "Which grinders do people recommend?",
+                "sources": ["grounding"],
+                "weight": 1.0,
+            }],
+        }
+        plan_b = json.loads(json.dumps(plan_a))
+        plan_b["subqueries"][0]["search_query"] = "café grinders"
+
+        def research(**kwargs):
+            report = self.make_report(topic=kwargs["topic"])
+            report.query_plan.subqueries = [
+                schema.SubQuery(**subquery)
+                for subquery in kwargs["external_plan"]["subqueries"]
+            ]
+            return report
+
+        with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
+            synthesis = Path(tmp) / "synthesis.md"
+            synthesis.write_text("# Grinders\nSupported findings.\n", encoding="utf-8")
+            plan_file = Path(tmp) / "plan.json"
+            plan_file.write_text(json.dumps(plan_b), encoding="utf-8")
+            stack.enter_context(mock.patch.dict(os.environ, {"LAST30DAYS_SKIP_PREFLIGHT": "1"}))
+            stack.enter_context(mock.patch.object(cli.env, "get_config", return_value={}))
+            stack.enter_context(mock.patch.object(cli.pipeline, "diagnose", return_value={}))
+            stack.enter_context(mock.patch.object(cli.ui, "ProgressDisplay"))
+            stack.enter_context(mock.patch.object(cli, "_show_runtime_ui"))
+            runner = stack.enter_context(mock.patch.object(cli.pipeline, "run", side_effect=research))
+            renderer = stack.enter_context(mock.patch.object(cli, "_render_save_and_print", return_value=0))
+            cases = [
+                ("-", json.dumps(plan_a), "espresso grinders", 1),
+                ("-", json.dumps(plan_a, indent=2, sort_keys=True), "espresso grinders", 1),
+                ("-", json.dumps(plan_b, ensure_ascii=False), "café grinders", 2),
+                (json.dumps(plan_b), "", "café grinders", 2),
+                (str(plan_file), "", "café grinders", 2),
+            ]
+            for plan_arg, raw, expected_query, expected_calls in cases:
+                with self.subTest(plan=plan_arg, query=expected_query):
+                    argv = [
+                        "last30days.py", "espresso grinders", "--mock",
+                        "--as-of", "2026-03-16", "--emit=html",
+                        "--synthesis-file", str(synthesis), "--plan", plan_arg,
+                    ]
+                    stdin = io.StringIO(raw)
+                    with mock.patch.object(sys, "argv", argv), \
+                         mock.patch.object(sys, "stdin", stdin), \
+                         mock.patch.object(stdin, "read", wraps=stdin.read) as read, \
+                         redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                        rc = cli.main()
+                    self.assertEqual(0, rc)
+                    self.assertEqual(expected_calls, runner.call_count)
+                    report = renderer.call_args.args[1]
+                    self.assertEqual(expected_query, report.query_plan.subqueries[0].search_query)
+                    self.assertEqual(1 if plan_arg == "-" else 0, read.call_count)
+
     def test_parse_search_flag_normalizes_aliases_and_dedupes(self):
         self.assertEqual(
             ["grounding", "reddit", "hackernews"],
@@ -127,6 +189,30 @@ class CliV3Tests(unittest.TestCase):
 
     def test_parse_search_flag_accepts_trendshift(self):
         self.assertEqual(["trendshift"], cli.parse_search_flag("trendshift"))
+
+    def test_unavailable_requested_sources_exit_cleanly(self):
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(sys, "argv", [
+                "last30days.py", "best rust async tools",
+                # local fork: tiktok runs keyless (shortform_oss), so use two
+                # SC-keyed sources to exercise the none-available exit path.
+                "--search", "telegram,threads", "--quick", "--web-backend", "none",
+            ]),
+            mock.patch.object(cli.env, "get_config", return_value={}),
+            mock.patch.object(cli.pipeline, "diagnose", return_value={}),
+            mock.patch.dict(os.environ, {"LAST30DAYS_SKIP_PREFLIGHT": "1"}),
+            redirect_stderr(stderr),
+        ):
+            result = cli.main()
+
+        self.assertEqual(2, result)
+        self.assertIn(
+            "None of the sources in --search can run here: telegram, threads",
+            stderr.getvalue(),
+        )
+        self.assertIn("last30days.py doctor", stderr.getvalue())
+        self.assertNotIn("Traceback", stderr.getvalue())
 
     def test_explicit_threads_search_uses_scrapecreators_key_without_include_sources(self):
         available = cli.pipeline.available_sources(
@@ -386,6 +472,150 @@ class CliV3Tests(unittest.TestCase):
         self.assertEqual(["reddit", "perplexity"], requested_sources)
         self.assertTrue(run_mock.call_args.kwargs["config"]["_deep_research"])
 
+    def _run_perplexity_search_type_cli(self, argv_extra, config, *, hosted):
+        report = self.make_report(topic="rust releases")
+        diag = {
+            "available_sources": ["reddit"],
+            "providers": {"google": False, "openai": False, "xai": False},
+            "x_backend": None,
+            "bird_installed": True,
+            "bird_authenticated": False,
+            "bird_username": None,
+            "native_web_backend": None,
+        }
+        environ = {"LAST30DAYS_SKIP_PREFLIGHT": "1"}
+        if hosted:
+            environ["LAST30DAYS_API_BASE"] = "https://hosted.example.test"
+        stderr = io.StringIO()
+        with mock.patch.object(
+            cli.env, "get_config", return_value=dict(config),
+        ), mock.patch.object(
+            cli.env, "read_secret_env",
+            return_value="hosted-test-key" if hosted else None,
+        ), mock.patch.object(
+            cli.pipeline, "diagnose", return_value=diag,
+        ), mock.patch.object(
+            cli.pipeline, "run", return_value=report,
+        ) as run_mock, mock.patch(
+            "lib.hosted.run_hosted", return_value=0,
+        ) as hosted_mock, mock.patch(
+            "lib.resolve.auto_resolve", return_value={},
+        ), mock.patch.object(
+            cli.ui, "ProgressDisplay", return_value=mock.Mock(),
+        ), mock.patch.object(
+            cli, "emit_output", return_value="# rendered",
+        ), mock.patch.dict(
+            os.environ, environ, clear=False,
+        ), mock.patch.object(
+            sys, "argv", ["last30days.py", "rust", "releases", *argv_extra],
+        ):
+            if not hosted:
+                os.environ.pop("LAST30DAYS_API_BASE", None)
+            with redirect_stdout(io.StringIO()), redirect_stderr(stderr):
+                rc = cli.main()
+        return rc, run_mock, hosted_mock, stderr.getvalue()
+
+    def test_perplexity_search_type_flag_bypasses_hosted_with_one_notice(self):
+        rc, run_mock, hosted_mock, err = self._run_perplexity_search_type_cli(
+            ["--perplexity-search-type", "fast"],
+            {"PERPLEXITY_API_KEY": "pplx-test"},
+            hosted=True,
+        )
+
+        self.assertEqual(0, rc)
+        hosted_mock.assert_not_called()
+        run_mock.assert_called_once()
+        config = run_mock.call_args.kwargs["config"]
+        self.assertEqual("fast", config["LAST30DAYS_PERPLEXITY_SEARCH_TYPE"])
+        self.assertEqual(1, err.count("--perplexity-search-type"))
+        self.assertIn("bypassing the hosted backend", err)
+        self.assertNotIn("does not apply LAST30DAYS_PERPLEXITY_SEARCH_TYPE", err)
+
+    def test_perplexity_search_type_flag_without_direct_key_stays_hosted(self):
+        rc, run_mock, hosted_mock, err = self._run_perplexity_search_type_cli(
+            ["--perplexity-search-type", "fast"],
+            {"OPENROUTER_API_KEY": "or-test"},
+            hosted=True,
+        )
+
+        self.assertEqual(0, rc)
+        hosted_mock.assert_called_once()
+        run_mock.assert_not_called()
+        self.assertEqual(1, err.count("no direct PERPLEXITY_API_KEY is configured"))
+        self.assertNotIn("bypassing the hosted backend", err)
+
+    def test_search_type_flag_without_direct_key_matches_no_flag_routing(self):
+        # Without a direct key the flag cannot apply, so hosted routing and its
+        # local-only option checks must match a run without the flag.
+        for extra in (["--x-posts", "https://x.com/a/status/1"], ["--emit=json", "--json-profile=agent"]):
+            plain_rc, plain_run, plain_hosted, _ = self._run_perplexity_search_type_cli(
+                extra, {"OPENROUTER_API_KEY": "or-test"}, hosted=True,
+            )
+            flag_rc, flag_run, flag_hosted, _ = self._run_perplexity_search_type_cli(
+                ["--perplexity-search-type", "fast", *extra],
+                {"OPENROUTER_API_KEY": "or-test"},
+                hosted=True,
+            )
+            self.assertEqual(plain_rc, flag_rc, extra)
+            self.assertEqual(plain_run.call_count, flag_run.call_count, extra)
+            self.assertEqual(plain_hosted.call_count, flag_hosted.call_count, extra)
+
+    def test_env_only_perplexity_search_type_stays_hosted_with_one_note(self):
+        rc, run_mock, hosted_mock, err = self._run_perplexity_search_type_cli(
+            [], {"LAST30DAYS_PERPLEXITY_SEARCH_TYPE": "fast"}, hosted=True,
+        )
+
+        self.assertEqual(0, rc)
+        hosted_mock.assert_called_once()
+        run_mock.assert_not_called()
+        self.assertEqual(
+            1,
+            err.count("hosted backend does not apply LAST30DAYS_PERPLEXITY_SEARCH_TYPE"),
+        )
+        self.assertNotIn("bypassing the hosted backend", err)
+
+    def test_hosted_without_perplexity_search_type_is_unchanged(self):
+        rc, run_mock, hosted_mock, err = self._run_perplexity_search_type_cli(
+            [], {}, hosted=True,
+        )
+
+        self.assertEqual(0, rc)
+        hosted_mock.assert_called_once()
+        run_mock.assert_not_called()
+        self.assertNotIn("search type", err.lower())
+        self.assertNotIn("SEARCH_TYPE", err)
+
+    def test_perplexity_search_type_flag_does_not_enable_perplexity(self):
+        _, baseline_run, _, _ = self._run_perplexity_search_type_cli(
+            [], {"PERPLEXITY_API_KEY": "pplx-test"}, hosted=False,
+        )
+        rc, flagged_run, _, err = self._run_perplexity_search_type_cli(
+            ["--perplexity-search-type", "fast"],
+            {"PERPLEXITY_API_KEY": "pplx-test"},
+            hosted=False,
+        )
+
+        self.assertEqual(0, rc)
+        self.assertEqual(
+            baseline_run.call_args.kwargs["requested_sources"],
+            flagged_run.call_args.kwargs["requested_sources"],
+        )
+        self.assertNotIn("perplexity", flagged_run.call_args.kwargs["requested_sources"] or [])
+        config = flagged_run.call_args.kwargs["config"]
+        self.assertEqual("fast", config["LAST30DAYS_PERPLEXITY_SEARCH_TYPE"])
+        self.assertNotIn("INCLUDE_SOURCES", config)
+        self.assertNotIn("bypassing the hosted backend", err)
+
+    def test_perplexity_search_type_flag_overrides_env_value(self):
+        _, run_mock, _, _ = self._run_perplexity_search_type_cli(
+            ["--perplexity-search-type", "web"],
+            {"LAST30DAYS_PERPLEXITY_SEARCH_TYPE": "fast"},
+            hosted=False,
+        )
+
+        config = run_mock.call_args.kwargs["config"]
+        self.assertEqual("web", config["LAST30DAYS_PERPLEXITY_SEARCH_TYPE"])
+
     def test_build_parser_still_accepts_other_web_backend_values(self):
         parser = cli.build_parser()
         for value in ("auto", "brave", "exa", "serper", "parallel", "parallel-mcp", "none"):
@@ -485,12 +715,15 @@ class CliV3Tests(unittest.TestCase):
                 cli.ensure_supported_python((3, 9, 6))
         self.assertEqual(1, exc.exception.code)
         message = stderr.getvalue()
-        self.assertIn("last30days v3 requires Python 3.12+", message)
+        self.assertIn("last30days v4 requires Python 3.12+", message)
         self.assertIn("Detected Python 3.9.6", message)
         self.assertIn("python3.12", message)
 
     def test_ensure_supported_python_allows_supported_interpreter(self):
         cli.ensure_supported_python((3, 12, 0))
+
+    def test_import_disables_bytecode_writing(self):
+        self.assertIs(True, cli.sys.dont_write_bytecode)
 
     def test_missing_sources_for_promo_treats_x_as_optional(self):
         self.assertEqual(
@@ -796,7 +1029,6 @@ class CliV3Tests(unittest.TestCase):
         with mock.patch.object(cli.env, "get_config", return_value={}), \
              mock.patch.object(cli.pipeline, "diagnose", return_value=diag), \
              mock.patch.object(cli.pipeline, "run", return_value=report), \
-             mock.patch.object(cli.ui, "show_diagnostic_banner") as banner, \
              mock.patch.object(cli.ui, "ProgressDisplay", return_value=fake_progress) as progress_cls, \
              mock.patch.object(cli, "emit_output", return_value="# rendered"), \
              mock.patch.object(sys, "argv", ["last30days.py", "test", "topic"]):
@@ -805,7 +1037,6 @@ class CliV3Tests(unittest.TestCase):
             with redirect_stdout(stdout), redirect_stderr(stderr):
                 rc = cli.main()
         self.assertEqual(0, rc)
-        banner.assert_not_called()  # Banner moved to post-research
         progress_cls.assert_called_once_with("test topic", show_banner=True)
         fake_progress.start_processing.assert_called_once()
         fake_progress.end_processing.assert_called_once()

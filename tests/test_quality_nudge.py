@@ -6,6 +6,8 @@ trigger an authentication nudge.
 ScrapeCreators adds TikTok + Instagram as bonus sources, not core.
 """
 
+import threading
+
 import pytest
 from unittest.mock import patch
 
@@ -299,13 +301,6 @@ class TestDisclaimerAlwaysPresent:
         q = _compute(config_overrides={"AUTH_TOKEN": "tok123"})
         assert "no affiliation" in q["nudge_text"]
 
-    def test_disclaimer_not_present_at_100(self):
-        q = _compute(
-            config_overrides={"AUTH_TOKEN": "tok123"},
-            ytdlp_installed=True,
-        )
-        assert q["nudge_text"] is None
-
 
 class TestRedditNeverInCoreErrored:
     """Reddit errors don't affect core score since it's always-active via public path."""
@@ -484,18 +479,6 @@ class TestYouTubeCaptionsDisabledDoesNotFalseFlag:
         assert q["nudge_text"] is not None
         assert "captions disabled" in q["nudge_text"].lower()
 
-    def test_missing_count_defaults_to_zero(self):
-        # Older callers that don't pass the new key still work (default 0).
-        q = _compute(
-            ytdlp_installed=True,
-            result_overrides={
-                "youtube_videos_count": 6,
-                "youtube_transcripts_count": 0,
-                # youtube_captions_disabled_count intentionally omitted
-            },
-        )
-        assert "youtube" in q["core_degraded"]
-
 
 class TestStaleNudgeRequiresActualFetchFailures:
     """Zero failed fetches must suppress the stale-yt-dlp nudge (#531).
@@ -536,19 +519,6 @@ class TestStaleNudgeRequiresActualFetchFailures:
         )
         assert "youtube" in q["core_degraded"]
 
-    def test_missing_fetch_stats_preserves_existing_behavior(self):
-        # Callers that don't pass fetch stats (or the SC path, which doesn't
-        # use the local yt-dlp binary) fall back to the ratio heuristic.
-        q = _compute(
-            ytdlp_installed=True,
-            result_overrides={
-                "youtube_videos_count": 6,
-                "youtube_transcripts_count": 0,
-                "youtube_captions_disabled_count": 0,
-            },
-        )
-        assert "youtube" in q["core_degraded"]
-
     def test_zero_attempts_preserves_existing_behavior(self):
         q = _compute(
             ytdlp_installed=True,
@@ -561,6 +531,33 @@ class TestStaleNudgeRequiresActualFetchFailures:
             },
         )
         assert "youtube" in q["core_degraded"]
+
+
+class TestYouTubeTimeoutIsNotStaleBinary:
+    """An engine timeout must not prescribe a yt-dlp upgrade."""
+
+    def test_timeout_names_the_timeout_without_upgrade_advice(self):
+        from lib import prescriptions
+
+        q = _compute(
+            ytdlp_installed=True,
+            result_overrides={"youtube_error": "youtube timed out after 180s"},
+        )
+        stale = prescriptions.get("youtube", "ytdlp_stale")
+        assert q["core_errored"] == ["youtube"]
+        assert "youtube timed out after 180s" in q["nudge_text"]
+        assert "update yt-dlp" not in q["nudge_text"]
+        assert stale.fix_cli not in q["nudge_text"]
+
+    def test_other_errors_keep_upgrade_advice(self):
+        from lib import prescriptions
+
+        q = _compute(
+            ytdlp_installed=True,
+            result_overrides={"youtube_error": "ERROR: Unable to extract video data"},
+        )
+        stale = prescriptions.get("youtube", "ytdlp_stale")
+        assert f"YouTube errored - update yt-dlp: {stale.fix_cli}" in q["nudge_text"]
 
 
 class TestInstagramSilentFailure:
@@ -582,7 +579,7 @@ class TestInstagramSilentFailure:
             ytdlp_installed=True,
             result_overrides={"instagram_items_count": 0},
         )
-        assert "instagram" in q["bonus_errored"]
+        assert q["bonus_errored"] == ["instagram:no_items"]
         assert q["nudge_text"] is not None
         assert "Instagram" in q["nudge_text"]
 
@@ -592,7 +589,7 @@ class TestInstagramSilentFailure:
             ytdlp_installed=True,
             result_overrides={"instagram_items_count": 0},
         )
-        assert "instagram" not in q.get("bonus_errored", [])
+        assert q["bonus_errored"] == []
 
     def test_nonzero_items_does_not_flag(self):
         q = _compute(
@@ -603,8 +600,18 @@ class TestInstagramSilentFailure:
             ytdlp_installed=True,
             result_overrides={"instagram_items_count": 5},
         )
-        assert "instagram" not in q["bonus_errored"]
+        assert q["bonus_errored"] == []
         assert q["nudge_text"] is None
+
+    def test_nonzero_items_do_not_add_instagram_advice_to_other_nudges(self):
+        q = _compute(
+            config_overrides={"SCRAPECREATORS_API_KEY": "sc_key"},
+            result_overrides={"instagram_items_count": 5},
+        )
+        assert q["bonus_errored"] == []
+        assert "YouTube" in q["nudge_text"]
+        assert "Instagram" not in q["nudge_text"]
+        assert "single-word topic" not in q["nudge_text"]
 
     def test_missing_key_means_source_did_not_run(self):
         q = _compute(
@@ -614,23 +621,28 @@ class TestInstagramSilentFailure:
             },
             ytdlp_installed=True,
         )
-        assert "instagram" not in q["bonus_errored"]
+        assert q["bonus_errored"] == []
         assert q["nudge_text"] is None
 
-    def test_nudge_text_explains_workaround(self):
+    @pytest.mark.parametrize("error,outcome,label", [
+        (None, "instagram:no_items", "Bonus source unavailable: Instagram."),
+        ("HTTP 404", "instagram:failed", "Bonus source failed: Instagram."),
+    ])
+    def test_nudge_text_explains_workaround(self, error, outcome, label):
         q = _compute(
             config_overrides={
                 "AUTH_TOKEN": "tok123",
                 "SCRAPECREATORS_API_KEY": "sc_key",
             },
             ytdlp_installed=True,
-            result_overrides={"instagram_items_count": 0},
+            result_overrides={"instagram_items_count": 0, "instagram_error": error},
         )
+        assert q["bonus_errored"] == [outcome]
         assert q["nudge_text"] is not None
-        text_lower = q["nudge_text"].lower()
-        assert "instagram" in text_lower
-        assert ("0 reels" in text_lower or "silent" in text_lower
-                or "hashtag" in text_lower)
+        assert label in q["nudge_text"]
+        assert "Instagram returned 0 reels" in q["nudge_text"]
+        assert "retries with hashtag-form automatically" in q["nudge_text"]
+        assert "Try a single-word topic" in q["nudge_text"]
 
     def test_bonus_errored_does_not_affect_core_score(self):
         q = _compute(
@@ -642,9 +654,24 @@ class TestInstagramSilentFailure:
             result_overrides={"instagram_items_count": 0},
         )
         assert q["score_pct"] == 100
-        assert "instagram" in q["bonus_errored"]
+        assert q["bonus_errored"] == ["instagram:no_items"]
         assert q["nudge_text"] is not None
-        assert "Bonus source silent" in q["nudge_text"]
+        assert "Bonus source unavailable" in q["nudge_text"]
+
+    def test_bonus_errored_instagram_http_error_emits_failed_label(self):
+        """When instagram_error is set (HTTP error), nudge says 'Bonus source failed'."""
+        q = _compute(
+            config_overrides={
+                "AUTH_TOKEN": "tok123",
+                "SCRAPECREATORS_API_KEY": "sc_key",
+            },
+            ytdlp_installed=True,
+            result_overrides={"instagram_items_count": 0, "instagram_error": "HTTP 404"},
+        )
+        assert q["bonus_errored"] == ["instagram:failed"]
+        assert q["nudge_text"] is not None
+        assert "Bonus source failed" in q["nudge_text"]
+        assert "Instagram" in q["nudge_text"]
 
     def test_bonus_errored_field_always_present(self):
         q = _compute()
@@ -665,7 +692,7 @@ class TestInstagramSilentFailure:
             ytdlp_installed=True,
             result_overrides={"instagram_items_count": 0},
         )
-        assert "instagram" not in q["bonus_errored"]
+        assert q["bonus_errored"] == []
         assert q["nudge_text"] is None
 
     def test_exclude_sources_multi_value_with_instagram(self):
@@ -679,7 +706,7 @@ class TestInstagramSilentFailure:
             ytdlp_installed=True,
             result_overrides={"instagram_items_count": 0},
         )
-        assert "instagram" not in q["bonus_errored"]
+        assert q["bonus_errored"] == []
 
     def test_exclude_sources_other_value_still_flags(self):
         """EXCLUDE_SOURCES that does not mention instagram must not suppress
@@ -694,7 +721,7 @@ class TestInstagramSilentFailure:
             ytdlp_installed=True,
             result_overrides={"instagram_items_count": 0},
         )
-        assert "instagram" in q["bonus_errored"]
+        assert q["bonus_errored"] == ["instagram:no_items"]
 
     def test_include_sources_without_instagram_suppresses_silent_failure(self):
         """User set INCLUDE_SOURCES to an opt-in allowlist that omits
@@ -711,7 +738,7 @@ class TestInstagramSilentFailure:
             ytdlp_installed=True,
             result_overrides={"instagram_items_count": 0},
         )
-        assert "instagram" not in q["bonus_errored"]
+        assert q["bonus_errored"] == []
         assert q["nudge_text"] is None
 
     def test_include_sources_multi_value_without_instagram(self):
@@ -725,7 +752,7 @@ class TestInstagramSilentFailure:
             ytdlp_installed=True,
             result_overrides={"instagram_items_count": 0},
         )
-        assert "instagram" not in q["bonus_errored"]
+        assert q["bonus_errored"] == []
 
     def test_include_sources_with_instagram_still_flags(self):
         """INCLUDE_SOURCES that explicitly names instagram must not suppress
@@ -741,7 +768,7 @@ class TestInstagramSilentFailure:
             ytdlp_installed=True,
             result_overrides={"instagram_items_count": 0},
         )
-        assert "instagram" in q["bonus_errored"]
+        assert q["bonus_errored"] == ["instagram:no_items"]
 
     def test_include_sources_empty_does_not_suppress(self):
         """Empty/unset INCLUDE_SOURCES means no allowlist filter, so the
@@ -756,7 +783,7 @@ class TestInstagramSilentFailure:
             ytdlp_installed=True,
             result_overrides={"instagram_items_count": 0},
         )
-        assert "instagram" in q["bonus_errored"]
+        assert q["bonus_errored"] == ["instagram:no_items"]
 
 
 class TestBearerCredential:
@@ -819,3 +846,527 @@ class TestBearerCredential:
         )
         assert "top up" in q["nudge_text"].lower()
         assert "x.com" not in q["nudge_text"].lower()
+
+
+class TestXaiErrorRemediation:
+    """The selected API backend must not prescribe a browser-cookie login."""
+
+    @pytest.mark.parametrize("host", [None, "grok-bot"])
+    @pytest.mark.parametrize("message", [
+        "All X backends failed — xai: HTTP 403: Permission denied",
+        "xai: HTTP 401: Unauthorized",
+        "All X backends failed — xai: HTTP 404: Model not found",
+    ])
+    def test_runtime_xai_error_points_to_key_and_model_permissions(self, host, message):
+        q = _compute(
+            config_overrides={"XAI_API_KEY": "dummy-xai-key", "LAST30DAYS_HOST": host},
+            result_overrides={"x_error": message},
+            ytdlp_installed=True,
+        )
+        assert "XAI_API_KEY" in q["nudge_text"]
+        assert "LAST30DAYS_X_MODEL" in q["nudge_text"]
+        assert "console.x.ai" in q["nudge_text"]
+        assert "log into x.com" not in q["nudge_text"]
+        assert "X_BEARER_TOKEN" not in q["nudge_text"]
+
+    def test_runtime_bird_error_is_not_changed_by_a_fallback_xai_key(self):
+        q = _compute(
+            config_overrides={"AUTH_TOKEN": "dummy-cookie", "CT0": "dummy-ct0", "XAI_API_KEY": "dummy-xai-key"},
+            result_overrides={"x_error": "All X backends failed — bird: expired cookies"},
+            ytdlp_installed=True,
+        )
+        assert "log into x.com" in q["nudge_text"]
+        assert "console.x.ai" not in q["nudge_text"]
+
+    @pytest.mark.parametrize("backend,credentials,error,expected,unexpected", [
+        ("xai", {"XAI_API_KEY": "dummy-xai-key"}, "HTTP 403: Permission denied", "console.x.ai", "log into x.com"),
+        ("bird", {"AUTH_TOKEN": "dummy-cookie", "CT0": "dummy-ct0"}, "expired cookies", "log into x.com", "console.x.ai"),
+    ])
+    def test_thin_retry_failure_preserves_backend_repair(self, backend, credentials, error, expected, unexpected):
+        from lib import bird_x, pipeline, schema
+
+        config = _base_config(**credentials)
+        config["LAST30DAYS_X_BACKEND"] = backend
+        plan = schema.QueryPlan(
+            intent="breaking_news",
+            freshness_mode="strict_recent",
+            cluster_mode="story",
+            raw_topic="OpenClaw",
+            subqueries=[schema.SubQuery("primary", "OpenClaw", "Recent OpenClaw news", ["x"])],
+            source_weights={"x": 1.0},
+        )
+        bundle = schema.RetrievalBundle()
+        runtime = schema.ProviderRuntime("local", "", "", backend)
+
+        with patch.object(bird_x, "is_bird_installed", return_value=True), \
+             patch.object(pipeline, "_fetch_x_backend", return_value=([], error)):
+            pipeline._retry_thin_sources(
+                topic="OpenClaw",
+                bundle=bundle,
+                plan=plan,
+                config=config,
+                depth="default",
+                date_range=("2026-09-01", "2026-09-30"),
+                runtime=runtime,
+                mock=False,
+                rate_limited_sources=set(),
+                rate_limit_lock=threading.Lock(),
+                settings=pipeline.DEPTH_SETTINGS["default"],
+            )
+
+        assert bundle.errors_by_source["x"].startswith("Simplified-query retry failed: All X backends failed — ")
+        q = _compute(config_overrides=config, result_overrides={"x_error": bundle.errors_by_source["x"]}, ytdlp_installed=True)
+        assert expected in q["nudge_text"]
+        assert unexpected not in q["nudge_text"]
+
+    @pytest.mark.parametrize("status,message,expected_state,expected_fix", [
+        (403, "Forbidden", "auth-failed", "console.x.ai"),
+        (402, "Quota blocked", "payment-required", "billing"),
+        (429, "Quota blocked", "rate-limited", "rate limit"),
+        (None, "Request deadline exceeded", "timeout", "timed out"),
+    ])
+    def test_raised_xai_error_from_thin_retry_keeps_cause(self, status, message, expected_state, expected_fix):
+        from lib import http, pipeline, schema, xai_x
+
+        config = _base_config(XAI_API_KEY="dummy-xai-key")
+        config["LAST30DAYS_X_BACKEND"] = "xai"
+        plan = schema.QueryPlan(
+            intent="breaking_news",
+            freshness_mode="strict_recent",
+            cluster_mode="story",
+            raw_topic="OpenClaw",
+            subqueries=[schema.SubQuery("primary", "OpenClaw", "Recent OpenClaw news", ["x"])],
+            source_weights={"x": 1.0},
+        )
+        bundle = schema.RetrievalBundle()
+        runtime = schema.ProviderRuntime("local", "", "", "xai")
+        error = http.DeadlineExceeded() if status is None else http.HTTPError(message, status_code=status)
+
+        with patch.object(xai_x, "search_x", side_effect=error):
+            pipeline._retry_thin_sources(
+                topic="OpenClaw",
+                bundle=bundle,
+                plan=plan,
+                config=config,
+                depth="default",
+                date_range=("2026-09-01", "2026-09-30"),
+                runtime=runtime,
+                mock=False,
+                rate_limited_sources=set(),
+                rate_limit_lock=threading.Lock(),
+                settings=pipeline.DEPTH_SETTINGS["default"],
+            )
+
+        assert bundle.errors_by_source["x"].startswith("Simplified-query retry failed: All X backends failed — xai:")
+        assert bundle.source_status["x"].state == expected_state
+        q = _compute(
+            config_overrides=config,
+            result_overrides={"x_error": bundle.errors_by_source["x"]},
+            ytdlp_installed=True,
+        )
+        assert expected_fix in q["nudge_text"]
+        assert "log into x.com" not in q["nudge_text"]
+
+    def test_raised_xai_auth_error_still_uses_xquik_fallback(self):
+        from lib import http, pipeline, schema, xai_x, xquik
+
+        config = _base_config(XAI_API_KEY="dummy-xai-key", XQUIK_API_KEY="dummy-xquik-key")
+        plan = schema.QueryPlan(
+            intent="breaking_news",
+            freshness_mode="strict_recent",
+            cluster_mode="story",
+            raw_topic="OpenClaw",
+            subqueries=[schema.SubQuery("primary", "OpenClaw", "Recent OpenClaw news", ["x"])],
+            source_weights={"x": 1.0},
+        )
+        bundle = schema.RetrievalBundle()
+        runtime = schema.ProviderRuntime("local", "", "", "xai")
+        fallback_item = {
+            "text": "Recent OpenClaw update",
+            "url": "https://x.com/example/status/1234567890123456789",
+            "author_handle": "example",
+            "date": "2026-09-15",
+            "engagement": {"likes": 2},
+            "relevance": 0.9,
+        }
+
+        with patch.object(xai_x, "search_x", side_effect=http.HTTPError("Forbidden", status_code=403)), \
+             patch.object(xquik, "search_xquik", return_value={"items": []}) as fallback_search, \
+             patch.object(xquik, "parse_xquik_response", return_value=[fallback_item]):
+            pipeline._retry_thin_sources(
+                topic="OpenClaw",
+                bundle=bundle,
+                plan=plan,
+                config=config,
+                depth="default",
+                date_range=("2026-09-01", "2026-09-30"),
+                runtime=runtime,
+                mock=False,
+                rate_limited_sources=set(),
+                rate_limit_lock=threading.Lock(),
+                settings=pipeline.DEPTH_SETTINGS["default"],
+            )
+
+        fallback_search.assert_called_once()
+        assert bundle.items_by_source["x"]
+        assert bundle.errors_by_source["x"].startswith("X served via xquik after xai:")
+        q = _compute(config_overrides=config, result_overrides={"x_error": bundle.errors_by_source["x"]}, ytdlp_installed=True)
+        assert "console.x.ai" in q["nudge_text"]
+        assert "log into x.com" not in q["nudge_text"]
+
+    @pytest.mark.parametrize("status,message,expected_state,expected_fix", [
+        (403, "Forbidden", "auth-failed", "console.x.ai"),
+        (402, "Quota blocked", "ok", "billing"),
+        (429, "Quota blocked", "ok", "rate limit"),
+        (None, "Request deadline exceeded", "ok", "timed out"),
+    ])
+    def test_xai_fallback_keeps_repair_in_final_report(self, status, message, expected_state, expected_fix):
+        import last30days as cli
+        from lib import http, pipeline, providers, render, schema, xai_x, xquik
+
+        config = _base_config(XAI_API_KEY="dummy-xai-key", XQUIK_API_KEY="dummy-xquik-key")
+        runtime = schema.ProviderRuntime("local", "", "", "xai")
+        fallback_item = {
+            "text": "Recent OpenClaw update",
+            "url": "https://x.com/example/status/1234567890123456789",
+            "author_handle": "example",
+            "date": "2026-09-15",
+            "engagement": {"likes": 2},
+            "relevance": 0.9,
+        }
+        error = http.DeadlineExceeded() if status is None else http.HTTPError(message, status_code=status)
+        with patch.object(providers, "resolve_runtime", return_value=(runtime, None)), \
+             patch.object(xai_x, "search_x", side_effect=error), \
+             patch.object(xquik, "search_xquik", return_value={"items": []}), \
+             patch.object(xquik, "parse_xquik_response", return_value=[fallback_item]):
+            report = pipeline.run(
+                topic="OpenClaw", config=config, depth="default", mock=False,
+                requested_sources=["x"], web_backend="none", as_of_date="2026-09-30",
+                external_plan={
+                    "intent": "breaking_news", "freshness_mode": "strict_recent",
+                    "cluster_mode": "story",
+                    "subqueries": [{
+                        "label": "primary", "search_query": "OpenClaw",
+                        "ranking_query": "OpenClaw", "sources": ["x"],
+                    }],
+                },
+            )
+
+        assert report.items_by_source["x"]
+        assert "x" not in report.errors_by_source
+        assert report.source_status["x"].state == expected_state
+        assert "xai:" in report.source_status["x"].detail
+        assert "re-login needed" not in report.source_status["x"].detail
+        rendered = render.render_compact(report)
+        if status == 403:
+            assert "xai: HTTP 403" in rendered
+        assert "re-login needed" not in rendered
+        research_results = cli._quality_research_results(
+            report, {"available_sources": ["x"]}, {"attempts": 0, "failures": 0}
+        )
+        assert research_results["x_error"] is None
+        assert research_results["x_degraded_error"].startswith("X served via xquik after xai:")
+        q = _compute(
+            config_overrides=config,
+            result_overrides=research_results,
+            ytdlp_installed=True,
+        )
+        assert "x" in q["core_active"]
+        assert "x" in q["core_degraded"]
+        assert expected_fix in q["nudge_text"]
+        assert "log into x.com" not in q["nudge_text"]
+
+    def test_xai_rate_limit_does_not_skip_working_backup_on_later_x_subquery(self):
+        import last30days as cli
+        from lib import http, pipeline, providers, schema, xai_x, xquik
+
+        config = _base_config(XAI_API_KEY="dummy-xai-key", XQUIK_API_KEY="dummy-xquik-key")
+        runtime = schema.ProviderRuntime("local", "", "", "xai")
+        fallback_items = [
+            [{
+                "id": f"x{index}{slot}",
+                "text": f"Recent OpenClaw update {index} {slot}",
+                "url": f"https://x.com/example/status/12345678901234567{index}{slot}",
+                "author_handle": "",
+                "date": "2026-09-15",
+                "engagement": {"likes": 2},
+                "relevance": 0.9,
+            } for slot in range(3)]
+            for index in (0, 1, 2)
+        ]
+        second_query_items = []
+        add_items = schema.RetrievalBundle.add_items
+
+        def capture_items(bundle, label, source, items):
+            if label == "second" and source == "x":
+                second_query_items.extend(items)
+            return add_items(bundle, label, source, items)
+
+        with patch.object(providers, "resolve_runtime", return_value=(runtime, None)), \
+             patch.object(pipeline, "_inner_max_workers", return_value=1), \
+             patch.object(schema.RetrievalBundle, "add_items", new=capture_items), \
+             patch.object(xai_x, "search_x", side_effect=http.HTTPError("Quota blocked", status_code=429)) as xai_search, \
+             patch.object(xquik, "search_xquik", return_value={"items": []}) as fallback_search, \
+             patch.object(xquik, "parse_xquik_response", side_effect=fallback_items):
+            report = pipeline.run(
+                topic="OpenClaw", config=config, depth="default", mock=False,
+                requested_sources=["x"], web_backend="none", as_of_date="2026-09-30",
+                external_plan={
+                    "intent": "breaking_news", "freshness_mode": "strict_recent",
+                    "cluster_mode": "story",
+                    "subqueries": [
+                        {
+                            "label": label, "search_query": f"OpenClaw {label}",
+                            "ranking_query": "OpenClaw", "sources": ["x"],
+                        }
+                        for label in ("first", "second")
+                    ],
+                },
+            )
+
+        # The failed xai call is not memoized, so each subquery tries it; the
+        # backup's clean result is fetched once and served to both subqueries.
+        assert xai_search.call_count >= 2
+        assert fallback_search.call_count == 1
+        assert any(
+            "status/123456789012345670" in item.url
+            for item in second_query_items
+        )
+        assert report.source_status["x"].lane_failure_state == schema.RATE_LIMITED
+        research_results = cli._quality_research_results(
+            report, {"available_sources": ["x"]}, {"attempts": 0, "failures": 0}
+        )
+        assert "HTTP 429" in research_results["x_degraded_error"]
+        q = _compute(config_overrides=config, result_overrides=research_results, ytdlp_installed=True)
+        assert "x" in q["core_degraded"]
+        assert "rate limit" in q["nudge_text"]
+
+    @pytest.mark.parametrize("xai_status,expected_state,expected_fix", [
+        (429, "ok", "rate limit"),
+        (403, "auth-failed", "console.x.ai"),
+    ])
+    def test_rate_limited_backup_stops_later_x_subqueries(self, xai_status, expected_state, expected_fix):
+        import last30days as cli
+        from lib import http, pipeline, providers, schema, xai_x, xquik
+
+        config = _base_config(XAI_API_KEY="dummy-xai-key", XQUIK_API_KEY="dummy-xquik-key")
+        runtime = schema.ProviderRuntime("local", "", "", "xai")
+        topic = "OpenClaw launch update"
+        assert len(xquik.expand_xquik_queries(topic, "default")) == 2
+        get_calls = 0
+
+        def partial_xquik_response(*args, **kwargs):
+            nonlocal get_calls
+            get_calls += 1
+            if get_calls == 1:
+                return {"tweets": [{
+                    "id": "1234567890123456789",
+                    "author": {"username": "example"},
+                    "createdAt": "2026-09-15T12:00:00Z",
+                    "text": "Recent OpenClaw update",
+                }]}
+            http._raise(http.HTTPError("Too many requests", status_code=429))
+
+        def rejected_xai_response(*args, **kwargs):
+            message = "Forbidden" if xai_status == 403 else "Quota blocked"
+            http._raise(http.HTTPError(message, status_code=xai_status))
+
+        with patch.object(providers, "resolve_runtime", return_value=(runtime, None)), \
+             patch.object(pipeline, "_inner_max_workers", return_value=1), \
+             patch.object(xai_x, "search_x", wraps=xai_x.search_x) as xai_search, \
+             patch.object(xquik, "search_xquik", wraps=xquik.search_xquik) as fallback_search, \
+             patch.object(http, "post", side_effect=rejected_xai_response) as xai_post, \
+             patch.object(http, "get", side_effect=partial_xquik_response):
+            report = pipeline.run(
+                topic=topic, config=config, depth="default", mock=False,
+                requested_sources=["x"], web_backend="none", as_of_date="2026-09-30",
+                external_plan={
+                    "intent": "breaking_news", "freshness_mode": "strict_recent",
+                    "cluster_mode": "story",
+                    "subqueries": [
+                        {
+                            "label": label, "search_query": f"OpenClaw {label}",
+                            "ranking_query": "OpenClaw", "sources": ["x"],
+                        }
+                        for label in ("first", "second")
+                    ],
+                },
+            )
+
+        assert xai_search.call_count == 1
+        assert xai_post.call_count == 1
+        assert fallback_search.call_count == 1
+        assert report.items_by_source["x"]
+        assert report.source_status["x"].state == expected_state
+        assert report.source_status["x"].lane_failure_state == schema.RATE_LIMITED
+        assert "xquik also rate-limited" in report.source_status["x"].detail
+        assert f"xai: HTTP {xai_status}" in report.source_status["x"].detail
+        results = cli._quality_research_results(
+            report, {"available_sources": ["x"]}, {"attempts": 0, "failures": 0}
+        )
+        q = _compute(config_overrides=config, result_overrides=results, ytdlp_installed=True)
+        assert expected_fix in q["nudge_text"]
+        assert "log into x.com" not in q["nudge_text"]
+
+
+class TestYouTubeTranscriptTargetAndBotCheck:
+    """#1449: health is measured against the transcript target, and a bot
+    check gets its own cause instead of stale-yt-dlp upgrade advice."""
+
+    def test_four_of_six_with_target_two_is_not_degraded(self):
+        q = _compute(
+            ytdlp_installed=True,
+            result_overrides={
+                "youtube_videos_count": 6,
+                "youtube_transcripts_count": 4,
+                "youtube_transcript_fetch_attempts": 6,
+                "youtube_transcript_fetch_failures": 2,
+                "youtube_transcript_target": 2,
+            },
+        )
+        assert "youtube" not in q["core_degraded"]
+
+    def test_issue_run_four_of_fifteen_with_target_two_is_not_degraded(self):
+        q = _compute(
+            ytdlp_installed=True,
+            result_overrides={
+                "youtube_videos_count": 15,
+                "youtube_transcripts_count": 4,
+                "youtube_transcript_fetch_attempts": 6,
+                "youtube_transcript_fetch_failures": 4,
+                "youtube_transcript_target": 2,
+                "youtube_bot_checked": 1,
+                "youtube_sc_rescued": 2,
+            },
+        )
+        assert "youtube" not in q["core_degraded"]
+
+    def test_zero_of_target_is_still_degraded(self):
+        q = _compute(
+            ytdlp_installed=True,
+            result_overrides={
+                "youtube_videos_count": 15,
+                "youtube_transcripts_count": 0,
+                "youtube_transcript_fetch_attempts": 6,
+                "youtube_transcript_fetch_failures": 6,
+                "youtube_transcript_target": 2,
+            },
+        )
+        assert "youtube" in q["core_degraded"]
+
+    def test_bot_check_with_rescues_names_the_cause_without_upgrade_advice(self):
+        q = _compute(
+            config_overrides={"SCRAPECREATORS_API_KEY": "sc-dummy"},
+            ytdlp_installed=True,
+            result_overrides={
+                "youtube_videos_count": 15,
+                "youtube_transcripts_count": 1,
+                "youtube_transcript_fetch_attempts": 6,
+                "youtube_transcript_fetch_failures": 5,
+                "youtube_transcript_target": 8,
+                "youtube_bot_checked": 1,
+                "youtube_sc_rescued": 1,
+            },
+        )
+        assert "youtube" in q["core_degraded"]
+        text = q["nudge_text"]
+        assert "bot-checked yt-dlp" in text
+        assert "ScrapeCreators rescued 1 of them" in text
+        assert "LAST30DAYS_YOUTUBE_SSH_HOST" in text
+        assert "won't help" in text
+        assert "stale yt-dlp binary" not in text
+        assert "brew upgrade" not in text
+        assert "pip install" not in text
+        # A keyed run is not told to add the key it already has.
+        assert "add SCRAPECREATORS_API_KEY" not in text
+
+    def test_bot_check_without_a_key_suggests_ssh_host_and_scrapecreators_key(self):
+        q = _compute(
+            ytdlp_installed=True,
+            result_overrides={
+                "youtube_videos_count": 8,
+                "youtube_transcripts_count": 0,
+                "youtube_transcript_fetch_attempts": 6,
+                "youtube_transcript_fetch_failures": 6,
+                "youtube_transcript_target": 2,
+                "youtube_bot_checked": 1,
+            },
+        )
+        assert "youtube" in q["core_degraded"]
+        text = q["nudge_text"]
+        assert "bot-checked yt-dlp" in text
+        assert "LAST30DAYS_YOUTUBE_SSH_HOST" in text
+        assert "SCRAPECREATORS_API_KEY" in text
+        assert "stale yt-dlp binary" not in text
+        assert "brew upgrade" not in text
+
+    def test_failures_without_a_bot_check_keep_the_stale_ytdlp_advice(self):
+        q = _compute(
+            ytdlp_installed=True,
+            result_overrides={
+                "youtube_videos_count": 8,
+                "youtube_transcripts_count": 0,
+                "youtube_transcript_fetch_attempts": 6,
+                "youtube_transcript_fetch_failures": 6,
+                "youtube_transcript_target": 2,
+                "youtube_bot_checked": 0,
+            },
+        )
+        text = q["nudge_text"]
+        assert "stale yt-dlp" in text.lower()
+        assert "brew" in text.lower()
+        assert "bot-checked" not in text
+
+
+class TestBonusHintYouTubeComments:
+    """The SC bonus hint must not ask for youtube_comments that is already on.
+
+    yt-dlp fetches YouTube comments keyless, and an existing INCLUDE_SOURCES
+    entry needs no hint either (issue #1437).
+    """
+
+    def _text(self, ytdlp_installed, include_sources=None, exclude_sources=None):
+        overrides = {}
+        if include_sources is not None:
+            overrides["INCLUDE_SOURCES"] = include_sources
+        if exclude_sources is not None:
+            overrides["EXCLUDE_SOURCES"] = exclude_sources
+        q = _compute(
+            config_overrides={"SCRAPECREATORS_API_KEY": "sc-key", **overrides},
+            ytdlp_installed=ytdlp_installed,
+            result_overrides={
+                "youtube_videos_count": 8,
+                "youtube_transcripts_count": 0,
+                "youtube_transcript_fetch_attempts": 6,
+                "youtube_transcript_fetch_failures": 6,
+                "youtube_transcript_target": 2,
+            },
+        )
+        assert q["nudge_text"]
+        return q["nudge_text"]
+
+    def test_ytdlp_installed_drops_youtube_comments_from_the_hint(self):
+        text = self._text(ytdlp_installed=True)
+        assert "SC key also powers" in text
+        assert "YouTube comments" not in text
+
+    def test_include_sources_entry_drops_youtube_comments_from_the_hint(self):
+        text = self._text(
+            ytdlp_installed=False, include_sources="threads,pinterest,youtube_comments"
+        )
+        assert "SC key also powers" in text
+        assert "YouTube comments" not in text
+
+    def test_missing_comments_key_still_asks_for_the_opt_in(self):
+        text = self._text(ytdlp_installed=False, include_sources="threads,pinterest")
+        assert "SC key also powers Threads, Pinterest, YouTube comments." in text
+
+    def test_excluded_comments_are_not_recommended(self):
+        """EXCLUDE_SOURCES overrides INCLUDE_SOURCES, so the hint cannot work."""
+        text = self._text(
+            ytdlp_installed=False,
+            include_sources="threads,pinterest",
+            exclude_sources="youtube_comments",
+        )
+        assert "SC key also powers Threads, Pinterest." in text
+        assert "YouTube comments" not in text

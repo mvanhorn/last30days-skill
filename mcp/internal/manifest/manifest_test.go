@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // envBinding is a minimal subset of the MCPB v0.3 manifest just covering
@@ -129,6 +131,12 @@ func TestEnvAndUserConfigCrossReference(t *testing.T) {
 	}
 }
 
+func isCredentialTitle(title string) bool {
+	return strings.HasSuffix(title, "_KEY") ||
+		strings.HasSuffix(title, "_TOKEN") ||
+		strings.HasSuffix(title, "_PASSWORD")
+}
+
 func TestUserConfigShape(t *testing.T) {
 	m := loadManifest(t)
 	for key, slot := range m.UserConfig {
@@ -141,10 +149,15 @@ func TestUserConfigShape(t *testing.T) {
 		if slot.Description == "" {
 			t.Errorf("user_config[%q].description is empty", key)
 		}
-		if !slot.Sensitive {
-			// API keys must be flagged sensitive so Claude Desktop masks
-			// the input and prefers OS-keychain storage.
-			t.Errorf("user_config[%q].sensitive = false; want true for API credentials", key)
+		wantSensitive := isCredentialTitle(slot.Title)
+		if slot.Sensitive != wantSensitive {
+			if wantSensitive {
+				// API keys, tokens, and passwords must be flagged sensitive so
+				// Claude Desktop masks the input and prefers OS-keychain storage.
+				t.Errorf("user_config[%q].sensitive = false; want true for API credentials", key)
+			} else {
+				t.Errorf("user_config[%q].sensitive = true; want false for non-secret config", key)
+			}
 		}
 		if slot.Required {
 			// The engine degrades to web-only mode without keys, so no
@@ -154,23 +167,83 @@ func TestUserConfigShape(t *testing.T) {
 	}
 }
 
-func TestPlatformsMatchShippingMatrix(t *testing.T) {
-	// compatibility.platforms must list exactly what the release CI
-	// actually packages. Listing a platform we don't ship would let
-	// Claude Desktop start an install that has no matching binary inside
-	// the bundle, producing a silent failure. The CI matrix in
-	// .github/workflows/release.yml currently covers darwin (arm64 +
-	// amd64) and linux/amd64; Windows is deferred.
+func TestBlueskyHandleAndXBackendDeclared(t *testing.T) {
 	m := loadManifest(t)
-	required := map[string]bool{"darwin": false, "linux": false}
-	forbidden := map[string]bool{"win32": true}
+	cases := []struct {
+		key      string
+		envName  string
+		wantRef  string
+	}{
+		{"bsky_handle", "BSKY_HANDLE", "${user_config.bsky_handle}"},
+		{"last30days_x_backend", "LAST30DAYS_X_BACKEND", "${user_config.last30days_x_backend}"},
+	}
+	for _, tc := range cases {
+		slot, ok := m.UserConfig[tc.key]
+		if !ok {
+			t.Fatalf("user_config missing %q", tc.key)
+		}
+		if slot.Title != tc.envName {
+			t.Errorf("user_config[%q].title = %q, want %q", tc.key, slot.Title, tc.envName)
+		}
+		if slot.Type != "string" {
+			t.Errorf("user_config[%q].type = %q, want string", tc.key, slot.Type)
+		}
+		if slot.Sensitive {
+			t.Errorf("user_config[%q].sensitive = true, want false", tc.key)
+		}
+		if slot.Required {
+			t.Errorf("user_config[%q].required = true, want false", tc.key)
+		}
+		if got := m.Server.MCPConfig.Env[tc.envName]; got != tc.wantRef {
+			t.Errorf("env[%s] = %q, want %q", tc.envName, got, tc.wantRef)
+		}
+	}
+}
+
+func TestPlatformsMatchShippingMatrix(t *testing.T) {
+	m := loadManifest(t)
+	_, thisFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	workflowPath := filepath.Join(filepath.Dir(thisFile), "..", "..", "..", ".github", "workflows", "release.yml")
+	data, err := os.ReadFile(workflowPath)
+	if err != nil {
+		t.Fatalf("read release workflow: %v", err)
+	}
+	var workflow struct {
+		Jobs map[string]struct {
+			Strategy struct {
+				Matrix struct {
+					Include []struct {
+						GOOS string `yaml:"goos"`
+					} `yaml:"include"`
+				} `yaml:"matrix"`
+			} `yaml:"strategy"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &workflow); err != nil {
+		t.Fatalf("parse release workflow: %v", err)
+	}
+	entries := workflow.Jobs["build-mcpb"].Strategy.Matrix.Include
+	if len(entries) == 0 {
+		t.Fatal("release build-mcpb matrix has no shipping platforms")
+	}
+	platformNames := map[string]string{"darwin": "darwin", "linux": "linux", "windows": "win32"}
+	required := make(map[string]bool)
+	for _, entry := range entries {
+		platform, ok := platformNames[entry.GOOS]
+		if !ok {
+			t.Fatalf("release matrix GOOS %q has no manifest platform mapping", entry.GOOS)
+		}
+		required[platform] = false
+	}
 	for _, p := range m.Compatibility.Platforms {
-		if _, ok := required[p]; ok {
-			required[p] = true
-		}
-		if forbidden[p] {
+		if _, ok := required[p]; !ok {
 			t.Errorf("compatibility.platforms contains %q but the release matrix does not ship that platform; add it to the matrix or remove from the manifest", p)
+			continue
 		}
+		required[p] = true
 	}
 	for p, found := range required {
 		if !found {

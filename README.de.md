@@ -1,14 +1,17 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | Deutsch | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md)
+[English](README.md) | [Français](README.fr.md) | Deutsch | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
 
 <p align="center">
-  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - an AI agent-led search engine that searches people, not editors" />
+  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - the #1 agentic social search engine that searches people, not editors" />
 </p>
 
 <p align="center">
   <a href="https://github.com/mvanhorn/last30days-skill">
     <img src="https://img.shields.io/badge/%231-Repository%20Of%20The%20Day-6f42c1?style=for-the-badge&logo=github&label=GITHUB%20TRENDING" alt="GitHub Trending #1 Repository Of The Day" />
+  </a>
+  <a href="https://github.com/mvanhorn/last30days-skill/stargazers">
+    <img src="https://img.shields.io/github/stars/mvanhorn/last30days-skill?style=for-the-badge&logo=github&label=STARS&color=f59e0b" alt="GitHub Stars" />
   </a>
   <br/>
   <a href="https://trendshift.io/repositories/21997" target="_blank">
@@ -20,9 +23,9 @@
   </a>
 </p>
 
-**Eine von einem KI-Agenten gesteuerte Suchmaschine, die nach Upvotes, Likes und echtem Geld gewichtet – nicht nach Redaktionen.**
+**Die agentische Social-Suchmaschine Nr. 1 — gewichtet nach Upvotes, Likes, Aufrufen und echtem Geld, nicht nach Redaktionen.**
 
-Dieses README beschreibt die aktuelle v3-Pipeline. Die Laufzeitspezifikation der Skill liegt in [skills/last30days/SKILL.md](skills/last30days/SKILL.md) und ist maßgeblich für das aktuelle Verhalten von Befehlen und Setup.
+Dieses README beschreibt die aktuelle v5-Pipeline. Die Laufzeitspezifikation der Skill liegt in [skills/last30days/SKILL.md](skills/last30days/SKILL.md) und ist maßgeblich für das aktuelle Verhalten von Befehlen und Setup.
 
 **Claude Code (empfohlen – automatische Updates über den Marketplace):**
 ```
@@ -38,7 +41,7 @@ npx skills add mvanhorn/last30days-skill -g
 
 Weitere Installationswege (claude.ai im Browser, OpenClaw, manuell) findest du unten im Abschnitt [Installation](#installation).
 
-Null Konfiguration. Reddit, HN, Polymarket und GitHub funktionieren sofort. Führe die Skill einmal aus, und der Setup-Assistent schaltet X, YouTube, TikTok, arXiv, Techmeme und mehr in 30 Sekunden frei.
+Null Konfiguration. Reddit, HN, Polymarket und GitHub funktionieren sofort, ebenso Patentanmeldungen und Karriereseiten, wenn dein Thema ein Unternehmen ist. Führe die Skill einmal aus, und der Setup-Assistent schaltet X, YouTube, TikTok, arXiv, Techmeme und mehr in 30 Sekunden frei.
 
 ---
 
@@ -68,28 +71,40 @@ Wenn du dich mit einem CEO triffst: Hast du alle Tweets und YouTube-Transkripte 
 
 | Quelle | Was dir die Menschen sagen |
 |--------|--------------------------|
-| **Reddit** | Die ungefilterte Meinung. Top-Kommentare mit echten Upvote-Zahlen, kostenlos, ohne API-Schlüssel. Die echten Meinungen, die Google vergräbt. |
+| **Reddit** | Die ungefilterte Meinung. Top-Kommentare mit echten Upvote-Zahlen, kostenlos, ohne API-Schlüssel. Die echten Meinungen, die Google vergräbt. Mit deinem OK kann es auch als dein eigener angemeldeter Reddit-Account suchen, für mehr Threads und Live-Scores. |
 | **X / Twitter** | Die spontane Einschätzung, der Experten-Thread, die erste Reaktion auf eine Eilmeldung. Zuerst informiert, zuerst am Streiten. |
 | **YouTube** | Die 45-minütige Tiefenanalyse. Vollständige Transkripte, durchsucht nach den 5 zitierfähigen Sätzen, auf die es ankommt. |
 | **TikTok** | Der Creator, der 3,6 Millionen Menschen mit einer Sichtweise erreicht, die du bei Google nie findest. |
 | **Instagram Reels** | Die Perspektive der Influencer, inklusive Transkript des Gesprochenen. Das Signal der visuellen Kultur. |
 | **Hacker News** | Der Konsens der Entwickler. 825 Punkte, 899 Kommentare. Wo technische Leute wirklich streiten. |
-| **Polymarket** | Keine Meinungen. Quoten. Gedeckt durch echtes Geld. 96 % Wahrscheinlichkeit bei Albumverkäufen. 4 % bei einer Übernahme. |
+| **Polymarket** | Keine Meinungen. Quoten. Gedeckt durch echtes Geld. 96 % Wahrscheinlichkeit bei Albumverkäufen. 4 % bei einer Übernahme. Der Bericht setzt die Quoten eines Marktes in eine Zeile unter die Story, auf die sie sich beziehen, samt ihrer Bewegung. |
 | **GitHub** | Für Personen: PR-Tempo, Top-Repos nach Sternen, Release Notes. Für Themen: Issues und Discussions. |
-| **Digg** | Kuratierte Story-Cluster aus Diggs AI-1000-Leaderboard (rund 1000 KI-Accounts mit hohem Signal auf X), mit zuordenbaren Inline-Zitaten und ganz ohne X-Authentifizierung. Wird automatisch aktiv, sobald `digg-pp-cli` im PATH liegt. |
+| **Digg** | Story-Cluster aus allen Digg-Themen (KI, Tech, Welt und Wirtschaft, Sport, Wissenschaft, Gaming, Unterhaltung), sortiert nach Digg Score, mit zuordenbaren Inline-Zitaten von X und ganz ohne X-Authentifizierung. Wird automatisch aktiv, sobald `digg-pp-cli` im PATH liegt. Eine ältere `digg-pp-cli` funktioniert weiterhin, aber nur für KI und Tech und ohne Scores. |
 | **arXiv** | Die Fachartikel hinter dem Hype. Neue Forschung im Zeitfenster, kostenlos, ohne API-Schlüssel. Wird automatisch aktiv, sobald `arxiv-pp-cli` im PATH liegt (das Erst-Setup installiert es). |
 | **Techmeme** | Die redaktionelle Ebene der Tech-News, begrenzt auf dein 30-Tage-Fenster. Kostenlos, ohne API-Schlüssel. Wird automatisch aktiv, sobald `techmeme-pp-cli` im PATH liegt (das Erst-Setup installiert es). |
-| **LinkedIn** | Das berufliche Signal. Beiträge und Artikel, wobei Artikel als starkes Signal gewichtet werden. |
+| **Yahoo Finance** | Wie der Markt ein Unternehmen bewertet. Die Kursveränderung der Aktie in deinem 30-Tage-Fenster, bei US-Notierungen neben dem S&P 500. Kostenlos, ohne API-Schlüssel. Erscheint, wenn dein Thema ein börsennotiertes Unternehmen oder die Person an seiner Spitze ist und `yahoo-finance-pp-cli` im PATH liegt (das Erst-Setup installiert es). |
+| **LinkedIn** | Das berufliche Signal. Beiträge und Artikel, wobei Artikel als starkes Signal gewichtet werden. Mit einem treg-Schlüssel standardmäßig aktiv. |
 | **Meta Ads** | Wofür eine Marke bezahlt. Diesen Monat gestartete Meta-Werbemittel mit Anzeigentext, Gutscheincodes und Transkripten. |
 | **StockTwits** | Die Stimmung der Trader. Aktiviert sich automatisch, wenn dein Thema ein Ticker oder eine Kryptowährung ist. |
 | **Threads** | Die Textebene nach Twitter. Gespräche von Creators und Marken. |
 | **Pinterest** | Visuelle Entdeckung. Pins, gespeicherte Beiträge und Kommentare zu Produkten und Ideen. |
 | **Xiaohongshu (RED)** | Chinesische Signale zu Lifestyle, Produkten und Creators. Wird ausdrücklich mit `--search xhs` angefordert, wenn lokal ein eingeloggtes x-mcp-Browser-Plugin oder ein `xiaohongshu-mcp`-Dienst läuft. |
+| **Juejin** | Chinesische Entwicklerartikel zu frisch Veröffentlichtem, gewichtet nach Likes, Kommentaren, Speicherungen und Aufrufen. Aktivierung mit `--search juejin` oder `INCLUDE_SOURCES=juejin`. Kostenlos, ohne API-Schlüssel. |
+| **V2EX** | Das chinesische Entwicklerforum: Threads und Antworten aus den Top-Themen. Aktivierung mit `--search v2ex` oder `INCLUDE_SOURCES=v2ex`. Kostenlos, ohne API-Schlüssel. |
 | **Bluesky** | Die dezentrale soziale Ebene. AT-Protocol-Beiträge aus der Abwanderung nach Twitter. |
 | **Perplexity** | Gesteuerte Agent-API-Synthese, OpenRouter-Sonar-Fallback, Rohtreffer der Search API und explizite Deep Research. |
+| **DEV Community (dev.to)** | Entwicklerartikel und Top-Kommentare über die öffentliche API ohne Schlüssel. Aktivierung mit `--devto-tags`, `--search devto` oder `INCLUDE_SOURCES=devto`. |
+| **Truth Social** | Beitragssuche mit `TRUTHSOCIAL_TOKEN`; nach Authentifizierung verfügbar. |
+| **Telegram** | Öffentliche Beiträge aus benannten Kanälen. Optional; benötigt `SCRAPECREATORS_API_KEY` und eine Kanalliste. Keine Suche nach neuen Kanälen über Stichwörter. |
+| **Trustpilot** | TrustScore des Unternehmens, Anzahl der Bewertungen und eine KI-Zusammenfassung des Kundenfeedbacks. Optional; benötigt `trustpilot-pp-cli` im PATH und eine nutzbare Sitzung. |
+| **Amazon** | Produktbewertungen, Preise und Kundenrezensionen. Mit einem treg-Schlüssel läuft amazon.com bei Fragen zu Produkten und Käufen; andere Shops brauchen eine authentifizierte `brightdata`-CLI und verbrauchen deine Bright-Data-Credits. |
+| **DripStack** | Finanznewsletter und Analystenberichte über eine öffentliche API ohne Schlüssel. Aktivierung mit `--search dripstack` oder `INCLUDE_SOURCES=dripstack`. |
+| **Jobs / Karriereseiten** | Wofür ein Unternehmen einstellt, gelesen von seiner eigenen Karriereseite (Workday, Apple, Amazon, Google, Microsoft, Netflix, Oracle und mehr). Ein Unternehmenslauf liest sie automatisch, und Stellen, die auf etwas Unangekündigtes hindeuten, werden zu Jobs Page Secret Signals. Auch auswählbar mit `--hiring-signals`, `--search jobs` oder im Rechercheplan. |
+| **Patente** | Neue US-Patentanmeldungen eines Unternehmens als Beleg dafür, woran es arbeitet, bevor es etwas ausliefert. Kostenlos, ohne API-Schlüssel. Erscheint, wenn dein Thema ein Unternehmen ist. Eine Anmeldung wird nur dann zu einem Patent Secret Signal, wenn sie untypisch für das Unternehmen ist oder etwas beschreibt, das es noch nicht ausgeliefert oder angekündigt hat. |
+| **Lokaler Korpus** | Deine lokalen Markdown- und Textdateien sowie PDFs, wenn `pdftotext` im PATH ist. Aktivierung mit `--corpus` oder `LAST30DAYS_CORPUS_DIRS`. |
 | **Web** | Die redaktionelle Berichterstattung, die Blog-Vergleiche. Ein Signal von vielen, nicht das einzige. |
 
-Die Community steuert laufend weitere bei. Truth Social und andere Nischenquellen stecken bereits in der Engine, weitere folgen.
+Bitte `/last30days`, die benötigten Quellen einzubeziehen. Ihre Verfügbarkeit hängt von Zugangsdaten, installierten Werkzeugen, dem Thema und der ausdrücklichen Aktivierung ab. Details findest du unter [Voraussetzungen der Quellen](CONFIGURATION.md#source-requirements).
 
 Ein Reddit-Thread mit 1.500 Upvotes ist ein stärkeres Signal als ein Blogbeitrag, den niemand gelesen hat. Ein TikTok mit 3,6 Millionen Aufrufen sagt mehr darüber aus, was kulturell relevant ist, als jede Pressemitteilung. Polymarket-Quoten mit 66.000 $ Handelsvolumen dahinter lassen sich schwerer wegdiskutieren als die Vermutung eines Kommentators.
 
@@ -99,9 +114,9 @@ Die Synthese sortiert nach dem, womit echte Menschen tatsächlich interagiert ha
 
 **Vor einem Meeting.** `/last30days Peter Steinberger` – beim Codex-Team von OpenAI eingestiegen, kämpft gegen Anthropics Verbot von Drittanbieter-Agenten, 23 PRs mit 85 % Merge-Rate auf GitHub gemergt, baut LobsterOS für geräteübergreifende Agentensteuerung. r/ClaudeCode: „Seit OpenClaw erschienen ist, war allgemein bekannt: Wer es über etwas anderes als die API laufen lässt, fliegt irgendwann raus“ (227 Upvotes). Das steht so nicht auf LinkedIn.
 
-**Um Hiring-Signale zu lesen.** `/last30days Listen Labs --hiring-signals` – aktuelle Stellenanzeigen und Karriereseiten werden zu zitierten Belegen für Schwerpunktverschiebungen: Einstellungen in Enterprise Security, Customer Success, Infrastruktur oder Produktausbau. Der Bericht sagt, was das Hiring zu signalisieren scheint, nicht was die Roadmap liefern wird.
+**Um zu sehen, was ein Unternehmen baut, bevor es ausliefert.** `/last30days Apple` – das Jobs Page Secret Signal markierte eine neue Director-Stelle, die testet, ob Anfragen Transaktionen auslösen, die über Partner-APIs und Finanzsysteme laufen, was nach Qualitätskontrolle für einen Assistenten klingt, der Käufe abschließt. Das Patent Secret Signal markierte eine Anmeldung zum Ändern des Zustands eines Geräts durch Antippen in einem gespeicherten Foto deines Raums. Polymarket sah Apple bei 91 % als größtes Unternehmen der Welt zum Jahresende. `/last30days Alphabet` fand eine Product-Manager-Stelle für „YouTube Ads Agentic Buyflows“, und die Aktienzeile lautete minus 17,6 % über 30 Tage während der S&P 500 um 3,6 % fiel, mit dem schlechtesten Tag am Oct 29 (-12.6%). Für einen reinen Hiring-Bericht ergänze `--hiring-signals`.
 
-**Um ein Thema vor seinem Höhepunkt zu finden.** Frag `/last30days what's exploding in AI agents?`, und die Skill wechselt in den Discovery-Modus: Die Engine durchkämmt Reddit-Kategorielisten, die Front- und Best-Stories von Hacker News, Diggs AI-1000-Feed und X, sofern du authentifiziert bist. Dein Agent bewertet die Vorschläge (Namen, Müllfilterung, inhaltliche Relevanz) und schreibt Podcast- und X-Artikel-Ansätze. Am Ende bekommst du 5 bis 10 nach Velocity sortierte Themen. Jedes Ergebnis enthält quellenübergreifende Zahlen, ein Momentum-Label und einen startklaren Folgebefehl `/last30days "<topic>"`.
+**Um ein Thema vor seinem Höhepunkt zu finden.** Frag `/last30days what's exploding in AI agents?`, und die Skill wechselt in den Discovery-Modus: Die Engine durchkämmt Reddit-Kategorielisten, die Front- und Best-Stories von Hacker News, Digg-Stories und X, sofern du authentifiziert bist. Dein Agent bewertet die Vorschläge (Namen, Müllfilterung, inhaltliche Relevanz) und schreibt Podcast- und X-Artikel-Ansätze. Am Ende bekommst du 5 bis 10 nach Velocity sortierte Themen. Jedes Ergebnis enthält quellenübergreifende Zahlen, ein Momentum-Label und einen startklaren Folgebefehl `/last30days "<topic>"`.
 
 **Wenn etwas erscheint.** `/last30days Kanye West` – Großbritannien hat sein Visum blockiert, das Wireless Festival wurde abgesagt, die Sponsoren sind abgesprungen. Aber BULLY stieg auf Platz 2 der Billboard-Charts ein. Fantano kam aus seinem „Yay sabbatical“ zurück, um es zu rezensieren (653.000 Aufrufe). Beim SoFi Homecoming holte er Lauryn Hill und Travis Scott für 44 Songs auf die Bühne. Polymarket: „Wird Kanye wieder twittern?“ 86 % Ja. 23 Reddit-Threads, 17 YouTube-Videos, 86.000 Upvotes.
 
@@ -115,47 +130,29 @@ Die Synthese sortiert nach dem, womit echte Menschen tatsächlich interagiert ha
 
 ## Was neu ist
 
-Seit der Ankündigung von v3.3 im Mai und mit Stand v3.11.1 (Juli 2026): 175 gemergte PRs – 122 davon von 52 Beitragenden aus der Community – verteilt auf 15 Releases. Das ist gelandet.
+v5 ist für zwei Aufgaben gebaut: ein Produkt prüfen, bevor du es kaufst, und eine Person samt ihrer Firma nachschlagen, bevor du sie triffst. Die neuen Belege sind Amazon-Rezensionen und LinkedIn, gelesen über treg:
 
-### Erstklassig auf OpenAI Codex
+- Vor dem Kauf: Frag nach einem Produkt, und der Bericht ergänzt Bewertungen, Preise und schriftliche Rezensionen von Amazon (amazon.com) zu dem, was Reddit, YouTube und TikTok sagen.
+- Vor einem Termin: Ein Personenlauf (`--employer`, `--linkedin` oder `--email`) liest das LinkedIn-Profil, den Werdegang und die letzten Beiträge der Person, neben dem, was ihre Firma tut.
+- Eine Anmeldung: Die Ersteinrichtung bietet direkt nach dem ScrapeCreators-Schritt `treg login --github --source last30days` an (Anmeldung mit GitHub). Mit diesem Schlüssel ist LinkedIn standardmäßig aktiv, und Amazon läuft nur bei Fragen zu Produkten und Käufen.
+- Kosten: Aufrufe werden vom Guthaben deines treg-Teams abgerechnet. Zu Katalogpreisen ungefähr 0,001-0,004 $ pro LinkedIn-Personensuche, 0,002-0,004 $ pro LinkedIn-Beitragssuche, 0,0135 $ pro Amazon-Produktsuche und 0,00015 $ pro Abruf von Rezensionen. 10 $ reichen für etwa 2.500 Personensuchen oder 650-700 Amazon-Abfragen in Standardtiefe (eine Suche plus drei Rezensionsabrufe).
+- Du hast schon einen treg-Schlüssel: Dein erster v5-Lauf fragt einmal nach. Die Antwort wird als `TREG_DISCLOSURE` (`accepted` oder `declined`) in `~/.config/last30days/.env` gespeichert; ändere diese Zeile, um sie zu ändern. Ablehnen behält das Verhalten von v4.
+- Vor dem Update: `EXCLUDE_SOURCES=linkedin` stoppt jetzt jeden LinkedIn-Abruf zu einer Person, auch Deepline-Abfragen.
 
-/last30days ist jetzt ein natives Codex-Plugin mit geführtem Setup – keine Portierung, sondern ein vollwertiger Bürger. Renderer-bewusste Zitate sorgen dafür, dass die Codex-Ausgabe sich wie ein Briefing liest und nicht wie eine URL-Suppe (#694), und dieselbe Engine läuft auf Claude Code, Cursor, Copilot, Gemini CLI, Claude Desktop, OpenClaw und 50+ Agent-Skills-Hosts. Codex-Plugin-Manifest von [@rfoust](https://github.com/rfoust) (#686), Codex-Auth-Fix von [@tmchow](https://github.com/tmchow) (#698).
+v4 liest, was ein Unternehmen vorhat, bevor es es ankündigt, und macht jeden Bericht leichter zitierbar:
 
-### arXiv, Techmeme und Digg – kostenlos, ohne API-Schlüssel
+- Patent Secret Signals: Ein Unternehmenslauf liest die US-Patentanmeldungen des Monats, ohne Schlüssel, und markiert nur die, die untypisch sind oder etwas Unangekündigtes beschreiben.
+- Jobs Page Secret Signals: Es liest die eigene Karriereseite des Unternehmens und markiert die Stellen, die verraten, was kommt, einschließlich neuer Teams, über die noch niemand berichtet hat.
+- Zitatzeilen: Die besten Kommentare von Reddit, X, YouTube, TikTok und Instagram stehen in einer eigenen Zeile unter der Story, die sie stützen, bei Bedarf übersetzt, und auch ein in einem Video gesprochener Satz kann zitiert werden.
+- Polymarket-Quotenzeile: eine Zeile unter der Story, auf die sie sich bezieht, mit der Bewegung der Quoten.
+- Yahoo Finance-Zeile: der Aktienkurs eines börsennotierten Unternehmens der letzten 30 Tage neben dem S&P 500, dazu die größte Tagesbewegung.
+- Weiß, wen du meinst: „Apple“ wird von selbst auf das Unternehmen, seine Website und sein Kürzel aufgelöst.
+- Reddit als du: Mit deinem OK sucht Reddit als dein eigener angemeldeter Account.
+- Digg deckt jetzt jedes Thema ab, nicht nur KI und Tech.
 
-arXiv liefert die Fachartikel hinter dem Hype, Techmeme die redaktionelle Tech-News-Ebene – kostenlos, ohne einen einzigen Schlüssel, und das Erst-Setup installiert ihre CLIs, sodass sie sich von selbst aktivieren (#709). Diggs AI-1000-Story-Cluster kommen genauso ohne X-Authentifizierung an: Das Setup installiert dir die kostenlose Digg-CLI (#590). Trustpilot ist optional zuschaltbar für Recherchen zu Consumer-Marken.
+Die [neueste Veröffentlichung](https://github.com/mvanhorn/last30days-skill/releases/latest) zeigt die aktuell veröffentlichte Version; [CHANGELOG.md](CHANGELOG.md) enthält die Änderungen je Version. Noch nicht veröffentlichte Änderungen auf dem Standardbranch stehen in [changelog.d/](changelog.d/).
 
-### Reddit gratis, mit echten Scores und Top-Kommentaren
-
-Reddits öffentliche .json-API ist gestorben; der kostenlose Weg kam stärker zurück. Schlüsselloses RSS plus Shreddit-Scraping (#457), gezielte Subreddit-Suche mit echten Upvote-Zahlen über arctic-shift (#696) und eine Relevanzschwelle, damit ein viraler Off-Topic-Beitrag dein Briefing nicht kapert (#488, danke [@rzachsmith](https://github.com/rzachsmith)). Kein API-Schlüssel. Echte Scores. Top-Kommentare inklusive.
-
-### Die besten Kommentare in jedem Briefing
-
-Kommentare sind jetzt eine quellenübergreifend standardmäßig aktive Ebene: Instagram-Kommentare mit rangbasierter Vielfalt, damit fünf zugespitzte Meinungen nicht alle aus einem einzigen Beitrag stammen (#751), YouTube-Kommentare plus ein Transkript-Backup über ScrapeCreators, falls yt-dlp scheitert (#637), und von der Community hochgevotete Kommentare, die in die Best-Takes-Wertung einfließen, damit die witzigsten Zeilen die Bewertung überleben (#592, #608).
-
-### Ein einziger doctor-Befehl
-
-Bitte um einen Health-Check: doctor prüft jede Quelle und verschreibt dann die genauen Korrekturen – welcher Schlüssel fehlt, welche CLI nicht im PATH liegt, welches Cookie abgelaufen ist (#753). Kein Rätselraten mehr, warum X so wenig geliefert hat.
-
-### Die X-Suche, neu gebaut
-
-Die X-Pipeline wurde von Grund auf überarbeitet: FROM- und ABOUT-Lanes, damit sowohl die eigenen Beiträge einer Person als auch das Gespräch über sie einsortiert werden (#610), personenbezogene Auflösung mehrdeutiger Unterabfragen (#611), Verifizierung der Urheberschaft aus erster Hand samt Ranking nach Interaktionssignalen (#613) und eine einzige X-Quelle mit automatischem Backend-Failover (#622). Dazu ein ehrliches `--diagnose`, das die Authentifizierung wirklich prüft (#609).
-
-### Weitere Quellen sind dazugekommen
-
-LinkedIn über ScrapeCreators, mit Artikeln als starkem Signal ([@ravstr](https://github.com/ravstr), #702). StockTwits aktiviert sich automatisch bei Ticker- und Krypto-Themen ([@wtiwana](https://github.com/wtiwana), #658). Perplexity hat direkte API-Modi und asynchrone Deep Research dazubekommen ([@sk-holmes](https://github.com/sk-holmes), #629).
-
-### Von der Community gehärtet
-
-Die Sicherheitswelle war fast vollständig Community-Arbeit: Fixes für Stored XSS im HTML-Renderer ([@iliaal](https://github.com/iliaal), [@aaronjmars](https://github.com/aaronjmars)), abgesicherte temporäre Cookie-Dateien, eine gegen Supply-Chain-Angriffe gehärtete CI mit OpenSSF Scorecard und Build-Provenance-Attestierung ([@shaanmajid](https://github.com/shaanmajid), [@hammadxcm](https://github.com/hammadxcm), [@aniruddh909](https://github.com/aniruddh909)), Semgrep- und OSV-Scanner-Scans plus ein Dependency-Review-Gate für jeden PR ([@23241a6749](https://github.com/23241a6749)), eine Mindestgrenze für die Testabdeckung, eingeführt bei 60 % und inzwischen auf 84 % angehoben ([@gourab5139014](https://github.com/gourab5139014)), und ein Hermes-Sicherheitsscan, der inzwischen keinen einzigen CRITICAL-Befund mehr enthält (#768).
-
-### Reicht weiter
-
-Hebräisch und andere nichtlateinische Sprachen ([@dudyme](https://github.com/dudyme)). CJK-taugliche Tokenisierung für chinesische Quellen ([@An-idd](https://github.com/An-idd)). Eine Welle an Windows-Kompatibilität. Cookie-Extraktion für die gesamte Chromium-Familie – Brave, Edge, Vivaldi, Opera, Arc ([@andrey-esipov](https://github.com/andrey-esipov)) – plus macOS Keychain und pass(1) unter Linux als Quellen für Zugangsdaten. Historischer Rückblick mit `--as-of` ([@chiyi-creator](https://github.com/chiyi-creator)). Automatisch bereitgestelltes Python 3.12 über uv ([@buntysomroy](https://github.com/buntysomroy)). `--hiring-signals` zum Auslesen der Stellenseiten eines Unternehmens. Watchlist-Deltas zwischen zwei Durchläufen.
-
-### Weiterhin ab Werk dabei seit v3
-
-Die Grundlagen aus v3 sind alle noch da: das Pre-Research-Hirn, das die richtigen Handles, Subreddits und Hashtags ermittelt, bevor ein einziger API-Aufruf rausgeht (gebaut von [@j-sperling](https://github.com/j-sperling)); die Best-Takes-Wertung, die Humor und Viralität neben Relevanz berücksichtigt; quellenübergreifendes Cluster-Merging; Vergleiche in einem Durchgang („CLI vs MCP“ in 3 Minuten statt 12); automatisch gefundene `--competitors`-Vergleiche; der GitHub-Personenmodus (`--github-user=steipete`); der ELI5-Modus („eli5 on“ nach jedem Durchlauf); und teilbare, in sich geschlossene HTML-Briefings (`--emit=html`). Die Konfigurationsschalter stehen in [CONFIGURATION.md](CONFIGURATION.md).
+Dieses README beschreibt den aktuellen Quellcode; deine installierte Version kann davon abweichen.
 
 ## Installation
 
@@ -163,10 +160,13 @@ Die Grundlagen aus v3 sind alle noch da: das Pre-Research-Hirn, das die richtige
 |---------|---------|---------|
 | **Claude Code** (empfohlen) | `/plugin marketplace add mvanhorn/last30days-skill` | Automatisch über den Marketplace, oder `claude plugin update last30days@last30days-skill` |
 | **Grok** (xAI Build CLI) | `grok plugin marketplace add mvanhorn/last30days-skill`, dann `grok plugin install last30days` | `grok plugin update last30days` |
+| **Grok Bot** | [Über den Grok-Bot-Marketplace hinzufügen](https://x.ai/bot/marketplace/bots/last30days) | Wird vom Marketplace verwaltet |
 | **Codex, Cursor, Copilot, Gemini CLI oder einer von 50+ [Agent Skills](https://agentskills.io)-Hosts** | `npx skills add mvanhorn/last30days-skill -g` | `npx skills update last30days -g` |
 | **claude.ai** (Browser) | [`last30days.skill` herunterladen](https://github.com/mvanhorn/last30days-skill/releases/latest/download/last30days.skill) und über claude.ai > Customize > Skills > + > Create skill > Upload a skill hochladen | Neu herunterladen und erneut hochladen |
 | **Claude Desktop** | [Die `.mcpb` für deine Plattform herunterladen](https://github.com/mvanhorn/last30days-skill/releases/latest) und in Settings > Extensions ziehen | Neu herunterladen und das neue Bundle hineinziehen |
 | **OpenClaw** | `clawhub install last30days-official` | `clawhub update last30days-official` |
+
+Das Projekt hat bisher keine Installationsmethode für [**ChatGPT Work**](CONFIGURATION.md#chatgpt-work) bestätigt. Ein Nutzer meldete beim Hochladen einer angepassten Kopie von v3.31.0 den Fehler HTTP 422 (`skill did not pass the safety scan`). Die Ursache ist unbekannt. Wähle eine Plattform aus der Tabelle oben.
 
 ### Claude Code (empfohlen)
 
@@ -203,7 +203,7 @@ grok plugin marketplace add mvanhorn/last30days-skill
 grok plugin install last30days
 ```
 
-Mit `--trust` überspringst du die Installationsbestätigung. Aktualisieren kannst du mit `grok plugin update last30days`. Grok liest aus Kompatibilitätsgründen auch die Claude-Code-Manifeste; das native `.grok-plugin/`-Paar ist der bevorzugte Weg – und genau darauf verweist ein offizieller Eintrag im [xAI-Marketplace](https://github.com/xai-org/plugin-marketplace). `npx skills add` bleibt ein gültiger Fallback über alle Hosts hinweg. Auf Grok Bot läuft die X-Suche über den X-Connector des Bots, mit der offiziellen X-API (`X_BEARER_TOKEN`) als Fallback.
+Mit `--trust` überspringst du die Installationsbestätigung. Aktualisieren kannst du mit `grok plugin update last30days`. Grok liest aus Kompatibilitätsgründen auch die Claude-Code-Manifeste; das native `.grok-plugin/`-Paar ist der bevorzugte Weg – und genau darauf verweist ein offizieller Eintrag im [xAI-Marketplace](https://github.com/xai-org/plugin-marketplace). `npx skills add` bleibt ein gültiger Fallback über alle Hosts hinweg. Auf [Grok Bot](https://x.ai/bot/marketplace/bots/last30days), wo last30days aus dem Marketplace installiert wird, funktioniert X sofort über die eingebauten X-Tools des Bots, danach über den X-Connector des Bots, mit der offiziellen X-API (`X_BEARER_TOKEN`) als Fallback.
 
 ### Codex, Cursor, Copilot, Gemini CLI und weitere Agent-Skills-Hosts
 
@@ -239,6 +239,10 @@ npx skills update -g
 ```
 
 Auflisten und entfernen kannst du mit `npx skills list -g` und `npx skills remove last30days -g`.
+
+### DeepSeek Harness
+
+[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) lädt Skills aus `~/.agents/skills` (oder `$DSH_AGENTS_HOME/skills`, falls gesetzt). Genau dort legt die globale Installation mit `npx skills add mvanhorn/last30days-skill -g` last30days ab, DSH findet den Skill also ohne weitere Einrichtung. Starte DSH nach der Installation neu.
 
 ### claude.ai (Browser)
 
@@ -286,9 +290,9 @@ git clone https://github.com/mvanhorn/last30days-skill.git
 ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 ```
 
-Der Symlink hält die Installation beim Bearbeiten mit deinem Arbeitsverzeichnis synchron – erneutes Kopieren entfällt. Für `claude.ai` baust du die `.skill`-Datei aus dem Quellcode: `bash skills/last30days/scripts/build-skill.sh` erzeugt `dist/last30days.skill`.
+Der Symlink hält die Installation beim Bearbeiten mit deinem Arbeitsverzeichnis synchron – erneutes Kopieren entfällt. Für `claude.ai` baust du die `.skill`-Datei aus dem Quellcode: `bash skills/last30days/scripts/build-skill.sh` erzeugt `dist/last30days.skill`. Unter Windows führst du `py -3 -I scripts/build_skill.py` in PowerShell aus.
 
-Reddit (mit Kommentaren), Hacker News, Polymarket und GitHub funktionieren sofort. Null Konfiguration. Führe `/last30days` einmal aus, und der Setup-Assistent schaltet in 30 Sekunden weitere Quellen frei, darunter die kostenlosen CLIs für arXiv und Techmeme.
+Reddit (mit Kommentaren), Hacker News, Polymarket und GitHub funktionieren sofort, dazu Patentanmeldungen und Karriereseiten bei einem Unternehmensthema. Null Konfiguration. Führe `/last30days` einmal aus, und der Setup-Assistent schaltet in 30 Sekunden weitere Quellen frei, darunter die kostenlosen CLIs für arXiv und Techmeme.
 
 ## Bring deine eigenen Schlüssel mit
 
@@ -296,12 +300,14 @@ Diese Plattformen haben nichts miteinander zu tun. X weiß nicht, was Reddit den
 
 | Quellen | Was du brauchst | Kosten |
 |---------|---------------|------|
-| Reddit (mit Kommentaren) + HN + Polymarket + GitHub + StockTwits | Nichts | Kostenlos |
-| arXiv + Techmeme | Kostenlose CLIs, die das Erst-Setup automatisch installiert | Kostenlos |
-| X / Twitter | `X_BEARER_TOKEN` für die offizielle X-API setzen (aktuelle Posts, etwa die letzte Woche, sofern dein X-Entwicklerprojekt keinen Vollarchiv-Zugang hat; Standard auf Grok Bot, anderswo per Opt-in mit `LAST30DAYS_X_BACKEND=xapi`), oder in einem beliebigen Browser bei x.com anmelden, oder `XQUIK_API_KEY` / `XAI_API_KEY` setzen | X-API-Guthaben stammt aus deinem X-Entwicklerprojekt; Browser-Cookies sind kostenlos; andere Schlüssel hängen vom Anbieter ab |
+| Reddit (mit Kommentaren) + HN + Polymarket + GitHub + StockTwits + Patentanmeldungen und Karriereseiten von Unternehmen | Nichts | Kostenlos |
+| arXiv + Techmeme + Yahoo Finance | Kostenlose CLIs, die das Erst-Setup automatisch installiert | Kostenlos |
+| X / Twitter | `X_BEARER_TOKEN` für die offizielle X-API setzen (aktuelle Posts, etwa die letzte Woche, sofern dein X-Entwicklerprojekt keinen Vollarchiv-Zugang hat; auf Grok Bot ein Fallback nach den eingebauten X-Tools des Bots, anderswo per Opt-in mit `LAST30DAYS_X_BACKEND=xapi`), oder in einem beliebigen Browser bei x.com anmelden, oder `XQUIK_API_KEY` / `XAI_API_KEY` setzen | X-API-Guthaben stammt aus deinem X-Entwicklerprojekt; Browser-Cookies sind kostenlos; andere Schlüssel hängen vom Anbieter ab |
 | YouTube | `brew install yt-dlp` | Kostenlos |
 | Bluesky | App-Passwort von bsky.app | Kostenlos |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + YouTube-Kommentare | Ein ScrapeCreators-Schlüssel | 10.000 kostenlose Aufrufe, danach nutzungsabhängig |
+| LinkedIn (Beiträge und Personen) + Amazon-Rezensionen (amazon.com) | Ein treg-Schlüssel: Die Ersteinrichtung bietet `treg login --github --source last30days` an | Pro Aufruf vom Guthaben deines treg-Teams: etwa 0,001-0,004 $ pro LinkedIn-Suche, 0,0135 $ pro Amazon-Suche, 0,00015 $ pro Rezensionsabruf |
+| TikTok (und Instagram, eingeschränkt) ohne Schlüssel | `yt-dlp`, genutzt, wenn kein ScrapeCreators-Schlüssel gesetzt ist; weniger Ergebnisse, keine Kommentare | Kostenlos |
 | Xiaohongshu (RED) | Ein eingeloggtes x-mcp-Browser-Plugin oder einen `xiaohongshu-mcp`-Dienst laufen lassen und die Quelle mit `--search xhs` pro Durchlauf oder `INCLUDE_SOURCES=xiaohongshu` in `.env` zuschalten; last30days probiert automatisch `http://localhost:18060` und danach `http://host.docker.internal:18060`, oder du setzt `XIAOHONGSHU_API_BASE` für eine eigene URL | Kein last30days-API-Schlüssel nötig; hängt von deinem lokalen Browser-Session-Dienst ab |
 | DripStack (Premium-Finanznewsletter) | Zuschaltbar: `--search dripstack` pro Durchlauf, oder `INCLUDE_SOURCES=dripstack` in `.env` | Kein Schlüssel; kostenlose öffentliche Such-API |
 | Perplexity Agent API / Search API / Deep Research | Ein Perplexity-Schlüssel, oder ein OpenRouter-Schlüssel als Sonar-Fallback | Nutzungsabhängig; ein direkter Schlüssel aktiviert Agent API und Deep Research im Hintergrund |
@@ -334,6 +340,8 @@ Die vollständige Schlüsselmatrix pro Quelle, die Priorität der Reasoning-Anbi
 Zwei Dinge, die du vermutlich schon am ersten Tag wissen willst:
 
 **Wo die Rechercheergebnisse landen.** `LAST30DAYS_MEMORY_DIR` zeigt standardmäßig auf `~/Documents/Last30Days/` (unter Windows: `C:\Users\<you>\Documents\Last30Days\`). Überschreib das, indem du die Umgebungsvariable in deiner Shell auf einen beliebigen Pfad setzt, oder mit `--save-dir <path>` pro Durchlauf. Nutze `--output <file>`, wenn du das gerenderte Ergebnis an einem exakten Pfad brauchst – im Format, das `--emit` vorgibt. Mit `--save-suffix=<name>` hältst du mehrere Varianten desselben Themas auseinander (etwa pro Kunde). Jeder Durchlauf mit `--save-dir` erzeugt `<slug>-raw[-suffix].md`. Optional zeigt `python3 skills/last30days/scripts/last30days.py --preflight`, welche Dateien geschrieben würden, ohne eine Recherche zu starten.
+
+**Brief-Erfassung nach jedem Zug.** Das Claude-Code-Plugin registriert einen `Stop`-Hook (`.claude-plugin/hooks.json`), der nach jedem Zug `scripts/capture_brief_hook.py` ausführt. Er bleibt auf deinem Rechner: Endet ein Zug mit einem fertigen last30days-Brief, speichert er eine Kopie in `LAST30DAYS_MEMORY_DIR`; bei anderen Zügen schreibt er nichts. Mit `LAST30DAYS_AUTO_CAPTURE=off` schaltest du ihn ab. Andere Hosts bekommen den Hook nur über `setup --install-hooks`.
 
 **Strukturierte Ausgabe für Agenten und Workflows.** Bitte `/last30days` um maschinenlesbares JSON, dann bekommst du das stabile, versionierte Agentenprofil. Für den direkten Einsatz der Engine in Skripten oder in der Entwicklung führst du `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json` aus; `--json-profile=raw` brauchst du nur, wenn du den unversionierten internen `Report`-Dump willst. Siehe die [Feldreferenz des JSON-Exports samt Versionierungsrichtlinie](docs/reference/json-export.md).
 
@@ -371,19 +379,35 @@ Du hast mit last30days ein wiederkehrendes KI-Update, eine Marktbeobachtung oder
 
 ## Open Source
 
-MIT-Lizenz. Kein Tracking. Keine Analytics. Deine Recherche bleibt auf deinem Rechner. Über 2.700 Tests.
+MIT-Lizenz. Kein Tracking. Keine Analytics. Deine Recherche bleibt auf deinem Rechner (siehe Datenschutzhinweise unten).
+
+Die Testbefehle stehen in [CONTRIBUTING.md](CONTRIBUTING.md#tests).
 
 Gebaut mit Python 3.12+, yt-dlp, Node.js (mitgelieferter Bird-Client für die X-Suche) und der ScrapeCreators-API. Architektur der v3-Engine von [@j-sperling](https://github.com/j-sperling).
 
 Wie du einen PR aufmachst, steht in [CONTRIBUTING.md](CONTRIBUTING.md), die vollständige Liste der Community-Beitragenden in [CONTRIBUTORS.md](CONTRIBUTORS.md) und die Versionshistorie in [CHANGELOG.md](CHANGELOG.md).
 
+## Datenschutzhinweise
+
+Standardmäßig läuft das Tool vollständig auf deinem Rechner — keine Daten verlassen dein Gerät, außer an die von dir genutzten Such-APIs (Reddit, ScrapeCreators usw.).
+
+**treg.** Mit einem treg-Schlüssel erhält treg (`treg.to`) deine Suchanfragen und bei Personenläufen Namen, Arbeitgeber und LinkedIn-Handles. Aufrufe werden vom Guthaben deines treg-Teams abgerechnet. `TREG_DISCLOSURE=declined` in `~/.config/last30days/.env` lässt LinkedIn und Amazon nur auf ausdrücklichen Wunsch laufen, und `EXCLUDE_SOURCES=linkedin,amazon` schaltet beide ab.
+
+**Reranking.** Im standardmäßigen `auto`-Modus nutzt die Engine verfügbare Zugangsdaten, um einen Reasoning-Provider auszuwählen. Das umfasst aus der Shell geerbte Schlüssel (`OPENAI_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`, `GOOGLE_API_KEY`, `GEMINI_API_KEY` oder `GOOGLE_GENAI_API_KEY`), einschließlich solcher, die für ein anderes Tool gesetzt wurden. Wird ein Provider ausgewählt, sendet die Engine dein Recherchethema und vorausgewählte Inhaltsausschnitte zur Relevanzbewertung an ihn. Ist kein Reasoning-Provider verfügbar, bleibt das Scoring lokal. Siehe [Priorität der Reasoning-Provider](CONFIGURATION.md#reasoning-provider-priority) für die Auswahlreihenfolge und wie du das Reranking lokal hältst.
+
+**Lokaler Speicher.** Mit `LAST30DAYS_STORE=1` werden Ergebnisse in einer lokalen SQLite-Datenbank namens `research.db` im verwendeten Speicherverzeichnis gespeichert (`--save-dir` hat Vorrang vor `LAST30DAYS_MEMORY_DIR`). Wenn kein Speicherverzeichnis verwendet wird, liegt die Datenbank unter `~/.local/share/last30days/research.db`. Das Aktivieren des Speichers lädt die Datenbank nicht zu einem Remote-Dienst hoch. Einzelheiten zur Aufbewahrung und zum Löschen findest du in [CONFIGURATION.md](CONFIGURATION.md#--store-flag), einschließlich des vorherigen Beendens aller Prozesse, die die Datenbank verwenden.
+
+**GitHub-Star-Prüfung.** Qualifizierende interaktive Läufe zählen ab dem ersten Lauf lokal in `~/.config/last30days/star-prompt.json`. Ab dem 5. Lauf über 2+ Tage führt die Engine, falls `gh` bei einem persönlichen `github.com`-Konto angemeldet ist, einmalig schreibgeschützt `GET /user/starred/mvanhorn/last30days-skill` aus (ohne Themen- oder Forschungsdaten zu senden), um Konten mit vorhandenem Star zu überspringen; sonst zeigt sie einmalig einen Link. `--star-repo` läuft nur nach ausdrücklicher Bestätigung. Mit `LAST30DAYS_NO_STAR_PROMPT=1`, `DO_NOT_TRACK=1` oder `--dismiss-star-prompt` deaktivierbar.
+
 ## Sternverlauf
 
-<a href="https://star-history.dera.page/#mvanhorn/last30days-skill&Date">
+Wenn dir `/last30days` Recherchezeit gespart hat, <a href="https://github.com/mvanhorn/last30days-skill/stargazers">vergib einen Star auf GitHub</a>, damit andere Entwickler es finden.
+
+<a href="https://github.com/mvanhorn/last30days-skill/stargazers">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://star-history.dera.page/svg?repos=mvanhorn/last30days-skill&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://star-history.dera.page/svg?repos=mvanhorn/last30days-skill&type=Date" />
-    <img alt="Star History Chart" src="https://star-history.dera.page/svg?repos=mvanhorn/last30days-skill&type=Date" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mvanhorn/last30days-skill/star-history-assets/star-history-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/mvanhorn/last30days-skill/star-history-assets/star-history-light.svg" />
+    <img alt="Star History Chart" src="https://raw.githubusercontent.com/mvanhorn/last30days-skill/star-history-assets/star-history-light.svg" />
   </picture>
 </a>
 

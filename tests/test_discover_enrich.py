@@ -7,7 +7,6 @@ one-shot path keeps quick/240/3 while a deep-tier resume upgrades to
 default/450/4 - both ways, so neither tier can leak into the other.
 """
 
-import inspect
 import time
 from unittest import mock
 
@@ -79,9 +78,14 @@ def test_enrich_one_failure_does_not_sink_the_batch():
 def test_enrich_budget_expiry_drops_slow_topic_to_nomination_only():
     nominations = [_nomination("Fast"), _nomination("Slow")]
 
-    def fake_run(*, topic, **_kwargs):
+    slow_cancellations = []
+
+    def fake_run(*, topic, config, **_kwargs):
         if topic == "Slow":
-            time.sleep(5)
+            # Hold the worker until the batch cancels outstanding work.
+            cancel = config["_enrich_cancel"]
+            slow_cancellations.append(cancel)
+            cancel.wait(timeout=10)
         return _report(topic)
 
     with mock.patch.object(pipeline, "run", side_effect=fake_run):
@@ -90,6 +94,7 @@ def test_enrich_budget_expiry_drops_slow_topic_to_nomination_only():
         )
 
     by_name = {entry.nomination.name: entry for entry in enriched}
+    assert len(slow_cancellations) == 1 and slow_cancellations[0].is_set()
     assert by_name["Fast"].report is not None
     assert by_name["Slow"].report is None
     assert "budget" in (by_name["Slow"].error or "")
@@ -435,10 +440,15 @@ def test_enrich_budget_expiry_downgrades_at_deep_tier():
     nominations = [_nomination("Fast"), _nomination("Slow")]
     depths: list[str] = []
 
-    def fake_run(*, topic, depth, **_kwargs):
+    slow_cancellations = []
+
+    def fake_run(*, topic, config, depth, **_kwargs):
         depths.append(depth)
         if topic == "Slow":
-            time.sleep(5)
+            # Hold the worker until the batch cancels outstanding work.
+            cancel = config["_enrich_cancel"]
+            slow_cancellations.append(cancel)
+            cancel.wait(timeout=10)
         return _report(topic)
 
     with mock.patch.object(pipeline, "run", side_effect=fake_run):
@@ -448,6 +458,7 @@ def test_enrich_budget_expiry_downgrades_at_deep_tier():
         )
 
     by_name = {entry.nomination.name: entry for entry in enriched}
+    assert len(slow_cancellations) == 1 and slow_cancellations[0].is_set()
     assert by_name["Fast"].report is not None
     assert by_name["Slow"].report is None
     assert "budget" in (by_name["Slow"].error or "")
@@ -500,16 +511,38 @@ def test_enrich_concurrency_capped_at_deep_tier():
     assert all(entry.report is not None for entry in enriched)
 
 
-def test_enrichment_path_never_uses_thread_pool_executor():
-    """Executor threads are non-daemon and joined at shutdown, defeating the
-    wall-clock budget (docs/solutions/logic-errors/non-daemon-executor-threads-
-    defeat-wall-clock-budget.md). The enrichment batch must stay on the
-    daemon-thread + Semaphore + queue pattern."""
-    source = inspect.getsource(pipeline.enrich_nominations)
-    # The comment naming the anti-pattern is fine; constructing one is not.
-    assert "ThreadPoolExecutor(" not in source
-    assert "daemon=True" in source
-    assert "Semaphore" in source
+def test_enrich_workers_get_isolated_config_copies():
+    """CR-020: run() mutates config in place (config["_financial_topic"] =
+    ... in pipeline.run). The fan-out must hand each daemon worker its own
+    dict(config) copy - same idiom as the competitor runner - or topic A's
+    flag overwrites topic B's mid-run and abandoned stragglers keep mutating
+    the shared dict after budget expiry."""
+    import threading
+
+    received: dict[str, dict] = {}
+    lock = threading.Lock()
+    barrier = threading.Barrier(2)
+
+    def fake_run(*, topic, config, **_kwargs):
+        # Mirror run()'s in-place write, forced to overlap via the barrier.
+        barrier.wait(timeout=10)
+        config["_financial_topic"] = f"flag-for-{topic}"
+        barrier.wait(timeout=10)
+        with lock:
+            received[topic] = dict(config)
+        return _report(topic)
+
+    shared = {"BASE": "1"}
+    nominations = [_nomination("Topic A"), _nomination("Topic B")]
+    with mock.patch.object(pipeline, "run", side_effect=fake_run):
+        enriched = pipeline.enrich_nominations(
+            nominations, config=shared, max_workers=2,
+        )
+
+    assert all(entry.report is not None for entry in enriched)
+    assert received["Topic A"]["_financial_topic"] == "flag-for-Topic A"
+    assert received["Topic B"]["_financial_topic"] == "flag-for-Topic B"
+    assert "_financial_topic" not in shared
 
 
 def test_host_judged_name_becomes_enrichment_sub_run_topic():

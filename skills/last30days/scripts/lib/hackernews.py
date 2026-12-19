@@ -10,20 +10,23 @@ import math
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from http.client import HTTPException
 from typing import Any, Dict, List, Optional
 
 import re
 
-from . import http, log
+from . import dates, http, log
 from .query import extract_core_subject
 from .relevance import token_overlap_relevance
 
-# Common HN prefixes that can cause false-positive keyword matches
 _HN_PREFIXES = re.compile(r"^(Tell HN|Show HN|Ask HN|Launch HN)\s*:\s*", re.IGNORECASE)
 
 ALGOLIA_SEARCH_URL = "https://hn.algolia.com/api/v1/search"
 ALGOLIA_SEARCH_BY_DATE_URL = "https://hn.algolia.com/api/v1/search_by_date"
 ALGOLIA_ITEM_URL = "https://hn.algolia.com/api/v1/items"
+# Official HN Firebase item API — `kids` is in the order the thread displays
+# top-level comments (Algolia's /items children do not carry useful points).
+FIREBASE_ITEM_URL = "https://hacker-news.firebaseio.com/v0/item"
 
 DEPTH_CONFIG = {
     "quick": 15,
@@ -63,11 +66,22 @@ def _unix_to_date(ts: int) -> str:
 
 def _strip_html(text: str) -> str:
     """Strip HTML tags and decode entities from HN comment text."""
-    import re
-    text = html.unescape(text)
     text = re.sub(r'<p>', '\n', text)
     text = re.sub(r'<[^>]+>', '', text)
-    return text.strip()
+    return html.unescape(text).strip()
+
+
+def _story_hits(response: Any) -> list[dict[str, Any]]:
+    if not isinstance(response, dict) or not isinstance(response.get("hits"), list):
+        raise ValueError("unexpected Hacker News response shape")
+    return [
+        hit for hit in response["hits"]
+        if isinstance(hit, dict) and isinstance(hit.get("title", ""), str)
+    ]
+
+
+def _story_count(value: Any) -> int:
+    return value if type(value) is int and value > 0 else 0
 
 
 def search_hackernews(
@@ -90,13 +104,9 @@ def search_hackernews(
     count = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["default"])
     fetch_count = count * HN_OVERFETCH_MULTIPLIER
     from_ts = _date_to_unix(from_date)
-    to_ts = _date_to_unix(to_date) + 86400  # Include the end date
+    to_ts = _date_to_unix(to_date) + 86400
 
-    # Use extracted core subject instead of raw topic for cleaner Algolia matching
-    core = extract_core_subject(topic)
-    # Hyphens and commas tokenize awkwardly in Algolia; flatten them so themed
-    # queries like "ts-bun-node" or "claude, personal agents" become plain words.
-    core_flat = _flatten_query_for_algolia(core)
+    core_flat = _normalize_query(topic)
     _log(f"Searching for '{core_flat}' (raw: '{topic}', since {from_date}, count={count})")
 
     # Use relevance-sorted search. The HN Algolia index only allows
@@ -125,6 +135,7 @@ def search_hackernews(
 
     try:
         response = http.request("GET", url, timeout=30)
+        raw_hits = _story_hits(response)
     except http.HTTPError as e:
         _log(f"Search failed: {e}")
         return {"hits": [], "error": str(e)}
@@ -132,17 +143,15 @@ def search_hackernews(
         _log(f"Search failed: {e}")
         return {"hits": [], "error": str(e)}
 
-    raw_hits = response.get("hits", [])
     qualifying_hits = [
         hit for hit in raw_hits
-        if (hit.get("points") or 0) > MIN_STORY_POINTS
+        if _story_count(hit.get("points")) > MIN_STORY_POINTS
     ]
     hits = qualifying_hits[:count]
     dropped_low_engagement = len(raw_hits) - len(qualifying_hits)
     if dropped_low_engagement:
         _log(f"Filtered {dropped_low_engagement}/{len(raw_hits)} low-engagement stories")
-    if len(hits) != len(raw_hits):
-        response = {**response, "hits": hits}
+    response = {**response, "hits": hits}
     _log(f"Found {len(hits)} stories")
     return response
 
@@ -171,7 +180,7 @@ def fetch_discovery_listings(
     for url in urls:
         try:
             response = http.request("GET", url, timeout=30)
-            hits.extend(response.get("hits") or [])
+            hits.extend(_story_hits(response))
         except Exception as exc:
             errors.append(str(exc))
 
@@ -189,24 +198,59 @@ def fetch_discovery_listings(
 
 
 _WORD_BOUNDARY_RE_CACHE: Dict[str, "re.Pattern[str]"] = {}
+_EDGE_PUNCT_LEFT = '"\'?!;:()[]{}“”‘’'
+_EDGE_PUNCT_RIGHT = '"\'?!.;:()[]{}“”‘’'
+
+
+def _clean_query_token(token: str) -> str:
+    """Strip quotes and edge punctuation while keeping tech symbols (C++, C#, .NET)."""
+    cleaned = token.lstrip(_EDGE_PUNCT_LEFT).rstrip(_EDGE_PUNCT_RIGHT)
+    if cleaned.startswith(".."):
+        cleaned = cleaned.lstrip(".")
+    return "" if cleaned == "." else cleaned
 
 
 def _flatten_query_for_algolia(text: str) -> str:
     """Normalise query for Algolia + post-filter comparison.
 
-    Multi-keyword theme queries frequently contain commas (delimiters) or
-    hyphens (compound terms like ``ts-bun-node``); both tokenize awkwardly.
-    Flatten them to spaces and collapse runs of whitespace so the search
-    parameter and the post-filter operate on the same shape.
+    Multi-keyword theme queries frequently contain commas (delimiters),
+    hyphens (compound terms like ``ts-bun-node``), planner quotes
+    (``"Claude Code"``), or trailing punctuation (``What is Rust?``).
+    Flatten them to spaces and strip quotes/edge punctuation so the search
+    parameter and the post-filter operate on the same shape while preserving
+    symbol-edged tech terms like ``C++``, ``C#``, ``F#``, and ``.NET``.
     """
-    return " ".join(text.replace(",", " ").replace("-", " ").split())
+    raw_tokens = text.replace(",", " ").replace("-", " ").split()
+    tokens = [cleaned for tok in raw_tokens if (cleaned := _clean_query_token(tok))]
+    return " ".join(tokens)
+
+
+def _normalize_query(text: str) -> str:
+    """Extract core subject and flatten/strip quotes and edge punctuation."""
+    flat = _flatten_query_for_algolia(text)
+    if not flat:
+        return ""
+    return _flatten_query_for_algolia(extract_core_subject(flat))
+
+
+def _word_boundary_pattern(word: str) -> "re.Pattern[str]":
+    """Build a cached whole-token regex that works on symbol-edged terms."""
+    pattern = _WORD_BOUNDARY_RE_CACHE.get(word)
+    if pattern is None:
+        if word[-1].isalnum() or word[-1] == "_":
+            trailing = r"(?!\w)"
+        else:
+            trailing = rf"(?![A-Za-z_{re.escape(word[-1])}])"
+        pattern = re.compile(rf"(?<!\w){re.escape(word)}{trailing}")
+        _WORD_BOUNDARY_RE_CACHE[word] = pattern
+    return pattern
 
 
 def _title_matches_query(title: str, query: str, author: str = "") -> bool:
-    """Check if any query token appears as a whole word in the title.
+    """Check if any query token appears as a whole token in the title.
 
     Returns True when the query is empty (no filter), or when at least one
-    query token matches as a whole word in the title after stripping
+    query token matches as a whole token in the title after stripping
     "Tell HN:", "Show HN:", "Ask HN:", "Launch HN:" prefixes.
 
     We previously required *every* token to appear (all-words), which killed
@@ -217,25 +261,20 @@ def _title_matches_query(title: str, query: str, author: str = "") -> bool:
     demotes hits where only one weak token matched, so the loosened gate
     won't surface noise to the top of the ranking.
 
-    Word-boundary matching (rather than naive substring) prevents short
-    tokens like ``ai`` or ``ts`` from matching unrelated words like
-    ``email`` or ``artists``.
+    Word-character lookarounds (rather than ``\\b`` or naive substring) prevent
+    short tokens like ``ai`` or ``ts`` from matching unrelated words like
+    ``email`` or ``artists`` while still matching symbol-edged tech terms like
+    ``C++``, ``C#``, ``F#``, and ``.NET``.
     """
     if not query:
         return True
     stripped = _HN_PREFIXES.sub("", title).strip()
     check_text = stripped.lower()
-    # Normalise the query the same way search_hackernews does so post-filter
-    # tokens line up with what Algolia actually saw.
-    query_words = [w for w in _flatten_query_for_algolia(query.lower()).split() if w]
+    query_words = [w for w in _normalize_query(query).lower().split() if w]
     if not query_words:
         return True
     for word in query_words:
-        pattern = _WORD_BOUNDARY_RE_CACHE.get(word)
-        if pattern is None:
-            pattern = re.compile(rf"\b{re.escape(word)}\b")
-            _WORD_BOUNDARY_RE_CACHE[word] = pattern
-        if pattern.search(check_text):
+        if _word_boundary_pattern(word).search(check_text):
             return True
     return False
 
@@ -250,13 +289,19 @@ def parse_hackernews_response(response: Dict[str, Any], query: str = "") -> List
     Returns:
         List of item dicts ready for normalization.
     """
-    hits = response.get("hits", [])
-    # Post-filter: remove items where query only matched an HN prefix like "Tell HN:"
+    try:
+        hits = _story_hits(response)
+    except ValueError:
+        return []
     if query:
         before = len(hits)
         hits = [
             h for h in hits
             if _title_matches_query(h.get("title", ""), query, h.get("author", ""))
+            or (
+                isinstance(h.get("story_text"), str)
+                and _title_matches_query(_strip_html(h["story_text"]), query)
+            )
         ]
         dropped = before - len(hits)
         if dropped:
@@ -265,23 +310,26 @@ def parse_hackernews_response(response: Dict[str, Any], query: str = "") -> List
 
     for i, hit in enumerate(hits):
         object_id = hit.get("objectID", "")
-        points = hit.get("points") or 0
-        num_comments = hit.get("num_comments") or 0
+        story_text = hit.get("story_text")
+        text = _strip_html(story_text) if isinstance(story_text, str) else ""
+        points = _story_count(hit.get("points"))
+        num_comments = _story_count(hit.get("num_comments"))
         created_at_i = hit.get("created_at_i")
 
         date_str = None
-        if created_at_i:
-            date_str = _unix_to_date(created_at_i)
+        if type(created_at_i) is int and created_at_i:
+            try:
+                date_str = _unix_to_date(created_at_i)
+            except (OSError, OverflowError, ValueError):
+                pass
 
-        # Article URL vs HN discussion URL
         article_url = hit.get("url") or ""
-        hn_url = f"https://news.ycombinator.com/item?id={object_id}"
+        hn_url = _hn_item_url(object_id)
 
-        # Relevance: blend Algolia rank with token-overlap content matching
-        rank_score = max(0.3, 1.0 - (i * 0.02))  # 1.0 -> 0.3 over 35 items
+        rank_score = max(0.3, 1.0 - (i * 0.02))
         engagement_boost = min(0.2, math.log1p(points) / 40)
         if query:
-            content_score = token_overlap_relevance(query, hit.get("title", ""))
+            content_score = token_overlap_relevance(query, f"{hit.get('title', '')} {text}")
             relevance = min(1.0, 0.6 * rank_score + 0.4 * content_score + engagement_boost)
         else:
             relevance = min(1.0, rank_score * 0.7 + engagement_boost + 0.1)
@@ -289,6 +337,7 @@ def parse_hackernews_response(response: Dict[str, Any], query: str = "") -> List
         items.append({
             "id": object_id,
             "title": hit.get("title", ""),
+            "text": text,
             "url": article_url,
             "hn_url": hn_url,
             "author": hit.get("author", ""),
@@ -304,7 +353,73 @@ def parse_hackernews_response(response: Dict[str, Any], query: str = "") -> List
     return items
 
 
-def _fetch_item_comments(object_id: str, max_comments: int = 5) -> Dict[str, Any]:
+def _hn_item_url(item_id: Any) -> str:
+    """HN discussion/comment permalink for an item id."""
+    return f"https://news.ycombinator.com/item?id={item_id}"
+
+
+FIREBASE_KIDS_TIMEOUT = 5
+FIREBASE_KIDS_RETRIES = 2
+FIREBASE_KIDS_BUDGET = 8.0
+
+
+def _fetch_hn_kids(object_id: str) -> Optional[List[Any]]:
+    """Return HN's display order for a story's top-level comments, or None on failure.
+
+    Algolia's `/items/<id>` children list is effectively id-order with `points`
+    always null, so sorting by points is a no-op (#1285). The Firebase item
+    endpoint returns `kids` in the same order the HN thread UI shows.
+    """
+    url = f"{FIREBASE_ITEM_URL}/{object_id}.json"
+    try:
+        with http.capture_failures():
+            data = http.request(
+                "GET",
+                url,
+                timeout=FIREBASE_KIDS_TIMEOUT,
+                retries=FIREBASE_KIDS_RETRIES,
+                deadline_monotonic=time.monotonic() + FIREBASE_KIDS_BUDGET,
+            )
+    # http.request wraps HTTP and socket errors, but a truncated or non-UTF-8
+    # body escapes as IncompleteRead or UnicodeDecodeError.
+    except (http.HTTPError, HTTPException, UnicodeDecodeError) as e:
+        _log(f"Failed to fetch HN kids for {object_id}: {e}")
+        return None
+    if not isinstance(data, dict):
+        return None
+    kids = data.get("kids")
+    if not isinstance(kids, list):
+        return None
+    return kids
+
+
+def _order_comments_by_kids(
+    comments: List[Dict[str, Any]],
+    kids: List[Any],
+) -> List[Dict[str, Any]]:
+    """Reorder Algolia children to match HN `kids` order; unknowns keep relative order."""
+    by_id: Dict[Any, Dict[str, Any]] = {}
+    for comment in comments:
+        cid = comment.get("id")
+        if cid is not None and cid not in by_id:
+            by_id[cid] = comment
+    ordered: List[Dict[str, Any]] = []
+    seen = set()
+    for kid in kids:
+        comment = by_id.get(kid)
+        if comment is not None:
+            ordered.append(comment)
+            seen.add(kid)
+    for comment in comments:
+        cid = comment.get("id")
+        if cid not in seen:
+            ordered.append(comment)
+    return ordered
+
+
+def _fetch_item_comments(
+    object_id: str, max_comments: int = 5, *, as_of: Optional[str] = None,
+) -> Dict[str, Any]:
     """Fetch top-level comments for a story from Algolia items endpoint.
 
     Args:
@@ -324,24 +439,35 @@ def _fetch_item_comments(object_id: str, max_comments: int = 5) -> Dict[str, Any
 
     children = data.get("children", [])
 
-    # Sort by points (highest first), filter to actual comments
-    real_comments = [
-        c for c in children
-        if c.get("text") and c.get("author")
-    ]
-    real_comments.sort(key=lambda c: c.get("points") or 0, reverse=True)
+    real_comments = []
+    for child in children:
+        if not isinstance(child, dict) or not child.get("text") or not child.get("author"):
+            continue
+        created = dates.parse_date(child.get("created_at")) or dates.parse_date(child.get("created_at_i"))
+        day = created.date().isoformat() if created else None
+        if as_of and (not day or day > as_of):
+            continue
+        real_comments.append({**child, "date": day})
+    kids = _fetch_hn_kids(object_id)
+    if kids is not None:
+        real_comments = _order_comments_by_kids(real_comments, kids)
+    else:
+        real_comments.sort(key=lambda c: c.get("points") or 0, reverse=True)
 
     comments = []
     insights = []
+    discussion_url = _hn_item_url(object_id)
     for c in real_comments[:max_comments]:
         text = _strip_html(c.get("text", ""))
         excerpt = text[:300] + "..." if len(text) > 300 else text
+        comment_id = c.get("id")
         comments.append({
             "author": c.get("author", ""),
             "text": excerpt,
             "points": c.get("points"),
+            "url": _hn_item_url(comment_id) if comment_id else discussion_url,
+            **({"date": c["date"]} if c["date"] else {}),
         })
-        # First sentence as insight
         first_sentence = text.split(". ")[0].split("\n")[0][:200]
         if first_sentence:
             insights.append(first_sentence)
@@ -352,6 +478,8 @@ def _fetch_item_comments(object_id: str, max_comments: int = 5) -> Dict[str, Any
 def enrich_top_stories(
     items: List[Dict[str, Any]],
     depth: str = "default",
+    *,
+    to_date: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Fetch comments for top N stories by points.
 
@@ -366,8 +494,8 @@ def enrich_top_stories(
         return items
 
     limit = ENRICH_LIMITS.get(depth, ENRICH_LIMITS["default"])
+    as_of = dates.historical_cutoff(to_date)
 
-    # Sort by points to enrich the most popular stories
     by_points = sorted(
         range(len(items)),
         key=lambda i: items[i].get("engagement", {}).get("points") or 0,
@@ -379,9 +507,11 @@ def enrich_top_stories(
 
     with ThreadPoolExecutor(max_workers=5) as executor:
         futures = {
-            executor.submit(
+            http.submit_with_context(
+                executor,
                 _fetch_item_comments,
                 items[idx]["id"],
+                as_of=as_of,
             ): idx
             for idx in to_enrich
         }

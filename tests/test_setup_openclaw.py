@@ -3,10 +3,9 @@
 import io
 import json
 import sys
-import time
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch, MagicMock, call
+from unittest.mock import patch, MagicMock
 
 import pytest
 
@@ -390,7 +389,7 @@ class TestRunFullDeviceAuth:
     @patch("webbrowser.open")
     def test_happy_path(self, mock_browser, mock_start, mock_poll, mock_fetch):
         """Full flow succeeds: start -> poll -> fetch -> return api_key."""
-        mock_start.return_value = ("dev123", "ABCD-1234", "https://example.com/device", 5)
+        mock_start.return_value = ("dev123", "ABCD-1234", "https://github.com/login/device", 5)
         mock_poll.return_value = "access_tok"
         mock_fetch.return_value = {"ok": True, "api_key": "sc_live_abc123"}
 
@@ -399,7 +398,7 @@ class TestRunFullDeviceAuth:
         assert result["status"] == "success"
         assert result["api_key"] == "sc_live_abc123"
         assert result["user_code"] == "ABCD-1234"
-        mock_browser.assert_called_once_with("https://example.com/device")
+        mock_browser.assert_called_once_with("https://github.com/login/device")
 
     @patch("lib.setup_wizard.run_device_auth")
     def test_start_fails(self, mock_start):
@@ -416,7 +415,7 @@ class TestRunFullDeviceAuth:
     @patch("webbrowser.open")
     def test_poll_timeout(self, mock_browser, mock_start, mock_poll):
         """Poll times out -> timeout status with user_code."""
-        mock_start.return_value = ("dev123", "WXYZ-5678", "https://example.com/device", 5)
+        mock_start.return_value = ("dev123", "WXYZ-5678", "https://github.com/login/device", 5)
         mock_poll.return_value = None
 
         result = setup_wizard.run_full_device_auth(timeout=10)
@@ -430,7 +429,7 @@ class TestRunFullDeviceAuth:
     @patch("webbrowser.open")
     def test_fetch_fails_after_auth(self, mock_browser, mock_start, mock_poll, mock_fetch):
         """Auth succeeds but profile has no api_key -> already-linked error message."""
-        mock_start.return_value = ("dev123", "CODE-1111", "https://example.com/device", 5)
+        mock_start.return_value = ("dev123", "CODE-1111", "https://github.com/login/device", 5)
         mock_poll.return_value = "access_tok"
         mock_fetch.return_value = {"ok": False, "reason": "no_api_key"}
 
@@ -446,7 +445,7 @@ class TestRunFullDeviceAuth:
     @patch("webbrowser.open")
     def test_fetch_upstream_500_after_auth(self, mock_browser, mock_start, mock_poll, mock_fetch):
         """Auth succeeds but /profile 5xx -> distinct upstream message (#882)."""
-        mock_start.return_value = ("dev123", "CODE-1111", "https://example.com/device", 5)
+        mock_start.return_value = ("dev123", "CODE-1111", "https://github.com/login/device", 5)
         mock_poll.return_value = "access_tok"
         mock_fetch.return_value = {
             "ok": False,
@@ -467,7 +466,7 @@ class TestRunFullDeviceAuth:
     @patch("webbrowser.open")
     def test_browser_open_fails_gracefully(self, mock_browser, mock_start):
         """webbrowser.open raises -> flow continues without crashing."""
-        mock_start.return_value = ("dev123", "CODE-2222", "https://example.com/device", 5)
+        mock_start.return_value = ("dev123", "CODE-2222", "https://github.com/login/device", 5)
         mock_browser.side_effect = Exception("no display")
 
         with patch("lib.setup_wizard.poll_device_auth", return_value=None):
@@ -537,28 +536,44 @@ class TestClipboardDeviceAuth:
 
 
 class TestRunGithubAuth:
-    """Tests for run_github_auth() — device flow only."""
+    """Tests for run_github_auth() — device flow only, never shells out."""
 
-    @patch("lib.setup_wizard.run_full_device_auth")
-    def test_goes_to_device_flow(self, mock_device):
-        """Setup never forwards a local gh PAT to ScrapeCreators."""
-        mock_device.return_value = {
-            "status": "success", "method": "device",
-            "api_key": "sc_live_deviceOnly",
-        }
+    @patch("webbrowser.open")
+    @patch("lib.setup_wizard.fetch_api_key")
+    @patch("lib.setup_wizard.poll_device_auth")
+    @patch("lib.setup_wizard.run_device_auth")
+    @patch("subprocess.run", side_effect=AssertionError("must not shell out during device flow"))
+    def test_runs_device_flow_without_shelling_out(
+        self, mock_subproc, mock_start, mock_poll, mock_fetch, mock_browser,
+    ):
+        mock_start.return_value = ("dc-1", "ABCD-1234", "https://github.com/login/device", 1)
+        mock_poll.return_value = "gh-tok"
+        mock_fetch.return_value = {"ok": True, "api_key": "sc_live_deviceOnly"}
 
-        result = setup_wizard.run_github_auth(timeout=10)
+        with patch("sys.platform", "linux"):
+            result = setup_wizard.run_github_auth(timeout=10)
 
         assert result["status"] == "success"
-        assert result["method"] == "device"
-        mock_device.assert_called_once_with(timeout=10)
+        assert result["api_key"] == "sc_live_deviceOnly"
+        mock_start.assert_called_once_with()
+        mock_poll.assert_called_once_with(
+            "dc-1", 1, timeout=10, user_code="ABCD-1234", clipboard_ok=False,
+        )
+        mock_fetch.assert_called_once_with("gh-tok")
+        mock_browser.assert_called_once_with("https://github.com/login/device")
+        mock_subproc.assert_not_called()
 
-    @patch("lib.setup_wizard.run_full_device_auth")
+    @patch("webbrowser.open")
+    @patch("lib.setup_wizard.run_device_auth")
     @patch("subprocess.run", side_effect=AssertionError("must not read gh auth token"))
-    def test_does_not_shell_out_for_gh_token(self, mock_subproc, mock_device):
-        mock_device.return_value = {"status": "timeout", "user_code": "ABCD-1234"}
-        result = setup_wizard.run_github_auth(timeout=1)
+    def test_timeout_never_falls_back_to_gh_cli(self, mock_subproc, mock_start, mock_browser):
+        mock_start.return_value = ("dc-2", "EFGH-5678", "https://github.com/login/device", 1)
+        with patch("sys.platform", "linux"), patch(
+            "lib.setup_wizard.poll_device_auth", return_value=None,
+        ):
+            result = setup_wizard.run_github_auth(timeout=1)
         assert result["status"] == "timeout"
+        mock_browser.assert_called_once_with("https://github.com/login/device")
         mock_subproc.assert_not_called()
 
 

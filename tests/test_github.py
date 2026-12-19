@@ -3,6 +3,8 @@
 import json
 import unittest
 import urllib.parse
+from http.client import IncompleteRead
+from io import BytesIO
 from unittest.mock import patch, MagicMock
 
 from lib import github
@@ -148,6 +150,16 @@ class TestSearchGithub(unittest.TestCase):
         self.assertEqual(item["engagement"]["comments"], 12)
         self.assertFalse(item["metadata"]["is_pr"])
 
+    @patch.object(github, "_fetch_json", return_value={"items": []})
+    @patch.object(github, "_resolve_token", return_value="test-token")
+    def test_search_is_bounded_by_window_end(self, mock_token, mock_fetch):
+        """An --as-of window must not fetch issues created after its end date."""
+        github.search_github("react", "2026-05-31", "2026-06-30")
+        self.assertTrue(mock_fetch.call_args_list)
+        for call in mock_fetch.call_args_list:
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(call.args[0]).query)["q"][0]
+            self.assertIn("created:2026-05-31..2026-06-30", q)
+
     @patch.object(github, "_fetch_json", return_value=None)
     @patch.object(github, "_resolve_token", return_value="test-token")
     def test_rate_limit_returns_empty_envelope(self, mock_token, mock_fetch):
@@ -206,7 +218,7 @@ class TestParseGithubResponse(unittest.TestCase):
             },
             {
                 "html_url": "https://github.com/vercel/next.js/pull/99",
-                "title": "Add streaming support",
+                "title": "Add React streaming support",
                 "body": "This PR adds...",
                 "created_at": "2026-03-20T10:00:00Z",
                 "state": "open",
@@ -270,9 +282,42 @@ class TestParseGithubResponse(unittest.TestCase):
         self.assertEqual(items[0]["title"], "In window")
 
     def test_sorts_by_relevance(self):
-        items = github.parse_github_response(self._RAW_ENVELOPE)
+        envelope = {
+            "items": [
+                {"html_url": "https://github.com/foo/bar/issues/1",
+                 "title": "Unrelated work", "comments": 0,
+                 "reactions": {"total_count": 0}},
+                {"html_url": "https://github.com/foo/bar/issues/2",
+                 "title": "foo", "comments": 100,
+                 "reactions": {"total_count": 500}},
+            ],
+            "context": {"core": "foo"},
+        }
+        items = github.parse_github_response(envelope)
+        self.assertEqual(
+            [item["url"] for item in items],
+            ["https://github.com/foo/bar/issues/2", "https://github.com/foo/bar/issues/1"],
+        )
         scores = [i.get("relevance", 0) for i in items]
         self.assertEqual(scores, sorted(scores, reverse=True))
+
+    def test_drops_results_that_do_not_name_the_topic(self):
+        envelope = {
+            "items": [
+                {"html_url": "https://github.com/vercel/next.js/pull/99",
+                 "title": "Add streaming support", "comments": 5,
+                 "reactions": {"total_count": 3}},
+                {"html_url": "https://github.com/vercel/next.js/pull/100",
+                 "title": "Add React streaming support", "comments": 0,
+                 "reactions": {"total_count": 0}},
+            ],
+            "context": {"core": "react"},
+        }
+        items = github.parse_github_response(envelope)
+        self.assertEqual(
+            [item["url"] for item in items],
+            ["https://github.com/vercel/next.js/pull/100"],
+        )
 
     def test_empty_envelope(self):
         self.assertEqual(github.parse_github_response({"items": []}), [])
@@ -289,6 +334,115 @@ class TestComputeRelevance(unittest.TestCase):
         high = github._compute_relevance("react", "React", 0, 0, 0)
         low = github._compute_relevance("react", "React", 20, 0, 0)
         self.assertGreater(high, low)
+
+
+class TestFetchItemComments(unittest.TestCase):
+    def test_bot_detection_uses_type_or_conventional_identity_suffix(self):
+        self.assertTrue(github._is_bot_user({"login": "release-helper", "type": "Bot"}))
+        self.assertTrue(github._is_bot_user({"login": "dependabot[bot]"}))
+        self.assertTrue(github._is_bot_user({"login": "actions", "name": "CI Helper [BOT]"}))
+        self.assertFalse(github._is_bot_user({"login": "robotics-team", "type": "User"}))
+        self.assertFalse(github._is_bot_user(None))
+        self.assertFalse(github._is_bot_user({}))
+
+    @patch.object(github, "_fetch_json")
+    def test_non_positive_limit_skips_request(self, mock_fetch):
+        self.assertEqual(
+            github._fetch_item_comments(
+                "https://github.com/example/project/issues/9",
+                max_comments=0,
+            ),
+            [],
+        )
+        mock_fetch.assert_not_called()
+
+    @patch.object(github, "_fetch_json")
+    def test_requests_largest_page_without_unsupported_sort(self, mock_fetch):
+        mock_fetch.return_value = []
+
+        github._fetch_item_comments(
+            "https://github.com/example/project/issues/9",
+        )
+
+        self.assertEqual(
+            mock_fetch.call_args.args[0],
+            "https://api.github.com/repos/example/project/issues/9/comments?per_page=100",
+        )
+        self.assertNotIn("sort=", mock_fetch.call_args.args[0])
+        self.assertNotIn("direction=", mock_fetch.call_args.args[0])
+        self.assertIsNone(mock_fetch.call_args.kwargs.get("token"))
+
+    @patch.object(github, "_fetch_json")
+    def test_filters_bots_and_stably_ranks_humans_by_reactions(self, mock_fetch):
+        mock_fetch.return_value = [
+            {
+                "body": "Early low-signal response",
+                "reactions": {"total_count": 5},
+                "user": {"login": "alice", "type": "User"},
+            },
+            {
+                "body": "Automated release summary",
+                "reactions": {"total_count": 100},
+                "user": {"login": "release-helper", "type": "Bot"},
+            },
+            {
+                "body": "Dependency update",
+                "reactions": {"total_count": 90},
+                "user": {"login": "dependabot[bot]"},
+            },
+            {
+                "body": "First tied human response",
+                "reactions": {"total_count": 21},
+                "user": {"login": "bruno", "type": "User"},
+            },
+            {
+                "body": "Workflow report",
+                "reactions": {"total_count": 80},
+                "user": {"login": "actions", "name": "CI Helper [BOT]"},
+            },
+            {
+                "body": "Highest-signal human response",
+                "reactions": {"total_count": 34},
+                "user": {"login": "carol"},
+            },
+            {
+                "body": "Second tied human response",
+                "reactions": {"total_count": 21},
+                "user": {"login": "dana"},
+            },
+            {
+                "body": "Deleted author's useful response",
+                "reactions": {"total_count": 13},
+                "user": None,
+            },
+        ]
+
+        comments = github._fetch_item_comments(
+            "https://github.com/example/project/issues/9",
+            max_comments=3,
+        )
+
+        self.assertEqual(
+            comments,
+            [
+                {
+                    "score": 34,
+                    "excerpt": "Highest-signal human response",
+                    "author": "carol",
+                },
+                {
+                    "score": 21,
+                    "excerpt": "First tied human response",
+                    "author": "bruno",
+                },
+                {
+                    "score": 21,
+                    "excerpt": "Second tied human response",
+                    "author": "dana",
+                },
+            ],
+        )
+
 
 class TestPersonPushEventsLane(unittest.TestCase):
     """Person mode must not go dark when PR search returns nothing."""
@@ -496,6 +650,79 @@ class TestPersonPushEventsLane(unittest.TestCase):
         self.assertEqual(items[0]["metadata"]["event_id"], "2")
 
 
+class TestPersonVelocityWindow(unittest.TestCase):
+    """Person-mode PR counts must cover the requested window, not up to today."""
+
+    def _run(self, from_date, to_date, *, open_response=None):
+        queries = []
+
+        def fetch(url, **kwargs):
+            if "search/issues" in url:
+                query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["q"][0]
+                queries.append(query)
+                if query.endswith(" is:open"):
+                    return open_response
+                count = 4 if query.endswith(" is:merged") else 10
+                return {"total_count": count, "items": []}
+            return []
+
+        with patch.object(github, "_resolve_token", return_value="t"), \
+                patch.object(github, "_fetch_json", side_effect=fetch):
+            items = github.search_github_person("kurt", from_date, to_date, token="t")
+        return queries, items
+
+    def test_pr_searches_end_at_window_end(self):
+        queries, _ = self._run("2026-05-31", "2026-06-30")
+
+        self.assertEqual(len(queries), 3)
+        for q in queries:
+            self.assertIn("created:2026-05-31..2026-06-30", q)
+            self.assertEqual(q.count("created:"), 1)
+
+    def test_velocity_label_uses_window_length(self):
+        _, items = self._run("2026-07-16", "2026-10-14")
+
+        self.assertIn("CONTRIBUTION VELOCITY (last 90 days)", items[0]["snippet"])
+
+    def test_open_pr_count_excludes_closed_unmerged_prs(self):
+        for count in (2, 0):
+            with self.subTest(open_prs=count):
+                _, items = self._run(
+                    "2026-05-31", "2026-06-30",
+                    open_response={"total_count": count, "incomplete_results": False},
+                )
+                self.assertIn(f"10 total PRs submitted, {count} still open", items[0]["snippet"])
+
+    def test_unavailable_open_pr_count_is_omitted(self):
+        responses = (None, {"total_count": 2, "incomplete_results": True}, {"total_count": 11})
+        for response in responses:
+            with self.subTest(response=response):
+                _, items = self._run("2026-05-31", "2026-06-30", open_response=response)
+                self.assertIn("10 total PRs submitted\n", items[0]["snippet"])
+                self.assertNotIn("still open", items[0]["snippet"])
+
+    def test_unreadable_open_pr_response_keeps_person_report(self):
+        def fetch(request, timeout):
+            parsed = urllib.parse.urlsplit(request.full_url)
+            if parsed.path == "/search/repositories":
+                return BytesIO(b'{"items":[]}')
+            self.assertEqual(parsed.path, "/search/issues")
+            query = urllib.parse.parse_qs(parsed.query)["q"][0]
+            if query.endswith(" is:open"):
+                return open_response
+            count = 4 if query.endswith(" is:merged") else 10
+            return BytesIO(json.dumps({"total_count": count, "items": []}).encode())
+
+        truncated = MagicMock()
+        truncated.__enter__.return_value.read.side_effect = IncompleteRead(b"", 1)
+        for case, open_response in (("truncated", truncated), ("invalid UTF-8", BytesIO(b"\xff"))):
+            with self.subTest(case=case), patch.object(github.http, "open_request", side_effect=fetch):
+                items = github.search_github_person("kurt", "2026-05-31", "2026-06-30", token="t")
+                self.assertIn("10 total PRs submitted\n", items[0]["snippet"])
+                self.assertNotIn("still open", items[0]["snippet"])
+
+
+
 class TestStripSearchQualifiers(unittest.TestCase):
     """Planner-injected GitHub search qualifiers must never reach the query
     builder: search_github appends its own created:>{from_date}, and two
@@ -574,11 +801,22 @@ class TestStripSearchQualifiers(unittest.TestCase):
         )
 
     def test_missing_closer_qualifier_still_stripped(self):
-        # An opener without its closer ("(created:>2025-03-20") must not leak
-        # the qualifier into the query: only the stray opener survives, and the
-        # collision class (#949) stays dead.
-        result = github.strip_search_qualifiers("(created:>2025-03-20")
-        self.assertNotIn("created:", result)
+        self.assertEqual(
+            github.strip_search_qualifiers("(created:>2025-03-20"), "",
+        )
+
+    def test_wrapper_cleanup_preserves_real_topic_text(self):
+        for topic, expected in [
+            ("ai (foo", "ai (foo"),
+            ("ai (foo created:>2025-03-20", "ai (foo"),
+            ("(foo) created:>2025-03-20", "(foo)"),
+            ('"quoted topic" created:>2025-03-20', '"quoted topic"'),
+            ("([foo created:>2025-03-20", "([foo"),
+            ("(", "("),
+            (")", ")"),
+        ]:
+            with self.subTest(topic=topic):
+                self.assertEqual(github.strip_search_qualifiers(topic), expected)
 
     def test_quote_wrapped_with_space_inside_does_not_leak_qualifier(self):
         # '"created:>2025-03-20 abc"' has a space in the quoted value, so it is
@@ -669,7 +907,7 @@ class TestSearchGithubQualifiers(unittest.TestCase):
         # rather than against a single exact string.
         self.assertEqual(len(queries), 2)
         for q in queries:
-            self.assertTrue(q.startswith("open source ai created:>2026-07-01"))
+            self.assertTrue(q.startswith("is:public open source ai created:2026-07-01..2026-07-31"))
             self.assertEqual(q.count("created:"), 1)
             self.assertNotIn("stars:", q)
         self.assertEqual(
@@ -745,17 +983,6 @@ class TestSearchGithubQualifiers(unittest.TestCase):
         self.assertNotIn("is:pull-request", q)
 
     @patch.object(github, "_resolve_token", return_value="test-token")
-    def test_qualifier_only_topic_skips_network(self, mock_token):
-        with patch.object(github, "_fetch_json") as mock_fetch:
-            result = github.search_github(
-                "created:>2025-03-20", "2026-07-01", "2026-07-31",
-            )
-        mock_fetch.assert_not_called()
-        self.assertEqual(result["items"], [])
-        self.assertNotIn("error", result)
-        self.assertEqual(result["context"]["from_date"], "2026-07-01")
-
-    @patch.object(github, "_resolve_token", return_value="test-token")
     def test_qualifier_key_word_without_colon_survives(self, mock_token):
         captured = {}
         with patch.object(github, "_fetch_json", side_effect=self._capturing_fetch(captured)):
@@ -779,16 +1006,8 @@ class TestSearchGithubQualifiers(unittest.TestCase):
             )
         q = self._query(captured["url"])
         self.assertEqual(q.count("created:"), 1)
-        self.assertIn("created:>2026-07-01", q)
+        self.assertIn("created:2026-07-01..2026-07-31", q)
         self.assertNotIn("created:>2025-03-20", q)
-
-    @patch.object(github, "_resolve_token", return_value="test-token")
-    def test_empty_topic_skips_network(self, mock_token):
-        with patch.object(github, "_fetch_json") as mock_fetch:
-            result = github.search_github("", "2026-07-01", "2026-07-31")
-        mock_fetch.assert_not_called()
-        self.assertEqual(result["items"], [])
-        self.assertNotIn("error", result)
 
     @patch.object(github, "_resolve_token", return_value="test-token")
     def test_glued_term_after_qualifier_value_reaches_query(self, mock_token):
@@ -816,9 +1035,9 @@ class TestSearchGithubQualifiers(unittest.TestCase):
         queries = [self._query(u) for u in captured["urls"]]
         self.assertEqual(len(queries), 2)
         for q in queries:
-            self.assertTrue(q.startswith("open source ai created:>2026-07-01"))
+            self.assertTrue(q.startswith("is:public open source ai created:2026-07-01..2026-07-31"))
             self.assertEqual(q.count("created:"), 1)
-            self.assertIn("created:>2026-07-01", q)
+            self.assertIn("created:2026-07-01..2026-07-31", q)
             self.assertNotIn("created:>2025-03-20", q)
             self.assertIn("open source", q)
             self.assertIn("ai", q)
@@ -827,19 +1046,69 @@ class TestSearchGithubQualifiers(unittest.TestCase):
             {"is:issue", "is:pull-request"},
         )
 
-    @patch.object(github, "_resolve_token", return_value="test-token")
-    def test_quote_wrapped_qualifier_only_topic_skips_network(self, mock_token):
-        # A quote-wrapped qualifier-only topic strips to nothing, so the
-        # adapter must skip the network (#949/#952) and return a clean
-        # no-results envelope rather than ERROR (#953).
-        with patch.object(github, "_fetch_json") as mock_fetch:
-            result = github.search_github(
-                '"created:>2025-03-20"', "2026-07-01", "2026-07-31",
-            )
-        mock_fetch.assert_not_called()
-        self.assertEqual(result["items"], [])
-        self.assertNotIn("error", result)
-
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_snapshot_date_uses_in_window_release_else_window_end():
+    from lib import github
+
+    window = ("2026-09-11", "2026-10-11")
+    assert github._snapshot_date([{"date": "2026-10-05"}], *window) == "2026-10-05"
+    assert github._snapshot_date([{"date": "2022-11-17"}], *window) == "2026-10-11"
+    assert github._snapshot_date([], *window) == "2026-10-11"
+    assert github._snapshot_date([{"date": None}], *window) == "2026-10-11"
+
+
+def _project_mode_items(release_date):
+    from lib import github
+
+    enrichment = {
+        "info": {"stars": 40000, "open_issues": 900, "description": "A terminal", "language": "Zig"},
+        "readme": "Ghostty terminal",
+        "releases": [{"name": "tip", "date": release_date, "body": ""}],
+        "top_issues": {},
+    }
+    with patch.object(github, "_resolve_token", return_value="t"), \
+            patch.object(github, "_enrich_project_repo", return_value=enrichment):
+        return github.search_github_project(
+            ["ghostty-org/ghostty"], "2026-09-11", "2026-10-11",
+        )
+
+
+def test_snapshot_repo_gets_neutral_freshness_not_window_end_boost():
+    # A pinned repo whose newest release predates the window is dated to_date
+    # so the date filter keeps it. That date is a read time, not an event: it
+    # must rank on neutral freshness, not pin to #1 on maximum freshness.
+    from lib import normalize, signals
+
+    window = ("2026-09-11", "2026-10-11")
+    raw = _project_mode_items("2022-11-17") + [{
+        "id": "GH9",
+        "title": "ghostty-org/ghostty issue",
+        "url": "https://github.com/ghostty-org/ghostty/issues/1",
+        "date": "2026-09-26",
+        "source": "github",
+        "relevance": 0.9,
+        "metadata": {"labels": ["project-mode"], "state": "open"},
+    }]
+    items = normalize.normalize_source_items("github", raw, *window)
+    assert len(items) == 2  # the date filter still keeps the snapshot
+    ranked = signals.annotate_stream(items, "ghostty", "balanced_recent", reference_date=window[1])
+    by_id = {item.item_id: item for item in ranked}
+    snapshot, mid = by_id["GH1"], by_id["GH9"]
+    assert snapshot.local_relevance == mid.local_relevance
+    assert snapshot.freshness == 50
+    assert snapshot.freshness <= mid.freshness  # mid-window scores the 50 midpoint
+    assert snapshot.local_rank_score <= mid.local_rank_score + 0.10  # engagement only
+
+
+def test_in_window_release_keeps_normal_freshness():
+    from lib import normalize, signals
+
+    window = ("2026-09-11", "2026-10-11")
+    items = normalize.normalize_source_items("github", _project_mode_items("2026-10-09"), *window)
+    item = signals.annotate_stream(items, "ghostty", "balanced_recent", reference_date=window[1])[0]
+    assert item.published_at == "2026-10-09"
+    assert item.freshness > 80

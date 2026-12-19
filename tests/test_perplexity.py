@@ -1,4 +1,6 @@
+import os
 import unittest
+from threading import Event
 from unittest.mock import patch
 
 from lib import perplexity
@@ -44,6 +46,13 @@ def _agent_response(
 
 
 class PerplexityAgentTests(unittest.TestCase):
+    def setUp(self):
+        # The default-URL assertions must not depend on an ambient override.
+        env_patch = patch.dict("os.environ")
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        os.environ.pop("OPENROUTER_BASE_URL", None)
+
     def test_controlled_agent_uses_direct_key_and_explicit_web_search(self):
         citations = [
             {
@@ -321,6 +330,36 @@ class PerplexityAgentTests(unittest.TestCase):
         self.assertEqual("OpenRouter fallback synthesis", items[0]["snippet"])
         self.assertEqual("OpenRouter citation", items[1]["title"])
 
+    def test_openrouter_sonar_fallback_honors_base_url_override(self):
+        response = {"id": "openrouter-2", "model": "perplexity/sonar-pro",
+                    "choices": [{"message": {"content": "ok"}}]}
+        endpoint = "https://gateway.test/v1/chat/completions"
+        for override in ("https://gateway.test/v1", endpoint):
+            for deep, model, timeout in (
+                (False, "perplexity/sonar-pro", 30),
+                (True, "perplexity/sonar-deep-research", 120),
+            ):
+                with self.subTest(override=override, deep=deep), patch.dict(
+                    "os.environ", {"OPENROUTER_BASE_URL": override}
+                ), patch("lib.perplexity.http.post", return_value=response) as post:
+                    items, artifact = perplexity.search(
+                        "test topic",
+                        ("2026-05-01", "2026-06-01"),
+                        {"OPENROUTER_API_KEY": "or-test"},
+                        deep=deep,
+                    )
+
+                    post.assert_called_once()
+                    url, payload = post.call_args.args
+                    self.assertEqual(endpoint, url)
+                    self.assertEqual(model, payload["model"])
+                    self.assertIn("test topic", payload["messages"][0]["content"])
+                    self.assertEqual("Bearer or-test", post.call_args.kwargs["headers"]["Authorization"])
+                    self.assertEqual(timeout, post.call_args.kwargs["timeout"])
+                    self.assertEqual(1, post.call_args.kwargs["retries"])
+                    self.assertEqual("openrouter", artifact["provider"])
+                    self.assertEqual("ok", items[0]["snippet"])
+
     def test_openrouter_search_mode_degrades_to_sonar_fallback(self):
         response = {
             "id": "openrouter-2",
@@ -340,6 +379,28 @@ class PerplexityAgentTests(unittest.TestCase):
         self.assertEqual(perplexity.OPENROUTER_URL, post.call_args.args[0])
         self.assertEqual("openrouter", artifact["provider"])
         self.assertEqual("sonar", artifact["mode"])
+
+    def test_openrouter_sonar_ignores_invalid_search_type(self):
+        response = {
+            "id": "openrouter-3",
+            "model": "perplexity/sonar-pro",
+            "choices": [{"message": {"content": "Sonar synthesis despite invalid search type"}}],
+        }
+        with patch("lib.perplexity.http.post", return_value=response) as post:
+            items, artifact = perplexity.search(
+                "test topic",
+                ("2026-05-01", "2026-06-01"),
+                {
+                    "OPENROUTER_API_KEY": "or-test",
+                    "LAST30DAYS_PERPLEXITY_SEARCH_TYPE": "invalid",
+                },
+            )
+
+        post.assert_called_once()
+        self.assertEqual(perplexity.OPENROUTER_URL, post.call_args.args[0])
+        self.assertEqual("openrouter", artifact["provider"])
+        self.assertEqual("sonar", artifact["mode"])
+        self.assertEqual("Sonar synthesis despite invalid search type", items[0]["snippet"])
 
     def test_openrouter_deep_research_keeps_synchronous_legacy_fallback(self):
         response = {
@@ -606,6 +667,42 @@ class PerplexityAgentTests(unittest.TestCase):
         self.assertEqual(1, artifact["backgroundTimeoutSeconds"])
         self.assertEqual(0, artifact["backgroundPollCount"])
         self.assertEqual("PENDING_REMOTE", artifact["backgroundLocalStatus"])
+
+    def test_deep_research_uses_shared_deadline_for_submit_and_poll(self):
+        cancel = Event()
+
+        def complete_after_cancellation(*_args, **_kwargs):
+            cancel.set()
+            return _agent_response(response_id="agent-deep-1")
+
+        with patch(
+            "lib.perplexity.http.post",
+            return_value={"id": "agent-deep-1", "status": "queued"},
+        ) as post, patch(
+            "lib.perplexity.http.get",
+            side_effect=complete_after_cancellation,
+        ) as get, patch(
+            "lib.perplexity.time.monotonic", return_value=200.0,
+        ):
+            items, artifact = perplexity.search(
+                "test topic",
+                ("2026-05-01", "2026-06-01"),
+                {
+                    "PERPLEXITY_API_KEY": "pplx-test",
+                    "_research_deadline": 220.0,
+                    "_enrich_cancel": cancel,
+                },
+                deep=True,
+            )
+
+        post.assert_called_once()
+        get.assert_called_once()
+        for request in (post, get):
+            self.assertEqual(220.0, request.call_args.kwargs["deadline_monotonic"])
+            self.assertIs(cancel, request.call_args.kwargs["cancel"])
+        self.assertEqual([], items)
+        self.assertEqual("timeout", artifact["error"])
+        self.assertEqual("agent-deep-1", artifact["responseId"])
 
     def test_deep_research_nonterminal_poll_after_deadline_is_timeout(self):
         with patch(

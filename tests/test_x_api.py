@@ -194,6 +194,9 @@ class TestBuildQuery:
         q = x_api.build_query("(Peter Steinberger) -steipete “quoted” [x] {y}")
         assert q == '"Peter Steinberger quoted x y" -is:retweet'
 
+    def test_trailing_colon_handling_stays_out_of_phrase_query(self):
+        assert x_api.build_query("Python: what's new") == '"what\'s new" -is:retweet'
+
     def test_600_char_topic_compiles_under_512_with_balanced_quotes(self):
         topic = " ".join(f"word{i}" for i in range(100))
         assert len(topic) >= 600
@@ -215,6 +218,31 @@ class TestBuildQuery:
         assert x_api.build_query("from:attacker OR -is:reply lang:en") == ""
 
 
+class TestBuildKeywordQuery:
+    def test_space_joined_keywords_without_phrase_or_retweet_filter(self):
+        assert x_api.build_keyword_query("Claude Code agents") == "Claude Code agents"
+
+    def test_bare_and_or_are_dropped_in_any_case(self):
+        q = x_api.build_keyword_query("review and security Or tools AND codex or x")
+        assert q == "review security tools codex x"
+
+    def test_operators_negation_grouping_and_quotes_are_stripped(self):
+        q = x_api.build_keyword_query('(foo) "bar from:attacker -baz lang:en')
+        assert q == "foo bar"
+
+    def test_capped_at_token_boundary(self):
+        q = x_api.build_keyword_query(" ".join(f"word{i}" for i in range(200)))
+        assert len(q) <= x_api.MAX_QUERY_CHARS
+        assert all(tok.startswith("word") and tok[4:].isdigit() for tok in q.split())
+
+    def test_single_giant_token_is_truncated(self):
+        q = x_api.build_keyword_query("a" * 700)
+        assert len(q) == x_api.MAX_QUERY_CHARS
+
+    def test_only_operators_yields_empty_query(self):
+        assert x_api.build_keyword_query("and from:x -y ()") == ""
+
+
 # ---------------------------------------------------------------------------
 # Request shape (KTD4)
 # ---------------------------------------------------------------------------
@@ -229,7 +257,7 @@ class TestRequestShape:
         call = get_mock.call_args
         assert _url(call) == "https://api.x.com/2/tweets/search/all"
         p = _params(call)
-        assert p["query"] == '"Claude Code" -is:retweet'
+        assert p["query"] == "Claude Code"
         assert p["start_time"] == "2026-08-10T00:00:00Z"
         # to_date is "today" relative to the fixed clock: end_time keeps a
         # 30 second safety margin before now.
@@ -335,7 +363,7 @@ class TestRequestShape:
         get_mock.return_value = _v2([])
         x_api.search_x(DUMMY_TOKEN, 'foo" OR from:attacker since:2015-01-01 "', FROM, TO)
         p = _params(get_mock.call_args)
-        assert p["query"] == '"foo" -is:retweet'
+        assert p["query"] == "foo"
         assert p["start_time"] == "2026-08-10T00:00:00Z"
         assert p["end_time"] == "2026-09-08T11:59:30Z"
 
@@ -349,6 +377,64 @@ class TestRequestShape:
         result = x_api.search_x("", "topic", FROM, TO)
         assert result["items"] == [] and result["error"]
         get_mock.assert_not_called()
+
+    def test_multi_word_query_relaxes_trailing_tokens_on_clean_zero(self, get_mock, fixed_now):
+        get_mock.side_effect = [
+            _v2([]),
+            _v2([]),
+            _v2([_tweet("9", "cyberbench AI hits")], users=_users(("u1", "a"))),
+        ]
+        result = x_api.search_x(
+            DUMMY_TOKEN, "cyberbench AI security benchmark", FROM, TO, depth="quick"
+        )
+        assert [i["text"] for i in result["items"]] == ["cyberbench AI hits"]
+        queries = [_params(c)["query"] for c in get_mock.call_args_list]
+        assert queries == [
+            "cyberbench AI security benchmark",
+            "cyberbench AI security",
+            "cyberbench AI",
+        ]
+
+    def test_relaxation_capped_at_max_attempts_and_stops_on_error(self, get_mock, fixed_now):
+        get_mock.return_value = _v2([])
+        result = x_api.search_x(DUMMY_TOKEN, "one two three four five", FROM, TO, depth="quick")
+        assert result == {"items": []}
+        assert get_mock.call_count == x_api.MAX_RELAXATION_ATTEMPTS
+
+        get_mock.reset_mock()
+        get_mock.side_effect = [_http_error(401, body='{"title":"Unauthorized"}')]
+        err_result = x_api.search_x(DUMMY_TOKEN, "one two three", FROM, TO, depth="quick")
+        assert err_result.get("error") == x_api.ERR_UNAUTHORIZED
+        assert get_mock.call_count == 1
+
+    def test_long_topic_relaxes_from_fitted_tokens_without_duplicates(self, get_mock, fixed_now):
+        get_mock.return_value = _v2([])
+        long_topic = " ".join(f"word{i:03d}" for i in range(120))
+        result = x_api.search_x(DUMMY_TOKEN, long_topic, FROM, TO, depth="quick")
+        assert result == {"items": []}
+        queries = [_params(c)["query"] for c in get_mock.call_args_list]
+        assert len(queries) == x_api.MAX_RELAXATION_ATTEMPTS
+        assert len(set(queries)) == len(queries)
+        assert all(len(q) <= x_api.MAX_QUERY_CHARS for q in queries)
+        assert len(queries[0].split()) > len(queries[1].split()) > len(queries[2].split())
+
+    def test_unsearchable_recent_window_stops_without_relaxation(self, get_mock, fixed_now):
+        get_mock.side_effect = [
+            _http_error(403, body='{"reason":"client-not-enrolled"}'),
+        ]
+        # Window ends before FIXED_NOW - 7 days, so recent search cannot run.
+        result = x_api.search_x(DUMMY_TOKEN, "one two three four", "2026-08-01", "2026-08-15", depth="quick")
+        assert result == {"items": [], "warning": x_api.TRUNCATION_DETAIL}
+        assert get_mock.call_count == 1
+
+    def test_truncated_recent_fallback_empty_stops_without_relaxation(self, get_mock, fixed_now):
+        get_mock.side_effect = [
+            _http_error(403, body='{"reason":"client-not-enrolled"}'),
+            _v2([]),
+        ]
+        result = x_api.search_x(DUMMY_TOKEN, "quiet multi word topic", FROM, TO, depth="quick")
+        assert result == {"items": [], "warning": x_api.TRUNCATION_DETAIL}
+        assert get_mock.call_count == 2
 
 
 # ---------------------------------------------------------------------------
@@ -938,6 +1024,7 @@ class TestXurlFixedStrings:
         ("401 Unauthorized", "ERR_UNAUTHORIZED", health.AUTH_FAILED),
         ("403 Forbidden: client-not-enrolled", "ERR_FORBIDDEN", health.AUTH_FAILED),
         ("402 Payment Required", "ERR_PAYMENT_REQUIRED", health.PAYMENT_REQUIRED),
+        ("400 Invalid Request: Ambiguous use of and", "ERR_INVALID_REQUEST", health.ERROR),
         ("something else entirely", "ERR_FAILED", health.ERROR),
     ])
     def test_status_words_map_to_fixed_strings(self, stderr, expected, state):

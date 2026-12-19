@@ -12,7 +12,7 @@ from unittest import mock
 import pytest
 
 import last30days as cli
-from lib import dates, discovery_handoff, pipeline, planner, reddit_listing, render, rerank, schema
+from lib import dates, digg, discovery_handoff, pipeline, planner, reddit_listing, render, rerank, schema
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -100,7 +100,7 @@ def test_global_discovery_disables_keyword_gate():
     """Global trending fetches with keyword_gate=False; domain runs keep it on."""
     seen: dict[str, bool] = {}
 
-    def fake_fetch(source, plan, *, from_date, to_date, depth, mock, config, keyword_gate=True):
+    def fake_fetch(source, plan, *, from_date, to_date, depth, mock, config, keyword_gate=True, warnings=None):
         seen[plan.domain or "global"] = keyword_gate
         return [], None
 
@@ -250,7 +250,7 @@ def test_discovery_renderer_snapshot():
 
 
 def test_keyless_discovery_degrades_without_digg():
-    def fake_fetch(source, plan, *, from_date, to_date, depth, mock, config, keyword_gate=True):
+    def fake_fetch(source, plan, *, from_date, to_date, depth, mock, config, keyword_gate=True, warnings=None):
         return pipeline._mock_discovery_items(source, plan.domain, to_date), None
 
     with mock.patch.object(pipeline, "available_sources", return_value=["reddit", "hackernews"]), \
@@ -323,7 +323,7 @@ def test_discovery_reads_browser_credentials_and_does_not_schedule_pending_x():
         assert x_pending is False
         return ["reddit", "hackernews"] + (["x"] if x_pending is not False else [])
 
-    def fake_fetch(source, plan, *, from_date, to_date, depth, mock, config, keyword_gate=True):
+    def fake_fetch(source, plan, *, from_date, to_date, depth, mock, config, keyword_gate=True, warnings=None):
         fetched_sources.append(source)
         return pipeline._mock_discovery_items(source, plan.domain, to_date), None
 
@@ -363,7 +363,7 @@ def test_authenticated_x_discovery_uses_available_backend():
 
 
 def test_listing_failure_is_not_reported_as_clean_no_results():
-    def fake_fetch(source, plan, *, from_date, to_date, depth, mock, config, keyword_gate=True):
+    def fake_fetch(source, plan, *, from_date, to_date, depth, mock, config, keyword_gate=True, warnings=None):
         if source == "reddit":
             return [], "connection timed out"
         return pipeline._mock_discovery_items(source, plan.domain, to_date), None
@@ -405,6 +405,271 @@ def test_discovery_listing_block_is_reported_as_rate_limited():
     outcome = report.source_status["reddit"]
     assert outcome.state == "rate-limited"
     assert "429" in (outcome.detail or "")
+
+
+def test_discovery_listing_403_is_reported_as_auth_failed():
+    blocked = urllib.error.HTTPError(
+        "https://www.reddit.com/r/all/rising/", 403, "Forbidden", {}, None,
+    )
+    with mock.patch.object(pipeline, "available_sources", return_value=["reddit"]), \
+         mock.patch("lib.http.urllib.request.urlopen", side_effect=blocked):
+        report = pipeline.run_discover(
+            domain="", config={}, as_of_date="2026-07-10",
+        )
+
+    outcome = report.source_status["reddit"]
+    assert outcome.state == schema.AUTH_FAILED
+    assert "403" in (outcome.detail or "")
+
+
+@pytest.mark.parametrize("body", [
+    "",
+    "<!doctype html><html><body><h1>You've been blocked</h1></body></html>",
+    "<html><body><main>Reddit listing layout changed</main></body></html>",
+])
+def test_reddit_global_listing_without_cards_reports_schema_drift(body):
+    with mock.patch.object(pipeline, "available_sources", return_value=["reddit"]), \
+         mock.patch.object(reddit_listing.http, "get_text", return_value=body), \
+         mock.patch("lib.reddit_arctic.fetch_listings", return_value=[]):
+        report = pipeline.run_discover(
+            domain="", config={}, as_of_date="2026-07-10",
+        )
+
+    outcome = report.source_status["reddit"]
+    assert outcome.state == schema.SCHEMA_DRIFT
+    assert "HTTP 2xx" in (outcome.detail or "")
+    assert "no post cards" in (outcome.detail or "")
+
+
+def test_reddit_domain_filter_zero_after_valid_listing_remains_no_results():
+    body = (
+        "<!doctype html><html><body>"
+        '<shreddit-post permalink="/r/cats/comments/abc123/post/" '
+        'post-title="A playful kitten" score="42" comment-count="7" '
+        'author="owner" subreddit-name="cats" '
+        'created-timestamp="2026-07-09T12:00:00+00:00">'
+        "</body></html>"
+    )
+    with mock.patch.object(pipeline, "available_sources", return_value=["reddit"]), \
+         mock.patch.object(reddit_listing.http, "get_text", return_value=body), \
+         mock.patch("lib.reddit_arctic.fetch_listings", return_value=[]):
+        report = pipeline.run_discover(
+            domain="urban gardening", config={}, as_of_date="2026-07-10",
+            subreddits=["all"],
+        )
+
+    assert report.source_status["reddit"].state == schema.NO_RESULTS
+
+
+@pytest.mark.parametrize("body", [
+    "<div></div>",
+    "<!doctype html><html><body><main>No posts yet</main></body></html>",
+])
+def test_empty_dedicated_reddit_listing_remains_no_results(body):
+    with mock.patch.object(pipeline, "available_sources", return_value=["reddit"]), \
+         mock.patch.object(reddit_listing.http, "get_text", return_value=body), \
+         mock.patch("lib.reddit_arctic.fetch_listings", return_value=[]):
+        report = pipeline.run_discover(
+            domain="tea", config={}, as_of_date="2026-07-10",
+            subreddits=["tea"],
+        )
+
+    assert report.source_status["reddit"].state == schema.NO_RESULTS
+
+
+def test_dedicated_reddit_challenge_fragment_reports_schema_drift():
+    body = "<div class='challenge-platform'>Please verify you are human</div>"
+    with mock.patch.object(pipeline, "available_sources", return_value=["reddit"]), \
+         mock.patch.object(reddit_listing.http, "get_text", return_value=body), \
+         mock.patch("lib.reddit_arctic.fetch_listings", return_value=[]):
+        report = pipeline.run_discover(
+            domain="tea", config={}, as_of_date="2026-07-10",
+            subreddits=["tea"],
+        )
+
+    outcome = report.source_status["reddit"]
+    assert outcome.state == schema.SCHEMA_DRIFT
+    assert "interstitial" in (outcome.detail or "")
+
+
+def test_dedicated_reddit_search_challenge_fixture_reports_schema_drift():
+    body = (REPO_ROOT / "fixtures/reddit_search_challenge.html").read_text(
+        encoding="utf-8"
+    )
+    with mock.patch.object(pipeline, "available_sources", return_value=["reddit"]), \
+         mock.patch.object(reddit_listing.http, "get_text", return_value=body), \
+         mock.patch("lib.reddit_arctic.fetch_listings", return_value=[]):
+        report = pipeline.run_discover(
+            domain="tea", config={}, as_of_date="2026-07-10",
+            subreddits=["tea"],
+        )
+
+    outcome = report.source_status["reddit"]
+    assert outcome.state == schema.SCHEMA_DRIFT
+    assert "interstitial" in (outcome.detail or "")
+
+
+def test_dedicated_reddit_verification_title_reports_schema_drift():
+    body = "<html><title>Please wait for verification</title></html>"
+    with mock.patch.object(pipeline, "available_sources", return_value=["reddit"]), \
+         mock.patch.object(reddit_listing.http, "get_text", return_value=body), \
+         mock.patch("lib.reddit_arctic.fetch_listings", return_value=[]):
+        report = pipeline.run_discover(
+            domain="tea", config={}, as_of_date="2026-07-10",
+            subreddits=["tea"],
+        )
+
+    outcome = report.source_status["reddit"]
+    assert outcome.state == schema.SCHEMA_DRIFT
+    assert "interstitial" in (outcome.detail or "")
+
+
+_DIGG_NEW_HELP = "Search Digg stories.\n\nFlags:\n      --sort string   relevance, score or newest\n"
+_DIGG_OLD_HELP = "Search Digg stories by title and summary.\n\nFlags:\n      --topic strings   (default [ai])\n"
+
+
+def _digg_top_row(index: int, **overrides) -> dict:
+    short_id = f"top{index:05d}"
+    row = {
+        "rank": index,
+        "clusterId": f"11111111-2222-3333-4444-{short_id:0>12}",
+        "clusterUrlId": short_id,
+        "url": f"https://digg.com/world/{short_id}",
+        "topic": "world",
+        "title": f"Top story number {index}",
+        "description": "Longer description of the story.",
+        "diggScore": 900 - index,
+        "postCount": 40 + index,
+        "uniqueAuthors": 20 + index,
+        "publishedAt": "2026-11-10T08:30:00Z",
+    }
+    row.update(overrides)
+    return row
+
+
+def _fake_digg_cli(monkeypatch, *, help_text: str, stdout: str) -> list:
+    """Stand in for digg-pp-cli; returns the list its non-help calls land in."""
+    calls: list = []
+
+    def fake_run(cmd, *, timeout, env=None, on_pid=None):
+        if "--help" in cmd:
+            return digg.subproc.SubprocResult(returncode=0, stdout=help_text, stderr="")
+        calls.append(list(cmd))
+        return digg.subproc.SubprocResult(returncode=0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(digg, "_all_topic_search", None)
+    monkeypatch.setattr(digg.shutil, "which", lambda _: "/fake/path")
+    monkeypatch.setattr(digg.subproc, "run_with_timeout", fake_run)
+    return calls
+
+
+def _fetch_digg_discovery(domain: str, *, keyword_gate: bool):
+    plan = schema.DiscoveryPlan(
+        domain=domain, category=None, subreddits=[], sources=["digg"],
+    )
+    return pipeline._fetch_discovery_source(
+        "digg", plan, from_date="2026-10-12", to_date="2026-11-11",
+        depth="default", mock=False, config={}, keyword_gate=keyword_gate,
+    )
+
+
+def test_global_digg_discovery_lists_top_stories(monkeypatch):
+    rows = [_digg_top_row(i) for i in range(1, 21)]
+    calls = _fake_digg_cli(
+        monkeypatch, help_text=_DIGG_NEW_HELP, stdout=json.dumps({"meta": {}, "results": rows}),
+    )
+
+    items, error = _fetch_digg_discovery("", keyword_gate=False)
+
+    assert error is None
+    assert [cmd[1] for cmd in calls] == ["top"]
+    assert len(items) == 20
+    assert items[0]["title"] == "Top story number 1"
+    assert items[0]["engagement"] == {"postCount": 41, "uniqueAuthors": 21, "digg_score": 899}
+    for item in items:
+        assert set(item["engagement"]) == {"postCount", "uniqueAuthors", "digg_score"}
+        assert item["date"] == "2026-11-10"
+
+
+def test_domain_digg_discovery_searches_instead_of_reading_top(monkeypatch):
+    story = _digg_top_row(1, title="Bitcoin crypto rally accelerates")
+    calls = _fake_digg_cli(
+        monkeypatch, help_text=_DIGG_NEW_HELP, stdout=json.dumps({"meta": {}, "results": [story]}),
+    )
+
+    items, error = _fetch_digg_discovery("crypto", keyword_gate=True)
+
+    assert error is None
+    assert [(cmd[1], cmd[-2], cmd[-1]) for cmd in calls] == [("search", "--", "crypto")]
+    assert [item["title"] for item in items] == ["Bitcoin crypto rally accelerates"]
+
+
+def test_global_digg_discovery_on_an_older_cli_is_empty_without_a_failure(monkeypatch):
+    # digg-pp-cli 2026.10.1 answers `top --agent` from a local store, in plain
+    # text when that store is empty, and has no titles when it is not.
+    calls = _fake_digg_cli(
+        monkeypatch, help_text=_DIGG_OLD_HELP,
+        stdout="no clusters in the local store. Run `digg-pp-cli sync` first.\n",
+    )
+
+    items, error = _fetch_digg_discovery("", keyword_gate=False)
+
+    assert items == []
+    assert error is None
+    assert calls == []
+
+
+def _global_trending_report(monkeypatch, *, digg_rows: list[dict], reddit_items: list[dict]):
+    _fake_digg_cli(
+        monkeypatch, help_text=_DIGG_NEW_HELP,
+        stdout=json.dumps({"meta": {}, "results": digg_rows}),
+    )
+    monkeypatch.setattr(pipeline, "available_sources", lambda *a, **k: ["reddit", "digg"])
+    monkeypatch.setattr(
+        reddit_listing, "fetch_discovery_listings",
+        lambda *a, **k: {"items": reddit_items, "errors": []},
+    )
+    return pipeline.run_discover(domain="", config={}, as_of_date="2026-11-11")
+
+
+_FERRY_TITLE = "Harbor ferry strike halts morning commute"
+
+
+def _ferry_reddit_item() -> dict:
+    return {
+        "id": "ferry-r-1",
+        "title": _FERRY_TITLE,
+        "url": "https://reddit.com/r/news/comments/ferry1",
+        "subreddit": "news",
+        "date": "2026-11-10",
+        "engagement": {"score": 20, "num_comments": 6},
+        "selftext": _FERRY_TITLE,
+        "relevance": 0.9,
+        "why_relevant": "listing",
+    }
+
+
+def test_lone_digg_top_story_below_the_engagement_floor_is_not_a_trend(monkeypatch):
+    # 30 posts + 12 authors = 42 interactions from one source: under the
+    # single-source floor of 200, however high the Digg Score is.
+    row = _digg_top_row(1, title=_FERRY_TITLE, diggScore=9000, postCount=30, uniqueAuthors=12)
+
+    report = _global_trending_report(monkeypatch, digg_rows=[row], reddit_items=[])
+
+    assert report.topics == []
+    assert report.outcome == "nothing-solid"
+    assert report.weak_signal == _FERRY_TITLE
+
+
+def test_digg_top_story_with_a_reddit_item_for_the_same_event_is_a_trend(monkeypatch):
+    row = _digg_top_row(1, title=_FERRY_TITLE, diggScore=9000, postCount=30, uniqueAuthors=12)
+
+    report = _global_trending_report(
+        monkeypatch, digg_rows=[row], reddit_items=[_ferry_reddit_item()],
+    )
+
+    assert len(report.topics) == 1
+    assert sorted(report.topics[0].sources) == ["digg", "reddit"]
 
 
 def test_reddit_discovery_adapter_preserves_partial_feed_errors():
@@ -457,6 +722,7 @@ def test_discovery_cli_json_contract_and_mutual_exclusion():
     payload = json.loads(result.stdout)
     assert payload["schema_version"] == "1.1"
     assert payload["kind"] == "discovery"
+    assert payload["window_days"] == 30
     assert 5 <= len(payload["results"]) <= 10
     assert payload["results"][0]["command"].startswith('/last30days "')
     # 1.1 fields ship in every result, with defaults when nothing set them.
@@ -625,6 +891,19 @@ def test_discovery_cli_bare_discover_is_global_trending():
     assert payload["outcome"] in {"ok", "nothing-solid"}
 
 
+def test_one_shot_discovery_keeps_a_same_day_window(tmp_path):
+    result = _run_protocol_cli(
+        ["--discover", "--days=0", "--mock", "--no-browser-cookies", "--emit=json", "--save-dir", str(tmp_path)],
+        {"LAST30DAYS_CONFIG_DIR": str(tmp_path / "config")},
+    )
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["window_days"] == 0
+    # The built-in listing fixtures start the day before the end date.
+    assert payload["results"] == []
+    assert payload["outcome"] == "nothing-solid"
+
+
 def test_discovery_cli_shallow_skips_enrichment():
     """--discover-shallow ranks on listing evidence only (still floored)."""
     result = subprocess.run(
@@ -767,7 +1046,7 @@ def test_x_fallback_success_is_clean(monkeypatch):
 
     calls = []
 
-    def fake_fetch(backend, subquery, from_date, to_date, depth, config):
+    def fake_fetch(backend, subquery, from_date, to_date, depth, config, warnings=None, deadline=None):
         calls.append(backend)
         if backend == "bird":
             return [], "cookie expired"
@@ -1448,7 +1727,7 @@ def test_discovery_cli_nominate_only_zero_nominations_nothing_solid(tmp_path, ca
         ["--discover", "AI agents", "--save-dir", str(tmp_path), "--nominate-only"]
     )
 
-    def empty_fetch(source, plan, *, from_date, to_date, depth, mock, config, keyword_gate=True):
+    def empty_fetch(source, plan, *, from_date, to_date, depth, mock, config, keyword_gate=True, warnings=None):
         return [], None
 
     with mock.patch.object(
@@ -2619,9 +2898,6 @@ def test_discovery_paths_are_provider_free_at_the_source_level():
         pipeline.enrich_nominations,
     ):
         assert "resolve_runtime" not in inspect.getsource(func), func.__name__
-
-    needle = "discovery" + "_judge"  # split so this pin never matches itself
-    assert needle not in inspect.getsource(pipeline)
 
 
 def test_no_engine_judge_references_remain_anywhere():

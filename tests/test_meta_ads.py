@@ -13,6 +13,7 @@ import pytest
 
 from lib import meta_ads
 from lib.meta_ads import (
+    MATCH_NONE,
     NO_CANDIDATES,
     RESOLVED,
     UNRESOLVED,
@@ -21,7 +22,7 @@ from lib.meta_ads import (
     extract_promo_code,
     has_video,
     launch_date,
-    names_match,
+    match_strength,
     resolve_page,
     search_meta_ads,
 )
@@ -84,28 +85,28 @@ def company_row(page_id, name, likes=100):
 
 class TestNameMatching:
     def test_exact_brand_matches(self):
-        assert names_match("Brightpan", "Brightpan")
+        assert match_strength("Brightpan", "Brightpan") != MATCH_NONE
 
     def test_product_page_matches_umbrella_topic_by_shared_token(self):
         # The umbrella brand advertises under product-line pages; containment
         # in either direction is what resolves them.
-        assert names_match("BrightpanCo", "Brightpan Kitchen")
+        assert match_strength("BrightpanCo", "Brightpan Kitchen") != MATCH_NONE
 
     def test_short_token_never_matches(self):
         # "ai" is below the four-character floor, so an unrelated advertiser
         # that shares only that word must not match.
-        assert not names_match("Vantage AI", "Jasper AI")
+        assert match_strength("Vantage AI", "Jasper AI") == MATCH_NONE
 
     def test_no_synonym_expansion(self):
         # The shared scoring tokenizer expands "ai" to artificial/intelligence.
         # Matching must not, or this pair would resolve as the same brand.
-        assert not names_match("Vantage AI", "Artificial Intelligence Labs")
+        assert match_strength("Vantage AI", "Artificial Intelligence Labs") == MATCH_NONE
 
     def test_unrelated_names_do_not_match(self):
-        assert not names_match("Brightpan", "Coastal Realty Group")
+        assert match_strength("Brightpan", "Coastal Realty Group") == MATCH_NONE
 
     def test_case_and_spacing_are_normalized(self):
-        assert names_match("Bright iQ", "brightiq")
+        assert match_strength("Bright iQ", "brightiq") != MATCH_NONE
 
 
 class TestResolvePage:
@@ -304,6 +305,25 @@ class TestSearchMetaAds:
         assert calls[1][0] == meta_ads.SEARCH_COMPANIES_URL
         assert calls[2][1]["pageId"] == "55"
 
+    def test_company_search_fallback_uses_resolve_page_tiering_and_rejects_lookalikes(self):
+        # Category-only lookalike in company search must be rejected just like ad search.
+        lookalike_companies = envelope([company_row("9", "Kitchen World")], key="results")
+        result, calls = self._run([envelope([]), lookalike_companies], topic="Acme Kitchen")
+        assert result["page"] is None
+        assert result["tally"]["resolution"] == UNRESOLVED
+        assert all(call[0] != meta_ads.COMPANY_ADS_URL for call in calls)
+
+        # Exact name match beats an earlier partial match in company search.
+        tiered_companies = envelope(
+            [company_row("2", "Brightpan Outlet"), company_row("1", "Brightpan")],
+            key="results",
+        )
+        window = envelope([ad_row()], key="results")
+        result, calls = self._run([envelope([]), tiered_companies, window], topic="Brightpan")
+        assert result["page"]["id"] == "1"
+        assert result["page"]["name"] == "Brightpan"
+        assert calls[2][1]["pageId"] == "1"
+
     def test_unresolved_names_top_candidate_and_skips_enrichment(self):
         discovery = envelope(
             [ad_row(page_id="9", page_name="Jasper AI") for _ in range(30)]
@@ -449,14 +469,31 @@ class TestSearchMetaAds:
     def test_rate_limit_retries_are_disabled_on_every_call(self):
         # The shared client retries a 429 twice by default, which would both
         # contradict the no-further-calls contract and burn the lane budget.
-        _result, _calls = self._run(
-            [envelope([ad_row()]), envelope([ad_row()], key="results")]
-        )
-        with mock.patch("lib.meta_ads.http.get") as get:
-            get.return_value = envelope([])
-            search_meta_ads("Brightpan", FROM_DATE, TO_DATE, token=TOKEN)
-        assert get.call_args.kwargs["max_429_retries"] == 0
-        assert get.call_args.kwargs["deadline_monotonic"] is not None
+        video = ad_row()
+        video["snapshot"]["videos"] = [{"video_hd_url": "https://cdn.example/a.mp4"}]
+        responses = [
+            envelope([]),
+            envelope([company_row("300000000000001", "Brightpan")], key="results"),
+            envelope([video], key="results", cursor="next"),
+            envelope([ad_row(ad_archive_id="second", collation_id="second")], key="results"),
+            {"transcript_available": True, "transcript": "The kettle makes better mornings."},
+        ]
+        with mock.patch("lib.meta_ads.http.get", side_effect=responses) as get:
+            result = search_meta_ads("Brightpan", FROM_DATE, TO_DATE, token=TOKEN)
+        assert [call.args[0] for call in get.call_args_list] == [
+            meta_ads.SEARCH_ADS_URL,
+            meta_ads.SEARCH_COMPANIES_URL,
+            meta_ads.COMPANY_ADS_URL,
+            meta_ads.COMPANY_ADS_URL,
+            meta_ads.AD_TRANSCRIPT_URL,
+        ]
+        assert {ad["id"] for ad in result["ads"]} == {"1000000000000001", "second"}
+        assert result["tally"]["transcribed"] == 1
+        deadline = get.call_args_list[0].kwargs["deadline_monotonic"]
+        assert deadline is not None
+        for call in get.call_args_list:
+            assert call.kwargs["max_429_retries"] == 0, call.args[0]
+            assert call.kwargs["deadline_monotonic"] == deadline, call.args[0]
 
     def test_exhausted_budget_keeps_what_was_fetched_and_reports_partial(self):
         # Running out of time must not discard creatives already in hand: thin
@@ -584,11 +621,11 @@ class TestShortBrandNames:
     """
 
     def test_initialism_brand_matches_its_own_page_exactly(self):
-        assert names_match("KLM", "KLM")
-        assert names_match("BMW", "bmw")
+        assert match_strength("KLM", "KLM") != MATCH_NONE
+        assert match_strength("BMW", "bmw") != MATCH_NONE
 
     def test_initialism_brand_still_rejects_an_unrelated_page(self):
-        assert not names_match("KLM", "Kitchen Lighting Market")
+        assert match_strength("KLM", "Kitchen Lighting Market") == MATCH_NONE
 
     def test_initialism_resolves_through_the_exact_tier(self):
         rows = [ad_row(page_id="1", page_name="KLM") for _ in range(2)] + [

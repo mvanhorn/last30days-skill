@@ -163,9 +163,10 @@ def _report() -> schema.Report:
     )
 
 
-def test_agent_export_matches_v1_3_golden_contract():
+def test_agent_export_matches_v1_4_golden_contract():
     expected = json.loads(GOLDEN.read_text(encoding="utf-8"))
 
+    assert schema.AGENT_EXPORT_SCHEMA_VERSION == "1.4"
     assert schema.to_agent_export(_report()) == expected
 
 
@@ -188,6 +189,19 @@ def test_agent_export_uses_digg_post_count_not_rank_for_cluster_engagement():
     exported = schema.to_agent_export(_report())
 
     assert exported["clusters"][2]["engagement_total"] == 5
+
+
+def test_agent_export_cluster_engagement_leaves_out_the_digg_score():
+    report = _report()
+    report.ranked_candidates[2].source_items[0].engagement = {
+        "postCount": 127,
+        "uniqueAuthors": 96,
+        "digg_score": 1286,
+    }
+
+    exported = schema.to_agent_export(report)
+
+    assert exported["clusters"][2]["engagement_total"] == 127
 
 
 def test_agent_export_excludes_non_counter_metadata_from_cluster_engagement():

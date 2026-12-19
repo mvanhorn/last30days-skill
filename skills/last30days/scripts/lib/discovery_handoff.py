@@ -20,7 +20,9 @@ than failing the run.
 from __future__ import annotations
 
 import json
+import math
 import secrets
+import sys
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,40 +31,28 @@ from typing import Any, Callable, Iterator, Sequence
 from . import env, log, pipeline, rerank, schema
 
 
-# How long a nominations bundle stays valid. Deliberately a module constant
-# and NOT the LAST30DAYS_REPORT_CACHE_TTL_SECONDS env knob: a user who
-# lowered the report-cache TTL for drill freshness must not shrink the
-# window a host has to author judgments.
 DISCOVERY_HANDOFF_TTL_SECONDS = 3600.0
+_HOST_STDIN_MAX_BYTES = 1024 * 1024
 
 NOMINATIONS_BUNDLE_FILENAME = "discover-nominations.json"
 PENDING_REPORT_FILENAME = "discover-pending.json"
 
 _VALID_TIERS = ("deep", "shallow")
+MAX_LOOKBACK_DAYS = 3650
+_MAX_LOOKBACK_DAYS = MAX_LOOKBACK_DAYS
 
 _RESWEEP_REMEDY = "Run a fresh `--discover --nominate-only` re-sweep."
 
-# Leg-3 remedy: the pending report is leg-2 output, so the first fix is to
-# re-run the resume leg; only when the bundle itself has also gone stale does
-# the whole protocol restart.
 _RESUME_REMEDY = (
     "Re-run the resume leg (`--discover --judgments <file>`), or the full "
     "protocol from `--discover --nominate-only` if the bundle is stale too."
 )
 
-# Defensive caps on host-supplied text, ported from the retired engine-judge
-# pass: names become search queries and the /last30days handoff, angles
-# render verbatim on trend cards, so a runaway (or adversarial) value never
-# yields an unbounded string.
 _NAME_MAX_CHARS = 96
 _ANGLE_MAX_CHARS = 200
 
-# Unified trailing-punctuation charset for word-boundary truncation: names
-# and angle sentences share it so the strip sets cannot drift.
 _TRUNCATE_STRIP_CHARS = " \"'`.,;:!?-"
 
-# Digest evidence caps: the surface the engine judge used to see per
-# nomination (leader title, leader snippet, strongest community comment).
 _DIGEST_TITLE_MAX_CHARS = 220
 _DIGEST_SNIPPET_MAX_CHARS = 420
 _DIGEST_COMMENT_MAX_CHARS = 340
@@ -117,7 +107,8 @@ class NominationsBundle:
     instead of silently reading as clean. ``mock`` is the writing run's
     provenance - mock-born state must never be finalized by a real run (and
     vice versa); files written before either field existed read as an empty
-    map and a real run."""
+    map and a real run. ``warnings`` retains informational sweep coverage
+    separately from source outcomes; older files read with no warnings."""
 
     schema_version: str
     bundle_id: str
@@ -133,6 +124,7 @@ class NominationsBundle:
     source_status: dict[str, schema.SourceOutcome] = field(default_factory=dict)
     mock: bool = False
     path: Path | None = None
+    warnings: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -146,8 +138,6 @@ class HostJudgment:
     worthiness: int | None
 
 
-# The per-row-absent marker: what ``judgment_for`` returns for a nomination
-# the host omitted entirely. Every field falls back to the bundle heuristics.
 ROW_ABSENT = HostJudgment(name=None, junk=None, worthiness=None)
 
 
@@ -173,8 +163,6 @@ class PendingReport:
     run_ref: str
     report: dict[str, Any]
     angle_inputs: dict[str, dict[str, str]]
-    # Leg-2 provenance: True when a --mock resume wrote this file. Files
-    # written before the flag existed read as real (False).
     mock: bool = False
     path: Path | None = None
 
@@ -233,6 +221,32 @@ def _searched_lines(searched: list[Path]) -> str:
     return "\n".join(f"  - {path}" for path in searched)
 
 
+def validate_lookback_days(
+    value: object,
+    *,
+    field_name: str = "lookback_days",
+    source_desc: str | None = None,
+    remedy: str = "",
+) -> int:
+    """Validate a discovery handoff lookback window (integer in 1..MAX_LOOKBACK_DAYS).
+
+    Shared across leg-1 pre-sweep CLI entry, bundle writing, and leg-2 bundle
+    reading so leg 1 can never sweep or write a bundle that leg 2 rejects.
+    """
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or value < 1
+        or value > MAX_LOOKBACK_DAYS
+    ):
+        prefix = f"{source_desc} has invalid {field_name}" if source_desc else f"Invalid {field_name}"
+        suffix = f" {remedy}" if remedy else ""
+        raise HandoffContractError(
+            f"{prefix} (expected integer in 1..{MAX_LOOKBACK_DAYS}).{suffix}"
+        )
+    return value
+
+
 def write_nominations_bundle(
     entries: Sequence[PoolEntry],
     *,
@@ -244,6 +258,7 @@ def write_nominations_bundle(
     enrichment_source_boundary: list[str] | None,
     requested_sources: list[str] | None,
     source_status: dict[str, schema.SourceOutcome] | None = None,
+    warnings: Sequence[str] | None = None,
     mock: bool = False,
     save_dir: str | Path | None = None,
     config_dir: Path | None = None,
@@ -257,10 +272,12 @@ def write_nominations_bundle(
     "empty boundary" are different contracts. ``source_status`` is the
     sweep's finalized per-source outcome map (serialized via the same
     ``schema.to_dict`` round trip every report uses) so degraded coverage
-    survives into legs 2-3; ``mock`` stamps the writing run's provenance.
+    survives into legs 2-3; ``warnings`` preserves informational coverage
+    receipts, and ``mock`` stamps the writing run's provenance.
     """
     if tier not in _VALID_TIERS:
         raise ValueError(f"tier must be one of {_VALID_TIERS}, got {tier!r}")
+    lookback_days = validate_lookback_days(lookback_days)
     state_dir = handoff_state_dir(save_dir, config_dir)
     if state_dir is None:
         raise HandoffContractError(
@@ -305,6 +322,7 @@ def write_nominations_bundle(
         "domain": domain,
         "tier": tier,
         "mock": bool(mock),
+        "warnings": list(warnings or []),
         "source_status": {
             source: schema.to_dict(outcome)
             for source, outcome in (source_status or {}).items()
@@ -327,8 +345,6 @@ def write_nominations_bundle(
         state_dir.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     except OSError as exc:
-        # A locked/read-only/full disk is the protocol's clean exit-2 path,
-        # never a traceback.
         raise HandoffContractError(
             f"Could not write nominations bundle {path}: {exc}"
         ) from exc
@@ -353,6 +369,7 @@ def write_nominations_bundle(
         source_status=dict(source_status or {}),
         mock=bool(mock),
         path=path,
+        warnings=list(warnings or []),
     )
 
 
@@ -394,13 +411,13 @@ def _parse_handoff_envelope(
     (payload, bundle_id, generated_at)."""
     try:
         raw = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise HandoffContractError(
             f"Could not read {label.lower()} {path}: {exc}"
         ) from exc
     try:
         payload = json.loads(raw)
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, ValueError) as exc:
         raise HandoffContractError(
             f"{label} {path} is not valid JSON: {exc}"
         ) from exc
@@ -421,7 +438,8 @@ def _parse_handoff_envelope(
             f"{label} {path} has kind {file_kind!r}; expected "
             f"{kind!r}. {remedy}"
         )
-    bundle_id = str(payload.get("bundle_id") or "")
+    raw_bundle_id = payload.get("bundle_id")
+    bundle_id = raw_bundle_id.strip() if isinstance(raw_bundle_id, str) else ""
     if not bundle_id:
         raise HandoffContractError(
             f"{label} {path} is missing its bundle_id; "
@@ -437,6 +455,62 @@ def _parse_handoff_envelope(
     return payload, bundle_id, generated_at
 
 
+def _parse_mock_flag(payload: dict[str, Any], path: Path, *, label: str, remedy: str) -> bool:
+    raw_mock = payload.get("mock")
+    if raw_mock is None:
+        return False
+    if not isinstance(raw_mock, bool):
+        raise HandoffContractError(
+            f"{label} {path} has non-boolean \"mock\" value "
+            f"{raw_mock!r}. {remedy}"
+        )
+    return raw_mock
+
+
+def _validate_nomination(nomination: pipeline.Nomination) -> None:
+    """Validate deserialized nomination and seed-item field types so one
+    corrupt row is skipped cleanly instead of crashing resume/digest/sorting."""
+    if not isinstance(nomination.name, str):
+        raise TypeError("nomination.name must be a string")
+    if not isinstance(nomination.summary, str):
+        raise TypeError("nomination.summary must be a string")
+    if not math.isfinite(nomination.seed_score):
+        raise ValueError("nomination.seed_score must be finite")
+    if nomination.worthiness is not None and not math.isfinite(nomination.worthiness):
+        raise ValueError("nomination.worthiness must be finite")
+    for item in nomination.items:
+        if not isinstance(item.item_id, str):
+            raise TypeError("item.item_id must be a string")
+        if not isinstance(item.source, str) or not item.source.strip():
+            raise TypeError("item.source must be a non-empty string")
+        for attr in ("title", "body", "url", "snippet", "why_relevant", "date_confidence"):
+            if not isinstance(getattr(item, attr), str):
+                raise TypeError(f"item.{attr} must be a string")
+        for attr in ("author", "container", "published_at"):
+            val = getattr(item, attr)
+            if val is not None and not isinstance(val, str):
+                raise TypeError(f"item.{attr} must be a string or null")
+        if not math.isfinite(item.relevance_hint):
+            raise ValueError("item.relevance_hint must be finite")
+        for key, val in item.engagement.items():
+            if not isinstance(key, str):
+                raise TypeError("item.engagement keys must be strings")
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                if not math.isfinite(float(val)):
+                    raise ValueError(f"item.engagement[{key!r}] must be finite")
+        top_comments = item.metadata.get("top_comments")
+        if top_comments is not None:
+            if not isinstance(top_comments, list):
+                raise TypeError("item.metadata.top_comments must be a list")
+            for comment in top_comments:
+                if not isinstance(comment, dict):
+                    continue
+                for text_key in ("excerpt", "text", "body"):
+                    text_val = comment.get(text_key)
+                    if text_val is not None and not isinstance(text_val, str):
+                        raise TypeError(f"comment.{text_key} must be a string or null")
+
+
 def _parse_bundle_file(path: Path) -> NominationsBundle:
     payload, bundle_id, generated_at = _parse_handoff_envelope(
         path,
@@ -448,14 +522,48 @@ def _parse_bundle_file(path: Path) -> NominationsBundle:
         stale_context="the momentum window it captured has moved on",
     )
     version = payload.get("schema_version")
+    mock_flag = _parse_mock_flag(
+        payload, path, label="Nominations bundle", remedy=_RESWEEP_REMEDY
+    )
 
-    context = payload.get("context") or {}
+    raw_context = payload.get("context")
+    if raw_context is None:
+        context: dict[str, Any] = {}
+    elif isinstance(raw_context, dict):
+        context = raw_context
+    else:
+        raise HandoffContractError(
+            f"Nominations bundle {path} has malformed \"context\" "
+            f"(expected object, got {type(raw_context).__name__}). {_RESWEEP_REMEDY}"
+        )
+
     boundary = context.get("enrichment_source_boundary")
+    if boundary is not None and (
+        not isinstance(boundary, list) or any(not isinstance(s, str) for s in boundary)
+    ):
+        raise HandoffContractError(
+            f"Nominations bundle {path} has malformed "
+            f"context.enrichment_source_boundary. {_RESWEEP_REMEDY}"
+        )
     requested = context.get("requested_sources")
-    try:
-        lookback_days = int(context.get("lookback_days") or 30)
-    except (TypeError, ValueError):
+    if requested is not None and (
+        not isinstance(requested, list) or any(not isinstance(s, str) for s in requested)
+    ):
+        raise HandoffContractError(
+            f"Nominations bundle {path} has malformed "
+            f"context.requested_sources. {_RESWEEP_REMEDY}"
+        )
+
+    raw_lookback = context.get("lookback_days")
+    if raw_lookback is None:
         lookback_days = 30
+    else:
+        lookback_days = validate_lookback_days(
+            raw_lookback,
+            field_name="context.lookback_days",
+            source_desc=f"Nominations bundle {path}",
+            remedy=_RESWEEP_REMEDY,
+        )
 
     rows_raw = payload.get("nominations")
     if not isinstance(rows_raw, list):
@@ -466,25 +574,59 @@ def _parse_bundle_file(path: Path) -> NominationsBundle:
         )
 
     nominations: list[BundleNomination] = []
+    seen_ids: set[str] = set()
     for position, row in enumerate(rows_raw, start=1):
-        # Lenient per row: the bundle is engine-written, but one corrupted
-        # row must not discard the rest of the pool.
         if not isinstance(row, dict):
             _warn(
                 f"skipping malformed nomination row {position} in "
                 f"{path.name} (not an object)"
             )
             continue
-        try:
-            nomination = pipeline.Nomination(
-                **schema.nomination_kwargs_from_dict(row.get("nomination") or {})
+        nom_raw = row.get("nomination")
+        if not isinstance(nom_raw, dict):
+            _warn(
+                f"skipping unparseable nomination row {position} in "
+                f"{path.name}: nomination field is not an object"
             )
-        except (KeyError, TypeError, ValueError) as exc:
+            continue
+        items_raw = nom_raw.get("items")
+        if items_raw is not None and not isinstance(items_raw, list):
+            _warn(
+                f"skipping unparseable nomination row {position} in "
+                f"{path.name}: nomination.items is not a list"
+            )
+            continue
+        try:
+            for item_raw in items_raw or ():
+                if not isinstance(item_raw, dict):
+                    raise TypeError("nomination item must be an object")
+                if item_raw.get("engagement") is not None and not isinstance(item_raw.get("engagement"), dict):
+                    raise TypeError("nomination item.engagement must be an object")
+                if item_raw.get("metadata") is not None and not isinstance(item_raw.get("metadata"), dict):
+                    raise TypeError("nomination item.metadata must be an object")
+            nomination = pipeline.Nomination(
+                **schema.nomination_kwargs_from_dict(nom_raw)
+            )
+            _validate_nomination(nomination)
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as exc:
             _warn(
                 f"skipping unparseable nomination row {position} in "
                 f"{path.name}: {type(exc).__name__}: {exc}"
             )
             continue
+        raw_id = row.get("id")
+        if raw_id is None:
+            nomination_id = f"n{position}"
+        elif isinstance(raw_id, str) and raw_id.strip():
+            nomination_id = raw_id.strip()
+        else:
+            nomination_id = f"n{position}"
+        if nomination_id in seen_ids:
+            raise HandoffContractError(
+                f"Nominations bundle {path} contains duplicate nomination id "
+                f"{nomination_id!r}. {_RESWEEP_REMEDY}"
+            )
+        seen_ids.add(nomination_id)
         engagement_raw = row.get("engagement_by_source")
         engagement = {
             str(source): dict(metrics)
@@ -493,34 +635,48 @@ def _parse_bundle_file(path: Path) -> NominationsBundle:
             )
             if isinstance(metrics, dict)
         }
+        sources_raw = row.get("sources")
+        if sources_raw is None:
+            sources: list[str] = []
+        elif isinstance(sources_raw, list):
+            sources = [s for s in sources_raw if isinstance(s, str)]
+            if len(sources) != len(sources_raw):
+                _warn(
+                    f"ignoring non-string entries in sources list on nomination "
+                    f"row {position} in {path.name}"
+                )
+        else:
+            _warn(
+                f"ignoring malformed sources list on nomination row {position} "
+                f"in {path.name}"
+            )
+            sources = []
         nominations.append(BundleNomination(
-            nomination_id=str(row.get("id") or f"n{position}"),
+            nomination_id=nomination_id,
             nomination=nomination,
             cluster_id=str(row.get("cluster_id") or ""),
             heuristic_name=str(row.get("heuristic_name") or ""),
             heuristic_junk=bool(row.get("heuristic_junk")),
-            sources=[str(source) for source in row.get("sources") or []],
+            sources=sources,
             engagement_by_source=engagement,
         ))
 
     if not nominations:
-        # Leg 1 never writes an empty bundle (a zero-nomination sweep
-        # short-circuits with no bundle file), so an empty or all-invalid
-        # nominations array is corrupt state: fail closed, never hand the
-        # resume leg a silently empty pool.
         raise HandoffContractError(
             f"Nominations bundle {path} contains no readable nominations "
             f"(leg 1 never writes an empty pool). {_RESWEEP_REMEDY}"
         )
 
-    # Sweep status is advisory coverage context: restore it through the same
-    # deserializer every report uses, but degrade a malformed map to empty
-    # rather than discarding an otherwise-valid pool.
     try:
         source_status = schema._source_status_from_dict(payload)
     except (AttributeError, KeyError, TypeError, ValueError):
         _warn(f"ignoring malformed source_status map in {path.name}")
         source_status = {}
+
+    warnings = payload.get("warnings", [])
+    if not isinstance(warnings, list) or any(not isinstance(warning, str) for warning in warnings):
+        _warn(f"ignoring malformed warnings list in {path.name}")
+        warnings = []
 
     return NominationsBundle(
         schema_version=str(version),
@@ -531,18 +687,17 @@ def _parse_bundle_file(path: Path) -> NominationsBundle:
         domain=str(payload.get("domain") or ""),
         tier=str(payload.get("tier") or "deep"),
         enrichment_source_boundary=(
-            [str(source) for source in boundary]
-            if isinstance(boundary, list) else None
+            list(boundary) if boundary is not None else None
         ),
         requested_sources=(
-            [str(source) for source in requested]
-            if isinstance(requested, list) else None
+            list(requested) if requested is not None else None
         ),
         lookback_days=lookback_days,
         nominations=nominations,
         source_status=source_status,
-        mock=bool(payload.get("mock")),
+        mock=mock_flag,
         path=path,
+        warnings=warnings,
     )
 
 
@@ -588,8 +743,6 @@ def _parse_pending_file(path: Path) -> PendingReport:
             f"Pending discovery report {path} must carry a top-level "
             f"\"report\" object. {_RESUME_REMEDY}"
         )
-    # Lenient per row (engine-written, but one corrupt row must not discard
-    # the rest): keep only well-shaped angle-input entries.
     angle_inputs_raw = payload.get("angle_inputs")
     angle_inputs = {
         str(nomination_id): {
@@ -600,6 +753,9 @@ def _parse_pending_file(path: Path) -> PendingReport:
         )
         if isinstance(info, dict)
     }
+    mock_flag = _parse_mock_flag(
+        payload, path, label="Pending discovery report", remedy=_RESUME_REMEDY
+    )
     return PendingReport(
         schema_version=str(version),
         bundle_id=bundle_id,
@@ -607,29 +763,40 @@ def _parse_pending_file(path: Path) -> PendingReport:
         run_ref=str(payload.get("run_ref") or ""),
         report=report,
         angle_inputs=angle_inputs,
-        mock=bool(payload.get("mock")),
+        mock=mock_flag,
         path=path,
     )
 
 
 def _load_host_file(path: str | Path, label: str) -> dict[str, Any]:
-    """Load a host-authored handoff file with strict top-level checks."""
+    """Load host judgments or angles from a UTF-8 file or standard input."""
     file_path = Path(path).expanduser()
+    from_stdin = str(path) == "-"
+    source = "stdin" if from_stdin else f"file {file_path}"
     try:
-        raw = file_path.read_text(encoding="utf-8")
-    except OSError as exc:
+        if from_stdin:
+            stream = getattr(sys.stdin, "buffer", sys.stdin)
+            data = stream.read(_HOST_STDIN_MAX_BYTES + 1)
+            if isinstance(data, str):
+                data = data.encode("utf-8")
+            if len(data) > _HOST_STDIN_MAX_BYTES:
+                raise HandoffContractError(f"{label.capitalize()} stdin exceeds the 1 MiB limit.")
+            raw = data.decode("utf-8")
+        else:
+            raw = file_path.read_text(encoding="utf-8")
+    except (OSError, ValueError, AttributeError) as exc:
         raise HandoffContractError(
-            f"Could not read {label} file {file_path}: {exc}"
+            f"Could not read {label} {source}: {exc}"
         ) from exc
     try:
         payload = json.loads(raw)
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
         raise HandoffContractError(
-            f"{label.capitalize()} file {file_path} is not valid JSON: {exc}"
+            f"{label.capitalize()} {source} is not valid JSON: {exc}"
         ) from exc
     if not isinstance(payload, dict):
         raise HandoffContractError(
-            f"{label.capitalize()} file {file_path} must be a top-level JSON "
+            f"{label.capitalize()} {source} must be a top-level JSON "
             f"object, got {type(payload).__name__}."
         )
     return payload
@@ -729,12 +896,14 @@ def _known_rows(
 
 
 def _clamped_worthiness(raw: object) -> int | None:
-    """Worthiness clamped to 0-100 integers; anything non-numeric is absent."""
+    """Worthiness clamped to 0-100 integers; non-numeric or non-finite values are absent."""
     if isinstance(raw, bool):
         return None
     try:
         value = float(raw)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(value):
         return None
     return max(0, min(100, round(value)))
 
@@ -769,9 +938,6 @@ def read_judgments(
     for row_id, row in _known_rows(
         rows, known, row_label="judgments", unknown_label="judgment"
     ):
-        # Only a real JSON boolean is a junk verdict: null, "false", 0, or
-        # any other non-bool value is per-row-absent (bundle heuristic),
-        # never coerced - bool("false") is True.
         raw_junk = row.get("junk")
         judgments[row_id] = HostJudgment(
             name=_sanitized_name(row.get("name")),
@@ -830,7 +996,6 @@ def read_angles(
         podcast = _sanitized_angle(row.get("podcast"))
         x_article = _sanitized_angle(row.get("x_article"))
         if podcast is None and x_article is None:
-            # No usable hook at all: treat the row as absent.
             continue
         angles[row_id] = HostAngles(podcast=podcast, x_article=x_article)
     return angles
@@ -878,7 +1043,9 @@ def resolve_name_collisions(
             title=nomination.name,
             candidate_ids=candidate_ids,
             representative_ids=candidate_ids[:1],
-            sources=sorted({item.source for item in nomination.items}),
+            sources=sorted({
+                item.source for item in nomination.items if isinstance(item.source, str)
+            }),
             score=nomination.seed_score,
         ))
 
@@ -895,8 +1062,6 @@ def resolve_name_collisions(
                 taken,
             )
             if resolved is None:
-                # Indistinguishable by content: keep the nomination anyway
-                # (distinct stories at leg 1) under an ordinal suffix.
                 suffix = 2
                 while f"{name} {suffix}".casefold() in taken:
                     suffix += 1

@@ -19,6 +19,25 @@ class TestExtractXHandles(unittest.TestCase):
         self.assertIn("airesearcher", result)
         self.assertIn("mldev", result)
 
+    def test_mentions_skip_emails_and_fediverse_addresses(self):
+        items = [{"text": "Write to hello@gmail.com or follow @dev@mastodon.social"}]
+        result = entity_extract._extract_x_handles(items)
+        self.assertEqual(result, [])
+
+    def test_mention_ends_where_the_handle_ends(self):
+        items = [
+            {"text": "@airesearcherさんの新しい記事"},
+            {"text": "最新情報は@airesearcherから"},
+            {"text": ".@airesearcher/@mldev shipped it"},
+        ]
+        result = entity_extract._extract_x_handles(items)
+        self.assertEqual(result, ["airesearcher", "mldev"])
+
+    def test_mention_longer_than_a_handle_is_not_cut_to_fit(self):
+        items = [{"text": "@sixteen_letters_ is not an X handle"}]
+        result = entity_extract._extract_x_handles(items)
+        self.assertEqual(result, [])
+
     def test_generic_handles_filtered(self):
         items = [
             {"author_handle": "@openai", "text": ""},
@@ -35,13 +54,15 @@ class TestExtractXHandles(unittest.TestCase):
 
     def test_frequency_ranking(self):
         items = [
-            {"author_handle": "popular", "text": ""},
-            {"author_handle": "popular", "text": ""},
-            {"author_handle": "popular", "text": ""},
             {"author_handle": "rare", "text": ""},
+            {"author_handle": "popular", "text": ""},
+            {"author_handle": "regular", "text": ""},
+            {"author_handle": "popular", "text": ""},
+            {"author_handle": "regular", "text": ""},
+            {"author_handle": "popular", "text": ""},
         ]
         result = entity_extract._extract_x_handles(items)
-        self.assertEqual(result[0], "popular")
+        self.assertEqual(result, ["popular", "regular", "rare"])
 
     def test_leading_at_stripped(self):
         items = [{"author_handle": "@withatsign", "text": ""}]
@@ -78,12 +99,15 @@ class TestExtractXHashtags(unittest.TestCase):
 
     def test_frequency_ranking(self):
         items = [
-            {"text": "#ai is great"},
-            {"text": "#ai again"},
             {"text": "#rare tag"},
+            {"text": "#ai is great"},
+            {"text": "#python is useful"},
+            {"text": "#ai again"},
+            {"text": "#python again"},
+            {"text": "#ai once more"},
         ]
         result = entity_extract._extract_x_hashtags(items)
-        self.assertEqual(result[0], "#ai")
+        self.assertEqual(result, ["#ai", "#python", "#rare"])
 
     def test_single_char_tag_filtered(self):
         items = [{"text": "#X is not enough chars but #AI is"}]
@@ -115,12 +139,15 @@ class TestExtractSubreddits(unittest.TestCase):
 
     def test_frequency_ranking(self):
         items = [
-            {"subreddit": "popular"},
-            {"subreddit": "popular"},
             {"subreddit": "rare"},
+            {"subreddit": "popular"},
+            {"subreddit": "regular"},
+            {"subreddit": "popular"},
+            {"subreddit": "regular"},
+            {"subreddit": "popular"},
         ]
         result = entity_extract._extract_subreddits(items)
-        self.assertEqual(result[0], "popular")
+        self.assertEqual(result, ["popular", "regular", "rare"])
 
     def test_leading_r_slash_stripped(self):
         items = [{"subreddit": "r/stripped"}]
@@ -133,6 +160,16 @@ class TestExtractSubreddits(unittest.TestCase):
 
 
 class TestExtractEntities(unittest.TestCase):
+    def test_email_domains_do_not_take_supplemental_handle_slots(self):
+        text = "contact-@gmail.com mail.tag+@news.example.org .@alpha/@beta 名前は@gammaさん"
+        result = entity_extract.extract_entities([], [{"text": text}], max_handles=3)
+        self.assertEqual(result["x_handles"], ["alpha", "beta", "gamma"])
+
+    def test_punctuation_before_a_mention_without_a_domain_is_preserved(self):
+        text = "Updates-@alpha, +@beta! (@gamma)."
+        result = entity_extract.extract_entities([], [{"text": text}])
+        self.assertEqual(result["x_handles"], ["alpha", "beta", "gamma"])
+
     def test_integration(self):
         reddit = [{"subreddit": "AI", "comment_insights": ["r/localLLaMA"]}]
         x = [{"author_handle": "researcher", "text": "#deeplearning @colleague"}]

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import io
 import threading
-import time
 import unittest
 from contextlib import redirect_stderr
 from unittest import mock
@@ -105,56 +104,46 @@ class FanoutOrchestratorTests(unittest.TestCase):
         """Comparison mode must not inherit a prior run's ytsearch cache."""
         from lib import youtube_yt
 
-        youtube_yt._search_cache[("prior", 8, "2026-01-01")] = {"items": []}
-        cleared = []
+        stale_key = ("prior", 8, "2026-01-01")
+        youtube_yt._search_cache[stale_key] = {"items": []}
+        observed = {}
+        barrier = threading.Barrier(2, timeout=3)
 
-        def main_runner():
-            cleared.append("main" in youtube_yt._search_cache or len(youtube_yt._search_cache) == 0)
-            return _fake_report("OpenAI")
+        def runner(topic):
+            observed[topic] = stale_key in youtube_yt._search_cache
+            barrier.wait()
+            return _fake_report(topic)
 
         with mock.patch.object(
             youtube_yt, "reset_search_cache", wraps=youtube_yt.reset_search_cache
         ) as reset_mock, redirect_stderr(io.StringIO()):
-            fanout.run_competitor_fanout(
+            results = fanout.run_competitor_fanout(
                 main_topic="OpenAI",
-                main_runner=main_runner,
+                main_runner=lambda: runner("OpenAI"),
                 competitors=["Anthropic"],
-                competitor_runner=lambda e: _fake_report(e),
+                competitor_runner=runner,
             )
-        reset_mock.assert_called()
-        self.assertNotIn(("prior", 8, "2026-01-01"), youtube_yt._search_cache)
+        reset_mock.assert_called_once_with()
+        self.assertEqual(observed, {"OpenAI": False, "Anthropic": False})
+        self.assertEqual([label for label, _ in results], ["OpenAI", "Anthropic"])
+        self.assertNotIn(stale_key, youtube_yt._search_cache)
 
     def test_sub_runs_execute_in_parallel(self):
-        """Wall clock should be closer to max(latency) than sum(latency)."""
-        delay = 0.2
-        call_count = 3  # main + 2 competitors
+        """The main run and its two peers can all start before any of them finishes."""
+        started = threading.Barrier(3, timeout=10)
 
-        def make_runner(_label):
-            def runner():
-                time.sleep(delay)
-                return _fake_report(_label)
-            return runner
+        def runner(entity):
+            started.wait()
+            return _fake_report(entity)
 
-        def comp_runner(entity):
-            return make_runner(entity)()
-
-        start = time.monotonic()
         with redirect_stderr(io.StringIO()):
             results = fanout.run_competitor_fanout(
                 main_topic="OpenAI",
-                main_runner=make_runner("OpenAI"),
+                main_runner=lambda: runner("OpenAI"),
                 competitors=["Anthropic", "xAI"],
-                competitor_runner=comp_runner,
+                competitor_runner=runner,
             )
-        elapsed = time.monotonic() - start
-        self.assertEqual(len(results), 3)
-        # Generous margin: parallel execution should finish well under
-        # sum(call_count * delay) == 0.6s. We accept anything under 0.5s.
-        self.assertLess(
-            elapsed, delay * call_count,
-            f"Expected parallel execution < {delay * call_count:.2f}s, "
-            f"got {elapsed:.2f}s (sub-runs likely serialized)",
-        )
+        self.assertEqual([label for label, _report in results], ["OpenAI", "Anthropic", "xAI"])
 
     def test_all_competitors_fail_leaves_main_only(self):
         def main_runner():

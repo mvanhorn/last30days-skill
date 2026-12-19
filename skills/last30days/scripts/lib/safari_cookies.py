@@ -14,8 +14,9 @@ import struct
 import sys
 from pathlib import Path
 
-# Mac epoch: 2001-01-01 00:00:00 UTC (not used for filtering, but documented)
-_MAC_EPOCH_OFFSET = 978307200  # seconds between Unix epoch and Mac epoch
+from .cookie_paths import path_exists
+
+_MAC_EPOCH_OFFSET = 978307200
 
 _MAGIC = b"cook"
 
@@ -34,13 +35,10 @@ def _parse_cookie_record(data: bytes) -> dict | None:
         return None
     try:
         (size,) = struct.unpack("<I", data[0:4])
-        # flags at offset 4 (4 bytes, little-endian) — not needed for extraction
         (url_offset,) = struct.unpack("<I", data[16:20])
         (name_offset,) = struct.unpack("<I", data[20:24])
         (path_offset,) = struct.unpack("<I", data[24:28])
         (value_offset,) = struct.unpack("<I", data[28:32])
-        # expiry at offset 40 (8-byte double, little-endian) — not needed for filtering
-        # creation at offset 48 (8-byte double, little-endian) — not needed
 
         url = _read_null_terminated(data, url_offset)
         name = _read_null_terminated(data, name_offset)
@@ -64,7 +62,6 @@ def _parse_page(page_data: bytes) -> list[dict]:
     except struct.error:
         return cookies
 
-    # Sanity check
     if num_cookies > 10000:
         return cookies
 
@@ -121,24 +118,34 @@ def extract_safari_cookies_macos(
         / "Cookies.binarycookies",
         Path.home() / "Library" / "Cookies" / "Cookies.binarycookies",
     ]
-    cookie_path = next((path for path in cookie_paths if path.exists()), cookie_paths[0])
+    denied = None
+    partial = None
+    for cookie_path in cookie_paths:
+        try:
+            if not path_exists(cookie_path):
+                continue
+            raw = cookie_path.read_bytes()
+        except PermissionError as exc:
+            if denied is None:
+                denied = exc
+            continue
+        except OSError:
+            continue
+        result = _parse_binary_cookies(raw, domain, cookie_names)
+        if result and all(result.get(name) for name in cookie_names):
+            return result
+        if result and partial is None:
+            partial = result
 
-    try:
-        raw = cookie_path.read_bytes()
-    except FileNotFoundError:
-        return None
-    except PermissionError:
+    if denied is not None:
         print(
             "[safari] Permission denied reading Cookies.binarycookies. "
-            "Enable Full Disk Access for Terminal in System Settings > "
-            "Privacy & Security > Full Disk Access.",
+            "Check the invoking app's browser-data permissions in System Settings > "
+            "Privacy & Security, then retry setup.",
             file=sys.stderr,
         )
-        return None
-    except OSError:
-        return None
-
-    return _parse_binary_cookies(raw, domain, cookie_names)
+        raise denied
+    return partial
 
 
 def _host_matches(stored_host: str, domain: str) -> bool:
@@ -161,7 +168,6 @@ def _parse_binary_cookies(
     if len(raw) < 8:
         return None
 
-    # Validate magic
     if raw[:4] != _MAGIC:
         return None
 
@@ -173,7 +179,6 @@ def _parse_binary_cookies(
     if num_pages > 100000:
         return None
 
-    # Read page sizes (big-endian uint32 array)
     page_sizes_end = 8 + num_pages * 4
     if page_sizes_end > len(raw):
         return None
@@ -187,7 +192,6 @@ def _parse_binary_cookies(
         except struct.error:
             return None
 
-    # Parse each page
     names_set = set(cookie_names)
     result: dict[str, str] = {}
     offset = page_sizes_end

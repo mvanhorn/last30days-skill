@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlparse
 
-from . import health, http, log
+from . import health, http, log, providers
 
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
@@ -21,7 +21,7 @@ PERPLEXITY_AGENT_URL = "https://api.perplexity.ai/v1/agent"
 PERPLEXITY_SEARCH_URL = "https://api.perplexity.ai/search"
 
 PERPLEXITY_MODE_AGENT = "agent"
-PERPLEXITY_MODE_SONAR = "sonar"  # Direct-key alias and OpenRouter artifact mode.
+PERPLEXITY_MODE_SONAR = "sonar"
 PERPLEXITY_MODE_SEARCH = "search"
 PERPLEXITY_MODE_BOTH = "both"
 PERPLEXITY_DEFAULT_AGENT_TIMEOUT_SECONDS = 120
@@ -231,6 +231,16 @@ def _safe_incomplete_reason(data: dict[str, Any]) -> str | None:
     return reason[:100] if isinstance(reason, str) and reason else None
 
 
+def _search_type(config: dict[str, Any]) -> str | None:
+    """Keep omission intact; search backends are separate from Agent presets."""
+    value = _config_text(config, "LAST30DAYS_PERPLEXITY_SEARCH_TYPE").lower()
+    if not value:
+        return None
+    if value not in {"web", "fast"}:
+        raise ValueError("LAST30DAYS_PERPLEXITY_SEARCH_TYPE must be web or fast")
+    return value
+
+
 def _build_search_payload(
     query: str,
     date_range: tuple[str, str],
@@ -251,6 +261,9 @@ def _build_search_payload(
         config,
         "LAST30DAYS_PERPLEXITY_SEARCH_CONTEXT_SIZE",
     ).lower()
+    search_type = _search_type(config)
+    if search_type is not None:
+        payload["search_type"] = search_type
     if context_size in SEARCH_CONTEXT_SIZES:
         payload["search_context_size"] = context_size
 
@@ -310,6 +323,9 @@ def _build_web_search_tool(
         config,
         "LAST30DAYS_PERPLEXITY_SEARCH_CONTEXT_SIZE",
     ).lower()
+    search_type = _search_type(config)
+    if search_type is not None:
+        tool["search_type"] = search_type
     if context_size in SEARCH_CONTEXT_SIZES:
         tool["search_context_size"] = context_size
 
@@ -386,6 +402,7 @@ def _safe_request(payload: dict[str, Any]) -> dict[str, Any]:
                     "type",
                     "max_results",
                     "search_context_size",
+                    "search_type",
                     "user_location",
                     "filters",
                 )
@@ -659,23 +676,37 @@ def _log_deep_receipt(artifact: dict[str, Any]) -> None:
     _log(f"Deep Research receipt: {rendered or 'unavailable'}")
 
 
+def deep_timeout_seconds(config: dict[str, Any]) -> int:
+    timeout = _positive_int(
+        config.get("LAST30DAYS_PERPLEXITY_DEEP_TIMEOUT_SECONDS"),
+        PERPLEXITY_DEFAULT_DEEP_TIMEOUT_SECONDS,
+        1,
+    )
+    try:
+        float(timeout)
+    except OverflowError:
+        return PERPLEXITY_DEFAULT_DEEP_TIMEOUT_SECONDS
+    return timeout
+
+
 def _poll_agent_background(
     payload: dict[str, Any],
     headers: dict[str, str],
     config: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    timeout_seconds = _positive_int(
-        config.get("LAST30DAYS_PERPLEXITY_DEEP_TIMEOUT_SECONDS"),
-        PERPLEXITY_DEFAULT_DEEP_TIMEOUT_SECONDS,
-        1,
-        None,
-    )
+    timeout_seconds = deep_timeout_seconds(config)
+    deadline = config.get("_research_deadline")
+    if deadline is None:
+        deadline = time.monotonic() + timeout_seconds
+    cancel = config.get("_enrich_cancel")
     created = http.post(
         PERPLEXITY_AGENT_URL,
         payload,
         headers=headers,
         timeout=30,
         retries=1,
+        deadline_monotonic=deadline,
+        cancel=cancel,
     )
     response_id = created.get("id")
     if not isinstance(response_id, str) or not response_id:
@@ -688,10 +719,9 @@ def _poll_agent_background(
     if status:
         _log(f"Agent background status: {status}")
 
-    deadline = time.monotonic() + timeout_seconds
     delay = PERPLEXITY_DEEP_INITIAL_POLL_DELAY_SECONDS
     while status not in terminal:
-        if time.monotonic() >= deadline:
+        if (cancel is not None and cancel.is_set()) or time.monotonic() >= deadline:
             raise AgentBackgroundTimeout(
                 _background_metadata(
                     data,
@@ -708,6 +738,7 @@ def _poll_agent_background(
                 timeout=30,
                 retries=2,
                 deadline_monotonic=deadline,
+                cancel=cancel,
             )
         except http.HTTPError as exc:
             if isinstance(exc, http.DeadlineExceeded) or time.monotonic() >= deadline:
@@ -738,7 +769,7 @@ def _poll_agent_background(
             _log(f"Agent background status: {next_status}")
         status = next_status
         remaining = deadline - time.monotonic()
-        if remaining <= 0:
+        if remaining <= 0 or (cancel is not None and cancel.is_set()):
             raise AgentBackgroundTimeout(
                 _background_metadata(
                     data,
@@ -750,7 +781,10 @@ def _poll_agent_background(
             )
         if status in terminal:
             break
-        time.sleep(min(delay, remaining))
+        if cancel is None:
+            time.sleep(min(delay, remaining))
+        else:
+            cancel.wait(min(delay, remaining))
         delay = min(delay * 1.5, PERPLEXITY_DEEP_MAX_POLL_DELAY_SECONDS)
 
     metadata = _background_metadata(
@@ -1060,12 +1094,14 @@ def _openrouter_sonar_search(
         "Content-Type": "application/json",
     }
     _log(f"Querying OpenRouter {model} for '{query}' ({from_date} to {to_date})")
+    url = providers.resolve_endpoint("OPENROUTER_BASE_URL", OPENROUTER_URL)
     data = http.post(
-        OPENROUTER_URL,
+        url,
         payload,
         headers=headers,
         timeout=120 if deep else 30,
         retries=1,
+        bypass_proxy=providers.is_loopback_http_endpoint(url),
     )
 
     choices = data.get("choices")
@@ -1180,8 +1216,11 @@ def _top_level_failure(
     deep: bool,
     exc: Exception,
     provider: str = "perplexity",
+    requested_search_type: str | None = None,
 ) -> dict[str, Any]:
     artifact = _error_artifact(exc)
+    if provider == "perplexity" and requested_search_type is not None:
+        artifact["requested_search_type"] = requested_search_type
     if provider == "openrouter":
         endpoint = "openrouter-chat-completions"
     elif deep:
@@ -1224,8 +1263,12 @@ def search(
     provider, api_key = resolved
 
     mode = _mode(config, deep, provider)
+    search_type = None
     try:
         if provider == "openrouter":
+            if _config_text(config, "LAST30DAYS_PERPLEXITY_SEARCH_TYPE"):
+                _log("LAST30DAYS_PERPLEXITY_SEARCH_TYPE requires PERPLEXITY_API_KEY; "
+                     "it does not change OpenRouter Sonar search")
             result = _openrouter_sonar_search(
                 query,
                 date_range,
@@ -1235,6 +1278,7 @@ def search(
             if deep:
                 _log_deep_receipt(result[1])
             return result
+        search_type = _search_type(config)
         if mode == PERPLEXITY_MODE_SEARCH:
             return _search_api(query, date_range, config, api_key)
         if mode == PERPLEXITY_MODE_BOTH:
@@ -1252,6 +1296,8 @@ def search(
             except Exception as exc:
                 _log(f"Search API leg failed in both mode: {exc}")
                 search_artifact = _error_artifact(exc)
+                if search_type is not None:
+                    search_artifact["requested_search_type"] = search_type
             try:
                 agent_items, agent_artifact = _agent_search(
                     query,
@@ -1263,6 +1309,8 @@ def search(
             except Exception as exc:
                 _log(f"Agent API leg failed in both mode: {exc}")
                 agent_artifact = _error_artifact(exc)
+                if search_type is not None:
+                    agent_artifact["requested_search_type"] = search_type
             items = _merge_agent_and_search(agent_items, search_items)
             return items, {
                 "label": "perplexity",
@@ -1290,6 +1338,7 @@ def search(
             deep,
             exc,
             provider=provider,
+            requested_search_type=search_type,
         )
         if deep:
             _log_deep_receipt(artifact)
@@ -1302,6 +1351,7 @@ def search(
             deep,
             exc,
             provider=provider,
+            requested_search_type=search_type,
         )
         if deep:
             _log_deep_receipt(artifact)
@@ -1314,6 +1364,7 @@ def search(
             deep,
             exc,
             provider=provider,
+            requested_search_type=search_type,
         )
         if deep:
             _log_deep_receipt(artifact)

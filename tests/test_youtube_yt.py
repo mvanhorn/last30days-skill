@@ -12,6 +12,13 @@ from unittest import mock
 from lib import youtube_yt
 
 
+def _write_transcript_fixture(directory):
+    (Path(directory) / "abc123.en.vtt").write_text(
+        "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nOffline transcript fixture.\n",
+        encoding="utf-8",
+    )
+
+
 class _DummyProc:
     def __init__(self):
         self.pid = 12345
@@ -29,10 +36,10 @@ class TestYouTubeEngagementZero(unittest.TestCase):
 
     def test_zero_view_count_preserved(self):
         """video.get('view_count') == 0 must stay 0, not become the fallback."""
-        import json
-        import tempfile
-        import os
+        from lib.subproc import SubprocResult
 
+        youtube_yt.reset_search_cache()
+        self.addCleanup(youtube_yt.reset_search_cache)
         video = {
             "id": "abc123",
             "title": "Test",
@@ -42,23 +49,20 @@ class TestYouTubeEngagementZero(unittest.TestCase):
             "upload_date": "20260301",
             "description": "desc",
         }
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".jsonl", delete=False) as f:
-            f.write(json.dumps(video) + "\n")
-            f.flush()
-            with open(f.name) as rf:
-                lines = rf.readlines()
+        positive = dict(video, id="positive", view_count=321, like_count=7, comment_count=2)
+        result = SubprocResult(
+            returncode=0,
+            stdout="\n".join(json.dumps(item) for item in (video, positive)),
+            stderr="",
+        )
+        with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
+             mock.patch.object(youtube_yt.subproc, "run_with_timeout", return_value=result):
+            out = youtube_yt.search_youtube("Test", "2026-02-01", "2026-03-01")
 
-        # Re-parse as the search function would
-        parsed = json.loads(lines[0])
-        view_count = parsed.get("view_count") if parsed.get("view_count") is not None else 0
-        like_count = parsed.get("like_count") if parsed.get("like_count") is not None else 0
-        comment_count = parsed.get("comment_count") if parsed.get("comment_count") is not None else 0
-
-        os.unlink(f.name)
-
-        self.assertEqual(0, view_count)
-        self.assertEqual(0, like_count)
-        self.assertEqual(0, comment_count)
+        self.assertNotIn("error", out)
+        self.assertEqual([item["video_id"] for item in out["items"]], ["positive", "abc123"])
+        self.assertEqual(out["items"][0]["engagement"], {"views": 321, "likes": 7, "comments": 2})
+        self.assertEqual(out["items"][1]["engagement"], {"views": 0, "likes": 0, "comments": 0})
 
 
 class TestYtDlpFlags(unittest.TestCase):
@@ -82,8 +86,10 @@ class TestYtDlpFlags(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir, \
              mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
              mock.patch.object(youtube_yt.subproc, "run_with_timeout", return_value=self._fake_result()) as run_mock:
-            youtube_yt.fetch_transcript("abc123", temp_dir)
+            _write_transcript_fixture(temp_dir)
+            transcript = youtube_yt.fetch_transcript("abc123", temp_dir)
 
+        self.assertEqual(transcript, "Offline transcript fixture.")
         cmd = run_mock.call_args.args[0]
         self.assertIn("--ignore-config", cmd)
         self.assertIn("--no-cookies-from-browser", cmd)
@@ -119,28 +125,108 @@ class TestYtDlpSubLangs(unittest.TestCase):
             self.assertEqual(youtube_yt._ytdlp_sub_langs(), "en,es,pt")
 
     def test_transcript_cmd_uses_default_sub_langs(self):
-        """Regression: the --sub-lang arg is en,es,pt by default (issue #469)."""
+        """Regression: the --sub-lang arg covers en,es,pt by default (issue #469).
+
+        Each language is requested original-speech first (#1314).
+        """
         with tempfile.TemporaryDirectory() as temp_dir, \
              mock.patch.dict(os.environ, {}, clear=False), \
              mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
              mock.patch.object(youtube_yt.subproc, "run_with_timeout", return_value=self._fake_result()) as run_mock:
             os.environ.pop("LAST30DAYS_YT_SUB_LANGS", None)
-            youtube_yt.fetch_transcript("abc123", temp_dir)
+            _write_transcript_fixture(temp_dir)
+            transcript = youtube_yt.fetch_transcript("abc123", temp_dir)
 
+        self.assertEqual(transcript, "Offline transcript fixture.")
         cmd = run_mock.call_args_list[0].args[0]
         idx = cmd.index("--sub-lang")
-        self.assertEqual(cmd[idx + 1], "en,es,pt")
+        self.assertEqual(cmd[idx + 1], "en-orig,es-orig,pt-orig,en,es,pt")
 
     def test_transcript_cmd_respects_env_var_override(self):
         with tempfile.TemporaryDirectory() as temp_dir, \
              mock.patch.dict(os.environ, {"LAST30DAYS_YT_SUB_LANGS": "fr,de,it"}), \
              mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
              mock.patch.object(youtube_yt.subproc, "run_with_timeout", return_value=self._fake_result()) as run_mock:
-            youtube_yt.fetch_transcript("abc123", temp_dir)
+            _write_transcript_fixture(temp_dir)
+            transcript = youtube_yt.fetch_transcript("abc123", temp_dir)
 
+        self.assertEqual(transcript, "Offline transcript fixture.")
         cmd = run_mock.call_args_list[0].args[0]
         idx = cmd.index("--sub-lang")
-        self.assertEqual(cmd[idx + 1], "fr,de,it")
+        self.assertEqual(cmd[idx + 1], "fr-orig,de-orig,it-orig,fr,de,it")
+
+    def test_transcript_cmd_requests_uploaded_and_auto_subtitles(self):
+        """#1313: manual-only subtitles must not exit 0 with no file."""
+        with tempfile.TemporaryDirectory() as temp_dir, \
+             mock.patch.object(youtube_yt.subproc, "run_with_timeout", return_value=self._fake_result()) as run_mock:
+            _write_transcript_fixture(temp_dir)
+            youtube_yt._fetch_transcript_ytdlp("abc123", temp_dir)
+
+        cmd = run_mock.call_args_list[0].args[0]
+        self.assertIn("--write-subs", cmd)
+        self.assertIn("--write-auto-subs", cmd)
+
+    def test_ssh_transcript_cmd_requests_uploaded_subs_and_orig_first(self):
+        from lib.subproc import SubprocResult
+        result = SubprocResult(returncode=0, stdout="WEBVTT\n", stderr="")
+        with mock.patch.dict(os.environ, {"LAST30DAYS_YT_SUB_LANGS": "en"}), \
+             mock.patch.object(youtube_yt, "_run_ytdlp", return_value=result) as run_mock:
+            youtube_yt._fetch_transcript_ytdlp_via_ssh("abc123", "macmini")
+
+        remote_script = run_mock.call_args.args[0][-1]
+        self.assertIn("--write-subs --write-auto-subs --sub-lang en-orig,en ", remote_script)
+
+    def test_request_langs_do_not_double_explicit_orig(self):
+        with mock.patch.dict(os.environ, {"LAST30DAYS_YT_SUB_LANGS": "fr,en-orig,en"}):
+            self.assertEqual(youtube_yt._ytdlp_request_langs(), "fr-orig,en-orig,fr,en")
+
+    def test_vtt_matching_prefers_plain_track_within_a_language(self):
+        """A plain track that downloaded may be the uploaded subtitle; keep it."""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            for name in ("abc123.en.vtt", "abc123.en-orig.vtt", "abc123.es-orig.vtt"):
+                (Path(temp_dir) / name).write_text("WEBVTT\n")
+            picked = youtube_yt._pick_ytdlp_vtt("abc123", temp_dir, ["en", "es", "pt"])
+        self.assertEqual(picked.name, "abc123.en.vtt")
+
+    def test_vtt_matching_falls_back_to_orig_track(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            for name in ("abc123.en-orig.vtt", "abc123.es.vtt"):
+                (Path(temp_dir) / name).write_text("WEBVTT\n")
+            picked = youtube_yt._pick_ytdlp_vtt("abc123", temp_dir, ["en", "es", "pt"])
+        self.assertEqual(picked.name, "abc123.en-orig.vtt")
+
+    def test_configured_orig_code_keeps_its_language_priority(self):
+        """`en-orig` in SUB_LANGS ranks English first, not after every listed code."""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            for name in ("abc123.fr.vtt", "abc123.en-orig.vtt"):
+                (Path(temp_dir) / name).write_text("WEBVTT\n")
+            picked = youtube_yt._pick_ytdlp_vtt("abc123", temp_dir, ["en-orig", "fr"])
+        self.assertEqual(picked.name, "abc123.en-orig.vtt")
+
+    def test_dubbed_video_keeps_orig_track_after_plain_track_429(self):
+        """#1314: `en` 429s after `en-orig` downloaded; keep it, no retry, no SC."""
+        from lib.subproc import SubprocResult
+        failed = SubprocResult(
+            returncode=1, stdout="",
+            stderr="ERROR: Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests",
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            def _run(cmd, timeout, **_kwargs):
+                (Path(temp_dir) / "dub123.en-orig.vtt").write_text(
+                    "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nOriginal speech captions.\n",
+                )
+                return failed
+
+            with mock.patch.dict(os.environ, {"LAST30DAYS_YT_SUB_LANGS": ""}), \
+                 mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
+                 mock.patch.object(youtube_yt, "_ytdlp_ssh_host", return_value=None), \
+                 mock.patch.object(youtube_yt, "_run_ytdlp", side_effect=_run) as run_mock, \
+                 mock.patch.object(youtube_yt, "_sc_fetch_transcript") as sc_mock:
+                transcript = youtube_yt.fetch_transcript("dub123", temp_dir, token="dummy-key")
+
+        self.assertEqual(transcript, "Original speech captions.")
+        self.assertEqual(run_mock.call_count, 1)
+        sc_mock.assert_not_called()
 
     def test_vtt_matching_picks_non_english_track(self):
         """When yt-dlp writes a Spanish track (no English available), we read it."""
@@ -521,7 +607,7 @@ class TestTranscriptCandidateSortKey(unittest.TestCase):
 
         call_args_list = []
 
-        def fake_fetch(video_ids, max_workers=5, out_captions_disabled=None, token=None):
+        def fake_fetch(video_ids, max_workers=5, out_captions_disabled=None, token=None, **_kwargs):
             call_args_list.extend(video_ids)
             return {vid: "transcript" for vid in video_ids}
 
@@ -562,7 +648,7 @@ class TestSearchAndTranscribe(unittest.TestCase):
         ]
 
         # fetch_transcripts_parallel returns None for music videos, text for talks
-        def fake_parallel(video_ids, max_workers=5, out_captions_disabled=None, token=None):
+        def fake_parallel(video_ids, max_workers=5, out_captions_disabled=None, token=None, **_kwargs):
             result = {}
             for vid in video_ids:
                 if vid.startswith("talk"):
@@ -632,7 +718,7 @@ class TestTranscriptFetchStats(unittest.TestCase):
 
     def _run(self, items, fake_parallel=None):
         if fake_parallel is None:
-            def fake_parallel(video_ids, max_workers=5, out_captions_disabled=None, token=None):
+            def fake_parallel(video_ids, max_workers=5, out_captions_disabled=None, token=None, **_kwargs):
                 return {vid: "A detailed transcript about the topic." for vid in video_ids}
         with mock.patch.object(youtube_yt, "search_youtube", return_value={"items": items}), \
              mock.patch.object(youtube_yt, "fetch_transcripts_parallel", side_effect=fake_parallel):
@@ -647,7 +733,7 @@ class TestTranscriptFetchStats(unittest.TestCase):
             self._make_item("nocap1", 1_000, "2026-03-10"),
         ]
 
-        def fake_parallel(video_ids, max_workers=5, out_captions_disabled=None, token=None):
+        def fake_parallel(video_ids, max_workers=5, out_captions_disabled=None, token=None, **_kwargs):
             result = {}
             for vid in video_ids:
                 if vid.startswith("nocap"):
@@ -678,6 +764,51 @@ class TestTranscriptFetchStats(unittest.TestCase):
         stats = youtube_yt.get_transcript_fetch_stats()
         self.assertEqual(stats["attempts"], 4)
         self.assertEqual(stats["failures"], 0)
+
+    def test_fetch_stats_record_the_transcript_target_and_no_block(self):
+        items = [self._make_item(f"v{i}", 1_000 * (i + 1), "2026-03-15") for i in range(8)]
+
+        self._run(items)
+
+        stats = youtube_yt.get_transcript_fetch_stats()
+        self.assertEqual(stats["target"], youtube_yt.TRANSCRIPT_LIMITS["default"])
+        self.assertEqual(stats["blocked"], 0)
+
+    def test_fetch_stats_record_a_bot_check(self):
+        items = [self._make_item(f"v{i}", 1_000 * (i + 1), "2026-03-15") for i in range(4)]
+
+        def fake_parallel(video_ids, max_workers=5, out_captions_disabled=None, token=None, **_kwargs):
+            youtube_yt._note_youtube_block("ERROR: Sign in to confirm you're not a bot")
+            return {vid: None for vid in video_ids}
+
+        self._run(items, fake_parallel)
+
+        stats = youtube_yt.get_transcript_fetch_stats()
+        self.assertEqual(stats["blocked"], 1)
+        self.assertEqual(stats["failures"], stats["attempts"])
+
+    def test_fetch_stats_count_scrapecreators_rescues(self):
+        def fake_fetch(vid, temp_dir, status, token, rescue_budget=None):
+            if vid == "rescued":
+                status["sc_rescued"] = True
+            return "A transcript."
+
+        with mock.patch.object(youtube_yt, "fetch_transcript", side_effect=fake_fetch):
+            youtube_yt.fetch_transcripts_parallel(["rescued", "plain"], token="sc-dummy")
+
+        self.assertEqual(youtube_yt.get_transcript_fetch_stats()["sc_rescued"], 1)
+
+    def test_quality_results_pass_the_new_stats_through(self):
+        import last30days
+        report = mock.Mock()
+        report.items_by_source = {}
+        report.source_status = {}
+        report.errors_by_source = {}
+        stats = {"attempts": 6, "failures": 4, "target": 2, "blocked": 1, "sc_rescued": 2}
+        results = last30days._quality_research_results(report, {}, stats)
+        self.assertEqual(results["youtube_transcript_target"], 2)
+        self.assertEqual(results["youtube_bot_checked"], 1)
+        self.assertEqual(results["youtube_sc_rescued"], 2)
 
 
 class TestYtdlpSSHRouting(unittest.TestCase):
@@ -713,19 +844,19 @@ class TestYtdlpSSHRouting(unittest.TestCase):
         self.assertIsNone(youtube_yt._ytdlp_ssh_host())
 
     def test_wrap_cmd_passthrough_when_unset(self):
-        """_wrap_ytdlp_cmd injects player_client but does not SSH-wrap when unset."""
+        """wrap_ytdlp_cmd injects player_client but does not SSH-wrap when unset."""
         cmd = ["yt-dlp", "--ignore-config", "ytsearch5:test"]
-        wrapped = youtube_yt._wrap_ytdlp_cmd(cmd)
+        wrapped = youtube_yt.wrap_ytdlp_cmd(cmd)
         self.assertEqual(wrapped[0], "yt-dlp")
         self.assertIn("ytsearch5:test", wrapped)
         self.assertIn("--extractor-args", wrapped)
         self.assertIn("youtube:player_client=android", wrapped)
 
     def test_wrap_cmd_prepends_ssh_when_set(self):
-        """_wrap_ytdlp_cmd prepends ssh <host> when SSH routing is on."""
+        """wrap_ytdlp_cmd prepends ssh <host> when SSH routing is on."""
         os.environ["LAST30DAYS_YOUTUBE_SSH_HOST"] = "macmini"
         cmd = ["yt-dlp", "--ignore-config", "ytsearch5:test"]
-        wrapped = youtube_yt._wrap_ytdlp_cmd(cmd)
+        wrapped = youtube_yt.wrap_ytdlp_cmd(cmd)
         self.assertEqual(wrapped[0], "ssh")
         self.assertEqual(wrapped[1], "-o")
         self.assertEqual(wrapped[2], "BatchMode=yes")
@@ -741,7 +872,7 @@ class TestYtdlpSSHRouting(unittest.TestCase):
         """Args containing spaces or special chars are shell-quoted."""
         os.environ["LAST30DAYS_YOUTUBE_SSH_HOST"] = "macmini"
         cmd = ["yt-dlp", "ytsearch5:hello world", "--dump-json"]
-        wrapped = youtube_yt._wrap_ytdlp_cmd(cmd)
+        wrapped = youtube_yt.wrap_ytdlp_cmd(cmd)
         # shlex.quote wraps the whole arg in single quotes when it contains spaces
         self.assertIn("'ytsearch5:hello world'", wrapped[5])
 
@@ -749,23 +880,23 @@ class TestYtdlpSSHRouting(unittest.TestCase):
         """`--` is inserted before host as defense-in-depth even for valid hosts."""
         os.environ["LAST30DAYS_YOUTUBE_SSH_HOST"] = "macmini"
         cmd = ["yt-dlp", "--version"]
-        wrapped = youtube_yt._wrap_ytdlp_cmd(cmd)
+        wrapped = youtube_yt.wrap_ytdlp_cmd(cmd)
         dash_idx = wrapped.index("--")
         self.assertEqual(wrapped[dash_idx + 1], "macmini")
 
     def test_host_alias_with_dash_prefix_is_rejected(self):
-        """A host value starting with `-` is rejected by the alias validator.
+        os.environ["LAST30DAYS_YOUTUBE_SSH_HOST"] = "-p22"
+        self.assertIsNone(youtube_yt._ytdlp_ssh_host())
+        cmd = ["yt-dlp", "--version"]
+        self.assertEqual(youtube_yt.wrap_ytdlp_cmd(cmd), cmd)
 
-        Without validation, ssh could parse `-oProxyCommand=...` as a flag
-        instead of a hostname. The `--` terminator in _wrap_ytdlp_cmd is
-        defense-in-depth; this regex on _ytdlp_ssh_host() rejects the value
-        before it ever reaches the ssh command line.
-        """
+    def test_host_alias_with_option_payload_is_rejected(self):
+        """Reject an SSH option payload independently of command option termination."""
         os.environ["LAST30DAYS_YOUTUBE_SSH_HOST"] = "-oProxyCommand=evil"
         self.assertIsNone(youtube_yt._ytdlp_ssh_host())
         # And the wrap function falls back to the local-execution path.
         cmd = ["yt-dlp", "--version"]
-        self.assertEqual(youtube_yt._wrap_ytdlp_cmd(cmd), cmd)
+        self.assertEqual(youtube_yt.wrap_ytdlp_cmd(cmd), cmd)
 
     def test_host_alias_with_shell_metacharacters_is_rejected(self):
         """Host values containing spaces, semicolons, $, etc. are rejected."""
@@ -778,7 +909,7 @@ class TestYtdlpSSHRouting(unittest.TestCase):
 
     def test_host_alias_validator_accepts_realistic_aliases(self):
         """Valid SSH config aliases are accepted: bare names, FQDNs, IPs."""
-        for good in ("macmini", "home-server", "pi5.local", "192.168.1.10", "homelab_box"):
+        for good in ("p22", "macmini", "home-server", "pi5.local", "192.168.1.10", "homelab_box"):
             os.environ["LAST30DAYS_YOUTUBE_SSH_HOST"] = good
             self.assertEqual(youtube_yt._ytdlp_ssh_host(), good)
 
@@ -960,7 +1091,7 @@ class TestScTranscriptFallback(unittest.TestCase):
         """fetch_transcripts_parallel passes the token to every fetch_transcript."""
         captured = {}
 
-        def _fake_fetch_transcript(video_id, temp_dir, status=None, token=None):
+        def _fake_fetch_transcript(video_id, temp_dir, status=None, token=None, **_kwargs):
             captured[video_id] = token
             return None
 
@@ -976,7 +1107,7 @@ class TestScTranscriptFallback(unittest.TestCase):
         doesn't look like nothing went wrong."""
         logs = []
 
-        def _rescued_fetch_transcript(video_id, temp_dir, status=None, token=None):
+        def _rescued_fetch_transcript(video_id, temp_dir, status=None, token=None, **_kwargs):
             if status is not None:
                 status["sc_rescued"] = True
             return "rescued transcript"
@@ -997,7 +1128,7 @@ class TestScTranscriptFallback(unittest.TestCase):
         needed the ScrapeCreators fallback — no rescue tag should appear."""
         logs = []
 
-        def _plain_fetch_transcript(video_id, temp_dir, status=None, token=None):
+        def _plain_fetch_transcript(video_id, temp_dir, status=None, token=None, **_kwargs):
             return "a normal transcript"
 
         with mock.patch.object(youtube_yt, "fetch_transcript",
@@ -1099,6 +1230,124 @@ class TestScTranscriptParsing(unittest.TestCase):
             youtube_yt._sc_fetch_transcript("vidJ", "key")
         self.assertTrue(any("credits low" in m.lower() for m in logs))
 
+    def test_requests_preferred_language(self):
+        """Without a language the endpoint can return an auto-dubbed track (#1169)."""
+        payload = {"transcript": "some transcript text", "credits_remaining": 9999}
+        with mock.patch.dict(os.environ, {"LAST30DAYS_YT_SUB_LANGS": ""}), \
+             mock.patch.object(youtube_yt.http, "get", return_value=payload) as get_mock:
+            youtube_yt._sc_fetch_transcript("vidL", "key")
+        self.assertEqual(get_mock.call_args.kwargs["params"]["language"], "en")
+
+    def test_language_follows_sub_langs_setting(self):
+        payload = {"transcript": "some transcript text", "credits_remaining": 9999}
+        with mock.patch.dict(os.environ, {"LAST30DAYS_YT_SUB_LANGS": "es,en"}), \
+             mock.patch.object(youtube_yt.http, "get", return_value=payload) as get_mock:
+            youtube_yt._sc_fetch_transcript("vidM", "key")
+        self.assertEqual(get_mock.call_args.kwargs["params"]["language"], "es")
+
+    def test_tries_next_language_when_first_has_no_transcript(self):
+        responses = [{"transcript": None}, {"transcript": "texto en español"}]
+        with mock.patch.dict(os.environ, {"LAST30DAYS_YT_SUB_LANGS": ""}), \
+             mock.patch.object(youtube_yt.http, "get", side_effect=responses) as get_mock:
+            out = youtube_yt._sc_fetch_transcript("vidN", "key")
+        self.assertEqual(out, "texto en español")
+        self.assertEqual(
+            [c.kwargs["params"]["language"] for c in get_mock.call_args_list], ["en", "es"],
+        )
+
+    def test_default_fallback_reaches_third_language_with_one_deadline(self):
+        responses = [
+            {"transcript": None},
+            {"transcript": None},
+            {"transcript": "legendas em português"},
+        ]
+        with mock.patch.dict(os.environ, {"LAST30DAYS_YT_SUB_LANGS": ""}), \
+             mock.patch.object(youtube_yt.http, "get", side_effect=responses) as get_mock:
+            out = youtube_yt._sc_fetch_transcript("vidP", "key")
+        self.assertEqual(out, "legendas em português")
+        self.assertEqual(
+            [c.kwargs["params"]["language"] for c in get_mock.call_args_list],
+            ["en", "es", "pt"],
+        )
+        self.assertEqual(
+            len({c.kwargs["deadline_monotonic"] for c in get_mock.call_args_list}), 1,
+        )
+        self.assertTrue(all(c.kwargs["max_429_retries"] == 0 for c in get_mock.call_args_list))
+        self.assertTrue(all(c.kwargs["owned_get"] for c in get_mock.call_args_list))
+
+    def test_custom_language_list_deduplicates_and_stops_after_three_requests(self):
+        with mock.patch.dict(
+            os.environ, {"LAST30DAYS_YT_SUB_LANGS": "fr,fr,de,ja,en,es"},
+        ), mock.patch.object(
+            youtube_yt.http, "get", return_value={"transcript": None},
+        ) as get_mock:
+            out = youtube_yt._sc_fetch_transcript("vidQ", "key")
+        self.assertIsNone(out)
+        self.assertEqual(
+            [c.kwargs["params"]["language"] for c in get_mock.call_args_list],
+            ["fr", "de", "ja"],
+        )
+
+    def test_orig_codes_are_sent_to_sc_as_plain_languages(self):
+        """#1314: SC never receives a yt-dlp-only `-orig` language code."""
+        with mock.patch.dict(
+            os.environ, {"LAST30DAYS_YT_SUB_LANGS": "en-orig,en,es"},
+        ), mock.patch.object(
+            youtube_yt.http, "get", return_value={"transcript": None},
+        ) as get_mock:
+            youtube_yt._sc_fetch_transcript("vidOrig", "key")
+        self.assertEqual(
+            [c.kwargs["params"]["language"] for c in get_mock.call_args_list],
+            ["en", "es"],
+        )
+
+    def test_empty_caption_segments_do_not_stop_language_fallback(self):
+        responses = [
+            {"transcript": [{"text": None}, {"text": "  "}]},
+            {"transcript": [{"text": "texto en español"}]},
+        ]
+        with mock.patch.dict(os.environ, {"LAST30DAYS_YT_SUB_LANGS": "en,es"}), \
+             mock.patch.object(youtube_yt.http, "get", side_effect=responses) as get_mock:
+            out = youtube_yt._sc_fetch_transcript("vidR", "key")
+        self.assertEqual(out, "texto en español")
+        self.assertEqual(get_mock.call_count, 2)
+
+    def test_404_tries_next_language(self):
+        responses = [
+            youtube_yt.http.HTTPError("HTTP 404", status_code=404),
+            {"transcript": "texto en español"},
+        ]
+        with mock.patch.dict(os.environ, {"LAST30DAYS_YT_SUB_LANGS": "en,es"}), \
+             mock.patch.object(youtube_yt.http, "get", side_effect=responses) as get_mock:
+            out = youtube_yt._sc_fetch_transcript("vidS", "key")
+        self.assertEqual(out, "texto en español")
+        self.assertEqual(get_mock.call_count, 2)
+
+    def test_shared_deadline_stops_before_another_request(self):
+        clock = {"now": 100.0}
+
+        def first_request(*_args, **_kwargs):
+            clock["now"] = 131.0
+            return {"transcript": None}
+
+        with mock.patch.dict(os.environ, {"LAST30DAYS_YT_SUB_LANGS": "en,es"}), \
+             mock.patch.object(youtube_yt.time, "monotonic", side_effect=lambda: clock["now"]), \
+             mock.patch.object(youtube_yt.http, "get", side_effect=first_request) as get_mock:
+            out = youtube_yt._sc_fetch_transcript("vidT", "key")
+        self.assertIsNone(out)
+        self.assertEqual(get_mock.call_count, 1)
+        self.assertEqual(get_mock.call_args.kwargs["deadline_monotonic"], 130.0)
+
+    def test_stops_on_non_404_error(self):
+        with mock.patch.dict(os.environ, {"LAST30DAYS_YT_SUB_LANGS": ""}), \
+             mock.patch.object(
+                 youtube_yt.http, "get",
+                 side_effect=youtube_yt.http.HTTPError("HTTP 429", status_code=429),
+             ) as get_mock:
+            out = youtube_yt._sc_fetch_transcript("vidO", "key")
+        self.assertIsNone(out)
+        self.assertEqual(get_mock.call_count, 1)
+
     def test_healthy_credits_no_warning(self):
         payload = {"transcript": "some transcript text", "credits_remaining": 9999}
         logs = []
@@ -1148,9 +1397,358 @@ class TestYouTubeSearchTimeoutAndCache(unittest.TestCase):
     def setUp(self):
         youtube_yt.reset_search_cache()
 
-    def _fake_result(self, stdout: str = "", returncode: int = 0):
+    def _fake_result(self, stdout: str = "", returncode: int = 0, stderr: str = ""):
         from lib.subproc import SubprocResult
-        return SubprocResult(returncode=returncode, stdout=stdout, stderr="")
+        return SubprocResult(returncode=returncode, stdout=stdout, stderr=stderr)
+
+    def test_search_nonzero_exit_reports_error_not_empty(self):
+        stderr = (
+            "ERROR: [youtube] abc123: Sign in to confirm you're not a bot. "
+            "Use --cookies-from-browser or --cookies for the authentication.\n"
+        )
+        with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
+             mock.patch.object(
+                 youtube_yt.subproc, "run_with_timeout",
+                 return_value=self._fake_result(returncode=1, stderr=stderr),
+             ):
+            out = youtube_yt.search_youtube("Vuori", "2026-06-01", "2026-07-01")
+        self.assertEqual(out.get("items"), [])
+        self.assertIn("not a bot", out.get("error") or "")
+        self.assertEqual(
+            youtube_yt.classify_run_failure(out["error"]),
+            youtube_yt.health.RATE_LIMITED,
+        )
+
+    def test_sc_fallback_results_clear_ytdlp_search_failure(self):
+        from lib import pipeline, schema
+        video = {"id": "abc123", "title": "Vuori review", "url": "https://www.youtube.com/watch?v=abc123"}
+        with mock.patch.object(pipeline, "which", return_value="/usr/bin/yt-dlp"), \
+             mock.patch.object(
+                 youtube_yt, "search_and_transcribe",
+                 return_value={"items": [], "error": "yt-dlp search failed: ERROR: Sign in to confirm you're not a bot"},
+             ), \
+             mock.patch.object(youtube_yt, "search_youtube_sc", return_value={"items": [video]}), \
+             mock.patch.object(pipeline.env, "is_youtube_comments_available", return_value=False):
+            items, artifact = pipeline._retrieve_stream_impl(
+                topic="Vuori",
+                subquery=schema.SubQuery(label="q", search_query="Vuori", ranking_query="Vuori", sources=["youtube"]),
+                source="youtube",
+                config={"SCRAPECREATORS_API_KEY": "k"},
+                depth="default",
+                date_range=("2026-06-01", "2026-07-01"),
+                runtime=schema.ProviderRuntime(reasoning_provider="mock", planner_model="mock", rerank_model="mock"),
+                mock=False,
+            )
+        self.assertEqual(items, [video])
+        self.assertNotIn("_source_outcome", artifact)
+        self.assertEqual(
+            artifact["_source_outcome_if_empty"]["state"],
+            youtube_yt.health.RATE_LIMITED,
+        )
+
+    def _run_sc_fallback_report(
+        self, video, *, initial_empty=False, depth="quick", retry_video=None,
+        search_error="yt-dlp search failed: Sign in to confirm you're not a bot",
+    ):
+        from lib import pipeline
+
+        retrieve = pipeline._retrieve_stream
+        calls = 0
+
+        def retrieve_live_youtube(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if initial_empty and calls == 1:
+                return [], {}
+            return retrieve(*args, **{**kwargs, "mock": False})
+
+        plan = {
+            "intent": "general",
+            "freshness_mode": "balanced_recent",
+            "cluster_mode": "story",
+            "subqueries": [{
+                "label": "primary",
+                "search_query": "Vuori",
+                "ranking_query": "Vuori",
+                "sources": ["youtube"],
+            }],
+            "source_weights": {"youtube": 1.0},
+        }
+        sc_results = [{"items": [video]}]
+        if retry_video is not None:
+            sc_results.append({"items": [retry_video]})
+        with mock.patch.object(pipeline, "which", return_value="/usr/bin/yt-dlp"), \
+             mock.patch.object(pipeline, "_retrieve_stream", side_effect=retrieve_live_youtube), \
+             mock.patch.object(
+                 youtube_yt, "search_and_transcribe",
+                 return_value={"items": [], "error": search_error},
+             ), \
+             mock.patch.object(
+                 youtube_yt, "search_youtube_sc",
+                 side_effect=sc_results if retry_video is not None else None,
+                 return_value=sc_results[0],
+             ) as sc_search, \
+             mock.patch.object(pipeline.env, "is_youtube_comments_available", return_value=False):
+            report = pipeline.run(
+                topic="Vuori",
+                config={"SCRAPECREATORS_API_KEY": "k"},
+                depth=depth,
+                requested_sources=["youtube"],
+                mock=True,
+                external_plan=plan,
+                as_of_date="2026-07-01",
+            )
+        return report, sc_search.call_count
+
+    def test_sc_fallback_without_usable_video_preserves_search_failure_in_coverage(self):
+        from lib import render, schema
+
+        report, _ = self._run_sc_fallback_report({
+            "id": "abc123",
+            "title": "Vuori review",
+            "url": "https://www.youtube.com/watch?v=abc123",
+            "date": "2026-05-01",
+            "transcript_snippet": "",
+        })
+
+        self.assertEqual(report.items_by_source.get("youtube"), [])
+        self.assertEqual(report.source_status["youtube"].state, schema.RATE_LIMITED)
+        self.assertIn("not a bot", report.source_status["youtube"].detail)
+        self.assertIn("rate-limited", "\n".join(render._render_source_coverage(report)))
+
+    def test_sc_fallback_with_usable_video_reports_recovered_coverage(self):
+        from lib import health, render
+
+        report, _ = self._run_sc_fallback_report({
+            "id": "abc123",
+            "title": "Vuori review",
+            "url": "https://www.youtube.com/watch?v=abc123",
+            "date": "2026-06-15",
+            "transcript_snippet": "",
+        })
+
+        self.assertEqual(report.source_status["youtube"].state, health.OK)
+        self.assertEqual(len(report.items_by_source["youtube"]), 1)
+        self.assertEqual("\n".join(render._render_source_coverage(report)),
+                         "## Source Coverage\n\n- YouTube: 1 item")
+
+    def test_sc_fallback_retry_without_usable_video_preserves_search_failure(self):
+        from lib import schema
+
+        report, _ = self._run_sc_fallback_report({
+            "id": "abc123",
+            "title": "Vuori review",
+            "url": "https://www.youtube.com/watch?v=abc123",
+            "date": "2026-05-01",
+            "transcript_snippet": "",
+        }, initial_empty=True, depth="default")
+
+        self.assertEqual(report.source_status["youtube"].state, schema.RATE_LIMITED)
+        self.assertIn("not a bot", report.source_status["youtube"].detail)
+
+    def test_sc_fallback_transient_failure_recovers_on_thin_retry(self):
+        from lib import health
+
+        old = {
+            "id": "old", "title": "Vuori archive", "date": "2026-05-01",
+            "url": "https://www.youtube.com/watch?v=old", "transcript_snippet": "",
+        }
+        recent = {
+            "id": "recent", "title": "Vuori review", "date": "2026-06-15",
+            "url": "https://www.youtube.com/watch?v=recent", "transcript_snippet": "",
+        }
+        for search_error in (
+            "yt-dlp search failed: connection reset",
+            "yt-dlp search failed: HTTP Error 503",
+        ):
+            with self.subTest(search_error=search_error):
+                report, calls = self._run_sc_fallback_report(
+                    old, depth="default", retry_video=recent,
+                    search_error=search_error,
+                )
+                self.assertEqual(calls, 2)
+                self.assertEqual(report.source_status["youtube"].state, health.OK)
+                self.assertEqual(
+                    [item.item_id for item in report.items_by_source["youtube"]],
+                    ["recent"],
+                )
+
+    def test_sc_fallback_transient_failure_survives_unusable_thin_retry(self):
+        from lib import health
+
+        old = {
+            "id": "old", "title": "Vuori archive", "date": "2026-05-01",
+            "url": "https://www.youtube.com/watch?v=old", "transcript_snippet": "",
+        }
+        report, calls = self._run_sc_fallback_report(
+            old, depth="default", retry_video=old,
+            search_error="yt-dlp search failed: connection reset",
+        )
+
+        self.assertEqual(calls, 2)
+        self.assertEqual(report.source_status["youtube"].state, health.UNREACHABLE)
+        self.assertIn("connection reset", report.source_status["youtube"].detail)
+
+    def test_sc_fallback_quick_transient_failure_remains_visible(self):
+        from lib import health
+
+        old = {
+            "id": "old", "title": "Vuori archive", "date": "2026-05-01",
+            "url": "https://www.youtube.com/watch?v=old", "transcript_snippet": "",
+        }
+        report, calls = self._run_sc_fallback_report(
+            old, search_error="yt-dlp search failed: connection reset",
+        )
+
+        self.assertEqual(calls, 1)
+        self.assertEqual(report.source_status["youtube"].state, health.UNREACHABLE)
+        self.assertIn("youtube", report.errors_by_source)
+
+    def test_unrecovered_stream_remains_partial_when_another_stream_has_videos(self):
+        from lib import health, pipeline
+
+        fresh = [{
+            "id": f"recent-{index}", "title": title,
+            "url": f"https://www.youtube.com/watch?v=recent-{index}",
+            "date": "2026-06-15", "relevance": 1.0,
+        } for index, title in enumerate((
+            "Vuori earnings report", "Vuori trail running gear review",
+            "Vuori store opening Toronto",
+        ))]
+        stale = [{
+            "id": "old", "title": "Vuori archive", "date": "2026-05-01",
+            "url": "https://www.youtube.com/watch?v=old", "transcript_snippet": "",
+        }]
+
+        def retrieve_stream(*_args, **kwargs):
+            if kwargs["subquery"].label == "usable":
+                return fresh, {}
+            return stale, {"_source_outcome_if_empty": {
+                "state": health.UNREACHABLE,
+                "detail": "yt-dlp search failed: connection reset",
+                "attempted": True,
+            }}
+
+        plan = {
+            "intent": "general", "freshness_mode": "balanced_recent",
+            "cluster_mode": "story",
+            "subqueries": [
+                {"label": label, "search_query": "Vuori", "ranking_query": "Vuori", "sources": ["youtube"]}
+                for label in ("usable", "stale")
+            ],
+            "source_weights": {"youtube": 1.0},
+        }
+        with mock.patch.object(pipeline, "_retrieve_stream", side_effect=retrieve_stream) as search:
+            report = pipeline.run(
+                topic="Vuori", config={}, depth="default",
+                requested_sources=["youtube"], mock=True,
+                external_plan=plan, as_of_date="2026-07-01",
+            )
+
+        self.assertEqual(search.call_count, 2)
+        self.assertEqual(report.source_status["youtube"].state, health.PARTIAL)
+        self.assertEqual(report.source_status["youtube"].items_returned, 3)
+        self.assertIn("connection reset", report.source_status["youtube"].detail)
+
+    def test_sc_fallback_auth_and_rate_limit_failures_skip_thin_retry(self):
+        from lib import health
+
+        old = {
+            "id": "old", "title": "Vuori archive", "date": "2026-05-01",
+            "url": "https://www.youtube.com/watch?v=old", "transcript_snippet": "",
+        }
+        recent = {
+            "id": "recent", "title": "Vuori review", "date": "2026-06-15",
+            "url": "https://www.youtube.com/watch?v=recent", "transcript_snippet": "",
+        }
+        for search_error, state in (
+            ("yt-dlp search failed: Sign in to confirm you're not a bot", health.RATE_LIMITED),
+            ("yt-dlp search failed: login required", health.AUTH_FAILED),
+        ):
+            with self.subTest(state=state):
+                report, calls = self._run_sc_fallback_report(
+                    old, depth="default", retry_video=recent, search_error=search_error,
+                )
+                self.assertEqual(calls, 1)
+                self.assertEqual(report.source_status["youtube"].state, state)
+
+    def _run_keyless_search_report(self, responses, *, depth="default"):
+        from lib import pipeline
+
+        retrieve = pipeline._retrieve_stream
+
+        def retrieve_live_youtube(*args, **kwargs):
+            return retrieve(*args, **{**kwargs, "mock": False})
+
+        plan = {
+            "intent": "general", "freshness_mode": "balanced_recent",
+            "cluster_mode": "story",
+            "subqueries": [{
+                "label": "primary", "search_query": "Vuori",
+                "ranking_query": "Vuori", "sources": ["youtube"],
+            }],
+            "source_weights": {"youtube": 1.0},
+        }
+        with mock.patch.object(pipeline, "which", return_value="/usr/bin/yt-dlp"), \
+             mock.patch.object(pipeline, "_retrieve_stream", side_effect=retrieve_live_youtube), \
+             mock.patch.object(youtube_yt, "search_and_transcribe", side_effect=responses) as search, \
+             mock.patch.object(youtube_yt, "search_youtube_sc") as sc_search:
+            report = pipeline.run(
+                topic="Vuori", config={}, depth=depth,
+                requested_sources=["youtube"], mock=True,
+                external_plan=plan, as_of_date="2026-07-01",
+            )
+        return report, search.call_count, sc_search.call_count
+
+    def test_keyless_transient_search_failure_recovers_on_thin_retry(self):
+        from lib import health
+
+        recent = {
+            "id": "recent", "title": "Vuori review", "date": "2026-06-15",
+            "url": "https://www.youtube.com/watch?v=recent",
+        }
+        report, calls, sc_calls = self._run_keyless_search_report([
+            {"items": [], "error": "yt-dlp search failed: connection reset"},
+            {"items": [recent]},
+        ])
+
+        self.assertEqual((calls, sc_calls), (2, 0))
+        self.assertEqual(report.source_status["youtube"].state, health.OK)
+        self.assertEqual([item.item_id for item in report.items_by_source["youtube"]], ["recent"])
+
+    def test_keyless_transient_search_failure_survives_failed_thin_retry(self):
+        from lib import health
+
+        failure = {"items": [], "error": "yt-dlp search failed: connection reset"}
+        report, calls, sc_calls = self._run_keyless_search_report([failure, failure])
+
+        self.assertEqual((calls, sc_calls), (2, 0))
+        self.assertEqual(report.source_status["youtube"].state, health.UNREACHABLE)
+        self.assertIn("connection reset", report.source_status["youtube"].detail)
+
+    def test_keyless_auth_and_rate_limit_failures_skip_thin_retry(self):
+        from lib import health
+
+        for error, state in (
+            ("yt-dlp search failed: Sign in to confirm you're not a bot", health.RATE_LIMITED),
+            ("yt-dlp search failed: login required", health.AUTH_FAILED),
+        ):
+            with self.subTest(state=state):
+                report, calls, sc_calls = self._run_keyless_search_report([
+                    {"items": [], "error": error},
+                    {"items": [{"id": "recent", "title": "Vuori review", "date": "2026-06-15"}]},
+                ])
+                self.assertEqual((calls, sc_calls), (1, 0))
+                self.assertEqual(report.source_status["youtube"].state, state)
+
+    def test_search_zero_exit_with_no_output_is_clean_empty(self):
+        with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
+             mock.patch.object(
+                 youtube_yt.subproc, "run_with_timeout",
+                 return_value=self._fake_result(),
+             ):
+            out = youtube_yt.search_youtube("Vuori", "2026-06-01", "2026-07-01")
+        self.assertEqual(out, {"items": []})
 
     def test_search_timeout_reports_timeout_error_not_empty(self):
         with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
@@ -1195,13 +1793,17 @@ class TestYouTubeSearchTimeoutAndCache(unittest.TestCase):
              ) as run_mock:
             first = youtube_yt.search_youtube("Vuori", "2026-06-01", "2026-07-01")
             second = youtube_yt.search_youtube("Vuori", "2026-06-01", "2026-07-01")
+            self.assertEqual(first, second)
+            second["items"][0]["title"] = "mutated"
+            second["items"][0]["engagement"]["views"] = -1
+            third = youtube_yt.search_youtube("Vuori", "2026-06-01", "2026-07-01")
         self.assertEqual(run_mock.call_count, 1)
         self.assertEqual(len(first["items"]), 1)
         self.assertEqual(len(second["items"]), 1)
         self.assertEqual(first["items"][0]["video_id"], second["items"][0]["video_id"])
-        # Callers get independent copies so mutations cannot poison the cache.
-        second["items"][0]["title"] = "mutated"
-        self.assertNotEqual(first["items"][0]["title"], "mutated")
+        self.assertEqual(first["items"][0]["title"], "Vuori review")
+        self.assertEqual(third, first)
+        self.assertEqual(third["items"][0]["engagement"]["views"], 100)
 
     def test_timeout_errors_are_not_cached(self):
         with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
@@ -1216,6 +1818,7 @@ class TestYouTubeSearchTimeoutAndCache(unittest.TestCase):
     def test_waiter_receives_leader_result_without_synthetic_timeout(self):
         """A coalesced waiter must not invent a timeout while the leader runs."""
         import threading
+        from concurrent.futures import ThreadPoolExecutor
         from lib.subproc import SubprocResult
 
         video = {
@@ -1230,47 +1833,56 @@ class TestYouTubeSearchTimeoutAndCache(unittest.TestCase):
         }
         started = threading.Event()
         release = threading.Event()
+        contender_reached = threading.Event()
 
         def slow_run(cmd, timeout=None):
+            if started.is_set():
+                contender_reached.set()
             started.set()
-            release.wait(timeout=5)
+            self.assertTrue(release.wait(timeout=5), "leader was not released")
             return SubprocResult(
                 returncode=0, stdout=json.dumps(video) + "\n", stderr="",
             )
 
-        results = []
-
-        def leader():
-            results.append(
-                youtube_yt.search_youtube("Vuori", "2026-06-01", "2026-07-01")
-            )
-
-        def waiter():
-            started.wait(timeout=5)
-            results.append(
-                youtube_yt.search_youtube("Vuori", "2026-06-01", "2026-07-01")
-            )
-
         with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
-             mock.patch.object(youtube_yt.subproc, "run_with_timeout", side_effect=slow_run):
-            t_leader = threading.Thread(target=leader)
-            t_waiter = threading.Thread(target=waiter)
-            t_leader.start()
-            self.assertTrue(started.wait(timeout=5))
-            t_waiter.start()
-            release.set()
-            t_leader.join(timeout=5)
-            t_waiter.join(timeout=5)
+             mock.patch.object(youtube_yt.subproc, "run_with_timeout", side_effect=slow_run) as run_mock, \
+             ThreadPoolExecutor(max_workers=2) as pool:
+            leader = pool.submit(youtube_yt.search_youtube, "Vuori", "2026-06-01", "2026-07-01")
+            try:
+                self.assertTrue(started.wait(timeout=5), "leader did not start yt-dlp")
+                with youtube_yt._search_cache_lock:
+                    [(event, _slot)] = youtube_yt._search_inflight.values()
+                real_wait = event.wait
 
+                def observed_wait(timeout=None):
+                    contender_reached.set()
+                    return real_wait(timeout)
+
+                with mock.patch.object(event, "wait", side_effect=observed_wait) as wait_mock:
+                    waiter = pool.submit(youtube_yt.search_youtube, "Vuori", "2026-06-01", "2026-07-01")
+                    self.assertTrue(contender_reached.wait(timeout=5), "second caller did not reach wait or yt-dlp")
+                    self.assertEqual(run_mock.call_count, 1)
+                    wait_mock.assert_called_once_with()
+                    self.assertFalse(leader.done())
+                    self.assertFalse(waiter.done())
+                    release.set()
+                    results = [leader.result(timeout=5), waiter.result(timeout=5)]
+            finally:
+                release.set()
+
+        self.assertEqual(run_mock.call_count, 1)
         self.assertEqual(len(results), 2)
-        self.assertTrue(all(r.get("items") for r in results))
-        self.assertTrue(all(not r.get("error") for r in results))
+        self.assertEqual(results[0], results[1])
+        for result in results:
+            self.assertNotIn("error", result)
+            self.assertEqual([item["video_id"] for item in result["items"]], ["waiter1"])
+            self.assertEqual(result["items"][0]["engagement"], {"views": 10, "likes": 1, "comments": 0})
 
     def test_stale_leader_after_reset_does_not_pop_newer_inflight(self):
         """A leader that outlives reset_search_cache must not drop the new slot."""
         import threading
 
-        key = ("ownership", 8, "2026-06-01")
+        key = ("ownership", 8, "2026-06-01", "2026-07-01", None)
         old_event = threading.Event()
         old_slot: list = [None]
         new_event = threading.Event()
@@ -1373,6 +1985,468 @@ class TestYtdlpPlayerClient(unittest.TestCase):
     def test_version_cmd_untouched(self):
         cmd = ["yt-dlp", "--version"]
         self.assertEqual(youtube_yt._inject_youtube_player_client(cmd), cmd)
+
+
+class TestYoutubeProxy(unittest.TestCase):
+    """_ytdlp_proxy reads YOUTUBE_PROXY / YT_PROXY and wrap_ytdlp_cmd injects it."""
+
+    def test_no_env_returns_none(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("YOUTUBE_PROXY", None)
+            os.environ.pop("YT_PROXY", None)
+            self.assertIsNone(youtube_yt._ytdlp_proxy())
+
+    def test_youtube_proxy_env(self):
+        with mock.patch.dict(os.environ, {"YOUTUBE_PROXY": "socks5://127.0.0.1:1080"}, clear=False):
+            os.environ.pop("YT_PROXY", None)
+            self.assertEqual(youtube_yt._ytdlp_proxy(), "socks5://127.0.0.1:1080")
+
+    def test_yt_proxy_alias(self):
+        with mock.patch.dict(os.environ, {"YT_PROXY": "http://proxy:3128"}, clear=False):
+            os.environ.pop("YOUTUBE_PROXY", None)
+            self.assertEqual(youtube_yt._ytdlp_proxy(), "http://proxy:3128")
+
+    def test_youtube_proxy_takes_precedence_over_yt_proxy(self):
+        with mock.patch.dict(os.environ, {"YOUTUBE_PROXY": "socks5://a:1", "YT_PROXY": "http://b:2"}, clear=False):
+            self.assertEqual(youtube_yt._ytdlp_proxy(), "socks5://a:1")
+
+    def test_empty_env_returns_none(self):
+        with mock.patch.dict(os.environ, {"YOUTUBE_PROXY": "   "}, clear=False):
+            os.environ.pop("YT_PROXY", None)
+            self.assertIsNone(youtube_yt._ytdlp_proxy())
+
+    def test_wrap_cmd_injects_proxy(self):
+        env_patch = {"YOUTUBE_PROXY": "socks5://127.0.0.1:1080"}
+        with mock.patch.dict(os.environ, env_patch, clear=False):
+            os.environ.pop("YT_PROXY", None)
+            os.environ.pop("LAST30DAYS_YOUTUBE_SSH_HOST", None)
+            cmd = ["yt-dlp", "--ignore-config", "ytsearch5:test", "--dump-json"]
+            result = youtube_yt.wrap_ytdlp_cmd(cmd)
+        self.assertIn("--proxy", result)
+        self.assertIn("socks5://127.0.0.1:1080", result)
+
+    def test_wrap_cmd_no_proxy_when_unset(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("YOUTUBE_PROXY", None)
+            os.environ.pop("YT_PROXY", None)
+            os.environ.pop("LAST30DAYS_YOUTUBE_SSH_HOST", None)
+            cmd = ["yt-dlp", "--ignore-config", "ytsearch5:test", "--dump-json"]
+            result = youtube_yt.wrap_ytdlp_cmd(cmd)
+        self.assertNotIn("--proxy", result)
+
+
+class TestYouTubeUploadDateFallback(unittest.TestCase):
+    """A relevance search full of old catalog videos retries with YouTube's upload-date filter."""
+
+    def setUp(self):
+        youtube_yt.reset_search_cache()
+        self.addCleanup(youtube_yt.reset_search_cache)
+        today = datetime.now(timezone.utc).date()
+        self.TO = today.isoformat()
+        self.FROM = (today - timedelta(days=30)).isoformat()
+        self.recent = [(today - timedelta(days=n)).isoformat() for n in (1, 2)]
+
+    @staticmethod
+    def _stdout(prefix, dates):
+        return "\n".join(
+            json.dumps({
+                "id": f"{prefix}{i}", "title": f"Kanye West video {i}", "view_count": 100 + i,
+                "like_count": 1, "comment_count": 1, "upload_date": d.replace("-", ""),
+                "description": "desc",
+            })
+            for i, d in enumerate(dates)
+        )
+
+    def _search(self, relevance_dates, filtered_dates, freshness_mode="strict_recent",
+                from_date=None, to_date=None, relevance_rc=0, relevance_stderr="",
+                filtered_rc=0, filtered_stderr=""):
+        from lib.subproc import SubprocResult
+        calls = []
+
+        def _run(cmd, timeout, **_kwargs):
+            calls.append(cmd)
+            if any("youtube.com/results" in arg for arg in cmd):
+                return SubprocResult(
+                    returncode=filtered_rc, stdout=self._stdout("new", filtered_dates),
+                    stderr=filtered_stderr,
+                )
+            return SubprocResult(
+                returncode=relevance_rc, stdout=self._stdout("old", relevance_dates),
+                stderr=relevance_stderr,
+            )
+
+        with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
+             mock.patch.object(youtube_yt, "_ytdlp_ssh_host", return_value=None), \
+             mock.patch.object(youtube_yt, "_run_ytdlp", side_effect=_run):
+            out = youtube_yt.search_youtube(
+                "Kanye West", from_date or self.FROM, to_date or self.TO,
+                freshness_mode=freshness_mode,
+            )
+        return out, calls
+
+    def test_catalog_topic_returns_recent_uploads_from_filtered_search(self):
+        out, calls = self._search(["2010-11-22", "2013-06-18"], self.recent)
+        self.assertEqual({i["video_id"] for i in out["items"]}, {"new0", "new1"})
+        self.assertEqual(len(calls), 2)
+        url = next(arg for arg in calls[1] if "youtube.com/results" in arg)
+        self.assertIn("search_query=kanye+west", url.lower())
+        self.assertIn("sp=EgIIBA%3D%3D", url)  # "this month"
+
+    def test_week_window_uses_this_week_filter(self):
+        from_date = (datetime.now(timezone.utc).date() - timedelta(days=7)).isoformat()
+        _, calls = self._search(["2010-11-22"], self.recent, from_date=from_date)
+        url = next(arg for arg in calls[1] if "youtube.com/results" in arg)
+        self.assertIn("sp=EgIIAw%3D%3D", url)
+
+    def test_filtered_results_merge_with_in_window_relevance_hits(self):
+        out, _ = self._search([self.recent[0], "2010-11-22"], [self.recent[1]])
+        self.assertEqual({i["video_id"] for i in out["items"]}, {"old0", "new0"})
+
+    def test_no_fallback_when_relevance_search_already_has_three_recent(self):
+        out, calls = self._search(self.recent + [self.recent[0]], self.recent)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(out["items"]), 3)
+
+    def test_no_fallback_for_evergreen_topics(self):
+        out, calls = self._search(["2010-11-22", "2013-06-18"], self.recent, freshness_mode="evergreen_ok")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual({i["video_id"] for i in out["items"]}, {"old0", "old1"})
+
+    def test_age_restricted_result_does_not_block_the_fallback(self):
+        """One age-gated video in the results is not a bot block."""
+        out, calls = self._search(
+            ["2010-11-22"], self.recent, relevance_rc=1,
+            relevance_stderr="ERROR: [youtube] abc: Sign in to confirm your age. Use --cookies",
+        )
+        self.assertEqual(len(calls), 2)
+        self.assertEqual({i["video_id"] for i in out["items"]}, {"new0", "new1"})
+
+    def test_all_age_gated_relevance_hits_still_reach_the_fallback(self):
+        """Every hit age-gated leaves stdout empty; the retry must still run."""
+        out, calls = self._search(
+            [], self.recent, relevance_rc=1,
+            relevance_stderr="ERROR: [youtube] abc: Sign in to confirm your age. Use --cookies",
+        )
+        self.assertEqual(len(calls), 2)
+        self.assertEqual({i["video_id"] for i in out["items"]}, {"new0", "new1"})
+        self.assertNotIn("error", out)
+
+    def test_failed_retry_is_reported_instead_of_a_quiet_zero(self):
+        out, calls = self._search(
+            ["2010-11-22"], [], filtered_rc=1,
+            filtered_stderr="ERROR: HTTP Error 429: Too Many Requests",
+        )
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(out["items"], [])
+        self.assertIn("upload-date search failed", out["error"])
+
+    def test_failed_retry_keeps_relevance_hits_without_an_error(self):
+        out, _ = self._search(
+            [self.recent[0]], [], filtered_rc=1,
+            filtered_stderr="ERROR: HTTP Error 429: Too Many Requests",
+        )
+        self.assertEqual([i["video_id"] for i in out["items"]], ["old0"])
+        self.assertNotIn("error", out)
+
+    def test_bot_block_skips_the_fallback(self):
+        _, calls = self._search(
+            ["2010-11-22"], self.recent, relevance_rc=1,
+            relevance_stderr="ERROR: [youtube] abc: Sign in to confirm you're not a bot.",
+        )
+        self.assertEqual(len(calls), 1)
+
+    def test_no_fallback_for_past_as_of_window(self):
+        """YouTube's upload filters count back from now, so a past window cannot use them."""
+        out, calls = self._search(["2010-11-22"], ["2024-03-01"], from_date="2024-02-01", to_date="2024-03-02")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(out["items"], [])
+
+
+class TestYouTubeDateWindowByFreshnessMode(unittest.TestCase):
+    """Out-of-window soft fallback is scoped to evergreen_ok (recent topics stay honest)."""
+
+    FROM = "2026-09-11"
+    TO = "2026-10-11"
+
+    def setUp(self):
+        youtube_yt.reset_search_cache()
+        self.addCleanup(youtube_yt.reset_search_cache)
+
+    def _ytdlp_stdout(self, dates):
+        videos = [
+            {
+                "id": f"v{i}", "title": f"Ghostty video {i}", "view_count": 100 + i,
+                "like_count": 1, "comment_count": 1, "upload_date": d.replace("-", ""),
+                "description": "desc",
+            }
+            for i, d in enumerate(dates)
+        ]
+        return "\n".join(json.dumps(v) for v in videos)
+
+    def _search(self, dates, freshness_mode, to_date=None):
+        from lib.subproc import SubprocResult
+        result = SubprocResult(returncode=0, stdout=self._ytdlp_stdout(dates), stderr="")
+        with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
+             mock.patch.object(youtube_yt.subproc, "run_with_timeout", return_value=result):
+            return youtube_yt.search_youtube(
+                "Ghostty terminal", self.FROM, to_date or self.TO, freshness_mode=freshness_mode,
+            )
+
+    def test_ytdlp_balanced_recent_with_no_in_range_videos_keeps_nothing(self):
+        out = self._search(["2017-03-01", "2020-05-05"], "balanced_recent")
+        self.assertEqual(out["items"], [])
+
+    def test_ytdlp_strict_recent_keeps_only_in_range_videos(self):
+        out = self._search(["2026-10-01", "2017-03-01", "2020-05-05"], "strict_recent")
+        self.assertEqual([i["video_id"] for i in out["items"]], ["v0"])
+
+    def test_ytdlp_evergreen_ok_still_keeps_older_videos(self):
+        out = self._search(["2017-03-01", "2020-05-05"], "evergreen_ok")
+        self.assertEqual({i["video_id"] for i in out["items"]}, {"v0", "v1"})
+
+    def test_ytdlp_unknown_mode_keeps_todays_soft_fallback(self):
+        out = self._search(["2017-03-01", "2020-05-05"], None)
+        self.assertEqual({i["video_id"] for i in out["items"]}, {"v0", "v1"})
+
+    def test_ytdlp_in_range_path_unchanged_when_three_or_more_recent(self):
+        dates = ["2026-10-01", "2026-10-02", "2026-10-03", "2017-03-01"]
+        for mode in ("balanced_recent", "evergreen_ok", None):
+            youtube_yt.reset_search_cache()
+            out = self._search(dates, mode)
+            self.assertEqual({i["video_id"] for i in out["items"]}, {"v0", "v1", "v2"}, mode)
+
+    def test_ytdlp_search_cache_does_not_leak_across_freshness_modes(self):
+        dates = ["2017-03-01", "2020-05-05"]
+        self.assertEqual(len(self._search(dates, "evergreen_ok")["items"]), 2)
+        self.assertEqual(self._search(dates, "balanced_recent")["items"], [])
+
+    def test_ytdlp_search_cache_separates_end_dates_in_both_orders(self):
+        dates = ["2026-10-01", self.TO, "2026-10-20"]
+        for end_dates in (("2026-10-01", self.TO), (self.TO, "2026-10-01")):
+            with self.subTest(end_dates=end_dates):
+                youtube_yt.reset_search_cache()
+                results = {
+                    end: self._search(dates, "evergreen_ok", to_date=end)
+                    for end in end_dates
+                }
+                self.assertEqual(
+                    {i["video_id"] for i in results["2026-10-01"]["items"]}, {"v0"},
+                )
+                self.assertEqual(
+                    {i["video_id"] for i in results[self.TO]["items"]}, {"v0", "v1"},
+                )
+
+    def test_ytdlp_inflight_searches_separate_end_dates(self):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        from lib.subproc import SubprocResult
+
+        started = threading.Event()
+        release = threading.Event()
+        result = SubprocResult(
+            returncode=0,
+            stdout=self._ytdlp_stdout(["2026-10-01", self.TO, "2026-10-20"]),
+            stderr="",
+        )
+
+        def slow_first_search(*_args, **_kwargs):
+            if not started.is_set():
+                started.set()
+                self.assertTrue(release.wait(timeout=10), "first search was not released")
+            return result
+
+        with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
+             mock.patch.object(youtube_yt.subproc, "run_with_timeout", side_effect=slow_first_search), \
+             ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(
+                youtube_yt.search_youtube, "Ghostty terminal", self.FROM, "2026-10-01",
+                freshness_mode="evergreen_ok",
+            )
+            try:
+                self.assertTrue(started.wait(timeout=5), "first search did not start")
+                second = pool.submit(
+                    youtube_yt.search_youtube, "Ghostty terminal", self.FROM, self.TO,
+                    freshness_mode="evergreen_ok",
+                )
+                later = second.result(timeout=5)
+            finally:
+                release.set()
+            earlier = first.result(timeout=5)
+
+        self.assertEqual({i["video_id"] for i in earlier["items"]}, {"v0"})
+        self.assertEqual({i["video_id"] for i in later["items"]}, {"v0", "v1"})
+
+    def test_search_and_transcribe_threads_freshness_mode(self):
+        from lib.subproc import SubprocResult
+        result = SubprocResult(
+            returncode=0, stdout=self._ytdlp_stdout(["2017-03-01", "2020-05-05"]), stderr="",
+        )
+        with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
+             mock.patch.object(youtube_yt.subproc, "run_with_timeout", return_value=result), \
+             mock.patch.object(youtube_yt, "fetch_transcripts_parallel", return_value={}):
+            recent = youtube_yt.search_and_transcribe(
+                "Ghostty terminal", self.FROM, self.TO, freshness_mode="balanced_recent",
+            )
+            youtube_yt.reset_search_cache()
+            evergreen = youtube_yt.search_and_transcribe(
+                "Ghostty terminal", self.FROM, self.TO, freshness_mode="evergreen_ok",
+            )
+        self.assertEqual(recent["items"], [])
+        self.assertEqual({i["video_id"] for i in evergreen["items"]}, {"v0", "v1"})
+
+    def _sc_search(self, dates, freshness_mode):
+        raw = [
+            {"id": f"s{i}", "title": f"Ghostty video {i}", "views": 100 + i, "upload_date": d}
+            for i, d in enumerate(dates)
+        ]
+        with mock.patch.object(youtube_yt, "_sc_youtube_search", return_value=raw), \
+             mock.patch.object(youtube_yt, "_sc_fetch_transcript", return_value="transcript"):
+            return youtube_yt.search_youtube_sc(
+                "Ghostty terminal", self.FROM, self.TO, token="dummy-key",
+                freshness_mode=freshness_mode,
+            )
+
+    def test_sc_balanced_recent_with_no_in_range_videos_keeps_nothing(self):
+        out = self._sc_search(["2017-03-01", "2020-05-05"], "balanced_recent")
+        self.assertEqual(out["items"], [])
+
+    def test_sc_strict_recent_keeps_only_in_range_videos(self):
+        out = self._sc_search(["2026-10-01", "2017-03-01"], "strict_recent")
+        self.assertEqual([i["video_id"] for i in out["items"]], ["s0"])
+
+    def test_sc_evergreen_ok_still_keeps_older_videos(self):
+        out = self._sc_search(["2017-03-01", "2020-05-05"], "evergreen_ok")
+        self.assertEqual({i["video_id"] for i in out["items"]}, {"s0", "s1"})
+
+    def test_sc_unknown_mode_keeps_todays_soft_fallback(self):
+        out = self._sc_search(["2017-03-01", "2020-05-05"], None)
+        self.assertEqual({i["video_id"] for i in out["items"]}, {"s0", "s1"})
+
+    def test_ytdlp_drops_videos_published_after_window_end(self):
+        # --as-of window: videos uploaded after TO are neither in range nor a fallback.
+        dates = ["2026-10-20", "2026-11-01", "2026-12-01", "2026-10-01", "2017-03-01", self.TO]
+        out = self._search(dates, "evergreen_ok")
+        self.assertEqual({i["video_id"] for i in out["items"]}, {"v3", "v4", "v5"})
+
+    def test_sc_drops_videos_published_after_window_end(self):
+        out = self._sc_search(
+            ["2026-10-20", "2026-11-01", "2026-12-01", "2017-03-01", self.TO], "evergreen_ok",
+        )
+        self.assertEqual({i["video_id"] for i in out["items"]}, {"s3", "s4"})
+
+    def test_sc_search_reads_documented_response_shape(self):
+        # Shape of a /v1/youtube/search video per docs.scrapecreators.com:
+        # camelCase counts/dates and `channel` as an object.
+        def video(vid, published, views):
+            return {
+                "type": "video",
+                "id": vid,
+                "url": f"https://www.youtube.com/watch?v={vid}",
+                "title": f"Ghostty terminal review {vid}",
+                "thumbnail": "https://i.ytimg.com/vi/x/hqdefault.jpg",
+                "channel": {
+                    "id": "UCx", "title": "Terminal Weekly",
+                    "handle": "@terminalweekly", "thumbnail": "https://yt3.ggpht.com/x",
+                },
+                "viewCountText": f"{views:,} views",
+                "viewCountInt": views,
+                "publishedTimeText": "3 weeks ago",
+                "publishedTime": published,
+                "lengthText": "4:14",
+                "lengthSeconds": 254,
+            }
+
+        raw = [
+            video("in1", "2026-09-20T17:08:46.499Z", 14860),
+            video("in2", "2026-10-05T09:00:00.000Z", 462705),
+            video("old", "2017-03-01T12:00:00.000Z", 999999),
+        ]
+        with mock.patch.object(youtube_yt, "_sc_youtube_search", return_value=raw), \
+             mock.patch.object(youtube_yt, "_sc_fetch_transcript", return_value="transcript"):
+            out = youtube_yt.search_youtube_sc(
+                "Ghostty terminal", self.FROM, self.TO, token="dummy-key",
+                freshness_mode="balanced_recent",
+            )
+
+        items = out["items"]
+        self.assertEqual([i["video_id"] for i in items], ["in2", "in1"])
+        by_id = {i["video_id"]: i for i in items}
+        self.assertEqual(by_id["in1"]["date"], "2026-09-20")
+        self.assertEqual(by_id["in2"]["engagement"]["views"], 462705)
+        self.assertEqual(by_id["in1"]["channel_name"], "Terminal Weekly")
+        self.assertEqual(by_id["in1"]["duration"], 254)
+
+
+class TestYtdlpMetadataOnlyFlags(unittest.TestCase):
+    """yt-dlp calls never download media, so format errors must not fail them,
+    and search must not expand a channel card into every upload."""
+
+    def setUp(self):
+        youtube_yt.reset_search_cache()
+        self._env = mock.patch.dict(os.environ, {}, clear=False)
+        self._env.start()
+        os.environ.pop("LAST30DAYS_YOUTUBE_SSH_HOST", None)
+
+    def tearDown(self):
+        self._env.stop()
+        youtube_yt.reset_search_cache()
+
+    def _result(self, stdout=""):
+        from lib.subproc import SubprocResult
+        return SubprocResult(returncode=0, stdout=stdout, stderr="")
+
+    def _assert_search_flags(self, cmd):
+        self.assertIn("--ignore-no-formats-error", cmd)
+        idx = cmd.index("--compat-options")
+        self.assertEqual(cmd[idx + 1], "playlist-match-filter")
+        idx = cmd.index("--match-filters")
+        self.assertEqual(cmd[idx + 1], "ie_key!=?YoutubeTab")
+
+    def test_ytsearch_ignores_format_errors_and_skips_channels(self):
+        with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
+             mock.patch.object(youtube_yt.subproc, "run_with_timeout",
+                               return_value=self._result()) as run_mock:
+            youtube_yt.search_youtube("openai", "2026-02-01", "2026-03-01")
+        self._assert_search_flags(run_mock.call_args_list[0].args[0])
+
+    def test_upload_date_search_ignores_format_errors_and_skips_channels(self):
+        with mock.patch.object(youtube_yt.subproc, "run_with_timeout",
+                               return_value=self._result()) as run_mock:
+            youtube_yt._search_recent_uploads("openai", 8, "EgIIBA%3D%3D", 30)
+        self._assert_search_flags(run_mock.call_args.args[0])
+
+    def test_transcript_ignores_format_errors(self):
+        with tempfile.TemporaryDirectory() as temp_dir, \
+             mock.patch.object(youtube_yt.subproc, "run_with_timeout",
+                               return_value=self._result()) as run_mock:
+            _write_transcript_fixture(temp_dir)
+            youtube_yt._fetch_transcript_ytdlp("abc123", temp_dir)
+        self.assertIn("--ignore-no-formats-error", run_mock.call_args_list[0].args[0])
+
+    def test_ssh_transcript_ignores_format_errors(self):
+        with mock.patch.object(youtube_yt, "_run_ytdlp",
+                               return_value=self._result("WEBVTT\n")) as run_mock:
+            youtube_yt._fetch_transcript_ytdlp_via_ssh("abc123", "macmini")
+        self.assertIn("--ignore-no-formats-error", run_mock.call_args.args[0][-1])
+
+    def test_comments_ignore_format_errors(self):
+        with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
+             mock.patch.object(youtube_yt.subproc, "run_with_timeout",
+                               return_value=self._result("{}")) as run_mock:
+            youtube_yt._ytdlp_comments_result("abc123")
+        self.assertIn("--ignore-no-formats-error", run_mock.call_args.args[0])
+
+
+class TestYouTubeBlockDetection(unittest.TestCase):
+    def test_timeouts_do_not_trip_youtube_block(self):
+        block = youtube_yt._YouTubeBlock()
+        for detail in ("timed out after 30s", "Search timed out after 45s", "Read timed out"):
+            self.assertFalse(youtube_yt._is_youtube_bot_or_rate_limit(detail), detail)
+            block.note(detail)
+        self.assertFalse(block.tripped)
+
+        block.note("HTTP Error 429: Too Many Requests")
+        self.assertTrue(block.tripped)
 
 
 if __name__ == "__main__":

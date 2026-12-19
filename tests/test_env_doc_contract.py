@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest import mock
 
 from lib import env
+from tests.skill_contract import contract_documents
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,7 +19,7 @@ CONFIG_ENV_KEY_RE = re.compile(
     r"LAST30DAYS_[A-Z0-9_]+|"
     r"(?:XAI|GOOGLE|GEMINI|GOOGLE_GENAI|XIAOHONGSHU|SCRAPECREATORS|APIFY|"
     r"BSKY|TRUTHSOCIAL|BRAVE|EXA|SERPER|OPENROUTER|PERPLEXITY|PARALLEL|"
-    r"XQUIK|GROQ)_[A-Z0-9_]+|"
+    r"XQUIK|GROQ|DEEPLINE|TREG)_[A-Z0-9_]+|"
     r"OPENAI_API_KEY|AUTH_TOKEN|CT0|FROM_BROWSER|INCLUDE_SOURCES|"
     r"EXCLUDE_SOURCES|SETUP_COMPLETE|FUN_LEVEL|X_BEARER_TOKEN"
     r")(?![A-Z0-9_])"
@@ -26,15 +27,43 @@ CONFIG_ENV_KEY_RE = re.compile(
 DOC_ONLY_KEYS = {
     "LAST30DAYS_API_BASE",
     "LAST30DAYS_API_KEY",
+    "LAST30DAYS_API_MODE",
     "LAST30DAYS_CACHE_DIR",
+    "LAST30DAYS_MCP_ALLOW_BROWSER_COOKIES",
     "LAST30DAYS_MCP_TIMEOUT",
     "LAST30DAYS_PYTHON",
+    # Watchlist owns these private per-run subprocess variables; they are not user configuration.
+    "LAST30DAYS_USAGE_JOURNAL",
+    "LAST30DAYS_USAGE_NONCE",
     # Read from the process environment before or outside get_config
     # (config-dir override, Keychain/pass source switches), so they are
     # documented in CONFIGURATION.md without being config keys.
     "LAST30DAYS_CONFIG_DIR",
     "LAST30DAYS_PASS_PREFIX",
     "LAST30DAYS_SKIP_KEYCHAIN",
+    # LAW 7 host-plan gate: process environment only, so a .env line can
+    # neither make a cron run look agent-hosted nor silently lift the gate.
+    "LAST30DAYS_ALLOW_ENGINE_PLAN",
+    "LAST30DAYS_HOST_AGENT",
+    # Set per run by a wrapper (the MCP `research` tool) and read from the
+    # process environment only, so a .env line cannot drop the Jobs Digest
+    # from every run.
+    "LAST30DAYS_NO_JOBS_DIGEST",
+    # Same wrapper, same reason: a .env line cannot turn the patent lane off
+    # for every run.
+    "LAST30DAYS_NO_PATENT_DIGEST",
+    # Same wrapper, same reason: a .env line cannot drop the report checklist.
+    "LAST30DAYS_NO_REPORT_CHECKLIST",
+    # Same wrapper, same reason: a .env line cannot opt ambient tokens into xapi.
+    "LAST30DAYS_X_API_OPT_IN",
+    # Same wrapper: the MCP server passes its build version for the report
+    # badge, read from the process environment only.
+    "LAST30DAYS_VERSION",
+    # Optional Rust accelerator controls are read from the process environment
+    # only so a .env file cannot redirect the executed binary or worker policy.
+    "LAST30DAYS_ENGINE",
+    "LAST30DAYS_RUST_BIN",
+    "LAST30DAYS_RUST_TIMEOUT",
 }
 
 
@@ -49,6 +78,8 @@ def _documented_env_keys() -> set[str]:
     keys: set[str] = set()
     for path in DOC_PATHS:
         keys.update(CONFIG_ENV_KEY_RE.findall(path.read_text(encoding="utf-8")))
+    for text in contract_documents().values():
+        keys.update(CONFIG_ENV_KEY_RE.findall(text))
     return keys
 
 

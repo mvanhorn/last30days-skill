@@ -2,7 +2,28 @@
 
 from __future__ import annotations
 
-from . import dedupe, entity_extract, schema
+from . import cjk, dedupe, entity_extract, rust_accel, schema
+
+
+def _cluster_score(group: list[schema.Candidate]) -> float:
+    """Highest score among in-window members, falling back to all members when all are stale."""
+    if not group:
+        return 0.0
+    in_window = [c for c in group if not schema.candidate_out_of_window(c)]
+    return max(c.final_score for c in (in_window or group))
+
+
+def _cluster_out_of_window(
+    cluster: schema.Cluster,
+    candidate_by_id: dict[str, schema.Candidate],
+) -> bool:
+    """True when every known member of the cluster is out of the requested window."""
+    members = [
+        candidate_by_id[cid]
+        for cid in cluster.candidate_ids
+        if cid in candidate_by_id
+    ]
+    return bool(members) and all(schema.candidate_out_of_window(c) for c in members)
 
 
 def _cluster_sort_key(candidate: schema.Candidate) -> tuple:
@@ -81,14 +102,61 @@ def cluster_candidates(
             )
         return clusters
 
+    mode = rust_accel.engine_mode()
+    if (mode == "rust" and candidates) or (mode == "auto" and len(candidates) >= 8):
+        jieba_active = cjk._jieba is not None
+        has_jieba_cjk = jieba_active and (
+            cjk.has_cjk(plan.raw_topic)
+            or any(cjk.has_cjk(_candidate_text(c)) for c in candidates)
+        )
+        if not has_jieba_cjk:
+            payload_candidates = [
+                {
+                    "candidate_id": c.candidate_id,
+                    "title": c.title,
+                    "snippet": c.snippet,
+                    "sources": sorted(schema.candidate_sources(c)),
+                    "final_score": float(c.final_score),
+                    "window_state": (
+                        "out_of_window" if schema.candidate_out_of_window(c) else "in_window"
+                    ),
+                }
+                for c in candidates
+            ]
+            payload_plan = {
+                "intent": plan.intent,
+                "cluster_mode": plan.cluster_mode,
+                "raw_topic": plan.raw_topic,
+            }
+            rust_clusters = rust_accel.cluster_candidates(payload_candidates, payload_plan)
+            if rust_clusters is not None:
+                candidate_by_id = {c.candidate_id: c for c in candidates}
+                result_clusters: list[schema.Cluster] = []
+                for rc in rust_clusters:
+                    cluster_id = rc["cluster_id"]
+                    for cid in rc["candidate_ids"]:
+                        cand = candidate_by_id.get(cid)
+                        if cand is not None:
+                            cand.cluster_id = cluster_id
+                    result_clusters.append(
+                        schema.Cluster(
+                            cluster_id=cluster_id,
+                            title=rc["title"],
+                            candidate_ids=list(rc["candidate_ids"]),
+                            representative_ids=list(rc["representative_ids"]),
+                            sources=list(rc["sources"]),
+                            score=float(rc["score"]),
+                            uncertainty=rc.get("uncertainty"),
+                        )
+                    )
+                return result_clusters
+
     text_cache: dict[str, dedupe._PreparedText] = {
         c.candidate_id: dedupe._PreparedText(_candidate_text(c))
         for c in candidates
     }
 
     groups: list[list[schema.Candidate]] = []
-    # Lower threshold for breaking_news: related articles share fewer exact
-    # words but cover the same event.
     threshold = 0.42 if plan.intent == "breaking_news" else 0.48
     for candidate in candidates:
         assigned = False
@@ -117,26 +185,35 @@ def cluster_candidates(
                 candidate_ids=[candidate.candidate_id for candidate in group],
                 representative_ids=representatives,
                 sources=sorted({source for candidate in group for source in schema.candidate_sources(candidate)}),
-                score=max(candidate.final_score for candidate in group),
+                score=_cluster_score(group),
                 uncertainty=_cluster_uncertainty(group),
             )
         )
 
-    # Second pass: merge small clusters that share entities across sources.
     clusters = _merge_entity_clusters(
         clusters,
         candidates,
-        min_shared_entities=2 if "discover-mode" in plan.notes else 1,
+        min_shared_entities=2,
+        topic_entities=entity_extract.extract_text_entities(plan.raw_topic),
     )
 
-    return sorted(clusters, key=lambda cluster: cluster.score, reverse=True)
+    candidate_by_id = {c.candidate_id: c for c in candidates}
+    return sorted(
+        clusters,
+        key=lambda cluster: (
+            1 if _cluster_out_of_window(cluster, candidate_by_id) else 0,
+            -cluster.score,
+        ),
+    )
 
 
 def _merge_entity_clusters(
     clusters: list[schema.Cluster],
     all_candidates: list[schema.Candidate],
     *,
-    min_shared_entities: int = 1,
+    min_shared_entities: int = 2,
+    topic_entities: set[str] | frozenset[str] = frozenset(),
+    max_cluster_size: int = 3,
 ) -> list[schema.Cluster]:
     """Merge small clusters that cover the same story across different sources.
 
@@ -151,7 +228,6 @@ def _merge_entity_clusters(
 
     candidate_map = {c.candidate_id: c for c in all_candidates}
 
-    # Build entity sets per cluster
     cluster_entities: list[set[str]] = []
     for cl in clusters:
         entities: set[str] = set()
@@ -161,48 +237,51 @@ def _merge_entity_clusters(
                 entities |= entity_extract.extract_text_entities(_candidate_text(cand))
         cluster_entities.append(entities)
 
-    # Only merge clusters with <= 3 items (don't merge already-large clusters)
-    merged_into: dict[int, int] = {}  # index -> merge target index
+    merged_into: dict[int, int] = {}
+    cluster_sizes = [len(cl.candidate_ids) for cl in clusters]
     for i in range(len(clusters)):
-        if i in merged_into or len(clusters[i].candidate_ids) > 3:
+        if i in merged_into or cluster_sizes[i] >= max_cluster_size:
             continue
+        sources_i = set(clusters[i].sources)
         for j in range(i + 1, len(clusters)):
-            if j in merged_into or len(clusters[j].candidate_ids) > 3:
+            if j in merged_into or cluster_sizes[i] + cluster_sizes[j] > max_cluster_size:
                 continue
-            # Require different sources to merge (same-source should already be grouped)
-            sources_i = set(clusters[i].sources)
             sources_j = set(clusters[j].sources)
             if sources_i == sources_j and len(sources_i) == 1:
                 continue
-            # Prevent Polymarket clusters from merging with non-Polymarket
-            # clusters. Prediction markets about "Sam Altman equity" should not
-            # merge into a news cluster about "Sam Altman rivalry" just because
-            # both mention the same entity.
             poly_i = "polymarket" in sources_i
             poly_j = "polymarket" in sources_j
             if poly_i != poly_j:
                 continue
 
             shared_entities = cluster_entities[i] & cluster_entities[j]
+            if len(shared_entities) < min_shared_entities:
+                continue
+            if topic_entities:
+                non_topic_i = cluster_entities[i] - topic_entities
+                non_topic_j = cluster_entities[j] - topic_entities
+                if (non_topic_i or non_topic_j) and not (shared_entities - topic_entities):
+                    continue
             overlap = entity_extract.entity_overlap(cluster_entities[i], cluster_entities[j])
-            if len(shared_entities) >= min_shared_entities and overlap >= 0.45:
+            if overlap >= 0.45:
                 merged_into[j] = i
+                cluster_sizes[i] += cluster_sizes[j]
+                sources_i |= sources_j
+                if cluster_sizes[i] >= max_cluster_size:
+                    break
 
     if not merged_into:
         return clusters
 
-    # Build merged cluster list
     result: list[schema.Cluster] = []
     for i, cl in enumerate(clusters):
         if i in merged_into:
             continue
-        # Collect all clusters merged into this one
         merge_sources = [i] + [j for j, target in merged_into.items() if target == i]
         if len(merge_sources) == 1:
             result.append(cl)
             continue
 
-        # Combine candidates from all merged clusters
         combined_cids: list[str] = []
         combined_sources: set[str] = set()
         best_score = 0.0
@@ -211,9 +290,11 @@ def _merge_entity_clusters(
             combined_sources.update(clusters[idx].sources)
             best_score = max(best_score, clusters[idx].score)
 
-        # Pick representatives from combined pool
         combined_candidates = [candidate_map[cid] for cid in combined_cids if cid in candidate_map]
         combined_candidates.sort(key=_cluster_sort_key)
+        ordered_cids = [c.candidate_id for c in combined_candidates]
+        known_cids = set(ordered_cids)
+        ordered_cids.extend(cid for cid in combined_cids if cid not in known_cids)
         merge_text_cache = {
             c.candidate_id: dedupe._PreparedText(_candidate_text(c))
             for c in combined_candidates
@@ -229,10 +310,10 @@ def _merge_entity_clusters(
         result.append(schema.Cluster(
             cluster_id=cluster_id,
             title=combined_candidates[0].title if combined_candidates else cl.title,
-            candidate_ids=combined_cids,
+            candidate_ids=ordered_cids,
             representative_ids=reps,
             sources=sorted(combined_sources),
-            score=best_score,
+            score=_cluster_score(combined_candidates) if combined_candidates else best_score,
             uncertainty=_cluster_uncertainty(combined_candidates),
         ))
 
@@ -240,9 +321,11 @@ def _merge_entity_clusters(
 
 
 def _cluster_uncertainty(group: list[schema.Candidate]) -> str | None:
+    if not group:
+        return "thin-evidence"
     sources = {source for candidate in group for source in schema.candidate_sources(candidate)}
     if len(sources) == 1:
         return "single-source"
-    if max(candidate.final_score for candidate in group) < 55:
+    if _cluster_score(group) < 55:
         return "thin-evidence"
     return None

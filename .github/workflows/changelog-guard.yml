@@ -12,6 +12,12 @@ on:
 
 permissions: {}
 
+# Only pull_request events trigger this workflow, so a newer push or label
+# change on the same PR supersedes the older check run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   guard:
     runs-on: ubuntu-latest
@@ -29,11 +35,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           set -euo pipefail
+
+          # Compare files and versions from the same merge base, even when the
+          # event's base SHA predates a release merged into the PR branch.
+          # fetch-depth: 0 populates refs/remotes/origin without another fetch.
+          BASE_REMOTE_REF="refs/remotes/origin/${BASE_REF}"
+          if ! git rev-parse --verify --quiet "${BASE_REMOTE_REF}" >/dev/null; then
+            echo "::error::Cannot resolve ${BASE_REMOTE_REF}. Checkout must use fetch-depth: 0."
+            exit 1
+          fi
+          BASE_SHA="$(git merge-base "${BASE_REMOTE_REF}" "${HEAD_SHA}")"
+          echo "Base ${BASE_SHA} (merge-base with origin/${BASE_REF})"
 
           LABELS="$(gh api "repos/${{ github.repository }}/issues/${PR_NUMBER}/labels" --jq '.[].name')"
           IS_RELEASE=0
@@ -67,18 +84,6 @@ jobs:
           fi
 
           if [ "${changed_changelog}" -eq 1 ]; then
-            # One-time towncrier adoption: replacing ## [Unreleased] with the
-            # start marker / notice is allowed. Adding release-note bullets
-            # (+### sections) is not.
-            cl_diff="$(git diff "${BASE_SHA}...${HEAD_SHA}" -- CHANGELOG.md || true)"
-            if printf '%s\n' "${cl_diff}" | grep -q 'towncrier release notes start' \
-              && ! printf '%s\n' "${cl_diff}" | grep -qE '^\+### '; then
-              echo "Allowing towncrier bootstrap CHANGELOG.md header change."
-              changed_changelog=0
-            fi
-          fi
-
-          if [ "${changed_changelog}" -eq 1 ]; then
             echo "::error::Do not edit CHANGELOG.md in feature PRs."
             echo "Add changelog.d/<n>.<type>.md instead (see changelog.d/README.md)."
             echo "Release PRs created via Actions → Prepare release use the 'release' label."
@@ -97,18 +102,7 @@ jobs:
               | python3 .github/scripts/read_manifest_version.py "${path}"
           }
 
-          VERSION_PATHS=(
-            pyproject.toml
-            uv.lock
-            skills/last30days/SKILL.md
-            .claude-plugin/plugin.json
-            .claude-plugin/marketplace.json
-            .codex-plugin/plugin.json
-            .grok-plugin/plugin.json
-            .grok-plugin/marketplace.json
-            gemini-extension.json
-            mcp/manifest.json
-          )
+          mapfile -t VERSION_PATHS < <(python3 .github/scripts/read_manifest_version.py --list-paths)
 
           bumps=()
           for path in "${VERSION_PATHS[@]}"; do
@@ -148,7 +142,7 @@ jobs:
           touches_engine=0
           for path in "${CHANGED[@]}"; do
             case "${path}" in
-              skills/last30days/scripts/*|skills/last30days/SKILL.md|mcp/*)
+              skills/last30days/scripts/*|skills/last30days/SKILL.md|skills/last30days/references/*|mcp/*|rust/*|scripts/build_skill.py)
                 touches_engine=1
                 ;;
             esac

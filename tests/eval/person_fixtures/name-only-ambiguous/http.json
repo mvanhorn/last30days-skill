@@ -1,0 +1,17 @@
+{
+  "format": "person-fixture/v1",
+  "treg": {
+    "people_name": [
+      {
+        "profile_url": "https://www.linkedin.com/in/cyrus-pembrook-tax",
+        "name": "Cyrus Pembrook",
+        "headline": "Tax attorney at Ledger and Vale"
+      },
+      {
+        "profile_url": "https://www.linkedin.com/in/cyrus-pembrook-cook",
+        "name": "Cyrus Pembrook",
+        "headline": "Line cook at Fennel House"
+      }
+    ]
+  }
+}

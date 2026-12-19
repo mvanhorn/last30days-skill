@@ -1,6 +1,6 @@
 """Auto-resolve subreddits, X handles, and current events context for a topic.
 
-Uses web search (Brave/Exa/Serper) to discover relevant communities and context
+Uses web search (Brave/Exa/Serper/Parallel) to discover relevant communities and context
 before the planner runs. This is the engine-side equivalent of SKILL.md Steps
 0.55/0.75 which use Claude Code's WebSearch tool.
 """
@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import date
+from html.parser import HTMLParser
 from typing import Optional
+from urllib.parse import urlsplit
 
-from . import categories, dates, grounding, log
+from . import categories, dates, env, grounding, http, log, public_host
 
 MAX_SUBS = 10
 
@@ -69,25 +71,63 @@ def _merge_category_peers(topic: str, subreddits: list[str]) -> tuple[list[str],
 
 
 def _has_backend(config: dict) -> bool:
-    """Check if any web search backend is available."""
-    return bool(
-        config.get("BRAVE_API_KEY")
-        or config.get("EXA_API_KEY")
-        or config.get("SERPER_API_KEY")
-        or config.get("PARALLEL_API_KEY")
-        or config.get("OPENROUTER_API_KEY")
-        or config.get("PERPLEXITY_API_KEY")
-    )
+    """Require a configured search API; the keyless floor is not peer discovery."""
+    selected = env.web_backend(config)
+    if selected == "none":
+        return False
+    if selected != "auto":
+        return True
+    return grounding.configured_backend(config) is not None
+
+
+_PROSE_SEG_END = r"(?=[/?#\s)\]\"'\u2019\u201d`,;:!]|$|\.(?=$|[\s)\]\"'\u2019\u201d`,;:!?]))"
+
+_REDDIT_URL_SUBREDDIT_RE = re.compile(
+    r"^(?:https?://)?(?:[A-Za-z0-9-]+\.)*reddit\.com/r/([A-Za-z0-9_]{2,21})(?=[/?#]|$)",
+    re.IGNORECASE,
+)
+_TEXT_SUBREDDIT_RE = re.compile(
+    r"(?:(?i:(?<![A-Za-z0-9./-])(?:https?://)?(?:[a-z0-9-]+\.)*reddit\.com/r/)"
+    rf"|(?:^|(?<=[\s(\[\"'`\u2018\u201c,]))/?r/)([A-Za-z0-9_]{{2,21}}){_PROSE_SEG_END}"
+)
+_X_MENTION_RE = re.compile(
+    rf"(?<![A-Za-z0-9_.+-])@([A-Za-z0-9_]{{1,15}}){_PROSE_SEG_END}"
+)
+_X_URL_HANDLE_RE = re.compile(
+    r"^(?:https?://)?(?:www\.|mobile\.)?(?:twitter|x)\.com/([A-Za-z0-9_]{1,15})(?:/|$|\?|#)",
+    re.IGNORECASE,
+)
+_GITHUB_URL_USER_RE = re.compile(
+    r"^(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9_-]{1,39})(?:/|$|\?|#)",
+    re.IGNORECASE,
+)
+_GITHUB_TEXT_USER_RE = re.compile(
+    rf"(?<![A-Za-z0-9./-])(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9_-]{{1,39}}){_PROSE_SEG_END}",
+    re.IGNORECASE,
+)
+_GITHUB_URL_REPO_RE = re.compile(
+    r"^(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9_-]{1,39}/[A-Za-z0-9_.-]*[A-Za-z0-9_-])(?:/|$|\?|#)",
+    re.IGNORECASE,
+)
+_GITHUB_TEXT_REPO_RE = re.compile(
+    rf"(?<![A-Za-z0-9./-])(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9_-]{{1,39}}/[A-Za-z0-9_.-]*[A-Za-z0-9_-]){_PROSE_SEG_END}",
+    re.IGNORECASE,
+)
 
 
 def _extract_subreddits(items: list[dict]) -> list[str]:
-    """Parse subreddit names from search result titles and snippets."""
-    pattern = re.compile(r"r/([A-Za-z0-9_]{2,21})")
+    """Parse subreddit names from search result titles, snippets, and Reddit URLs."""
     seen: set[str] = set()
     results: list[str] = []
     for item in items:
-        text = f"{item.get('title', '')} {item.get('snippet', '')} {item.get('url', '')}"
-        for match in pattern.findall(text):
+        text = f"{item.get('title') or ''} {item.get('snippet') or ''}"
+        url = str(item.get("url") or "").strip()
+        for match in _TEXT_SUBREDDIT_RE.findall(text):
+            lower = match.lower()
+            if lower not in seen:
+                seen.add(lower)
+                results.append(match)
+        for match in _REDDIT_URL_SUBREDDIT_RE.findall(url):
             lower = match.lower()
             if lower not in seen:
                 seen.add(lower)
@@ -97,20 +137,16 @@ def _extract_subreddits(items: list[dict]) -> list[str]:
 
 def _extract_x_handle(items: list[dict]) -> str:
     """Extract the most likely X/Twitter handle from search results."""
-    pattern = re.compile(r"@([A-Za-z0-9_]{1,15})")
-    url_pattern = re.compile(r"(?:twitter\.com|x\.com)/([A-Za-z0-9_]{1,15})(?:/|$|\?)")
     counts: dict[str, int] = {}
     for item in items:
-        text = f"{item.get('title', '')} {item.get('snippet', '')}"
-        url = item.get("url", "")
-        for match in pattern.findall(text):
+        text = f"{item.get('title') or ''} {item.get('snippet') or ''}"
+        url = str(item.get("url") or "").strip()
+        for match in _X_MENTION_RE.findall(text):
             lower = match.lower()
             counts[lower] = counts.get(lower, 0) + 1
-        for match in url_pattern.findall(url):
+        for match in _X_URL_HANDLE_RE.findall(url):
             lower = match.lower()
-            # URL matches are stronger signals
             counts[lower] = counts.get(lower, 0) + 3
-    # Filter out generic handles
     skip = {"twitter", "x", "search", "hashtag", "intent", "share", "i", "home", "explore", "settings"}
     counts = {k: v for k, v in counts.items() if k not in skip}
     if not counts:
@@ -120,27 +156,22 @@ def _extract_x_handle(items: list[dict]) -> str:
 
 def _extract_github_user(items: list[dict]) -> str:
     """Extract GitHub username from search results."""
-    url_pattern = re.compile(r"github\.com/([A-Za-z0-9_-]{1,39})(?:/|$|\?)")
     counts: dict[str, int] = {}
     for item in items:
-        url = item.get("url", "")
-        text = f"{item.get('title', '')} {item.get('snippet', '')}"
-        for match in url_pattern.findall(url):
+        url = str(item.get("url") or "").strip()
+        text = f"{item.get('title') or ''} {item.get('snippet') or ''}"
+        for match in _GITHUB_URL_USER_RE.findall(url):
             lower = match.lower()
             counts[lower] = counts.get(lower, 0) + 3
-        for match in url_pattern.findall(text):
+        for match in _GITHUB_TEXT_USER_RE.findall(text):
             lower = match.lower()
             counts[lower] = counts.get(lower, 0) + 1
-    # Filter out org/repo-like names and generic pages
-    skip = {"topics", "explore", "settings", "orgs", "search", "features", "about", "pricing", "enterprise"}
-    counts = {k: v for k, v in counts.items() if k not in skip}
+    counts = {k: v for k, v in counts.items() if k not in _GITHUB_NON_OWNERS}
     if not counts:
         return ""
     return max(counts, key=counts.get)
 
 
-# Hosts that can never be a brand's own site; their presence in results is
-# platform noise, not an official-domain signal.
 _PLATFORM_HOSTS = {
     "reddit.com", "x.com", "twitter.com", "github.com", "youtube.com",
     "facebook.com", "instagram.com", "tiktok.com", "linkedin.com",
@@ -149,6 +180,62 @@ _PLATFORM_HOSTS = {
     "threads.com", "pinterest.com", "glassdoor.com", "indeed.com",
     "news.ycombinator.com", "substack.com", "amazon.com", "ebay.com",
 }
+
+
+_RESERVED_HOST_SUFFIXES = frozenset({"localhost", "local", "internal", "localdomain", "arpa"})
+_VALID_DOMAIN_RE = re.compile(
+    r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+"
+)
+_VALID_TLD_RE = re.compile(r"[a-z]{2,63}|xn--[a-z0-9-]{2,59}")
+_URL_TOKEN_RE = re.compile(r"https?://[^\s\"'<>)\]]+", re.IGNORECASE)
+
+
+def _public_site_host(site: str) -> str:
+    """Return a validated public DNS hostname from a domain or http(s) URL, or ''."""
+    if not isinstance(site, str):
+        return ""
+    text = site.strip()
+    if not text or "\\" in text or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in text):
+        return ""
+    if "://" in text:
+        candidate = text
+    else:
+        if text.startswith("//"):
+            return ""
+        candidate = f"https://{text}"
+    try:
+        parsed = urlsplit(candidate)
+        port = parsed.port
+    except ValueError:
+        return ""
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        return ""
+    if parsed.username is not None or parsed.password is not None:
+        return ""
+    if not parsed.netloc.isascii() or "%" in parsed.netloc:
+        return ""
+    if port is not None and not (
+        (scheme == "https" and port == 443) or (scheme == "http" and port == 80)
+    ):
+        return ""
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host or not _VALID_DOMAIN_RE.fullmatch(host):
+        return ""
+    if public_host._parse_ip_literal(host) is not None:
+        return ""
+    labels = host.split(".")
+    if host == "localhost" or labels[-1] in _RESERVED_HOST_SUFFIXES:
+        return ""
+    if not _VALID_TLD_RE.fullmatch(labels[-1]):
+        return ""
+    if not public_host.is_public_address_syntax(f"https://{host}/"):
+        return ""
+    return host
+
+
+def _official_site_redirect_guard(target: str) -> bool:
+    return bool(public_host.is_public_address_syntax(target) and _public_site_host(target))
 
 
 def _extract_official_domain(topic: str, items: list[dict]) -> str:
@@ -163,42 +250,196 @@ def _extract_official_domain(topic: str, items: list[dict]) -> str:
     want = re.sub(r"[^a-z0-9]", "", topic.lower())
     if not want:
         return ""
-    host_pattern = re.compile(r"https?://([A-Za-z0-9.-]+)")
     for item in items:
         for source in [item.get("url", ""), f"{item.get('title', '')} {item.get('snippet', '')}"]:
-            for host in host_pattern.findall(source):
-                host = host.lower().strip(".")
+            for raw_url in _URL_TOKEN_RE.findall(source or ""):
+                host = _public_site_host(raw_url.rstrip(".,;:!?"))
+                if not host:
+                    continue
                 bare = host.removeprefix("www.")
                 if any(bare == p or bare.endswith("." + p) for p in _PLATFORM_HOSTS):
                     continue
                 labels = bare.split(".")
                 if len(labels) < 2:
                     continue
-                registrable = labels[-2] if labels[-2] not in ("co", "com") or len(labels) < 3 else labels[-3]
+                is_ccsld = labels[-2] in ("co", "com") and len(labels[-1]) == 2 and len(labels) >= 3
+                registrable = labels[-3] if is_ccsld else labels[-2]
                 if re.sub(r"[^a-z0-9]", "", registrable) == want:
                     return bare
     return ""
 
 
+_X_PROFILE_LINK = re.compile(
+    r"^(?:https?:)?//(?:www\.|mobile\.)?(?:x|twitter)\.com/([A-Za-z0-9_]{1,15})/?(?:[?#].*)?$",
+    re.IGNORECASE,
+)
+_GITHUB_OWNER_LINK = re.compile(
+    r"^(?:https?:)?//(?:www\.)?github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))(?:[/?#].*)?$",
+    re.IGNORECASE,
+)
+_X_NON_ACCOUNTS = {
+    "twitter", "x", "search", "hashtag", "intent", "share", "i", "home",
+    "explore", "settings", "login", "signup", "tos", "privacy", "messages",
+    "notifications", "compose",
+}
+_GITHUB_NON_OWNERS = {
+    "topics", "explore", "settings", "orgs", "search", "features", "about",
+    "pricing", "enterprise", "login", "join", "sponsors", "marketplace",
+    "apps", "collections", "trending", "site", "security", "customer-stories", "notifications",
+}
+
+
+def _official_site_url(site: str) -> str:
+    """Normalize a domain or URL to the site's homepage URL, or ""."""
+    host = _public_site_host(site)
+    return f"https://{host}/" if host else ""
+
+
+_CHROME_TAGS = frozenset({"header", "footer", "nav"})
+_MAX_OFFICIAL_SITE_HTML_BYTES = 1 * 1024 * 1024
+
+
+class _SocialLinkParser(HTMLParser):
+    """Single-pass O(N) HTML link extractor tracking header/footer/nav depth."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._chrome_depths = {tag: 0 for tag in _CHROME_TAGS}
+        self._chrome_active = 0
+        self.hrefs: list[tuple[str, bool]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, Optional[str]]]) -> None:
+        tag_lower = tag.lower()
+        if tag_lower in _CHROME_TAGS:
+            self._chrome_depths[tag_lower] += 1
+            self._chrome_active += 1
+        in_chrome = self._chrome_active > 0
+        for name, value in attrs:
+            if name.lower() == "href" and value:
+                href = value.strip()
+                if href:
+                    self.hrefs.append((href, in_chrome))
+
+    def handle_endtag(self, tag: str) -> None:
+        tag_lower = tag.lower()
+        if tag_lower in _CHROME_TAGS and self._chrome_depths[tag_lower] > 0:
+            self._chrome_depths[tag_lower] -= 1
+            self._chrome_active -= 1
+
+
+def _extract_homepage_hrefs(html_text: str) -> list[tuple[str, bool]]:
+    """Extract (href, in_chrome) pairs from homepage HTML in a single linear pass."""
+    if not html_text:
+        return []
+    parser = _SocialLinkParser()
+    parser.feed(html_text[:_MAX_OFFICIAL_SITE_HTML_BYTES])
+    parser.close()
+    return parser.hrefs
+
+
+def _site_label(url: str) -> str:
+    """The registrable label of a homepage URL: https://www.typesafe.ai/ -> typesafe."""
+    labels = url.split("://", 1)[-1].strip("/").split(":")[0].split(".")
+    labels = [label for label in labels if label not in {"www", "m"}]
+    return re.sub(r"[^a-z0-9]", "", labels[0].lower()) if labels else ""
+
+
+def _own_account(links: list[tuple[str, bool]], site_label: str) -> str:
+    """The site's own account among its profile links, or "" when ambiguous.
+
+    A homepage also links customers, testimonials, and dependencies, so
+    link counts and page order cannot tell the site's account from someone
+    else's. Accept an account only when it is the sole one linked, the sole
+    one in the page's header/footer/nav, or the sole one named after the site.
+    """
+    spelling: dict[str, str] = {}
+    for name, _ in links:
+        spelling.setdefault(name.lower(), name)
+    distinct = list(spelling.values())
+    if len(distinct) <= 1:
+        return distinct[0] if distinct else ""
+    chrome = list(dict.fromkeys(spelling[name.lower()] for name, in_chrome in links if in_chrome))
+    if len(chrome) == 1:
+        return chrome[0]
+    named = [
+        name for name in (chrome or distinct)
+        if site_label and len(site_label) >= 3
+        and site_label in re.sub(r"[^a-z0-9]", "", name.lower())
+    ]
+    return named[0] if len(named) == 1 else ""
+
+
+def official_site_socials(site: str, *, timeout: int = 10) -> dict[str, str]:
+    """Read a brand's own X and GitHub accounts from its homepage links.
+
+    A company's homepage links its own accounts (usually in the header or
+    footer), so this is the most reliable first-party source for the handle,
+    and it needs no search key. Only ``href`` targets count: a handle quoted
+    in page copy may be anyone's. Returns ``{"x_handle": ..., "github_user":
+    ...}`` with "" for any account the page does not link, and both empty
+    when the page cannot be fetched.
+    """
+    result = {"x_handle": "", "github_user": ""}
+    url = _official_site_url(site)
+    if not url or not public_host.is_public_address_syntax(url):
+        return result
+    try:
+        html, url = http.text_on_either_host_form(
+            lambda page: http.get_text(
+                page,
+                timeout=timeout,
+                retries=1,
+                accept="text/html",
+                public_only=True,
+                redirect_guard=_official_site_redirect_guard,
+                max_bytes=_MAX_OFFICIAL_SITE_HTML_BYTES,
+                decode_errors="replace",
+            ),
+            url,
+        )
+    except (UnicodeDecodeError, ValueError) as exc:
+        _log(f"Official site {url} could not be fetched: {exc}")
+        return result
+    if not html:
+        _log(f"Official site {url} could not be fetched")
+        return result
+    x_links: list[tuple[str, bool]] = []
+    github_links: list[tuple[str, bool]] = []
+    for href, in_chrome in _extract_homepage_hrefs(html):
+        x_match = _X_PROFILE_LINK.match(href)
+        if x_match and x_match.group(1).lower() not in _X_NON_ACCOUNTS:
+            x_links.append((x_match.group(1), in_chrome))
+            continue
+        gh_match = _GITHUB_OWNER_LINK.match(href)
+        if gh_match and gh_match.group(1).lower() not in _GITHUB_NON_OWNERS:
+            github_links.append((gh_match.group(1), in_chrome))
+    label = _site_label(url)
+    result["x_handle"] = _own_account(x_links, label)
+    result["github_user"] = _own_account(github_links, label)
+    _log(
+        f"Official site {url}: x_handle={result['x_handle']!r}, "
+        f"github_user={result['github_user']!r}"
+    )
+    return result
+
+
 def _extract_github_repos(items: list[dict]) -> list[str]:
     """Extract owner/repo strings from search results."""
-    repo_pattern = re.compile(r"github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)")
-    skip_owners = {"topics", "explore", "settings", "orgs", "search", "features", "about", "pricing", "enterprise"}
     seen: set[str] = set()
     repos: list[str] = []
     for item in items:
-        url = item.get("url", "")
-        text = f"{item.get('title', '')} {item.get('snippet', '')}"
-        for source in [url, text]:
-            for match in repo_pattern.findall(source):
+        url = str(item.get("url") or "").strip()
+        text = f"{item.get('title') or ''} {item.get('snippet') or ''}"
+        for pattern, source in ((_GITHUB_URL_REPO_RE, url), (_GITHUB_TEXT_REPO_RE, text)):
+            for match in pattern.findall(source):
                 owner = match.split("/")[0].lower()
-                if owner in skip_owners:
+                if owner in _GITHUB_NON_OWNERS:
                     continue
                 lower = match.lower()
                 if lower not in seen:
                     seen.add(lower)
                     repos.append(match)
-    return repos[:5]  # cap at 5 repos
+    return repos[:5]
 
 
 _INTEGRATION_SUFFIX_KEYWORDS: dict[str, set[str]] = {
@@ -297,19 +538,28 @@ def _build_context_summary(items: list[dict]) -> str:
             snippets.append(snippet)
     if not snippets:
         return ""
-    # Take the first two meaningful snippets and truncate to keep it concise
     combined = " ".join(snippets[:2])
     if len(combined) > 300:
         combined = combined[:297] + "..."
     return combined
 
 
-def auto_resolve(topic: str, config: dict) -> dict:
-    """Discover subreddits, X handles, and current events context for a topic.
+def _in_historical_window(item: dict, date_range: tuple[str, str]) -> bool:
+    """Accept a dated result or an undated result bounded on both ends by its provider."""
+    published = grounding._normalize_date(item.get("date"))
+    if published is not None:
+        return grounding._in_date_range(published, date_range)
+    metadata = item.get("metadata")
+    return isinstance(metadata, dict) and metadata.get("date_window_basis") == "server_bounds"
+
+
+def auto_resolve(topic: str, config: dict, *, date_range: tuple[str, str] | None = None) -> dict:
+    """Discover subreddits, X handles, and news context for a topic's research window.
 
     Args:
         topic: The research topic.
-        config: Dict with API keys (BRAVE_API_KEY, EXA_API_KEY, SERPER_API_KEY).
+        config: Dict with a Brave, Exa, Serper, or Parallel API key.
+        date_range: Inclusive research dates. Defaults to the last 30 days.
 
     Returns:
         Dict with keys: subreddits, x_handle, github_user, github_repos,
@@ -331,15 +581,17 @@ def auto_resolve(topic: str, config: dict) -> dict:
         _log("No web search backend available, skipping resolve")
         return empty
 
-    from_date, to_date = dates.get_date_range(30)
-    date_range = (from_date, to_date)
-    now = datetime.now(timezone.utc)
-    current_month = now.strftime("%B")
-    current_year = now.strftime("%Y")
+    if date_range is None:
+        date_range = dates.get_date_range(30)
+    start, end = date_range
+    historical = dates.historical_cutoff(end)
+    news_query = f"{topic} news"
+    if start[:7] == end[:7]:
+        news_query += f" {date.fromisoformat(end):%B %Y}"
 
     queries = {
         "subreddit": f"{topic} subreddit reddit",
-        "news": f"{topic} news {current_month} {current_year}",
+        "news": news_query,
         "x_handle": f"{topic} X twitter handle",
         "github": f"{topic} github profile site:github.com",
     }
@@ -349,6 +601,8 @@ def auto_resolve(topic: str, config: dict) -> dict:
 
     def _search(label: str, query: str) -> tuple[str, list[dict]]:
         items, _artifact = grounding.web_search(query, date_range, config)
+        if historical:
+            items = [item for item in items if _in_historical_window(item, date_range)]
         return label, items
 
     with ThreadPoolExecutor(max_workers=3) as executor:
@@ -371,9 +625,6 @@ def auto_resolve(topic: str, config: dict) -> dict:
     github_user = _extract_github_user(results.get("github", []))
     github_repos = canonicalize_github_repos(topic, _extract_github_repos(results.get("github", [])))
     context = _build_context_summary(results.get("news", []))
-    # Official-site domain doubles as the Trustpilot targeting hint (review
-    # pages are keyed by domain). Scan news first (official sites surface in
-    # coverage), then the handle query's profile-adjacent results.
     trustpilot_domain = _extract_official_domain(
         topic, (results.get("news") or []) + (results.get("x_handle") or [])
     )

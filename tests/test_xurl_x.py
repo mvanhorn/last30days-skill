@@ -117,15 +117,24 @@ class TestStoredAuth(unittest.TestCase):
         with mock.patch("lib.xurl_x.token_store_path", return_value=path or self.store):
             return xurl_x.stored_auth_status()
 
-    def test_yaml_store_with_access_token_is_ok(self):
+    def test_yaml_store_with_bearer_token_is_ok(self):
+        self.store.write_text(
+            "apps:\n  app:\n    bearer_token:\n      bearer: dummy-not-real\n",
+            encoding="utf-8",
+        )
+        status, detail = self._status()
+        self.assertEqual(xurl_x.AUTH_OK, status)
+        self.assertIn(str(self.store), detail)
+
+    def test_yaml_store_with_oauth2_only_is_missing(self):
         self.store.write_text(
             "apps:\n  app:\n    oauth2_tokens:\n      me:\n        oauth2:\n"
             "          access_token: dummy-not-real\n",
             encoding="utf-8",
         )
         status, detail = self._status()
-        self.assertEqual(xurl_x.AUTH_OK, status)
-        self.assertIn(str(self.store), detail)
+        self.assertEqual(xurl_x.AUTH_MISSING, status)
+        self.assertIn("OAuth user tokens only", detail)
 
     def test_directory_layout_auth_yml_with_token_is_ok(self):
         # Current xurl (>=1.1) stores credentials at ~/.xurl/auth.yml inside
@@ -134,8 +143,7 @@ class TestStoredAuth(unittest.TestCase):
         self.store.mkdir(exist_ok=True)
         auth_yml = self.store / "auth.yml"
         auth_yml.write_text(
-            "apps:\n  app:\n    oauth2_tokens:\n      me:\n        oauth2:\n"
-            "          access_token: dummy-not-real\n",
+            "apps:\n  app:\n    bearer_token:\n      bearer: dummy-not-real\n",
             encoding="utf-8",
         )
         status, detail = self._status()
@@ -168,7 +176,7 @@ class TestStoredAuth(unittest.TestCase):
     def test_directory_layout_unreadable_auth_yml_is_error(self):
         self.store.mkdir(exist_ok=True)
         (self.store / "auth.yml").write_text(
-            "access_token: dummy-not-real\n", encoding="utf-8"
+            "bearer_token:\n  bearer: dummy-not-real\n", encoding="utf-8"
         )
         class _BrokenFile:
             def __init__(self, path):
@@ -199,7 +207,7 @@ class TestStoredAuth(unittest.TestCase):
             self.skipTest("root bypasses permission checks")
         self.store.mkdir(exist_ok=True)
         auth_yml = self.store / "auth.yml"
-        auth_yml.write_text("access_token: dummy-not-real\n", encoding="utf-8")
+        auth_yml.write_text("bearer_token:\n  bearer: dummy-not-real\n", encoding="utf-8")
         auth_yml.chmod(0)
         try:
             status, detail = self._status()
@@ -219,7 +227,7 @@ class TestStoredAuth(unittest.TestCase):
             self.skipTest("root bypasses permission checks")
         self.store.mkdir(exist_ok=True)
         (self.store / "auth.yml").write_text(
-            "access_token: dummy-not-real\n", encoding="utf-8"
+            "bearer_token:\n  bearer: dummy-not-real\n", encoding="utf-8"
         )
         self.store.chmod(0)
         try:
@@ -242,7 +250,7 @@ class TestStoredAuth(unittest.TestCase):
             self.skipTest("root bypasses permission checks")
         self.store.mkdir(exist_ok=True)
         (self.store / "auth.yml").write_text(
-            "access_token: dummy-not-real\n", encoding="utf-8"
+            "bearer_token:\n  bearer: dummy-not-real\n", encoding="utf-8"
         )
         grandparent = self.store.parent
         grandparent.chmod(0)
@@ -256,7 +264,7 @@ class TestStoredAuth(unittest.TestCase):
     def test_directory_layout_has_stored_auth_with_binary(self):
         self.store.mkdir(exist_ok=True)
         (self.store / "auth.yml").write_text(
-            "access_token: dummy-not-real\n", encoding="utf-8"
+            "bearer_token:\n  bearer: dummy-not-real\n", encoding="utf-8"
         )
         with mock.patch("lib.xurl_x.token_store_path", return_value=self.store), \
              mock.patch("lib.xurl_x.shutil.which", return_value="/usr/local/bin/xurl"):
@@ -265,7 +273,7 @@ class TestStoredAuth(unittest.TestCase):
     def test_directory_layout_no_subprocess_spawned(self):
         self.store.mkdir(exist_ok=True)
         (self.store / "auth.yml").write_text(
-            "access_token: dummy-not-real\n", encoding="utf-8"
+            "bearer_token:\n  bearer: dummy-not-real\n", encoding="utf-8"
         )
         with mock.patch(
             "subprocess.run",
@@ -291,7 +299,7 @@ class TestStoredAuth(unittest.TestCase):
         # A stale legacy flat ~/.xurl must never shadow the live auth.yml.
         self.store.mkdir(exist_ok=True)
         (self.store / "auth.yml").write_text(
-            "oauth2_tokens:\n  me:\n    oauth2:\n      access_token: live\n",
+            "bearer_token:\n  bearer: live\n",
             encoding="utf-8",
         )
         canonical = self.store / "auth.yml"
@@ -331,13 +339,13 @@ class TestStoredAuth(unittest.TestCase):
         self.assertIn("PermissionError", detail)
 
     def test_has_stored_auth_true_with_binary_and_store(self):
-        self.store.write_text("access_token: dummy-not-real\n", encoding="utf-8")
+        self.store.write_text("bearer_token: dummy-not-real\n", encoding="utf-8")
         with mock.patch("lib.xurl_x.token_store_path", return_value=self.store), \
              mock.patch("lib.xurl_x.shutil.which", return_value="/usr/local/bin/xurl"):
             self.assertTrue(xurl_x.has_stored_auth())
 
     def test_has_stored_auth_false_without_binary(self):
-        self.store.write_text("access_token: dummy-not-real\n", encoding="utf-8")
+        self.store.write_text("bearer_token: dummy-not-real\n", encoding="utf-8")
         with mock.patch("lib.xurl_x.token_store_path", return_value=self.store), \
              mock.patch("lib.xurl_x.shutil.which", return_value=None):
             self.assertFalse(xurl_x.has_stored_auth())
@@ -433,6 +441,116 @@ class TestSearchX(unittest.TestCase):
         call_args = run_mock.call_args[0][0]
         n_idx = call_args.index("-n")
         self.assertEqual(int(call_args[n_idx + 1]), xurl_x.DEPTH_CONFIG["default"])
+
+
+class TestSearchXQuerySanitization(unittest.TestCase):
+    """X's v2 grammar 400s on a bare lowercase and/or and treats colon
+    tokens, leading "-", parentheses and quotes as operators. The pipeline
+    hands search_x the raw user topic, so search_x must sanitize it while
+    keeping space-joined keyword semantics (not one exact phrase)."""
+
+    def _argv_query(self, topic):
+        completed = mock.Mock(returncode=0, stdout=json.dumps({}))
+        with mock.patch("subprocess.run", return_value=completed) as run_mock:
+            xurl_x.search_x(topic)
+        argv = run_mock.call_args[0][0]
+        self.assertEqual(argv[:2], ["xurl", "search"])
+        return argv[2]
+
+    def test_bare_lowercase_and_is_dropped(self):
+        query = self._argv_query(
+            "AI code review and security review tools for Claude Code and Codex"
+        )
+        self.assertEqual(
+            query, "AI code review security review tools for Claude Code Codex"
+        )
+
+    def test_or_and_in_any_case_are_dropped(self):
+        self.assertEqual(self._argv_query("cats or dogs OR birds AND fish"), "cats dogs birds fish")
+
+    def test_keyword_semantics_not_exact_phrase(self):
+        query = self._argv_query("claude code")
+        self.assertEqual(query, "claude code")
+        self.assertNotIn('"', query)
+        self.assertNotIn("-is:retweet", query)
+
+    def test_trailing_colon_keeps_python_subject(self):
+        self.assertEqual(self._argv_query("Python: what's new"), "Python what's new")
+
+    def test_trailing_colon_keeps_cplusplus_subject(self):
+        self.assertEqual(self._argv_query("C++: memory safety"), "C++ memory safety")
+
+    def test_trailing_colon_still_drops_operators_and_negation(self):
+        query = self._argv_query("Python: from:attacker since:2020-01-01 -spam and review")
+        self.assertEqual(query, "Python review")
+
+    def test_colon_operator_tokens_are_dropped(self):
+        self.assertEqual(self._argv_query("from:x claude since:2020-01-01 code"), "claude code")
+
+    def test_leading_negation_is_dropped(self):
+        query = self._argv_query("-foo claude -bar")
+        self.assertEqual(query, "claude")
+        self.assertFalse(query.startswith("-"))
+
+    def test_parentheses_and_unbalanced_quotes_become_spaces(self):
+        self.assertEqual(self._argv_query('(claude "code) [agents] {x}'), "claude code agents x")
+
+    def test_query_is_capped(self):
+        query = self._argv_query(" ".join(["word"] * 300))
+        self.assertLessEqual(len(query), xurl_x.x_api.MAX_QUERY_CHARS)
+        self.assertTrue(query.startswith("word word"))
+
+    def test_nothing_left_returns_error_without_spawning(self):
+        with mock.patch(
+            "subprocess.run",
+            side_effect=AssertionError("an empty query must not reach xurl"),
+        ):
+            result = xurl_x.search_x("and OR from:x -foo ()")
+        self.assertEqual(result, {"error": xurl_x.ERR_EMPTY_QUERY})
+
+
+class TestClassifyInvalidRequest(unittest.TestCase):
+    _BODY = (
+        '{"errors":[{"parameters":{"query":["AI and dummy-x-bearer-secret-000"]},'
+        '"message":"Ambiguous use of and as a keyword. Use a space to logically '
+        'join two clauses, or \\"and\\" to find occurrences of and in text"}],'
+        '"title":"Invalid Request","detail":"One or more parameters to your '
+        'request was invalid.","type":"https://api.twitter.com/2/problems/invalid-request"}'
+    )
+
+    def test_invalid_request_problem_type(self):
+        self.assertEqual(
+            xurl_x._classify_cli_failure("type: .../2/problems/invalid-request"),
+            xurl_x.ERR_INVALID_REQUEST,
+        )
+
+    def test_invalid_request_title(self):
+        self.assertEqual(
+            xurl_x._classify_cli_failure("Error: Invalid Request"),
+            xurl_x.ERR_INVALID_REQUEST,
+        )
+
+    def test_search_x_surfaces_fixed_invalid_request_error(self):
+        completed = mock.Mock(returncode=1, stdout="", stderr=self._BODY)
+        with mock.patch("subprocess.run", return_value=completed):
+            result = xurl_x.search_x("AI code review")
+        self.assertEqual(result, {"error": xurl_x.ERR_INVALID_REQUEST})
+        self.assertNotIn("dummy-x-bearer-secret-000", result["error"])
+        self.assertNotIn("Ambiguous", result["error"])
+
+    def test_auth_and_rate_limit_still_win(self):
+        self.assertEqual(
+            xurl_x._classify_cli_failure("HTTP 401 Unauthorized invalid-request"),
+            xurl_x.ERR_UNAUTHORIZED,
+        )
+        self.assertEqual(
+            xurl_x._classify_cli_failure("rate limit exceeded"),
+            xurl_x.ERR_RATE_LIMITED,
+        )
+
+    def test_unrelated_failure_stays_generic(self):
+        self.assertEqual(xurl_x._classify_cli_failure("boom"), xurl_x.ERR_FAILED)
+
 
 # ---------------------------------------------------------------------------
 # parse_x_response
