@@ -306,7 +306,7 @@ _ENGAGEMENT_LOG_REFERENCE: dict[str, float] = {
 
 _NO_ENGAGEMENT_SCORE_SOURCES = frozenset({
     "jobs", "meta_ads", "grounding", "perplexity", "stocktwits", "telegram",
-    "arxiv", "techmeme", "news_rss", "dripstack", "corpus",
+    "arxiv", "techmeme", "news_rss", "dripstack", "trendshift", "corpus",
 })
 
 

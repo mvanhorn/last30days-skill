@@ -164,6 +164,11 @@ def test_rank_is_a_discovery_signal_not_ordinary_engagement():
 
     assert signals.engagement_raw(items[0]) is None
     assert signals.engagement_raw(items[1]) is None
+    assert "trendshift" in signals._NO_ENGAGEMENT_SCORE_SOURCES
+    assert "trendshift" not in signals._ENGAGEMENT_LOG_REFERENCE
+    for item in items:
+        assert signals.engagement_score(item) is None
+        assert pipeline.rerank.discovery_engagement_total(item) == 0
     assert (
         pipeline.rerank.discovery_signal_total(items[0])
         > pipeline.rerank.discovery_signal_total(items[1])
