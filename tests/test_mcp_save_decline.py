@@ -96,6 +96,23 @@ class McpSaveDeclineTests(unittest.TestCase):
         self.assertTrue((self.memory / "openai-raw.md").is_file())
         self.assert_research_persisted(self.memory / "research.db")
 
+    def test_mock_markdown_stays_out_of_live_library(self):
+        from lib import library, library_index
+
+        explicit = self.memory / "export.md"
+        self.run_research(str(self.memory), "--output", str(explicit))
+        self.assertTrue(explicit.exists())
+        self.assertFalse(library_index.saved_report_index_path(self.memory).exists())
+        (self.memory / "real.md").write_text("# Real\n\nIndependent evidence", encoding="utf-8")
+        entries, _ = library.scan_library(self.memory, self.tmp / "briefings")
+        self.assertEqual([entry.topic for entry in entries], ["Real"])
+        matches, synced = library_index.sync_and_search(
+            "OpenAI", memory_dir=self.memory, briefs_dir=self.tmp / "briefings",
+            db_path=self.tmp / "library.db", store_db_path=self.memory / "research.db",
+        )
+        self.assertEqual(synced.indexed, 1)
+        self.assertEqual(matches, [])
+
 
 if __name__ == "__main__":
     unittest.main()

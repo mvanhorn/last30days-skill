@@ -1,1 +1,1 @@
-Mock research now uses separate report caches and a separate findings database, so drills and cached exports cannot mix mock and live evidence.
+Mock research now uses separate caches and a separate findings database. Saved mock Markdown stays out of live library searches, drills, and cached exports.

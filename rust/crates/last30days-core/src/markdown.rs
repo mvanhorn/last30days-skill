@@ -1665,6 +1665,12 @@ pub fn scan_markdown_files_batch(requests: &[MarkdownFileRequest]) -> Vec<Markdo
                     };
                 }
             };
+            if content.starts_with("<!-- LAST30DAYS_MOCK_REPORT -->") {
+                return MarkdownScanOutcome::Skipped {
+                    path: req.path.clone(),
+                    reason: "mock report".to_owned(),
+                };
+            }
             match parse_markdown_meta(
                 &content,
                 &req.path,

@@ -354,6 +354,14 @@ def _ensure_output_directory(path: Path, *, private: bool) -> None:
         directory.chmod(0o700)
 
 
+def _saved_content(content: str, emit: str, mock: bool) -> str:
+    if mock and emit not in {"json", "html"}:
+        from lib.library import MOCK_REPORT_MARKER
+
+        return f"{MOCK_REPORT_MARKER}\n{content}"
+    return content
+
+
 def save_output(
     report: schema.Report,
     emit: str,
@@ -366,6 +374,7 @@ def save_output(
     register: str = "default",
     private: bool | None = None,
     render_fn: Callable[[Path], str] | None = None,
+    mock: bool = False,
 ) -> Path:
     from datetime import datetime
     if save_dir is None or str(save_dir) == "" or pipeline.is_blank_save_dir(save_dir):
@@ -409,14 +418,14 @@ def save_output(
         try:
             with os.fdopen(fd, "wb") as f:
                 content = render_fn(candidate) if render_fn is not None else static_content
-                f.write(content.encode("utf-8"))
+                f.write(_saved_content(content, emit, mock).encode("utf-8"))
         except BaseException:
             try:
                 candidate.unlink(missing_ok=True)
             except OSError:
                 pass
             raise
-        if candidate.suffix.lower() == ".md":
+        if not mock and candidate.suffix.lower() == ".md":
             try:
                 from lib import library_index
 
@@ -697,7 +706,7 @@ def _add_preflight_library_writes(
     if context_db is not None:
         write = {"kind": "library_index_on_save" if on_save else "library_index", "path": str(context_db)}
         (conditional if on_save else local).append(write)
-    if save_dir and not pipeline.is_blank_save_dir(save_dir) and args.emit != "html":
+    if not getattr(args, "mock", False) and save_dir and not pipeline.is_blank_save_dir(save_dir) and args.emit != "html":
         markdown_db = library_index.saved_report_index_path(Path(save_dir).expanduser().resolve())
         if markdown_db != context_db:
             conditional.append({"kind": "library_index_on_markdown_save", "path": str(markdown_db)})
@@ -2596,11 +2605,11 @@ def _emit_and_save_discovery_report(
         rendered = render.render_discovery(report)
 
     if args.output:
-        output_path = save_rendered_output(rendered, args.output)
+        output_path = save_rendered_output(_saved_content(rendered, args.emit, getattr(args, "mock", False)), args.output)
         sys.stderr.write(f"[last30days] Saved output to {output_path}\n")
     if args.save_dir and not pipeline.is_blank_save_dir(args.save_dir):
         save_path = _save_discovery_output(
-            rendered,
+            _saved_content(rendered, args.emit, getattr(args, "mock", False)),
             domain=domain or "trending",
             emit=args.emit,
             save_dir=args.save_dir,
@@ -3203,10 +3212,11 @@ def _render_save_and_print(
         and any(_report_has_private_corpus(entity) for _label, entity in entity_reports)
     )
     private_saved_format = has_private_corpus
+    mock_run = getattr(args, "mock", False)
     publish_companion_paths: list[Path] = []
     if args.output:
         output_path = save_rendered_output(
-            rendered,
+            _saved_content(rendered, args.emit, mock_run),
             args.output,
             private=private_saved_format,
         )
@@ -3252,6 +3262,7 @@ def _render_save_and_print(
             register=audience.name,
             private=private_saved_format,
             render_fn=_render_with_actual_path,
+            mock=mock_run,
         )
         if args.emit == "html":
             publish_companion_paths.append(save_path)
@@ -3265,6 +3276,7 @@ def _render_save_and_print(
                     synthesis_md=synthesis_md,
                     json_profile=args.json_profile,
                     private=_report_has_private_corpus(entity_report),
+                    mock=mock_run,
                 )
                 comparison_peer_paths.append(peer_path)
                 sys.stderr.write(f"[last30days] Saved output to {peer_path}\n")
