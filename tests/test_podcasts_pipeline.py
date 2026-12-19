@@ -11,6 +11,19 @@ import last30days
 from lib import env, fusion, health, pipeline, planner, podcasts, schema, youtube_yt
 
 
+def test_partial_podcast_captions_keep_episodes():
+    response = {"items": [{"title": "Episode"}], "meta": {"partial_vtt": True}}
+    with patch.object(podcasts, "search_podcasts", return_value=response):
+        items, artifact = pipeline._retrieve_stream_impl(
+            topic="chips", source="podcasts", config={}, depth="quick",
+            date_range=("2026-11-01", "2026-11-28"), runtime=None, mock=False,
+            subquery=schema.SubQuery(label="primary", search_query="chips",
+                                     ranking_query="chips", sources=["podcasts"]),
+        )
+    assert items == response["items"]
+    assert artifact["_source_outcome"]["state"] == schema.PARTIAL
+
+
 class TestAvailabilityAndExclusions:
     def test_podcasts_requires_ytdlp_not_scrapecreators(self):
         cfg = {"SCRAPECREATORS_API_KEY": "sc_dummy"}

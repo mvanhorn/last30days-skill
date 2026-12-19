@@ -88,6 +88,24 @@ def _clean_state():
     youtube_yt.reset_transcript_fetch_stats()
 
 
+def test_podcast_timeout_does_not_poison_either_cache():
+    from lib import health, pipeline, schema
+
+    kwargs = dict(topic="chip design", source="podcasts", config={}, depth="quick",
+                  date_range=("2026-11-01", "2026-11-28"), runtime=None, mock=False,
+                  subquery=schema.SubQuery(label="primary", search_query="chip design",
+                                           ranking_query="chips", sources=["podcasts"]))
+    with patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
+            patch.object(pipeline, "_resolve_ytdlp", return_value=(True, None)), \
+            patch.object(podcasts, "_run_results_search", return_value=([], "search timed out", False)) as search, \
+            pipeline.fetch_memo.run_scope():
+        _, artifact = pipeline._retrieve_stream_impl(**kwargs)
+        search.reset_mock()
+        pipeline._retrieve_stream_impl(**kwargs)
+        assert search.called
+        assert artifact["_source_outcome"]["state"] == health.TIMEOUT
+
+
 class TestSpFilterSelection:
     def test_recent_windows_use_long_plus_date(self):
         today = _dt.date(2026, 12, 6)

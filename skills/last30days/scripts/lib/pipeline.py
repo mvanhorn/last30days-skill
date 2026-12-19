@@ -8656,22 +8656,19 @@ def _retrieve_stream_impl(
             if err and not items:
                 state = youtube_yt.classify_run_failure(err)
                 artifact["_error"] = err
-                artifact["_outcome"] = {"state": state, "detail": err}
-            elif meta.get("blocked") and items:
-                artifact["_outcome"] = {
-                    "state": schema.PARTIAL,
-                    "detail": "YouTube bot-check/rate-limit hit mid-run; kept partial podcast episodes",
-                }
+                artifact.update(_outcome_artifact(state, err))
+            elif meta.get("blocked"):
+                artifact.update(_outcome_artifact(
+                    schema.PARTIAL if items else schema.RATE_LIMITED,
+                    "YouTube bot-check/rate-limit hit mid-run; kept partial podcast episodes"
+                    if items else "YouTube bot-check/rate-limit blocked podcast search",
+                ))
             elif meta.get("partial_vtt") and items:
-                artifact["_outcome"] = {
-                    "state": schema.PARTIAL,
-                    "detail": "Direct VTT caption fetches failed; kept chapter/description highlights",
-                }
+                artifact.update(_outcome_artifact(
+                    schema.PARTIAL, "Direct VTT caption fetches failed; kept chapter/description highlights",
+                ))
             elif not items and meta.get("reason"):
-                artifact["_outcome"] = {
-                    "state": schema.NO_RESULTS,
-                    "detail": str(meta["reason"]),
-                }
+                artifact.update(_outcome_artifact(schema.NO_RESULTS, str(meta["reason"])))
             return items, artifact
 
         with youtube_yt.ssh_host_scope(ssh_host):

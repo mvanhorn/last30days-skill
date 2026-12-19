@@ -1366,6 +1366,7 @@ def search_podcasts(
         "error": search_error if not kept_items else None,
         "meta": meta,
     }
-    with _search_cache_lock:
-        _search_cache[cache_key] = payload
+    if not (search_error or blocked or partial_vtt):
+        with _search_cache_lock:
+            _search_cache[cache_key] = payload
     return payload
