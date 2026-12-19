@@ -185,6 +185,99 @@ def test_install_idempotent_and_uninstall_preserves_existing_hooks(tmp_path, har
         assert (tmp_path / ".grok" / "hooks" / "user-other.json").is_file()
 
 
+@pytest.mark.parametrize("command", [
+    "python3 /work/my_capture_brief_hook.py",
+    'python3 "/work/capture_brief_hook.py"',
+    'echo "capture_brief_hook.py"',
+])
+def test_similarly_named_commands_are_not_owned(tmp_path, command):
+    cfg = tmp_path / ".claude" / "settings.json"
+    cfg.parent.mkdir()
+    existing = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command, "timeout": 5}]}]}}
+    cfg.write_text(json.dumps(existing), encoding="utf-8")
+    assert hook_installer.hook_status(home=tmp_path)["claude"]["status"] == "not-installed"
+    hook_installer.install_hooks("claude", home=tmp_path)
+    assert len(json.loads(cfg.read_text())["hooks"]["Stop"]) == 2
+    hook_installer.uninstall_hooks("claude", home=tmp_path)
+    assert json.loads(cfg.read_text()) == existing
+
+
+def test_partial_install_keeps_earlier_host_owned(tmp_path):
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex" / "hooks.json").write_text("{", encoding="utf-8")
+    script = tmp_path / "custom" / "capture_brief_hook.py"
+    with pytest.raises(ValueError):
+        hook_installer.install_hooks("all", home=tmp_path, script_path=script)
+    assert hook_installer.hook_status(home=tmp_path)["claude"]["status"] == "installed"
+    result = hook_installer.uninstall_hooks("claude", home=tmp_path)
+    assert result["results"]["claude"]["status"] == "removed"
+
+
+@pytest.mark.parametrize("existing", [None, b'{"theme":"dark"}\r\n'])
+def test_marker_failure_restores_host_settings(tmp_path, existing, monkeypatch):
+    path = tmp_path / ".claude" / "settings.json"
+    if existing is not None:
+        path.parent.mkdir()
+        path.write_bytes(existing)
+    marker = hook_installer._custom_hook_path(path)
+    write = hook_installer._write_json_atomic
+
+    def fail_marker(target, data):
+        if target == marker:
+            raise OSError("marker unavailable")
+        write(target, data)
+
+    monkeypatch.setattr(hook_installer, "_write_json_atomic", fail_marker)
+    with pytest.raises(OSError, match="marker unavailable"):
+        hook_installer.install_hooks("claude", home=tmp_path, script_path=tmp_path / "custom.py")
+    assert not marker.exists()
+    if existing is None:
+        assert not path.exists()
+    else:
+        assert path.read_bytes() == existing
+
+
+@pytest.mark.parametrize("when", ["before_read", "after_replace"])
+def test_marker_failure_preserves_concurrent_edit(tmp_path, monkeypatch, when):
+    path = tmp_path / ".claude" / "settings.json"
+    path.parent.mkdir()
+    path.write_text("{}", encoding="utf-8")
+    edited = b'{"theme":"light"}'
+    install = hook_installer._install_one
+    replace = os.replace
+
+    def edit_before_read(*args, **kwargs):
+        if when == "before_read":
+            path.write_bytes(edited)
+        return install(*args, **kwargs)
+
+    def edit_after_replace(src, dst):
+        replace(src, dst)
+        if dst == path and when == "after_replace":
+            monkeypatch.setattr(os, "replace", replace)
+            newer = tmp_path / "new.json"
+            newer.write_bytes(edited)
+            replace(newer, path)
+
+    monkeypatch.setattr(hook_installer, "_install_one", edit_before_read)
+    monkeypatch.setattr(os, "replace", edit_after_replace)
+    marker = hook_installer._custom_hook_path(path)
+    marker.mkdir(parents=True)
+    with pytest.raises(OSError):
+        hook_installer.install_hooks("claude", home=tmp_path, script_path=tmp_path / "custom.py")
+    assert path.read_bytes() == edited
+
+
+def test_custom_script_survives_a_new_process(tmp_path):
+    (tmp_path / ".codex").mkdir()
+    script = tmp_path / "custom install" / "capture_brief_hook.py"
+    hook_installer.install_hooks("codex", home=tmp_path, script_path=script)
+    result = _run_cli("setup", "--uninstall-hooks", "codex", home=tmp_path)
+    assert result.returncode == 0
+    assert json.loads((tmp_path / ".codex" / "hooks.json").read_text())["hooks"]["Stop"] == []
+
+
 def test_cli_setup_install_and_uninstall_hooks_all_and_validation(tmp_path):
     (tmp_path / ".claude").mkdir()
     (tmp_path / ".cursor").mkdir()
