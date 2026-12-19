@@ -424,6 +424,32 @@ def test_pipeline_refreshes_releases_between_runs(monkeypatch):
     assert len(api.calls) == 4
 
 
+def test_unavailable_trendshift_snapshot_keeps_historical_web_and_fresh_fx(monkeypatch):
+    api = FakeApi()
+
+    def fetch(url, **kwargs):
+        if urllib.parse.urlparse(url).hostname == "sx.example":
+            return {"results": [
+                {"url": "https://example.org/old", "title": "Powell speech", "publishedDate": "2025-01-01"},
+                {"url": "https://example.org/dated", "title": "Powell speech", "publishedDate": TO},
+            ]}
+        return api(url, **kwargs)
+
+    _install(monkeypatch, fetch)
+    monkeypatch.setattr(pipeline.trendshift, "_current_snapshot_date", lambda: "2026-11-01")
+    for value in (3.1, 4.5):
+        release = _indicator("policy_rate", "Fed Funds Target Rate", "2026-10-10T12:30:00", val=value)
+        api.payloads = {"usd": ({"data": [release]}, USD_CALENDAR)}
+        report = pipeline.run(
+            topic="Powell speech", depth="quick", as_of_date=TO, web_backend="keyless",
+            config={"LAST30DAYS_SEARXNG_URL": "https://sx.example", "LAST30DAYS_SEARXNG_FIRST": "1"},
+            requested_sources=["fxmacrodata", "grounding", "trendshift"],
+        )
+        assert "unavailable" in report.source_status["trendshift"].detail
+        assert [item.url for item in report.items_by_source["grounding"]] == ["https://example.org/dated"]
+        assert [item.metadata["value"] for item in report.items_by_source["fxmacrodata"]] == [value]
+
+
 def test_concurrent_runs_keep_separate_snapshots(monkeypatch):
     barrier = threading.Barrier(2, timeout=5)
     calls = []

@@ -54,7 +54,7 @@ For a supported hosted request, announce the hosted backend without listing loca
 
 ### Local engine route
 
-Use the `--diagnose` JSON `available_sources` array as `ACTIVE_SOURCES_LIST`. Display names in token order using Reddit, Hacker News, Polymarket, GitHub, Digg, X, YouTube, Podcasts, TikTok, Instagram, Threads, Pinterest, LinkedIn, Bluesky, Perplexity, Web (`grounding`), Jobs, Meta Ads, Your files (`corpus`), DripStack, V2EX, Juejin, `fxmacrodata`→FXMacroData, Bilibili, Douyin, Weibo and Zhihu.
+Use the `--diagnose` JSON `available_sources` array as `ACTIVE_SOURCES_LIST`. Display names in token order using Reddit, Hacker News, Polymarket, GitHub, Digg, Trendshift, X, YouTube, Podcasts, TikTok, Instagram, Threads, Pinterest, LinkedIn, Bluesky, Perplexity, Web (`grounding`), Jobs, Meta Ads, Your files (`corpus`), DripStack, V2EX, Juejin, `fxmacrodata`→FXMacroData, Bilibili, Douyin, Weibo and Zhihu.
 
 - If EXCLUDE_SOURCES is set (comma-separated, case-insensitive): drop any matching source from ACTIVE_SOURCES_LIST before displaying
 
@@ -548,7 +548,7 @@ Only show lines for platforms where something was resolved. The Reddit line's tr
 **Rules for your plan:**
 - Emit 1 to 4 subqueries (more for multi-faceted topics, fewer for simple ones)
 - **Primary: include every applicable source from `ACTIVE_SOURCES_LIST`.** Preserve X whenever it is active. Keep active Reddit and YouTube. Never add unavailable sources. Leave out only `grounding`, `corpus`, `perplexity` (engine-attached), `amazon` / `meta_ads` (`--search`, Steps 0.5e / 0.5f), and explicit omissions. Name `linkedin` only for professional topics (company, working person, industry, tech); if on only via treg, unnamed means off. For a company or the person who leads it, name `jobs` (unlisted) plus top-level `jobs_queries`: 2-4 product or team terms, not the company name.
-- Above quick depth, an unnamed optional lane is added to the primary subquery unless it cannot run (Trustpilot when `trustpilot_can_run` is false); exclusions win. To avoid backfilling a lane (digg, arxiv, techmeme, news_rss, bluesky, truthsocial, stocktwits, linkedin, dripstack, devto, v2ex, juejin, bilibili, douyin, weibo, zhihu, fxmacrodata, telegram, trustpilot, podcasts), omit it from all subqueries and list it in top-level `"omit_sources": ["arxiv"]`. Never omit a user-requested source.
+- Above quick depth an unplanned source is added to the primary subquery if runnable (skip Trustpilot when `trustpilot_can_run` is false). Explicit exclusions win. To skip digg, arxiv, techmeme, news_rss, bluesky, truthsocial, stocktwits, linkedin, dripstack, trendshift, devto, v2ex, juejin, bilibili, douyin, weibo, zhihu, fxmacrodata, telegram, trustpilot or podcasts, omit it throughout and set top-level `"omit_sources": ["arxiv"]`. Honor user requests.
 - `search_query` should be concise and keyword-heavy - match how content is TITLED on platforms
 - `ranking_query` should read like a natural language question
 - **X disambiguation:** express your disambiguation intent in `ranking_query` (e.g., "What are people saying about Rome the city in Italy, not AS Roma or Rome Odunze?") — do not phrase-quote `search_query` for X or invent X operators; the engine handles X query compilation internally.

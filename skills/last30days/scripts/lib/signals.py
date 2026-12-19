@@ -22,6 +22,7 @@ SOURCE_QUALITY = {
     # Official statistics and central-bank releases, cited to the publisher.
     "fxmacrodata": 0.9,
     "techmeme": 0.85,
+    "trendshift": 0.7,
     "news_rss": 0.55,
     "trustpilot": 0.78,
     "amazon": 0.8,
@@ -289,6 +290,8 @@ def engagement_raw(item: schema.SourceItem) -> float | None:
         return _tiktok_engagement(item)
     if item.source == "instagram":
         return _instagram_engagement(item)
+    if item.source == "trendshift":
+        return None  # Rank is a discovery signal, not engagement.
     if item.source == "digg":
         return _digg_engagement(item)
     if item.source == "github":
@@ -322,7 +325,7 @@ _ENGAGEMENT_LOG_REFERENCE: dict[str, float] = {
 
 _NO_ENGAGEMENT_SCORE_SOURCES = frozenset({
     "jobs", "meta_ads", "grounding", "perplexity", "stocktwits", "telegram",
-    "arxiv", "techmeme", "news_rss", "dripstack", "fxmacrodata", "corpus",
+    "arxiv", "techmeme", "news_rss", "dripstack", "trendshift", "fxmacrodata", "corpus",
 })
 
 

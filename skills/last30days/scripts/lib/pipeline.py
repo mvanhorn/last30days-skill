@@ -95,6 +95,7 @@ from . import (
     threads,
     tiktok,
     topic_shape,
+    trendshift,
     treg,
     truthsocial,
     trustpilot,
@@ -114,7 +115,7 @@ from . import fusion
 from . import render
 from .fusion import collapse_duplicate_urls, source_item_key, weighted_rrf
 
-DISCOVERY_SOURCES = ("reddit", "hackernews", "digg", "x")
+DISCOVERY_SOURCES = ("reddit", "hackernews", "digg", "trendshift", "x")
 _DISCOVERY_GENERIC_DOMAIN_TERMS = relevance.DISCOVERY_GENERIC_DOMAIN_TERMS
 
 DEPTH_SETTINGS = {
@@ -714,6 +715,7 @@ MOCK_AVAILABLE_SOURCES = [
     "linkedin",
     "corpus",
     "dripstack",
+    "trendshift",
     "telegram",
     "devto",
     "fxmacrodata",
@@ -858,6 +860,12 @@ def available_sources(
         requested_sources and "dripstack" in requested_sources
     ):
         available.append("dripstack")
+    # Trendshift is a free public ranking, but remains opt-in: it is a
+    # third-party repository-momentum signal rather than conversational evidence.
+    if "trendshift" in include_sources or (
+        requested_sources and "trendshift" in requested_sources
+    ):
+        available.append("trendshift")
     if (
         "devto" in include_sources
         or (requested_sources and "devto" in requested_sources)
@@ -1011,6 +1019,18 @@ def _mock_discovery_items(
                 "relevance": 0.9,
                 "why_relevant": "Mock Digg discovery cluster",
             })
+        elif source == "trendshift":
+            items.append({
+                "id": f"discovery-ts-{index}",
+                "title": f"example/{slug}",
+                "url": f"https://trendshift.io/repositories/{index}",
+                "date": to_date,
+                "engagement": {"rank": index},
+                "metadata": {"rank": index, "discovery_signal": 1.0 / index},
+                "relevance": 0.9,
+                "why_relevant": f"Trendshift daily rank #{index}",
+                "snippet": f"Trendshift daily rank #{index}.",
+            })
         elif source == "x":
             items.append({
                 "id": f"discovery-x-{index}",
@@ -1108,6 +1128,20 @@ def _fetch_discovery_source(
                 if _matches_discovery_domain(plan.domain, str(item.get("title") or ""))
             ]
         return items, result.get("error")
+    if source == "trendshift":
+        items, error = trendshift.fetch_trendshift(
+            plan.domain,
+            from_date,
+            to_date,
+            depth=depth,
+            require_snapshot_date=bool(config.get("_trendshift_explicit_as_of")),
+        )
+        if keyword_gate:
+            items = [
+                item for item in items
+                if _matches_discovery_domain(plan.domain, str(item.get("title") or ""))
+            ]
+        return items, error
     if source == "x":
         query = plan.domain
         last_error = ""
@@ -1734,17 +1768,20 @@ def _discovery_sweep(
     ``run_discover_nominate`` (protocol leg 1) so the two paths can never
     drift on what a sweep means."""
     from_date, to_date = dates.get_date_range(lookback_days, as_of_date=as_of_date)
+    config = {**config, "_trendshift_explicit_as_of": as_of_date is not None}
     requested = normalize_requested_sources(requested_sources)
     unsupported = sorted(set(requested or []) - set(DISCOVERY_SOURCES))
     if unsupported:
         raise ValueError(
-            "Discovery supports listing sources only: reddit, hackernews, digg "
+            "Discovery supports listing sources only: reddit, hackernews, digg, trendshift "
             f"(unsupported: {', '.join(unsupported)})"
         )
     available = list(DISCOVERY_SOURCES) if mock else [
         source for source in available_sources(config, requested, x_pending=False)
         if source in DISCOVERY_SOURCES
     ]
+    if mock and not requested and "trendshift" not in env.include_sources(config):
+        available.remove("trendshift")
     if requested:
         available = [source for source in available if source in requested]
     plan = planner.build_discovery_plan(
@@ -1930,6 +1967,11 @@ def _floor_survivor_records(
         native_total = sum(
             rerank.discovery_engagement_total(item) for item in evidence_items
         )
+        ranked_listing_signal = max(
+            (rerank.discovery_signal_total(item)
+             for item in evidence_items if item.source == "trendshift"),
+            default=0.0,
+        )
         score = rerank.discovery_velocity_score(evidence_items, as_of_date=to_date)
         if not rerank.passes_discovery_floor(
             source_count=len(sources),
@@ -1937,6 +1979,7 @@ def _floor_survivor_records(
             item_count=len(evidence_items),
             junk_shape=nomination.junk_shape,
             seed_source_count=len({item.source for item in nomination.items}),
+            ranked_listing_signal=ranked_listing_signal,
         ):
             if nomination.junk_shape:
                 if junk_weak_signal is None or score > junk_weak_signal[0]:
@@ -1950,17 +1993,22 @@ def _floor_survivor_records(
             f" and {sources[-1]}" if len(sources) > 1 else (sources[0] if sources else "the listings")
         )
         noun = "evidence item" if entry.report is not None else "listing item"
+        if native_total:
+            signal_summary = f"generated {native_total:,.0f} native interactions"
+        elif ranked_listing_signal:
+            signal_summary = "earned a top-five Trendshift listing rank"
+        else:
+            signal_summary = "provided no native interaction count"
         why = (
             f"{len(evidence_items)} {noun}{'s' if len(evidence_items) != 1 else ''} on "
-            f"{source_phrase} generated {native_total:,.0f} native interactions. "
-            f"{nomination.summary[:220]}"
+            f"{source_phrase} {signal_summary}. {nomination.summary[:220]}"
         )
         top_comment = _best_community_comment(evidence_items) if entry.report is not None else None
         top_titles = [
             item.title.strip()
             for item in sorted(
                 evidence_items,
-                key=rerank.discovery_engagement_total,
+                key=rerank.discovery_signal_total,
                 reverse=True,
             )
             if item.title and item.title.strip()
@@ -2733,6 +2781,7 @@ def run(
     if not internal_subrun:
         youtube_yt.reset_search_cache()
         podcasts.reset_search_cache()
+    config = {**config, "_trendshift_explicit_as_of": as_of_date is not None}
     settings = _resolve_depth_settings(depth, config)
     requested_sources = normalize_requested_sources(requested_sources)
     local_corpus_drill = config.get("_drill_mode") and requested_sources == ["corpus"]
@@ -2824,6 +2873,8 @@ def run(
         reasoning_provider = None
         available_before_search = list(MOCK_AVAILABLE_SOURCES)
         available = list(requested_sources or MOCK_AVAILABLE_SOURCES)
+        if not requested_sources and "trendshift" not in env.include_sources(config):
+            available = [source for source in available if source != "trendshift"]
         if corpus_enabled and "corpus" not in available:
             available.append("corpus")
         if not corpus_enabled and not corpus_requested:
@@ -2970,7 +3021,7 @@ def run(
             explicit=hiring_signals_mode or company_jobs_attached,
             topic=topic,
         )
-        for opt_in_source in ("devto", "v2ex", "juejin", "bilibili", "douyin", "weibo", "zhihu", "fxmacrodata"):
+        for opt_in_source in ("devto", "v2ex", "juejin", "bilibili", "douyin", "weibo", "zhihu", "fxmacrodata", "trendshift"):
             _ensure_opt_in_source_in_plan(plan, available, opt_in_source)
     if ig_creator_feed and "drill-mode" not in plan.notes:
         _ensure_opt_in_source_in_plan(plan, available, "instagram")
@@ -9144,6 +9195,15 @@ def _retrieve_stream_impl(
             detail = str(response.get("error") or response["stopped_reason"])
             return items, _outcome_artifact(state, detail, attempted=True)
         return items, _result_outcome_artifact(source, response)
+    if source == "trendshift":
+        items, error = trendshift.fetch_trendshift(
+            topic or subquery.search_query,
+            from_date,
+            to_date,
+            depth=depth,
+            require_snapshot_date=bool(config.get("_trendshift_explicit_as_of")),
+        )
+        return items, _result_outcome_artifact(source, {"error": error} if error else {})
     if source == "pinterest":
         result = pinterest.search_pinterest(
             subquery.search_query, from_date, to_date,

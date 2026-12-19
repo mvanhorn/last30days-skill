@@ -187,6 +187,9 @@ class CliV3Tests(unittest.TestCase):
             cli.parse_search_flag("threads, pinterest"),
         )
 
+    def test_parse_search_flag_accepts_trendshift(self):
+        self.assertEqual(["trendshift"], cli.parse_search_flag("trendshift"))
+
     def test_unavailable_requested_sources_exit_cleanly(self):
         stderr = io.StringIO()
         with (

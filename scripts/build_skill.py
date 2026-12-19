@@ -29,7 +29,7 @@ def build() -> None:
             [
                 "git", "-c", "core.autocrlf=input", "archive", "--format=zip", "--prefix=last30days/",
                 f"--output={archive}", "HEAD:skills/last30days",
-                ":(exclude)assets", ":(exclude)agents",
+                ":(exclude)assets", ":(exclude)agents", ":(exclude).skillignore",
                 # Empty TypeScript output with no runtime imports.
                 ":(exclude)scripts/lib/vendor/bird-search/lib/twitter-client-types.js",
                 ":(exclude)scripts/build-skill.sh", ":(exclude)scripts/compare.sh",
