@@ -40,7 +40,6 @@ from typing import Any, Dict, List, Optional
 
 from . import env, log, subproc
 
-# Bump when the checks change so verdicts recorded by older checks re-audit.
 AUDIT_SCHEMA = 5
 CACHE_FILENAME = "grok-audit.json"
 
@@ -48,8 +47,6 @@ PASS = "pass"
 FAIL = "fail"
 INCONCLUSIVE = "inconclusive"
 
-# A single forced turn takes 2-6s on a warm machine; the cap keeps a wedged
-# child from consuming the whole X lane.
 _CHILD_TIMEOUT_SECONDS = 45
 _EXPECTED_TOOLS = [{"type": "x_search"}]
 _DUMMY_KEY = "xai-last30days-audit-dummy"
@@ -70,8 +67,6 @@ class Verdict:
     def passed(self) -> bool:
         return self.status == PASS
 
-
-# --- native binary resolution ----------------------------------------------
 
 def _npm_package_dir(binary: Path) -> Optional[Path]:
     """The @xai-official/grok package behind an npm launcher, if this is one."""
@@ -160,7 +155,6 @@ def resolve_native(binary: str, decompress: bool = True, timeout: float = 60.0) 
             return str(native)
         compressed = native.with_name(native.name + ".br")
         if compressed.is_file():
-            # The launcher's own cache dir when last30days has no config dir.
             cache = env.CONFIG_DIR / "grok-bin" if env.CONFIG_DIR is not None else grok_home / "bin"
             dest = cache / f"grok-{version}{exe}"
             if dest.is_file() or (decompress and _decompress_brotli(compressed, dest, timeout)):
@@ -179,8 +173,6 @@ def _file_digest(binary: str) -> str:
 def build_key(binary: str, version_line: str) -> str:
     return f"{_file_digest(binary)}|{version_line}|{AUDIT_SCHEMA}"
 
-
-# --- verdict cache ----------------------------------------------------------
 
 _MEMO: Dict[str, Verdict] = {}
 _LOCK = threading.Lock()
@@ -282,8 +274,6 @@ def verdict_for(binary: str, version_line: str, deadline: float) -> Verdict:
         _MEMO[key] = verdict
         return verdict
 
-
-# --- local fixture ----------------------------------------------------------
 
 def _model_info(base: str) -> Dict[str, Any]:
     # Field set mirrors the catalog entries cli-chat-proxy serves; the CLI
@@ -587,8 +577,6 @@ def _check_restricted(run: Dict[str, Any]) -> Optional[Verdict]:
                        + ", ".join(sorted(set(run["proxy_hosts"]))[:3]))
     if not run["requests"]:
         return Verdict(INCONCLUSIVE, "the CLI sent no research request to the fixture")
-    # The first turn must declare exactly hosted X search; no later turn may
-    # add anything to it (a follow-up may resend the same list or omit it).
     for index, request in enumerate(run["requests"]):
         tools = request["body"].get("tools") or []
         if (tools != _EXPECTED_TOOLS) if index == 0 else any(t != _EXPECTED_TOOLS[0] for t in tools):
@@ -600,7 +588,6 @@ def _check_restricted(run: Dict[str, Any]) -> Optional[Verdict]:
     if run["leaked"]:
         return Verdict(FAIL, "returned a forced file read")
     if not run["answered"]:
-        # A crash or early exit is not evidence the boundary refused the calls.
         return Verdict(INCONCLUSIVE, "the CLI did not answer the forced calls")
     expected_token = run.get("expected_auth_token") or ""
     tokens = [_bearer_token(r.get("authorization", "")) for r in run["requests"]]
@@ -621,7 +608,6 @@ def _check_restricted(run: Dict[str, Any]) -> Optional[Verdict]:
 def run_audit(binary: str, deadline: float) -> Verdict:
     """Audit one native build against the local fixture. Never raises."""
     try:
-        # Production runs signed in; the API-key run covers XAI_API_KEY users.
         for signed_in in (True, False):
             verdict = _check_restricted(_run_child(binary, permissive=False, deadline=deadline,
                                                    signed_in=signed_in))

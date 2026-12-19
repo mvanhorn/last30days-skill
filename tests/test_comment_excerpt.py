@@ -127,3 +127,13 @@ def test_newline_or_tab_is_a_word_boundary_too():
     assert len(cut) > 80
     tabbed = "alpha\t" + "b" * 30 + "\t" + "c" * 30
     assert snippet.cut_quote(tabbed, limit=50) == "alpha\t" + "b" * 30
+
+
+def test_sentence_or_word_ending_exactly_at_limit_is_preserved():
+    sentence = ("word " * 79) + "ends."
+    assert len(sentence) == 400
+    assert snippet.cut_quote(sentence + " Trailing sentence.") == sentence
+
+    words = ("word " * 79) + "final"
+    assert len(words) == 400
+    assert snippet.cut_quote(words + " trailing words") == words

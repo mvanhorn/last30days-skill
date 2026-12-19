@@ -1276,3 +1276,27 @@ def test_treg_disclosure_answer_is_not_a_secret_store_credential():
     assert "TREG_DISCLOSURE" not in env.KEYCHAIN_KEYS
     assert "TREG_DISCLOSURE" not in SETUP_KEYCHAIN_SH.read_text(encoding="utf-8")
     assert "TREG_API_KEY" in env.KEYCHAIN_KEYS
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX shell script")
+def test_setup_pass_help_succeeds_without_pass_on_path(tmp_path):
+    import shutil
+
+    bash_path = shutil.which("bash")
+    sed_path = shutil.which("sed")
+    assert bash_path is not None and sed_path is not None
+    minimal_bin = tmp_path / "minimal-bin"
+    minimal_bin.mkdir()
+    (minimal_bin / "sed").symlink_to(sed_path)
+    assert shutil.which("pass", path=str(minimal_bin)) is None
+
+    proc = subprocess.run(
+        [bash_path, str(SETUP_PASS_SH), "--help"],
+        text=True,
+        capture_output=True,
+        timeout=10,
+        env={"PATH": str(minimal_bin), "HOME": str(tmp_path)},
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "Usage:" in proc.stdout
+    assert "./setup-pass.sh" in proc.stdout

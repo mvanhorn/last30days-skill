@@ -194,15 +194,15 @@ def _copy_windows_dacl(source: Path, target: Path) -> None:
                     wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
     put = security.SetFileSecurityW
     put.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p)
-    dacl = 0x00000004  # DACL_SECURITY_INFORMATION
+    DACL_SECURITY_INFORMATION = 0x00000004
     size = wintypes.DWORD()
-    get(str(source), dacl, None, 0, ctypes.byref(size))
+    get(str(source), DACL_SECURITY_INFORMATION, None, 0, ctypes.byref(size))
     if not size.value:
         raise ctypes.WinError(ctypes.get_last_error())
     descriptor = ctypes.create_string_buffer(size.value)
-    if not get(str(source), dacl, descriptor, size, ctypes.byref(size)):
+    if not get(str(source), DACL_SECURITY_INFORMATION, descriptor, size, ctypes.byref(size)):
         raise ctypes.WinError(ctypes.get_last_error())
-    if not put(str(target), dacl, descriptor):
+    if not put(str(target), DACL_SECURITY_INFORMATION, descriptor):
         raise ctypes.WinError(ctypes.get_last_error())
 
 
@@ -221,7 +221,8 @@ def preserve_report_access(source: Path, target: Path, original: os.stat_result)
 
         copyfile = ctypes.CDLL(None, use_errno=True).copyfile
         copyfile.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_uint)
-        if copyfile(os.fsencode(source), os.fsencode(target), None, 1):  # COPYFILE_ACL
+        COPYFILE_ACL = 1
+        if copyfile(os.fsencode(source), os.fsencode(target), None, COPYFILE_ACL):
             code = ctypes.get_errno()
             raise OSError(code, os.strerror(code), str(source))
     elif sys.platform == "linux":

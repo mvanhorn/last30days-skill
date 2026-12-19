@@ -23,8 +23,6 @@ _EMAIL_RE = re.compile(
     r"[\w.+-]+(?:@|\s*[\[(]\s*at\s*[\])]\s*)[\w-]+(?:(?:\.|\s*[\[(]\s*dot\s*[\])]\s*)[\w-]+)+",
     re.IGNORECASE,
 )
-# Grouped numbers ("614-555-0142", "(614) 555-0142", "+44 20 7946 0958") or a
-# bare run of 10 to 13 digits.
 _PHONE_RE = re.compile(
     r"(?<![\w$])(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)|\d{2,4})[\s.-]\d{3,4}[\s.-]\d{3,4}(?![\w])"
     r"|(?<![\w$.,])\+?\d{10,13}(?![\w]|[.,]\d)"
@@ -34,7 +32,6 @@ _STREET_SUFFIXES = (
     r"Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr|Court|Ct|Way|Place|Pl"
     r"|Terrace|Ter|Parkway|Pkwy|Highway|Hwy|Circle|Cir|Square|Sq"
 )
-# A house number, one to four capitalized words, then a street suffix.
 _STREET_RE = re.compile(rf"\b\d{{1,6}}\s+(?:[A-Z][\w.'-]*\s+){{1,4}}(?:{_STREET_SUFFIXES})\b")
 _PO_BOX_RE = re.compile(r"\bP\.?\s?O\.?\s+Box\b", re.IGNORECASE)
 
@@ -77,7 +74,6 @@ _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 def _has_phone(sentence: str) -> bool:
     for match in _PHONE_RE.finditer(sentence):
         groups = re.findall(r"\d+", match.group(0))
-        # "2019 2020 2021" is a list of years, not a phone number.
         if not all(_YEAR_RE.fullmatch(group) for group in groups):
             return True
     return False
@@ -112,8 +108,6 @@ def sanitize_text(text: Any) -> str:
     return "\n".join(lines)
 
 
-# A LinkedIn headline is a run of clauses ("Founder at Acme | email | phone")
-# rather than sentences, so each clause is checked on its own.
 _HEADLINE_CLAUSE_RE = re.compile(r"\s*[|\u2022\u00b7;]\s*")
 
 
@@ -151,8 +145,6 @@ def city_or_metro(raw: Any) -> str:
     parts = [part for part in parts if part]
     if not parts:
         return ""
-    # A part that opens with a house number, or names a street, makes the
-    # whole string an address.
     if any(part[0].isdigit() or _STREET_WORD_RE.search(part) for part in parts):
         return ""
     place = parts[0]

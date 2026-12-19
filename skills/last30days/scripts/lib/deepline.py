@@ -36,18 +36,15 @@ TOOL_PROFILE = "harvestapi_get_profile"
 TOOL_POSTS = "harvestapi_get_profile_posts"
 TOOL_LOOKUP = "limadata_find_person_profiles"
 
-# Per-run paid-call caps.
 DEFAULT_CAPS: Dict[str, int] = {TOOL_LOOKUP: 1, TOOL_PROFILE: 2, TOOL_POSTS: 2}
 
 # Values the posts tool accepts for scrapePostedLimit. The upstream does not
 # guarantee enforcement, so callers still filter posts by date themselves.
 POSTED_LIMITS = ("1h", "24h", "week", "month", "3months", "6months", "year")
 
-# One attempt's ceiling, and the least time worth starting an attempt with.
 ATTEMPT_TIMEOUT_SECONDS = 30.0
 MIN_ATTEMPT_SECONDS = 10.0
 
-# Status strings returned in every result's "status".
 OK = "ok"
 AUTH_FAILED = "auth failed"
 OUT_OF_CREDITS = "out of credits"
@@ -105,8 +102,6 @@ class DeeplineClient:
     def calls_made(self, tool: str) -> int:
         return self._calls.get(tool, 0)
 
-    # -- public calls ---------------------------------------------------
-
     def get_profile(self, url: str, *, deadline_monotonic: Optional[float]) -> Dict[str, Any]:
         """Read a LinkedIn profile. ``data`` is ``parse_profile`` output."""
         return self._call(TOOL_PROFILE, {"url": url}, deadline_monotonic, parse_profile)
@@ -151,8 +146,6 @@ class DeeplineClient:
             if isinstance(value, str) and value.strip()
         }
         return self._call(TOOL_LOOKUP, payload, deadline_monotonic, parse_lookup)
-
-    # -- transport ------------------------------------------------------
 
     def _record(self, tool: str, status: str) -> None:
         self.events.append({"tool": tool, "status": status})
@@ -239,9 +232,6 @@ class DeeplineClient:
         if code is not None and 500 <= code < 600:
             return (_RETRYABLE, _result(ERROR, detail=detail))
         return _result(ERROR, detail=detail)
-
-
-# -- parsing ------------------------------------------------------------------
 
 
 def _payload_data(response: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -337,7 +327,6 @@ def _education(raw: Any) -> List[Dict[str, Any]]:
     return rows
 
 
-# Where a profile link came from. Only personal links are the person's own.
 LINK_PERSONAL = "personal"
 LINK_CURRENT_EMPLOYER = "current-employer"
 LINK_PREVIOUS_EMPLOYER = "previous-employer"
@@ -442,8 +431,6 @@ def _post_date(posted_at: Any) -> tuple[Optional[str], Optional[str], Optional[f
         try:
             iso = datetime.datetime.fromtimestamp(stamp / 1000, tz=datetime.timezone.utc).isoformat()
         except (ValueError, OverflowError, OSError):
-            # A nonsensical epoch (year > 9999, negative overflow) is a
-            # formatting problem in one post, not a reason to lose the page.
             return None, None, None
     day = None
     if iso:

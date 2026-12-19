@@ -25,8 +25,6 @@ from lib import env as envlib, health, http, public_host, schema, usage
 _parse_budget = store.parse_budget
 
 
-# --- Webhook Delivery Functions ---
-
 _RESERVED_WEBHOOK_SUFFIXES = (
     ".localhost",
     ".local",
@@ -110,8 +108,6 @@ def _deliver_findings(topic_name: str, counts: dict, *, degraded: bool = False) 
     if degraded:
         message += "\nResearch completed with degraded coverage."
     
-    # Require a public https:// host before routing. Match Slack on the exact
-    # normalized hostname rather than a substring.
     try:
         parsed = urllib.parse.urlparse(channel)
         _ = parsed.port
@@ -181,8 +177,6 @@ def _send_generic_webhook(url: str, text: str) -> None:
         decode_errors="replace",
     )
 
-
-# --- Command Handlers ---
 
 def cmd_add(args):
     schedule = "0 8 * * 1" if args.weekly else (args.schedule or "0 8 * * *")
@@ -315,9 +309,6 @@ def _run_topic(topic: dict) -> dict:
         journal = Path(temp_dir) / "usage.db"
         usage.create_journal(journal)
         usage_nonce = secrets.token_hex(8)
-        # A scheduled run: the logged-in Reddit session stays off (its Keychain
-        # prompt cannot be answered unattended), and --no-browser-cookies below
-        # keeps every cookie read off besides.
         child_env = dict(os.environ, **{
             usage.JOURNAL_ENV: str(journal),
             usage.NONCE_ENV: usage_nonce,
@@ -421,10 +412,6 @@ def _research_topic(
                 "--quick",
                 "--lookback-days",
                 "90",
-                # Watchlist is an unattended cron host: never probe browser
-                # cookies (matches the MCP server). Avoids a silent Chromium
-                # read / unattended macOS Keychain prompt when a user has set
-                # FROM_BROWSER=auto for interactive use.
                 "--no-browser-cookies",
                 "--",
                 search_term,
@@ -443,7 +430,6 @@ def _research_topic(
         )
     except (OSError, UnicodeDecodeError) as exc:
         if unknown_cost_flag is not None and isinstance(exc, UnicodeDecodeError):
-            # The child ran, but we cannot check its stderr usage marker.
             unknown_cost_flag[0] = True
         error = f"Research subprocess failed ({type(exc).__name__})"
         duration = time.time() - start_time
@@ -500,7 +486,6 @@ def _research_topic(
         findings_updated=counts["updated"],
     )
 
-    # Deliver webhook notification if configured
     _deliver_findings(topic["name"], counts, degraded=degraded)
 
     return {
@@ -524,8 +509,6 @@ def cmd_config(args):
         return
     if args.key == "delivery":
         value = str(args.value)
-        # Reject invalid, non-https, or private webhook channels at write time
-        # so the operator gets immediate feedback. Matches _deliver_findings.
         if value:
             try:
                 _validate_webhook_url(value)

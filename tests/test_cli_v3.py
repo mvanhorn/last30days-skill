@@ -719,6 +719,9 @@ class CliV3Tests(unittest.TestCase):
     def test_ensure_supported_python_allows_supported_interpreter(self):
         cli.ensure_supported_python((3, 12, 0))
 
+    def test_import_disables_bytecode_writing(self):
+        self.assertIs(True, cli.sys.dont_write_bytecode)
+
     def test_missing_sources_for_promo_treats_x_as_optional(self):
         self.assertEqual(
             "reddit",

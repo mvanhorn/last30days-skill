@@ -128,6 +128,31 @@ class TestInstagramComments(unittest.TestCase):
         self.assertTrue(env.is_instagram_comments_available(
             {"SCRAPECREATORS_API_KEY": "k", "INCLUDE_SOURCES": "tiktok,instagram_comments"}))
 
+    def test_fetch_post_comments_is_uploader_tri_state(self):
+        from unittest.mock import patch
+        from lib import instagram
+
+        fake = {
+            "comments": [
+                {"text": "from creator", "comment_like_count": 30, "user": {"username": "@Alice"}},
+                {"text": "from viewer", "comment_like_count": 20, "user": {"username": "bob"}},
+                {"text": "missing commenter handle", "comment_like_count": 10, "user": {}},
+            ],
+        }
+        with patch.object(instagram.http, "get", return_value=fake):
+            with_creator = instagram._fetch_post_comments(
+                "https://www.instagram.com/reel/ABC/", token="k", max_comments=5, creator="alice",
+            )
+            without_creator = instagram._fetch_post_comments(
+                "https://www.instagram.com/reel/ABC/", token="k", max_comments=5, creator="",
+            )
+
+        self.assertIs(True, with_creator[0]["is_uploader"])
+        self.assertIs(False, with_creator[1]["is_uploader"])
+        self.assertNotIn("is_uploader", with_creator[2])
+        for comment in without_creator:
+            self.assertNotIn("is_uploader", comment)
+
 
 class TestExpandInstagramQueries(unittest.TestCase):
     """Tests for expand_instagram_queries() multi-query generation."""
@@ -160,6 +185,46 @@ class TestInstagramTakenAtDate(unittest.TestCase):
     def test_unix_timestamp_int_and_iso_string_still_work(self):
         self.assertEqual("2026-11-15", self._date(1794744000))
         self.assertEqual("2026-11-15", self._date("2026-11-15T12:00:00.000Z"))
+
+
+class TestInstagramEngagementViews(unittest.TestCase):
+    def test_missing_play_count_stays_none_while_explicit_zero_is_zero(self):
+        items = _parse_items([
+            {"id": "1", "code": "A", "caption": "no views"},
+            {"id": "2", "code": "B", "caption": "zero play", "video_play_count": 0},
+            {"id": "3", "code": "C", "caption": "zero view", "video_view_count": 0},
+            {"id": "4", "code": "D", "caption": "zero count", "play_count": 0},
+        ], "test")
+        self.assertIsNone(items[0]["engagement"]["views"])
+        self.assertEqual(0, items[1]["engagement"]["views"])
+        self.assertEqual(0, items[2]["engagement"]["views"])
+        self.assertEqual(0, items[3]["engagement"]["views"])
+
+
+class TestInstagramOssFallbackErrorPrecedence(unittest.TestCase):
+    def test_scrapecreators_error_keeps_priority_over_oss_error_when_token_set(self):
+        from unittest.mock import patch
+        from lib import instagram, shortform_oss
+
+        sc_error = "HTTPError: HTTP 402: Payment Required"
+        with patch.object(instagram, "search_instagram", return_value={"items": [], "error": sc_error}), \
+             patch.object(shortform_oss, "search", return_value={"items": [], "error": "OSS yt-dlp failed"}):
+            out = instagram.search_and_enrich(
+                "widget", "2026-07-01", "2026-07-31", depth="quick", token="sk-test", config={},
+            )
+        self.assertEqual([], out["items"])
+        self.assertEqual(sc_error, out["error"])
+
+    def test_oss_error_surfaces_when_no_token_is_set(self):
+        from unittest.mock import patch
+        from lib import instagram, shortform_oss
+
+        with patch.object(shortform_oss, "search", return_value={"items": [], "error": "OSS yt-dlp failed"}):
+            out = instagram.search_and_enrich(
+                "widget", "2026-07-01", "2026-07-31", depth="quick", token=None, config={},
+            )
+        self.assertEqual([], out["items"])
+        self.assertEqual("OSS yt-dlp failed", out["error"])
 
 
 if __name__ == "__main__":

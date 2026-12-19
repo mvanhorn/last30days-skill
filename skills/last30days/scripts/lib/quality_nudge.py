@@ -13,12 +13,8 @@ from typing import List, Optional
 from . import env, health, http, prescriptions, x_envelope
 
 
-# Sources whose absence can justify a post-run quality repair. X remains a
-# supported source, but it is optional: declining cookie access must not turn a
-# successful multi-source run into a setup prompt or a lower quality grade.
 CORE_SOURCES = ["hn", "polymarket", "x", "youtube", "reddit"]
 
-# Labels for display
 SOURCE_LABELS = {
     "hn": "Hacker News",
     "polymarket": "Polymarket",
@@ -35,7 +31,6 @@ def _is_x_active(config: dict, research_results: dict) -> bool:
     has_creds = _has_x_credentials(config)
     if not has_creds:
         return False
-    # If X errored this run, it's configured but broken
     if research_results.get("x_error"):
         return False
     return True
@@ -69,8 +64,6 @@ def _x_error_prescription(config: dict, research_results: dict) -> prescriptions
     """
     message = str(research_results.get("x_error") or research_results.get("x_degraded_error") or "")
     if message.startswith(x_envelope.DETAIL_NOT_PASSED):
-        # The model declared the X connector lane and passed no envelope:
-        # the fix is the connector, on any host.
         return prescriptions.for_x(config, "connector_missing")
     backend_error = message.removeprefix("Simplified-query retry failed: ")
     backend_error = backend_error.removeprefix("All X backends failed — ")
@@ -123,11 +116,6 @@ def _is_youtube_active(config: dict, research_results: dict, *, has_ytdlp: bool)
     return True
 
 
-# Below this transcript-fetch ratio, YouTube is considered "degraded" rather
-# than active. Picked at 50% so a single legitimate caption-disabled video in a
-# multi-video result does not trip the nudge, but a stale-yt-dlp run that fails
-# every transcript does. Tunable via DEGRADED_TRANSCRIPT_THRESHOLD env var if
-# operators need to adjust without code changes.
 DEFAULT_DEGRADED_TRANSCRIPT_THRESHOLD = 0.5
 
 
@@ -160,12 +148,7 @@ def _is_youtube_degraded(research_results: dict, threshold: float) -> bool:
         return False
     eligible = videos - captions_disabled
     if eligible <= 0:
-        # Every returned video had captions disabled - upstream content fact,
-        # not a yt-dlp problem. Don't flag.
         return False
-    # The engine only tries for a few transcripts per search (the depth's
-    # transcript target), so judge against that, not every surviving video:
-    # 4 transcripts from 15 videos with a target of 2 is a healthy run.
     target = int(research_results.get("youtube_transcript_target") or 0)
     expected = min(target, eligible) if target > 0 else eligible
     return (transcripts / expected) < threshold
@@ -226,7 +209,7 @@ def _instagram_bonus_outcome(config: dict, research_results: dict) -> str | None
         return None
     count = research_results.get("instagram_items_count")
     if count is None:
-        return None  # source not run this invocation
+        return None
     if int(count) == 0:
         if research_results.get("instagram_error"):
             return "errored"
@@ -266,14 +249,10 @@ def compute_quality_score(config: dict, research_results: dict) -> dict:
     core_degraded: List[str] = []
     bonus_errored: List[str] = []
 
-    # HN, Polymarket, and Reddit are always active
     core_active.append("hn")
     core_active.append("polymarket")
     core_active.append("reddit")
 
-    # X splits three ways. Active counts normally. Configured-but-errored is a
-    # real outage: it still docks the score and surfaces a repair, never an
-    # "optional omission". Only unconfigured/declined X leaves the denominator.
     optional_omitted: List[str] = []
     x_configured = _has_x_credentials(config) or (
         "x" in (research_results.get("active_sources") or [])
@@ -288,37 +267,22 @@ def compute_quality_score(config: dict, research_results: dict) -> dict:
     else:
         optional_omitted.append("x")
 
-    # YouTube
     has_ytdlp = _has_ytdlp()
     yt_active = _is_youtube_active(config, research_results, has_ytdlp=has_ytdlp)
     youtube_returned_data = _youtube_returned_data(research_results)
     if yt_active:
         core_active.append("youtube")
-        # Active means yt-dlp is installed and search did not error at the top
-        # level. But search-success + transcript-failure is the canonical
-        # stale-binary failure mode that the footer used to hide. Flag as
-        # degraded so the user gets an actionable nudge to update the binary.
         threshold = float(config.get("DEGRADED_TRANSCRIPT_THRESHOLD") or DEFAULT_DEGRADED_TRANSCRIPT_THRESHOLD)
         if _is_youtube_degraded(research_results, threshold):
             core_degraded.append("youtube")
     elif youtube_returned_data and not research_results.get("youtube_error"):
-        # YouTube produced data through a fallback/provider lane even though the
-        # local free yt-dlp lane is unavailable. Count the source as present,
-        # but surface it as degraded so users do not see the contradictory
-        # "Missing: YouTube" ending after a report with YouTube evidence.
-        # has_ytdlp is provably False here: yt_active is False and youtube_error
-        # is excluded by this guard, leaving unavailable yt-dlp as the cause.
         core_active.append("youtube")
         core_degraded.append("youtube")
     else:
         core_missing.append("youtube")
-        # Check if configured but errored (yt-dlp installed but failed this run)
         if has_ytdlp and research_results.get("youtube_error"):
             core_errored.append("youtube")
 
-    # Bonus sources (Instagram, etc.): SC-key holders expect content but the
-    # source can fail (HTTP 404) or return zero items without surfacing a
-    # clear signal in the brief. Track both outcomes separately.
     _ig_outcome = _instagram_bonus_outcome(config, research_results)
     if _ig_outcome == "errored":
         bonus_errored.append("instagram:failed")
@@ -387,7 +351,6 @@ def _build_nudge_text(
     bonus_errored = bonus_errored or []
     research_results = research_results or {}
 
-    # Describe what was missed
     missed_parts: List[str] = []
     for src in core_missing:
         label = SOURCE_LABELS[src]
@@ -423,12 +386,8 @@ def _build_nudge_text(
             lines.append(f"Bonus source silent: {', '.join(silent_sources)}.")
     lines.append("")
 
-    # Free suggestions
     free_suggestions: List[str] = []
 
-    # A configured X that errored is the only X entry that can reach
-    # core_missing: unconfigured/declined X is an optional omission and never
-    # lands here. Surface the repair instead of hiding the outage.
     if "x" in core_missing and "x" in core_errored:
         if x_fix is None:
             x_fix = prescriptions.get("x", "cookies_expired")
@@ -442,8 +401,6 @@ def _build_nudge_text(
     if "youtube" in core_missing:
         if "youtube" in core_errored:
             yt_error = str(research_results.get("youtube_error") or "").strip()
-            # The engine's own stream timeout says nothing about the binary's
-            # age, so it must not prescribe an upgrade.
             if http.classify_failure(message=yt_error) == health.TIMEOUT:
                 free_suggestions.append(
                     f"YouTube timed out ({yt_error}) - this is a timeout, "
@@ -467,9 +424,6 @@ def _build_nudge_text(
         captions_disabled = int(research_results.get("youtube_captions_disabled_count") or 0)
         if not has_ytdlp and _youtube_returned_data(research_results):
             install = prescriptions.get("youtube", "ytdlp_missing")
-            # Tolerant lookup: alt_cli makes no arity promise, so an entry
-            # gaining/losing a platform alternate must degrade the wording,
-            # never crash the nudge path.
             scoop_install = install.alt_cli[0] if len(install.alt_cli) > 0 else install.fix_cli
             pip_install = install.alt_cli[1] if len(install.alt_cli) > 1 else scoop_install
             free_suggestions.append(
@@ -491,7 +445,6 @@ def _build_nudge_text(
                     "uploader, which is a separate cause and not fixable on your end)"
                 )
             update = prescriptions.get("youtube", "ytdlp_stale")
-            # Same tolerant lookup as the install branch above.
             scoop_update = update.alt_cli[0] if len(update.alt_cli) > 0 else update.fix_cli
             pip_update = update.alt_cli[1] if len(update.alt_cli) > 1 else scoop_update
             free_suggestions.append(
@@ -513,7 +466,6 @@ def _build_nudge_text(
             "the most distinctive noun in your query."
         )
 
-    # Mention bonus opt-in sources when SC key is present
     if has_sc:
         bonus_hints = []
         if "threads" not in (active_sources or []):
@@ -534,7 +486,6 @@ def _build_nudge_text(
             lines.append(f"  - {s}")
         lines.append("")
 
-    # Bonus sources mention (non-blocking)
     if not has_sc:
         lines.append(
             "Bonus: TikTok and Instagram are available with a free "

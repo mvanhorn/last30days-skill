@@ -80,9 +80,6 @@ def render_welcome() -> str:
     return _WELCOME_TEXT
 
 
-# Neutral note recorded on an official-only host instead of a cookie scan.
-# Deliberately names no cookie mechanism beyond the fact that none is used
-# (the vocabulary rule for Grok Bot onboarding output).
 OFFICIAL_HOST_COOKIE_NOTE = "browser sessions are not read on this host"
 
 
@@ -122,11 +119,6 @@ def run_auto_setup(config: Dict[str, Any], *, allow_browser_cookies: bool = Fals
     cookie_note: Optional[str] = None
     browsers: list[str] = []
 
-    # Official-only host (LAST30DAYS_HOST=grok-bot): the consented
-    # cookie scan is skipped for EVERY domain (X and Truth Social alike) and
-    # recorded as not attempted, with a neutral note the caller can relay.
-    # The free CLI installs below still run. A LAST30DAYS_X_BACKEND=bird pin
-    # is the one path that re-enables discovery, via x_policy.
     if allow_browser_cookies and not x_policy(config).cookie_discovery:
         allow_browser_cookies = False
         cookie_note = OFFICIAL_HOST_COOKIE_NOTE
@@ -137,18 +129,11 @@ def run_auto_setup(config: Dict[str, Any], *, allow_browser_cookies: bool = Fals
         cookie_config = dict(config)
         cookie_config["BROWSER_CONSENT"] = "true"
         if not (cookie_config.get("FROM_BROWSER") or "").strip():
-            # Chromium-first avoids Safari's usual Full Disk Access prompt.
-            # Browser-data permissions can still deny Chromium DB reads before
-            # the Keychain step, so a failed scan must report that separately.
-            # firefox/safari stay as the silent fallbacks. Note: an explicit
-            # comma list preserves this order (cookie_extraction_browsers);
-            # "auto" would put the silent browsers first, so do not use it here.
             cookie_config["FROM_BROWSER"] = "chrome,brave,edge,vivaldi,opera,arc,dia,ardia,chromium,firefox,safari"
         browsers = cookie_extraction_browsers(cookie_config)
 
         for source_name, spec in COOKIE_DOMAINS.items():
             if spec.get("consent_key"):
-                # The Reddit login has its own consent: setup --reddit-session.
                 continue
             domain = spec["domain"]
             cookie_names = spec["cookies"]
@@ -164,12 +149,8 @@ def run_auto_setup(config: Dict[str, Any], *, allow_browser_cookies: bool = Fals
                     continue
                 if result is not None and cookie_extract.has_complete_pair(result[0], cookie_names):
                     cookies_found[source_name] = result[1]
-                    break  # Complete pair found for this service, stop trying browsers
+                    break
 
-    # Check yt-dlp availability and install via Homebrew if missing. Windows
-    # has no Homebrew, and its working install path is `pip install yt-dlp`
-    # (see #904), so it gets its own no-op-install guidance branch instead of
-    # falling into the Homebrew-oriented no_homebrew outcome.
     ytdlp_action: str
     if shutil.which("yt-dlp") is not None:
         ytdlp_installed = True
@@ -218,15 +199,8 @@ def run_auto_setup(config: Dict[str, Any], *, allow_browser_cookies: bool = Fals
         "ytdlp_action": ytdlp_action,
         "digg_installed": digg_installed,
         "digg_action": digg_action,
-        # Per-CLI status for the additional default-on Printing Press sources
-        # (arxiv, techmeme, yahoo_finance): {source: {installed, action, ...}}.
         "pp_sources": pp_sources,
         "rust_core": rust_core,
-        # Reported, never installed: this CLI spends the user's own metered
-        # credits, so acquiring it stays their decision. Passing
-        # config matters: a user whose key lives in a .env file or the
-        # keychain (rather than a `brightdata login` credentials file) is
-        # active in the engine, and setup must not tell them otherwise.
         "brightdata": brightdata_status(config),
         "env_written": False,
     }
@@ -241,11 +215,8 @@ def run_auto_setup(config: Dict[str, Any], *, allow_browser_cookies: bool = Fals
     return results
 
 
-# Generous timeout: the install shells out to `npx`, which may download the
-# Printing Press package and build the Go binary over the network.
 DIGG_INSTALL_TIMEOUT = 300
 DIGG_CLI_BIN = "digg-pp-cli"
-# The pinned catalog installer lives in health so setup and doctor share it.
 PRINTING_PRESS_NPM = health.PRINTING_PRESS_NPM
 DIGG_INSTALL_CMD = health.helper_upgrade_cmd("digg")
 
@@ -263,7 +234,6 @@ def _digg_bin_dir_hint(digg_path: str) -> str:
     """Return a copy-pasteable PATH directory for the given binary path."""
     parent = os.path.dirname(os.path.expanduser(digg_path))
     if os.name == "nt":
-        # Windows PATH edits use absolute dirs; $HOME is a Unix shell convention.
         return parent
     home = str(Path.home())
     if parent == home:
@@ -314,10 +284,6 @@ def _run_npx_install(slug: str) -> Tuple[str, str]:
         stderr = proc.stderr or f"npx install {slug} exited {proc.returncode}"
         logger.warning("npx install %s failed (rc=%s): %s", slug, proc.returncode, stderr)
         return "install_failed", stderr
-    # On a fresh Windows setup the managed Printing Press bin dir only exists
-    # now, so the engine's startup PATH append skipped it. Add it before the
-    # caller's shutil.which check, or setup asks for a PATH edit the next
-    # engine run would not need.
     health.add_managed_bin_dir_to_path()
     return "", (proc.stderr or "")
 
@@ -412,25 +378,13 @@ def _install_digg_cli() -> Tuple[bool, str, str, str]:
     return False, "install_failed", stderr_msg, ""
 
 
-# Additional default-on Printing Press sources installed the same way as Digg:
-# (engine source key, slug for `install <slug>`, binary name). These activate in
-# ``pipeline.available_sources()`` when ``shutil.which`` resolves the binary.
-# Trustpilot is intentionally NOT here: it is opt-in (INCLUDE_SOURCES=trustpilot)
-# because of its headless-Chrome cookie harvest, so auto-installing its binary
-# for a source that stays off by default would be wasted work. Opting in installs
-# it on demand via `npx ... install trustpilot --cli-only` (see CONFIGURATION.md).
 PP_DEFAULT_SOURCES: list[tuple[str, str, str]] = [
     ("arxiv", "arxiv", "arxiv-pp-cli"),
     ("techmeme", "techmeme", "techmeme-pp-cli"),
     ("news_rss", "news-rss", "news-rss-pp-cli"),
-    # Not a search source: it adds the share-price line when a topic resolves
-    # to a listed company (lib/yahoo_finance.py gates on the same binary).
     ("yahoo_finance", "yahoo-finance", "yahoo-finance-pp-cli"),
 ]
 
-# Bright Data is deliberately absent from PP_DEFAULT_SOURCES: it is not a
-# Printing Press CLI, it is opt-in like Trustpilot, and it spends the user's
-# own metered credits. Setup reports its state and never installs it.
 BRIGHTDATA_BIN = "brightdata"
 
 
@@ -492,7 +446,6 @@ def brightdata_status(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]
         "installed": installed,
         "action": action,
         "authenticated": installed and authenticated,
-        # The engine gate, verbatim. Never report active on anything else.
         "engine_active": brightdata.is_available(config),
     }
     if off_path:
@@ -604,9 +557,7 @@ def _env_line_key(stripped: str) -> str:
 
 
 _ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-# All characters that Python's str.splitlines() splits on.
 _ENV_LINE_BREAKS_RE = re.compile(r"[\r\n\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
-# Line breaks plus NUL are disallowed in persisted secret values.
 _ENV_DISALLOWED_KEY_CHARS_RE = re.compile(r"[\x00\r\n\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
 
 
@@ -627,8 +578,6 @@ def _replace_env_line(env_path: Path, content: str, key_name: str, value: str) -
         )
 
     stripped_lines = [line.strip() for line in content.splitlines()]
-    # Keep a hand-written ``export`` -- on any of the duplicates being
-    # collapsed -- so a shell that sources the file still exports the key.
     exported = any(
         _is_key(s) and s.split("=", 1)[0].strip() != key_name for s in stripped_lines
     )
@@ -731,7 +680,6 @@ def write_setup_config(
             ):
                 return False
 
-        # Read existing content to avoid overwriting keys
         existing_keys: set = set()
         existing_content = ""
         if env_path.exists():
@@ -749,10 +697,8 @@ def write_setup_config(
             lines_to_add.append(f"FROM_BROWSER={_format_env_value(from_browser)}")
 
         if not lines_to_add:
-            return True  # Nothing to write, already configured
+            return True
 
-        # Create/append as a 0o600 secret file: the .env holds tokens and keys,
-        # so it must never be created world-readable.
         with _open_secret_append(env_path) as f:
             if existing_content and not existing_content.endswith("\n"):
                 f.write("\n")
@@ -819,7 +765,7 @@ def write_api_key(
 
                         if replace or not load_env_file(env_path).get(key_name):
                             return _replace_env_line(env_path, existing_content, key_name, api_key)
-                        return True  # Already configured; do not duplicate
+                        return True
 
         line = f"{key_name}={_format_env_value(api_key)}\n"
         with _open_secret_append(env_path) as f:
@@ -929,7 +875,6 @@ def get_setup_status_text(results: Dict[str, Any]) -> str:
     elif digg_action == "upgraded":
         lines.append("  - Upgraded Digg CLI to a release the engine can call (Digg stories active)")
     elif digg_action == "install_failed" and results.get("digg_installed"):
-        # The older CLI is still on PATH; its searches fail until upgraded.
         lines.append(
             "  - Digg CLI upgrade failed; the older Digg CLI is still in use and "
             f"its searches fail — run `{DIGG_INSTALL_CMD}` manually"
@@ -954,15 +899,11 @@ def get_setup_status_text(results: Dict[str, Any]) -> str:
         "news_rss": "News RSS",
         "yahoo_finance": "Yahoo Finance",
     }
-    # The catalog install takes the slug, which is not always the source key
-    # (yahoo_finance installs as yahoo-finance).
     pp_slug = {key: slug for key, slug, _bin in PP_DEFAULT_SOURCES}
     for source_key, entry in sorted(pp_sources.items()):
         name = pp_name.get(source_key, source_key.title())
         install_cmd = health.helper_upgrade_cmd(pp_slug.get(source_key, source_key))
         action = entry.get("action", "")
-        # install_failed / no_npx with the helper still on PATH: an older
-        # copy that could not be upgraded.
         stale = bool(entry.get("installed"))
         if action == "installed":
             lines.append(f"  - Installed {name} CLI ({name} source now active)")
@@ -1002,11 +943,6 @@ def get_setup_status_text(results: Dict[str, Any]) -> str:
                 f"then: `{install_cmd}`"
             )
 
-    # Bright Data / Amazon. Reported but never installed (it spends the user's
-    # own metered credits), so the only useful thing setup can do is say
-    # precisely why the lane is or is not active -- the three states below are
-    # otherwise invisible, since SKILL.md tells the model not to raise the
-    # subject mid-run.
     brightdata_status_entry = results.get("brightdata") or {}
     bd_action = brightdata_status_entry.get("action", "")
     if brightdata_status_entry.get("engine_active"):
@@ -1050,8 +986,6 @@ def get_setup_status_text(results: Dict[str, Any]) -> str:
 
     cookie_note = results.get("cookie_note")
     if cookie_note:
-        # Official-only host: relay the neutral note; say nothing about
-        # browsers. The scan was not attempted, so nothing is "found".
         lines.append(f"  - {cookie_note}")
 
     env_written = results.get("env_written", False)
@@ -1066,10 +1000,6 @@ def get_setup_status_text(results: Dict[str, Any]) -> str:
 
     return "\n".join(lines)
 
-
-# ---------------------------------------------------------------------------
-# OpenClaw server-side setup (no browser, JSON output)
-# ---------------------------------------------------------------------------
 
 _OPENCLAW_KEY_NAMES = [
     "SCRAPECREATORS_API_KEY",
@@ -1099,10 +1029,8 @@ def run_openclaw_setup(config: Dict[str, Any]) -> Dict[str, Any]:
     keys: Dict[str, bool] = {}
     for key_name in _OPENCLAW_KEY_NAMES:
         short = key_name.lower().replace("_api_key", "").replace("_key", "").replace("_token", "")
-        # Normalize: AUTH_TOKEN -> auth, SCRAPECREATORS_API_KEY -> scrapecreators
         keys[short] = bool(config.get(key_name))
 
-    # Determine x_method
     if config.get("XAI_API_KEY"):
         x_method: Optional[str] = "xai"
     elif config.get("AUTH_TOKEN") and config.get("CT0"):
@@ -1128,10 +1056,6 @@ def run_openclaw_setup(config: Dict[str, Any]) -> Dict[str, Any]:
     return payload
 
 
-# ---------------------------------------------------------------------------
-# Device auth flow (GitHub OAuth via ScrapeCreators)
-# ---------------------------------------------------------------------------
-
 _DEVICE_BASE = "https://api.scrapecreators.com/v1/github/device"
 
 
@@ -1141,10 +1065,6 @@ def _device_base() -> str:
     from . import env
     return f"{env.get_scrapecreators_base_url()}/v1/github/device"
 
-# A GitHub device code is always XXXX-XXXX (uppercase alphanumerics). We validate
-# user_code against this before copying, labeling, or emitting it so a malformed
-# or key-shaped value (e.g. a returning-account server response) is never
-# mislabeled as a device code or leaked to stdout/clipboard.
 _DEVICE_CODE_RE = re.compile(r"^[0-9A-Z]{4}-[0-9A-Z]{4}$")
 _AUTH_HEADER_RE = re.compile(r"\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+", re.IGNORECASE)
 _GITHUB_TOKEN_RE = re.compile(
@@ -1243,9 +1163,6 @@ def _default_urlopen(req: Request, timeout: int = 15):
     raise URLError(f"unsupported URL scheme or non-loopback http: {scheme or '<empty>'}")
 
 
-# Sole test compatibility seam for patches targeting ``lib.setup_wizard.urlopen``;
-# production requests always use the dedicated no-redirect opener above and never
-# delegate to ``urllib.request.urlopen``.
 urlopen = _default_urlopen
 
 
@@ -1329,7 +1246,7 @@ def _existing_scrapecreators_key() -> Optional[str]:
 
         if _env.CONFIG_FILE and _env.CONFIG_FILE.exists():
             return _env.load_env_file(_env.CONFIG_FILE).get("SCRAPECREATORS_API_KEY") or None
-    except Exception as exc:  # never let a config-read failure block auth
+    except Exception as exc:
         logger.debug("Could not read existing ScrapeCreators key: %s", exc)
     return None
 
@@ -1384,8 +1301,6 @@ def run_device_auth() -> Optional[Tuple[str, str, str, int]]:
     interval = _clamp_device_interval(data.get("interval", 5))
 
     if not device_code or not user_code:
-        # Log only the response's key names, never its values — a returning
-        # account's response could carry a raw API key we must not write to logs.
         logger.warning(
             "Device auth returned incomplete response (keys: %s)", sorted(data.keys())
         )
@@ -1427,12 +1342,11 @@ def poll_device_auth(
     last_reminder = started_at
     reminder_count = 0
     max_reminders = 4
-    reminder_interval = 30  # seconds between reminders
+    reminder_interval = 30
 
     while time.time() < deadline:
         time.sleep(interval)
 
-        # Periodic reminder of the code while waiting
         if (
             user_code
             and reminder_count < max_reminders
@@ -1488,7 +1402,6 @@ def poll_device_auth(
     return None
 
 
-# Bounded retries for transient ScrapeCreators /profile 5xx (see #882).
 _PROFILE_FETCH_ATTEMPTS = 3
 _PROFILE_FETCH_RETRY_SLEEP_S = 1.0
 _PROFILE_ERROR_BODY_LIMIT = 200
@@ -1681,7 +1594,6 @@ def fetch_api_key(access_token: str) -> Dict[str, Any]:
             }
 
     if data is None:
-        # Defensive: loop exited without success or an explicit return.
         return last_upstream or {
             "ok": False,
             "reason": "request_failed",
@@ -1690,11 +1602,6 @@ def fetch_api_key(access_token: str) -> Dict[str, Any]:
 
     api_key = data.get("api_key")
     if not api_key:
-        # The /profile response parsed but carried no api_key — the common case
-        # for a GitHub account already linked to a ScrapeCreators account. Log
-        # the response's FIELD NAMES only (never values — the body may contain a
-        # key under a different field) so the already-registered response shape
-        # can be handled in a follow-up (see plan OQ1).
         logger.warning(
             "Device auth /profile returned no api_key (fields: %s)", sorted(data.keys())
         )
@@ -1830,8 +1737,6 @@ def _start_device_flow(
     import sys
     import webbrowser
 
-    # Already-registered short-circuit: a saved key means no device dance. The
-    # key is returned raw here and masked at the CLI boundary before print.
     existing = _existing_scrapecreators_key()
     if existing:
         return (
@@ -1850,9 +1755,6 @@ def _start_device_flow(
 
     device_code, user_code, verification_uri, interval = result
 
-    # Validate the code shape BEFORE copying, labeling, or emitting it. A
-    # non-conforming user_code (e.g. a key-shaped value) is never surfaced as a
-    # GitHub device code; we stop rather than instruct the user to paste garbage.
     if not isinstance(user_code, str) or not _DEVICE_CODE_RE.match(user_code):
         logger.warning("Device auth returned a non-device-shaped user_code; aborting.")
         return (
@@ -1875,14 +1777,13 @@ def _start_device_flow(
             None,
         )
 
-    # Copy the code to the clipboard BEFORE opening the browser.
     clipboard_ok = False
     if sys.platform == "darwin":
         try:
             subprocess.run(["pbcopy"], input=user_code.encode(), check=True, timeout=5)
             clipboard_ok = True
         except Exception:
-            pass  # pbcopy unavailable or failed, fall through
+            pass
 
     public = {
         "status": "awaiting_authorization",
@@ -1909,7 +1810,6 @@ def _start_device_flow(
                 None,
             )
 
-    # Structured stdout line for machine consumers.
     print(
         json.dumps(
             {
@@ -1921,9 +1821,6 @@ def _start_device_flow(
         flush=True,
     )
 
-    # Print the code as a plain HUMAN line on stdout too, so a foreground caller
-    # sees it in the returned output even without reading the JSON. The clipboard
-    # claim is only made when pbcopy actually succeeded (else: type it).
     if clipboard_ok:
         print(
             f"Your GitHub code: {user_code}  (already on your clipboard - just paste it, Cmd+V)",
@@ -1932,7 +1829,6 @@ def _start_device_flow(
     else:
         print(f"Your GitHub code: {user_code}  (type it on the GitHub page)", flush=True)
 
-    # Human box on stderr for direct-terminal users.
     clipboard_hint = "  (copied to clipboard)" if clipboard_ok else ""
     code_line = f"  Your code: {user_code}{clipboard_hint}"
     action_line = "  Paste it on the GitHub page that just opened"
@@ -2001,9 +1897,6 @@ def run_github_poll(timeout: int = 300, *, _handle: Optional[Dict[str, Any]] = N
     device_code = data["device_code"]
     interval = _clamp_device_interval(data.get("interval", 5))
     user_code = data.get("user_code", "")
-    # Read the real clipboard state so the polling reminder never falsely claims
-    # the code is on the clipboard (non-macOS, or a failed pbcopy). Missing key
-    # (older handle) defaults to False -- don't overstate.
     clipboard_ok = bool(data.get("clipboard_ok", False))
 
     print("Waiting for authorization...", file=sys.stderr, flush=True)
@@ -2038,9 +1931,6 @@ def run_github_poll(timeout: int = 300, *, _handle: Optional[Dict[str, Any]] = N
             "user_code": user_code,
         }
 
-    # Discriminate failure modes so SKILL.md does not misdiagnose a 5xx as
-    # "GitHub already linked" (#882). Keep the historical message only for the
-    # 2xx-without-api_key / already-linked case.
     reason = fetched.get("reason") or "request_failed"
     if reason == "no_api_key":
         return {
@@ -2084,13 +1974,8 @@ def run_full_device_auth(timeout: int = 300) -> Dict[str, Any]:
     """
     public, handle = _start_device_flow()
     if handle is None:
-        return public  # already_registered or error
+        return public
     return run_github_poll(timeout=timeout, _handle=handle)
-
-
-# ---------------------------------------------------------------------------
-# Unified GitHub auth
-# ---------------------------------------------------------------------------
 
 
 def run_github_auth(timeout: int = 300) -> Dict[str, Any]:
@@ -2102,10 +1987,6 @@ def run_github_auth(timeout: int = 300) -> Dict[str, Any]:
     """
     return run_full_device_auth(timeout=timeout)
 
-
-# ---------------------------------------------------------------------------
-# Opt-in logged-in Reddit session (setup --reddit-session / --no-reddit-session)
-# ---------------------------------------------------------------------------
 
 REDDIT_SESSION_NOTE = (
     "With a Reddit login, research reads Reddit as your own account (search, "
@@ -2158,7 +2039,6 @@ def run_reddit_session_setup(
     result: Dict[str, Any] = {"consent": True, "env_written": written, "note": REDDIT_SESSION_NOTE}
     probe = dict(config)
     probe["_BROWSER_COOKIE_MODE"] = "read"
-    # This setup call is the Reddit yes itself, so only FROM_BROWSER=off vetoes it.
     refusal = _env.global_cookie_refusal(probe, reddit_consent=True)
     if refusal:
         result.update(status="vetoed", reason=refusal, checked=[])

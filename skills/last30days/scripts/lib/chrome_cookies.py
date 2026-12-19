@@ -56,19 +56,11 @@ def _unlink_sqlite_temp_files(path: Optional[str]) -> None:
         except OSError:
             pass
 
-# Cookie DB locations on macOS
 _APP_SUPPORT = Path.home() / "Library" / "Application Support"
 CHROME_BASE_DIR = _APP_SUPPORT / "Google" / "Chrome"
-# Kept for backward compatibility; resolution now goes through the profile
-# finder (which also handles the modern Network/Cookies layout).
 CHROME_COOKIES_DB = CHROME_BASE_DIR / "Default" / "Cookies"
 BRAVE_BASE_DIR = _APP_SUPPORT / "BraveSoftware" / "Brave-Browser"
 
-# Other Chromium-based browsers, keyed by FROM_BROWSER name. Each maps to
-# (profile base directory, macOS Keychain service name). Chrome and Brave keep
-# their dedicated helpers below for backward compatibility; everything here is
-# resolved generically by extract_chromium_browser_cookies_macos(). Keychain
-# service names follow Chromium's "<Browser> Safe Storage" convention.
 CHROMIUM_BROWSER_PROFILES: dict[str, tuple[Path, str]] = {
     "edge": (_APP_SUPPORT / "Microsoft Edge", "Microsoft Edge Safe Storage"),
     "vivaldi": (_APP_SUPPORT / "Vivaldi", "Vivaldi Safe Storage"),
@@ -79,11 +71,9 @@ CHROMIUM_BROWSER_PROFILES: dict[str, tuple[Path, str]] = {
     "chromium": (_APP_SUPPORT / "Chromium", "Chromium Safe Storage"),
 }
 
-# Chromium v10 encryption constants (shared by Chrome and Brave)
 CHROME_SALT = b"saltysalt"
 CHROME_PBKDF2_ITERATIONS = 1003
 CHROME_KEY_LENGTH = 16
-# IV is 16 space characters (0x20)
 CHROME_IV = b" " * 16
 CHROME_IV_HEX = "20" * 16
 
@@ -367,7 +357,6 @@ def _remove_pkcs7_padding(data: bytes) -> Optional[bytes]:
     pad_len = data[-1]
     if pad_len < 1 or pad_len > 16:
         return None
-    # Verify all padding bytes match
     if data[-pad_len:] != bytes([pad_len]) * pad_len:
         return None
     return data[:-pad_len]
@@ -426,12 +415,10 @@ def _extract_chromium_cookies_macos(
     if preferred_host not in (wanted, f".{wanted}"):
         preferred_host = f".{wanted}"
 
-    # The backup includes committed WAL updates while the browser is running.
     tmp_path = None
     try:
         tmp_fd, tmp_path = tempfile.mkstemp(suffix=".sqlite")
         os.close(tmp_fd)
-        # Snapshot content only; preserve mkstemp's 0600 permissions.
         copy_snapshot(db_path, tmp_path)
         _lock_temp_cookie_copy(tmp_path)
     except Exception as e:
@@ -586,8 +573,6 @@ def _extract_chromium_cookies_macos(
                         enc_bytes = bytes(encrypted_value)
                         if enc_bytes[:3] == b"v10":
                             if not key_fetched:
-                                # Fetch the Keychain key lazily — only once we actually have
-                                # a non-expired encrypted cookie to decrypt.
                                 if key_cache is not None and keychain_service in key_cache:
                                     aes_key = key_cache[keychain_service]
                                 else:

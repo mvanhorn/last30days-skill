@@ -954,3 +954,78 @@ def test_pinned_person_profile_follows_the_person_run_identity():
     assert _pipeline._pinned_person_profile({"_person": ctx}) == "https://www.linkedin.com/in/noor-pinned"
     ctx.set_identity(_person.IDENTITY_CONFIRMED)
     assert _pipeline._pinned_person_profile({"_person": ctx}) == "https://www.linkedin.com/in/noor-pinned"
+
+
+@pytest.mark.parametrize(
+    "from_date, expected",
+    [
+        ("2026-12-09", ["last-day"]),
+        ("2026-12-08", ["last-day", "last-week"]),
+        ("2026-12-03", ["last-day", "last-week"]),
+        ("2026-12-02", ["last-week", "last-month"]),
+    ],
+)
+def test_buckets_for_window_inclusive_age_boundary(from_date, expected):
+    today = _dt.date(2026, 12, 9)
+    assert _linkedin._buckets_for_window(from_date, "2026-12-09", "last-month", today=today) == expected
+
+
+def test_search_linkedin_clamps_page_timeout_and_drops_retry_near_budget_deadline():
+    # SEARCH_BUDGET_SECONDS=120, PAGE_TIMEOUT=30, MIN_PAGE_TIMEOUT=5.
+    # Start at t=100 -> deadline=220.
+    # Page 1: t=100 (remaining=120) -> timeout=30, retries=2
+    # Page 2: t=170 (remaining=50 <= 30*2+2) -> timeout=30, retries=1
+    # Page 3: t=208 (remaining=12 < 30) -> timeout=12, retries=1
+    # Page 4: t=218 (remaining=2 < MIN_PAGE_TIMEOUT) -> timeout=5, retries=1
+    times = iter([100.0, 100.0, 170.0, 208.0, 218.0])
+    responses = [
+        {"posts": [{"url": "https://lnkd/1", "text": "p1"}], "cursor": "c2"},
+        {"posts": [{"url": "https://lnkd/2", "text": "p2"}], "cursor": "c3"},
+        {"posts": [{"url": "https://lnkd/3", "text": "p3"}], "cursor": "c4"},
+        {"posts": []},
+    ]
+    with mock.patch("lib.linkedin._buckets_for_window", return_value=["last-month"]), \
+            mock.patch("lib.linkedin.time.monotonic", side_effect=lambda: next(times)), \
+            mock.patch("lib.linkedin.http.get", side_effect=responses) as get:
+        result = search_linkedin("AI agents", "2026-11-09", "2026-12-09", token="dummy-token")
+
+    assert len(result["posts"]) == 3
+    calls = [(c.kwargs["timeout"], c.kwargs["retries"]) for c in get.call_args_list]
+    assert calls == [(30.0, 2), (30.0, 1), (12.0, 1), (5.0, 1)]
+
+
+def test_search_linkedin_no_posts_found_404_does_not_leak_to_outer_failure_sink():
+    from lib import http as _http
+
+    def raise_empty_404(*_args, **_kwargs):
+        exc = _http.HTTPError("Not Found", status_code=404, body='{"message": "No posts found"}')
+        _http._record_failure(exc)
+        raise exc
+
+    with mock.patch("lib.linkedin._buckets_for_window", return_value=["last-month"]), \
+            mock.patch("lib.linkedin.http.get", side_effect=raise_empty_404):
+        with _http.capture_failures() as outer_failures:
+            result = search_linkedin("niche topic", "2026-11-09", "2026-12-09", token="dummy-token")
+
+    assert result == {"posts": []}
+    assert outer_failures == []
+
+
+def test_treg_errors_classify_to_expected_pipeline_outcome_states():
+    from lib import health as _health
+    from lib import pipeline as _pipeline
+    from lib import treg as _treg
+
+    expected = {
+        _treg.OUT_OF_CREDITS: _health.PAYMENT_REQUIRED,
+        _treg.AUTH_FAILED: _health.AUTH_FAILED,
+        _treg.RATE_LIMITED: _health.RATE_LIMITED,
+        _treg.TIMEOUT: _health.TIMEOUT,
+        _treg.OVER_BUDGET: _health.ERROR,
+    }
+    assert set(_linkedin._TREG_ERRORS) == set(expected)
+    for status, expected_state in expected.items():
+        artifact = _pipeline._result_outcome_artifact(
+            "linkedin", {"posts": [], "error": _linkedin._TREG_ERRORS[status]},
+        )
+        assert artifact["_source_outcome"]["state"] == expected_state

@@ -157,7 +157,6 @@ def parse_truthsocial_response(response: Dict[str, Any]) -> List[Dict[str, Any]]
 
         date_str = _parse_date(status)
 
-        # Relevance: position-based (search results are ranked by relevance)
         rank_score = max(0.3, 1.0 - (i * 0.02))
         engagement_boost = min(0.2, math.log1p(likes + reposts) / 40)
         relevance = min(1.0, rank_score * 0.7 + engagement_boost + 0.1)

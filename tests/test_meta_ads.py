@@ -304,6 +304,25 @@ class TestSearchMetaAds:
         assert calls[1][0] == meta_ads.SEARCH_COMPANIES_URL
         assert calls[2][1]["pageId"] == "55"
 
+    def test_company_search_fallback_uses_resolve_page_tiering_and_rejects_lookalikes(self):
+        # Category-only lookalike in company search must be rejected just like ad search.
+        lookalike_companies = envelope([company_row("9", "Kitchen World")], key="results")
+        result, calls = self._run([envelope([]), lookalike_companies], topic="Acme Kitchen")
+        assert result["page"] is None
+        assert result["tally"]["resolution"] == UNRESOLVED
+        assert all(call[0] != meta_ads.COMPANY_ADS_URL for call in calls)
+
+        # Exact name match beats an earlier partial match in company search.
+        tiered_companies = envelope(
+            [company_row("2", "Brightpan Outlet"), company_row("1", "Brightpan")],
+            key="results",
+        )
+        window = envelope([ad_row()], key="results")
+        result, calls = self._run([envelope([]), tiered_companies, window], topic="Brightpan")
+        assert result["page"]["id"] == "1"
+        assert result["page"]["name"] == "Brightpan"
+        assert calls[2][1]["pageId"] == "1"
+
     def test_unresolved_names_top_candidate_and_skips_enrichment(self):
         discovery = envelope(
             [ad_row(page_id="9", page_name="Jasper AI") for _ in range(30)]

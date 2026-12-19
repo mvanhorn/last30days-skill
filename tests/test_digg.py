@@ -2272,6 +2272,12 @@ def test_score_pass_note_is_absent_for_a_plain_answer():
     assert digg.score_pass_note(None) is None
 
 
+def test_score_pass_note_truncates_long_reason_within_140_chars():
+    note = digg.score_pass_note({"score_pass_error": "x" * 200})
+    assert note is not None
+    assert len(note) <= 140
+
+
 def test_failed_score_call_is_a_detail_on_an_ok_digg_outcome(monkeypatch):
     from lib import health, pipeline, schema
 
@@ -2484,3 +2490,34 @@ def test_score_call_is_skipped_when_too_little_time_is_left(monkeypatch):
     assert len(_search_calls(calls)) == 1
     assert len(out["results"]) == 1
     assert digg.score_pass_note(out) is None
+
+
+def test_score_search_cleanup_grace_fits_twice_inside_margin():
+    assert 2 * digg.SCORE_SEARCH_CLEANUP_GRACE < digg.SCORE_SEARCH_MARGIN
+
+
+@pytest.mark.parametrize("good_id", [
+    "abc123xy",
+    "6043f14d-1717-4b75-8fb2-3a596fe44df5",
+    "a_b-c0",
+    "Z",
+])
+def test_is_valid_cluster_id_accepts_slugs_and_uuids(good_id):
+    assert digg._is_valid_cluster_id(good_id) is True
+
+
+@pytest.mark.parametrize("bad_id", [
+    "",
+    "-x",
+    "--flag",
+    "_leading",
+    "a/b",
+    "../secret",
+    "a?b=1",
+    "a#b",
+    "a b",
+    "a" * 129,
+    None,
+])
+def test_is_valid_cluster_id_rejects_options_and_path_or_query_injection(bad_id):
+    assert digg._is_valid_cluster_id(bad_id) is False

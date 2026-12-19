@@ -488,6 +488,24 @@ class TestTikTokEnrichmentWindow(unittest.TestCase):
         items, _ = self.search(hashtag=[self.video("undated", 10)])
         self.assertEqual([item["video_id"] for item in items], ["undated"])
 
+    def test_fetch_captions_isolates_http_400_from_outer_capture_failures(self):
+        from lib import http
+
+        def bad_request(*_args, **_kwargs):
+            http._raise(http.HTTPError("HTTP 400", status_code=400))
+
+        items = [{
+            "video_id": "v1",
+            "url": "https://www.tiktok.com/@u/video/1",
+            "text": "baseline caption",
+        }]
+        with http.capture_failures() as outer_failures, \
+             patch.object(tiktok.http, "get", side_effect=bad_request):
+            captions = tiktok.fetch_captions(items, token="dummy-key", depth="quick")
+
+        self.assertEqual(captions, {"v1": "baseline caption"})
+        self.assertEqual(outer_failures, [])
+
 
 if __name__ == "__main__":
     unittest.main()

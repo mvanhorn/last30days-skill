@@ -28,19 +28,13 @@ from urllib.parse import urlparse
 
 from . import employer_site, env, grounding, http, linkedin, log, person, person_privacy, public_host
 
-# The lane's own wall-time budget, clamped further by the run's deadlines.
 BACKGROUND_SECONDS = 15.0
-# Below this much time, not even one search can finish.
 QUERY_ATTEMPT_SECONDS = 3.0
 MAX_PAGE_READS = 3
-# Fewer window items than this about the person makes the window thin.
 THIN_WINDOW_ITEMS = 5
-# The name and an anchor must both fit in a passage this long.
 PASSAGE_CHARS = 300
-# This many sibling entries around the name make the page a list of people.
 LISTING_MIN_ENTRIES = 5
 PAGE_TIMEOUT_SECONDS = 6
-# The earliest date asked for: the search has no window, only an end.
 SEARCH_FROM = "1990-01-01"
 
 CHECKED = "checked"
@@ -49,8 +43,6 @@ NOT_CHECKED = "not checked"
 NO_TIME = "skipped, no time left"
 OPTED_OUT = "skipped, web search off"
 
-# People-search, data-broker and contact-aggregator sites. Their pages are
-# never evidence about a person.
 BROKER_DOMAINS = frozenset({
     "spokeo.com", "whitepages.com", "beenverified.com", "truepeoplesearch.com",
     "fastpeoplesearch.com", "peoplefinders.com", "intelius.com", "radaris.com",

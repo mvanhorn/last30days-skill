@@ -9,7 +9,6 @@ from typing import Optional
 from . import log
 from .render import _skill_version
 
-# Check if we're in a real terminal (not captured by Claude Code)
 try:
     IS_TTY = bool(sys.stderr is not None and sys.stderr.isatty())
 except OSError:
@@ -29,7 +28,6 @@ def _stderr_supports_utf8(stream=None) -> bool:
 def _write_stderr(text: str, *, flush: bool = True) -> None:
     log.safe_stderr_write(text, flush=flush)
 
-# ANSI color codes
 class Colors:
     PURPLE = '\033[95m'
     BLUE = '\033[94m'
@@ -54,7 +52,6 @@ BANNER = f"""{Colors.PURPLE}{Colors.BOLD}
 
 MINI_BANNER = f"""{Colors.PURPLE}{Colors.BOLD}/last30days{Colors.RESET} {Colors.DIM}· researching...{Colors.RESET}"""
 
-# Fun status messages for each phase
 REDDIT_MESSAGES = [
     "Diving into Reddit threads...",
     "Scanning subreddits for gold...",
@@ -236,7 +233,6 @@ Some examples of what you can do:
 Just start with "last30" and talk to me like normal.
 """
 
-# Shorter promo for single missing key
 PROMO_SINGLE_KEY = {
     "reddit": "\n💡 Unlock TikTok and Instagram with SCRAPECREATORS_API_KEY - 10,000 free calls, no CC - scrapecreators.com\n",
     "x": "\n💡 Unlock X: log into x.com in your browser, then re-run. "
@@ -247,7 +243,6 @@ PROMO_SINGLE_KEY = {
     "web": "\n💡 You can unlock native grounded web search with BRAVE_API_KEY or SERPER_API_KEY.\n",
 }
 
-# Bird auth help (for local users with vendored Bird CLI)
 BIRD_AUTH_HELP = f"""
 {Colors.YELLOW}Bird authentication failed.{Colors.RESET}
 
@@ -264,7 +259,6 @@ To fix this:
 2. Or set XAI_API_KEY for the xAI fallback backend
 """
 
-# Spinner frames
 SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
 ASCII_SPINNER_FRAMES = ['|', '/', '-', '\\']
 DOTS_FRAMES = ['   ', '.  ', '.. ', '...']
@@ -280,7 +274,7 @@ class Spinner:
         self.thread: Optional[threading.Thread] = None
         self.frame_idx = 0
         self.shown_static = False
-        self.quiet = quiet  # Suppress non-TTY start message (still shows ✓ completion)
+        self.quiet = quiet
 
     def _spin(self):
         frames = SPINNER_FRAMES if _stderr_supports_utf8() else ASCII_SPINNER_FRAMES
@@ -293,11 +287,9 @@ class Spinner:
     def start(self):
         self.running = True
         if IS_TTY:
-            # Real terminal - animate
             self.thread = threading.Thread(target=self._spin, daemon=True)
             self.thread.start()
         else:
-            # Not a TTY (Claude Code) - just print once
             if not self.shown_static and not self.quiet:
                 prefix = "⏳" if _stderr_supports_utf8() else "->"
                 _write_stderr(f"{prefix} {self.message}\n")
@@ -306,7 +298,6 @@ class Spinner:
     def update(self, message: str):
         self.message = message
         if not IS_TTY and not self.shown_static:
-            # Print update in non-TTY mode
             prefix = "⏳" if _stderr_supports_utf8() else "->"
             _write_stderr(f"{prefix} {message}\n")
 
@@ -315,7 +306,6 @@ class Spinner:
         if self.thread:
             self.thread.join(timeout=0.2)
         if IS_TTY:
-            # Clear the line in real terminal
             _write_stderr("\r" + " " * 80 + "\r", flush=not final_message)
         if final_message:
             ok_glyph = "✓" if _stderr_supports_utf8() else "[ok]"
@@ -346,7 +336,6 @@ class ProgressDisplay:
                 + f"{Colors.DIM}Topic: {Colors.RESET}{Colors.BOLD}{self.topic}{Colors.RESET}\n\n"
             )
         else:
-            # Simple text for non-TTY
             sep = "·" if utf8 else "-"
             _write_stderr(f"/last30days {sep} researching: {self.topic}\n")
 
@@ -561,7 +550,6 @@ def show_diagnostic_banner(diag: dict):
     x_backend = diag.get("x_backend")
     native_web_backend = diag.get("native_web_backend")
 
-    # If everything is available, no banner needed
     if has_reddit and has_x and has_youtube and has_web:
         return
 
@@ -582,7 +570,6 @@ def show_diagnostic_banner(diag: dict):
         lines.append(f"{Colors.DIM}{bar}{Colors.RESET} {Colors.BOLD}{_header}{Colors.RESET}{' ' * (52 - len(_header))}{Colors.DIM}{bar}{Colors.RESET}")
         lines.append(f"{Colors.DIM}{bar}{Colors.RESET}                                                     {Colors.DIM}{bar}{Colors.RESET}")
 
-        # Reddit
         if has_reddit and has_scrapecreators:
             lines.append(f"{Colors.DIM}{bar}{Colors.RESET}  {Colors.GREEN}{ok_mark} Reddit{Colors.RESET}    {dash} full threads with comments          {Colors.DIM}{bar}{Colors.RESET}")
         elif has_reddit:
@@ -590,7 +577,6 @@ def show_diagnostic_banner(diag: dict):
         else:
             lines.append(f"{Colors.DIM}{bar}{Colors.RESET}  {Colors.RED}{err_mark} Reddit{Colors.RESET}    {dash} unavailable                         {Colors.DIM}{bar}{Colors.RESET}")
 
-        # X/Twitter
         if has_x:
             username = diag.get("bird_username", "")
             label = f"Bird ({username})" if x_backend == "bird" and username else str(x_backend or "xai").upper()
@@ -602,18 +588,15 @@ def show_diagnostic_banner(diag: dict):
             else:
                 lines.append(f"{Colors.DIM}{bar}{Colors.RESET}     {branch} Needs Node.js 22+ (Bird is bundled)           {Colors.DIM}{bar}{Colors.RESET}")
 
-        # YouTube
         if has_youtube:
             lines.append(f"{Colors.DIM}{bar}{Colors.RESET}  {Colors.GREEN}{ok_mark} YouTube{Colors.RESET}   {dash} yt-dlp found                      {Colors.DIM}{bar}{Colors.RESET}")
         else:
             lines.append(f"{Colors.DIM}{bar}{Colors.RESET}  {Colors.RED}{err_mark} YouTube{Colors.RESET}   {dash} yt-dlp not installed                {Colors.DIM}{bar}{Colors.RESET}")
             lines.append(f"{Colors.DIM}{bar}{Colors.RESET}     {branch} Fix: brew install yt-dlp (free)                {Colors.DIM}{bar}{Colors.RESET}")
 
-        # Xiaohongshu (only show when configured)
         if has_xiaohongshu:
             lines.append(f"{Colors.DIM}{bar}{Colors.RESET}  {Colors.GREEN}{ok_mark} Xiaohongshu{Colors.RESET} {dash} API connected + logged in         {Colors.DIM}{bar}{Colors.RESET}")
 
-        # Web
         if has_web:
             backend = native_web_backend or "native"
             lines.append(f"{Colors.DIM}{bar}{Colors.RESET}  {Colors.GREEN}{ok_mark} Web{Colors.RESET}       {dash} {backend} API                       {Colors.DIM}{bar}{Colors.RESET}")
@@ -624,7 +607,6 @@ def show_diagnostic_banner(diag: dict):
         lines.append(f"{Colors.DIM}{bar}{Colors.RESET}  Config: {Colors.BOLD}~/.config/last30days/.env{Colors.RESET}                  {Colors.DIM}{bar}{Colors.RESET}")
         lines.append(f"{Colors.DIM}{bot}{Colors.RESET}")
     else:
-        # Plain text for non-TTY (Claude Code / Codex)
         lines.append(top)
         _header_plain = f"/last30days v{_skill_version()} - Source Status"
         lines.append(f"{bar} {_header_plain}{' ' * (52 - len(_header_plain))}{bar}")

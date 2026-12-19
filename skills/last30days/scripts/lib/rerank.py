@@ -11,35 +11,14 @@ from datetime import datetime
 from . import digg, entity_extract, http, providers, reddit_refs, relevance, schema, signals
 
 
-# Penalty applied when a candidate does not mention the primary entity
-# from the topic in its title or snippet. Picked empirically: a typical
-# score spread in the shortlist is 30-70, so 25 points reliably pushes
-# an off-topic candidate below on-topic ones without fully zeroing out
-# marginal matches. See 2026-04-19 Hermes Agent Use Cases failure: a
-# Nate Herk "Managed Agents" video scored 51 / ranked #2 with zero
-# Hermes content.
 ENTITY_MISS_PENALTY = 25.0
 
-# A fallback entity miss is hidden from synthesized evidence only when it also
-# lacks every stable raw-topic anchor. Explicitly scoped sources such as GitHub
-# project mode carry a high local-relevance floor and therefore escape this
-# visibility gate even when their short title omits the user's wording.
 FALLBACK_ENTITY_MISS_CONFIDENCE_ESCAPE = 0.5
 FALLBACK_ENTITY_MISS_TOPIC_ESCAPE = 0.25
 _FALLBACK_ENTITY_MISS_EXPLANATION = "fallback-local-score (entity-miss demotion)"
-# Explanation stamped on a first-party post whose entity-miss marker was
-# cleared by _apply_first_party_floor. Carries no "entity-miss" substring, so
-# every downstream relevance gate treats the post as grounded.
 _FIRST_PARTY_EXPLANATION = "first-party post (authored by a resolved handle)"
-# The fallback scorer's reason for the same exemption.
 _FIRST_PARTY_FALLBACK_EXPLANATION = "fallback-local-score (first-party authorship)"
 
-# Small additive credit for a post authored by one of the run's resolved
-# handles (see rerank_candidates / _fallback_tuple). Deliberately small: the
-# goal is to stop *burying* first-party posts, not to auto-win the ranking on
-# authorship alone. A strong on-topic third-party item (high LLM relevance)
-# still outranks a thin first-party one; this only lifts first-party off the
-# neutral floor so it survives into the visible band.
 FIRST_PARTY_AUTHOR_CREDIT = 5.0
 
 _DISCOVERY_ENGAGEMENT_FIELDS = {
@@ -103,23 +82,6 @@ def discovery_velocity_score(
     return round(raw * corroboration, 4)
 
 
-# Discovery confidence floor. The named 2026-07-12 failure mode: quiet feeds
-# left the sweep ranking noise against noise, and it dutifully emitted five
-# 1-like tweets as a "trend list". The floor makes "nothing solid this window"
-# a first-class outcome instead. Constants are deliberately tunable:
-# - FLOOR_MIN_ENGAGEMENT kills absolute junk (a 1-like tweet can never rank).
-# - A topic then clears via EITHER independent cross-source confirmation
-#   (>= FLOOR_MIN_SOURCES) OR a genuinely strong single-source spike
-#   (>= FLOOR_SINGLE_SOURCE_ENGAGEMENT) - a 1,600-point single-source HN
-#   thread is a real story, a 30-upvote single-source meme is not.
-# - Junk-shaped topics (help-me/beginner/musing shapes flagged by the stage-1
-#   judge or the topic_shape heuristics) get a stricter read: the
-#   single-source engagement bypass is OFF (a 226-comment "help me choose"
-#   thread is a busy support thread, not a story), and their
-#   FLOOR_MIN_SOURCES corroboration is counted against SEED listing sources
-#   when the caller provides that count - a successful enrichment pass pulls
-#   a multi-source corpus for almost any topic, so an enriched-count check
-#   would never bind.
 FLOOR_MIN_ENGAGEMENT = 25.0
 FLOOR_MIN_SOURCES = 2
 FLOOR_SINGLE_SOURCE_ENGAGEMENT = 200.0
@@ -154,16 +116,6 @@ def passes_discovery_floor(
     return engagement_total >= FLOOR_SINGLE_SOURCE_ENGAGEMENT
 
 
-# Stage-1 discovery judge (nominate stage). The top JUDGE_POOL_LIMIT clusters
-# by velocity get ONE batched LLM verdict each (short searchable name, junk
-# flag, 0-100 content-worthiness); clusters beyond the pool keep heuristic
-# names and their velocity-only score. Worthiness blends into the ranking
-# score as
-#   blended = velocity * (JUDGE_BLEND_BASE + worthiness / 100)
-# so velocity stays dominant (the multiplier spans 0.5x-1.5x) but a quiet,
-# highly content-worthy cluster can overtake a viral junk one. A missing
-# worthiness (heuristic fallback, judge skipped a row) is neutral at 50 -
-# the multiplier is exactly 1.0, i.e. the plain velocity score.
 JUDGE_POOL_LIMIT = 15
 JUDGE_BLEND_BASE = 0.5
 
@@ -174,41 +126,14 @@ def judge_blended_score(velocity: float, worthiness: float | None) -> float:
     return velocity * (JUDGE_BLEND_BASE + effective / 100.0)
 
 
-# Engagement rescue: a high-engagement X post that is on-topic (entity-grounded
-# or first-party) cannot be fully zeroed by the other penalties. The floor is a
-# function of the post's engagement percentile *within the run's X pool* (so it
-# adapts to each topic's engagement scale) and is bounded by RESCUE_FLOOR_MAX.
-# Critically it is NEVER applied to entity-miss-demoted (off-topic collision)
-# posts, so viral name-collision noise (Lanzhou clips, namesakes) stays buried.
 RESCUE_FLOOR_MAX = 40.0
 
-# Interaction signal: a first-party post directed AT another account (a reply /
-# leading @mention) carries relational signal — who the subject is personally
-# engaging — that no keyword or like-count surfaces. It is floated to a minimum
-# final_score so it survives into the visible band regardless of engagement,
-# and tagged (candidate.metadata["interaction_targets"]) so the synthesizing
-# model reads it as relational, not noise. Floor (not additive) so it composes
-# with the engagement rescue without unbounded stacking.
 INTERACTION_FLOOR = 35.0
 
-# In a person run the person's own posts (LinkedIn, their videos) compete with
-# their X replies. A one-like "@friend thanks!" is relational colour, not the
-# lead: there the interaction floor needs at least this many likes, and a reply
-# below it keeps only the first-party floor (and its interaction tag).
 PERSON_REPLY_MIN_LIKES = 10
 
-# First-party survival floor. A post authored by a resolved handle must clear
-# the zero band regardless of which scoring path ran. The fallback path already
-# exempts it from the entity-miss penalty, but on the LLM rerank path the model
-# is instructed to cap any candidate that doesn't name the entity at <=30 (and a
-# post never names its own author), which would re-bury plain low-engagement
-# first-party posts. This floor is the deterministic backstop; it is modest
-# (well below strong on-topic evidence at 50+) so authorship buys visibility,
-# not a win.
 FIRST_PARTY_FLOOR = 25.0
 
-# Only strip trailing intent modifiers. A word such as "review" may instead be
-# the subject of a longer topic ("AI code review bottleneck").
 _TRAILING_INTENT_MODIFIER_RE = re.compile(
     r"(?:\s+(?:and|or|&|,)\s*)?"
     r"\b("
@@ -316,8 +241,6 @@ def rerank_candidates(
     subject role. Only it can be the topic's own account (_subject_handles);
     ``--x-related`` and discovered handles are first-party but never subjects.
     """
-    # Enforce identity before either scoring path and before first-party/rescue
-    # floors. A high score or a related author's status cannot revive a namesake.
     person_run = getattr(plan, "person_run", False)
     if plan.person_identity_anchors or person_run:
         candidates = [candidate for candidate in candidates if candidate.source_items and all(
@@ -326,11 +249,6 @@ def rerank_candidates(
             )
             for item in candidate.source_items
         )]
-        # A company or product post whose own title or body names one of the
-        # person's anchors (their employer, its domain) is evidence about the
-        # person's context, so it is exempt from the entity-miss demotion that
-        # would otherwise hide it for not naming the person. A match only in a
-        # transcript or comment ("I'm Jesse Weber") earns no exemption.
         if person_run:
             for candidate in candidates:
                 if _anchor_in_own_text(candidate, plan.person_identity_anchors):
@@ -448,8 +366,6 @@ def _build_prompt(
         ]
         if author:
             lines.append(f"  author: @{author}")
-        # Flag first-party posts so the model does not apply the entity-grounding
-        # cap to the subject's own posts (which never name their own author).
         if author and author in handles:
             lines.append("  first_party: true (authored by the subject)")
         elif _is_own_account_post(candidate):
@@ -725,9 +641,6 @@ def _first_party_floor_eligible(
     """
     if not _is_first_party(candidate, resolved_handles):
         return False
-    # A repo snapshot card's "author" is the repo owner or the --github-user,
-    # not someone posting in the window (and a project owner such as "sqlite"
-    # can match a topic-token handle), so it never earns the lift.
     if _is_repo_snapshot_candidate(candidate):
         return False
     if subject_handles and _candidate_author_handle(candidate) in subject_handles:
@@ -878,9 +791,6 @@ def _apply_first_party_floor(
     marker cleared below, so none is pruned for omitting its author's name.
     """
     if person_run:
-        # The person's own posts from accounts other than X earn the same
-        # floor as their X posts, so a reply cannot outrank them on the floor
-        # alone; ties then break on engagement.
         for c in candidates:
             if (
                 _is_own_account_post(c)
@@ -903,12 +813,6 @@ def _apply_first_party_floor(
             )
         ):
             c.final_score = FIRST_PARTY_FLOOR
-        # Clear the entity-miss marker here, at the one site that knows the
-        # resolved handles. Downstream relevance gates key on the marker, not
-        # on handle knowledge, so neutralizing it once lets the carve-out
-        # propagate instead of forcing every gate to re-derive first-party.
-        # A first-party post is entity-grounded by authorship: nobody repeats
-        # their own name in their own post.
         if c.explanation and "entity-miss" in c.explanation.lower():
             c.explanation = _FIRST_PARTY_EXPLANATION
 
@@ -948,9 +852,6 @@ def _apply_engagement_rescue(
     for c, e in zip(x_cands, engagements):
         if e <= 0:
             continue
-        # A first-party post qualifies only through _first_party_floor_eligible
-        # (which needs positive grounding); the bare grounding pass below would
-        # wave a related handle's off-topic post through on a short topic.
         if _is_first_party(c, resolved_handles):
             qualifies = _first_party_floor_eligible(
                 c, resolved_handles=resolved_handles, primary_entity=primary_entity, subject_handles=subject
@@ -962,8 +863,6 @@ def _apply_engagement_rescue(
         below = sum(1 for v in engagements if v < e)
         equal = sum(1 for v in engagements if v == e)
         if e >= _ENGAGEMENT_SCORE_CAP:
-            # Posts clamped at the 0-100 engagement ceiling represent distinct
-            # viral counts; upper-rank preserves their top-tier rescue floor.
             percentile = (below + equal - 1) / (n - 1)
         else:
             percentile = (below + 0.5 * (equal - 1)) / (n - 1)
@@ -1040,9 +939,6 @@ def _entity_grounding_verdict(haystack: str, primary_entity: str) -> bool | None
     if len(head) > 3 and head not in relevance.LOW_SIGNAL_QUERY_TOKENS:
         return head in haystack
 
-    # A long natural-language topic headed by "AI", "how", or another generic
-    # word needs a stronger anchor. Short entity-like topics keep the historical
-    # safe no-op rather than risking false demotion.
     if len(tokens) < _GENERIC_GROUNDING_MIN_TOKENS:
         return None
     anchors = [
@@ -1061,8 +957,6 @@ def _project_description(item: schema.SourceItem) -> str:
     description = (item.metadata or {}).get("repo_description")
     if isinstance(description, str):
         return description
-    # Historical cards insert retrieval and release notes between the project
-    # header and the description. README and issue text follow the description.
     body = item.body or ""
     has_header = "\nProject: " in body or (body.startswith("Project: ") and "\n" in body)
     card_text = body if has_header else (item.snippet or body)
@@ -1091,8 +985,6 @@ def _project_description(item: schema.SourceItem) -> str:
             continue
         if not historical:
             return line
-        # The description is the last plain field before README/issue details.
-        # Release previews can contain indented Markdown lists and other lines.
         if not release_preview or (
             raw_line.startswith("  " + line) and not line.startswith(("- ", "* ", "+ ", "> ", "```"))
         ):
@@ -1110,13 +1002,9 @@ def _tool_task_text(topic: str, tool: re.Match) -> str:
     clauses = _TOOL_TASK_SEPARATOR_RE.split(prefix)
     if len(clauses) > 1:
         return clauses[-1]
-    # Preserve the whole capability following a named host, including
-    # alternatives such as "Claude Code PPT slide and HTML tools".
     task, named_hosts = _LEADING_TOOL_HOSTS_RE.subn("", prefix, count=1)
     if named_hosts:
         return task
-    # Without a host boundary, use adjacent modifiers. Short leading groups
-    # such as "visual studio" may name another host in a platform comparison.
     parts = _TOOL_JOIN_RE.split(prefix)
     modifiers = []
     for index in range(0, len(parts), 2):
@@ -1143,8 +1031,6 @@ def _ground_shared_tool_task(phrases: list[str], text: str) -> list[str]:
     scaffolding = relevance.STOPWORDS | relevance.LOW_SIGNAL_QUERY_TOKENS
     if not any(len(set(part.lower().split()) - scaffolding) == 1 for part in phrases[:-1]):
         return phrases
-    # "English and Chinese document translation" needs evidence for the
-    # shared task as well as one of the languages. Match complete words.
     head = last_words[-1].casefold().strip(".,:;!?")
     forms = {head, head + "s", head + "es"}
     if len(head) > 3 and head.endswith("s") and not head.endswith("ss"):
@@ -1169,8 +1055,6 @@ def _pinned_project_matches_task(candidate: schema.Candidate, topic: str) -> boo
         return False
     name = (item.container or item.url).rstrip("/").rsplit("/", 1)[-1]
     text = f"{name.replace('_', '-')} {_project_description(item)}"
-    # A shared modifier belongs to its own alternative. For example, a
-    # linting tool can satisfy "linting or English and Chinese translation".
     for option in _TOOL_OR_RE.split(_tool_task_text(topic, tool)):
         for phrase in _ground_shared_tool_task(_TOOL_AND_RE.split(option), text):
             task = relevance.PreparedQuery(phrase)
@@ -1189,26 +1073,11 @@ def _fallback_tuple(
     resolved_handles: set[str] | None = None,
     subject_handles: set[str] | None = None,
 ) -> tuple[float, str]:
-    # Relevance and source quality only. Freshness enters once, in
-    # _final_score; counting it here too gave it ~0.22 of the final score and
-    # let a 3-point story from today outrank a 380-point one from last week.
     score = (
         (candidate.local_relevance * 100.0 * 0.7)
         + (candidate.source_quality * 100.0 * 0.1)
     )
     reason = "fallback-local-score"
-    # First-party authorship grounding: a post authored by one of the run's
-    # resolved handles is first-class evidence about the subject and is exempt
-    # from the entity-miss demotion below. Nobody repeats their own name in
-    # their own post, so the body-text grounding check would otherwise bury the
-    # subject's own highest-signal posts (the single richest vein on X for a
-    # person topic). Because the reason string carries no "entity-miss" marker,
-    # _final_score's secondary penalty (which greps for it) is also skipped.
-    # A small bounded credit lifts a first-party post just off neutral without
-    # letting authorship alone outrank a genuinely strong on-topic third party.
-    # The credit, like the floors, goes only to on-topic posts or the topic's
-    # own account (_first_party_floor_eligible); an off-topic reply from a
-    # related handle keeps the exemption (so it is not pruned) but earns no lift.
     if resolved_handles and _is_first_party(candidate, resolved_handles):
         if _first_party_floor_eligible(
             candidate,
@@ -1217,45 +1086,20 @@ def _fallback_tuple(
             subject_handles=subject_handles,
         ):
             score += FIRST_PARTY_AUTHOR_CREDIT
-        # A repo card keeps the exemption (a person-mode card never names the
-        # person) but is not authored in the window, so it is not labeled so.
         if _is_repo_snapshot_candidate(candidate):
             return max(0.0, min(100.0, score)), "fallback-local-score (repo snapshot)"
         return max(0.0, min(100.0, score)), _FIRST_PARTY_FALLBACK_EXPLANATION
-    # The person's own posts from a resolved non-X account (their LinkedIn
-    # posts, GitHub activity) are first-party for the same reason: nobody
-    # names themselves in their own post.
     if _is_own_account_post(candidate):
-        # A repo card keeps the exemption but is not a post, so no credit.
         if _is_repo_snapshot_candidate(candidate):
             return max(0.0, min(100.0, score)), "fallback-local-score (repo snapshot)"
         score += FIRST_PARTY_AUTHOR_CREDIT
         return max(0.0, min(100.0, score)), _FIRST_PARTY_FALLBACK_EXPLANATION
-    # Grounding-exempt evidence (currently Amazon): the adapter gated these
-    # against the model-supplied keyword before they existed, so the
-    # entity-miss demotion below would punish them for a match they were
-    # never going to make -- a "Weber Grills" run legitimately surfaces a
-    # product called "Spirit E-325" whose reviews discuss searing, not Weber.
-    # Returning here also skips _final_score's secondary penalty, which greps
-    # the reason string for "entity-miss": one flag, both paths, per the
-    # propagation pattern in
-    # docs/solutions/logic-errors/entity-grounding-full-phrase-false-demotion.md
     if _is_grounding_exempt(candidate):
         return max(0.0, min(100.0, score)), "fallback-local-score (grounding-exempt source)"
-    # A person-run candidate already passed the identity gate on the person's
-    # anchors (employer, domain, profile URL); see rerank_candidates.
     if _is_person_anchored(candidate):
         return max(0.0, min(100.0, score)), "fallback-local-score (person identity anchor)"
-    # A capability-only search on an enablement plan finds the tools that give
-    # the host the capability; they rarely name the host, and need not.
     if _is_capability_result(candidate):
         return max(0.0, min(100.0, score)), "fallback-local-score (capability search)"
-    # Entity-grounding demotion: subtract ENTITY_MISS_PENALTY when the candidate
-    # never mentions the primary entity's head token, across all text surfaces
-    # (title, snippet, transcript, transcript highlights, top comments,
-    # insights). Skip for candidates with NO text anywhere (e.g. image-only
-    # TikToks) so thin-text sources aren't penalized unfairly. See
-    # _entity_grounded for why grounding keys on the head token, not the phrase.
     if primary_entity:
         haystack = _candidate_haystack(candidate)
         if (
@@ -1303,8 +1147,6 @@ def _is_grounding_exempt(candidate: schema.Candidate) -> bool:
     )
 
 
-#: Candidate.metadata flag for a person-run candidate that passed the person
-#: identity gate, so it counts as grounded without naming the person.
 PERSON_ANCHORED_KEY = "person_identity_anchored"
 
 
@@ -1332,8 +1174,6 @@ def _authored_body(item: schema.SourceItem) -> str:
                 value = comment.get(key)
                 if isinstance(value, str):
                     appended.append(value.strip())
-    # Normalizers append these after the written text, so peel them off the
-    # end only; the same words inside the written text stay.
     pieces = sorted({t for t in appended if t}, key=len, reverse=True)
     body = body.rstrip()
     trimmed = True
@@ -1360,8 +1200,6 @@ def _anchor_in_own_text(candidate: schema.Candidate, anchors: list[str]) -> bool
     return False
 
 
-#: Candidate.metadata flag for a result of a capability-only search on an
-#: enablement plan ("computer use MCP server" for "X control my computer").
 CAPABILITY_SEARCH_KEY = "capability_search"
 
 
@@ -1434,44 +1272,14 @@ def escapes_entity_miss_prune(candidate: schema.Candidate, *, topic: str) -> boo
     )
 
 
-#: Secondary entity-miss penalty applied directly to final_score (not just
-#: rerank_score). The -25 on rerank_score composes to only -15 on final_score
-#: via the 0.60 weight, which engagement bonus partially offsets on
-#: high-view YouTube items. This secondary penalty lands the full weight on
-#: the composite signal the cluster-scoring layer consumes. 2026-04-19
-#: Nate Herk "Managed Agents" video ranked at cluster #2 with score 51
-#: despite the rerank_score demotion because engagement + freshness drowned
-#: the dilute penalty. This backstop makes the demotion actually decisive.
 ENTITY_MISS_FINAL_PENALTY = 20.0
 
-#: Multiplier applied to a candidate whose every dated item falls outside the
-#: run's window. The tool's whole promise is the window, so a stale item must
-#: not lead the ranked clusters however relevant it reads — a 2025-10 video
-#: ranked #1 in a 2026-07 brief, and a 2025-12 one ranked #5, both correctly
-#: flagged [date:low] and both ranked anyway. Scaling rather than subtracting
-#: keeps the ordering *among* older items intact, so the "still worth reading"
-#: signal survives underneath the in-window evidence.
 OUT_OF_WINDOW_FINAL_MULTIPLIER = 0.35
 
 
-#: Weight of engagement (0-100, absolute per-source log scale from
-#: signals.engagement_score) in _final_score. Its full range is worth 15
-#: points, nearly twice freshness's effective 8 (freshness spans 10-90), so a
-#: large engagement gap (a 380-point HN story vs a 3-point one, ~78 points ->
-#: ~12) can outweigh most of a month's age gap (~7), while a modest gap cannot.
-#: Relevance still dominates: one tenth of local relevance is worth 4.2 points
-#: through the fallback rerank score alone.
 ENGAGEMENT_FINAL_WEIGHT = 0.15
 
 
-#: Most a candidate gains in _final_score for being a source of a Digg story
-#: (digg.CONFIRMED_BY_KEY in its metadata), reached when the story's own
-#: engagement score is 100 and scaled down linearly below that. Eight points
-#: is what the whole freshness range is worth and about half of engagement's
-#: 15, so confirmation reorders items of similar relevance without carrying a
-#: weak match past a strong one. It is added before the penalties below, and
-#: is under half of ENTITY_MISS_FINAL_PENALTY, so a confirmed item that
-#: misses the entity still lands below an unconfirmed one that names it.
 DIGG_CONFIRMATION_MAX_BONUS = 8.0
 
 
@@ -1485,9 +1293,6 @@ def _digg_confirmation_bonus(candidate: schema.Candidate) -> float:
     return DIGG_CONFIRMATION_MAX_BONUS * max(0.0, min(float(engagement), 100.0)) / 100.0
 
 
-#: Candidate.metadata key recording which path produced rerank_score. Set by
-#: _apply_fallback_scores and _apply_llm_scores; the explanation text is not
-#: provenance (an LLM reason may start with any word).
 RERANK_PROVENANCE_KEY = "rerank_provenance"
 RERANK_PROVENANCE_FALLBACK = "fallback"
 RERANK_PROVENANCE_LLM = "llm"
@@ -1517,9 +1322,6 @@ def _engagement_pending(candidate: schema.Candidate) -> bool:
 def _final_score(candidate: schema.Candidate) -> float:
     normalized_rrf = _normalized_rrf(candidate.rrf_score)
     rerank_score = candidate.rerank_score or 0.0
-    # Engagement is already 0-100 on an absolute per-source log scale
-    # (signals.engagement_score): ~8 for a 3-like X post, ~50 for a 254-upvote
-    # Reddit thread, ~90 for a 380-point HN story.
     known = (
         0.60 * rerank_score
         + 0.20 * normalized_rrf
@@ -1527,9 +1329,6 @@ def _final_score(candidate: schema.Candidate) -> float:
         + 0.05 * (candidate.source_quality * 100.0)
     )
     if _engagement_pending(candidate):
-        # A thread whose only score is a fresh archive snapshot has unknown
-        # engagement, not zero: it takes the weighted average of the four
-        # signals above (their weights sum to 0.95).
         engagement_val = known / 0.95
     else:
         engagement_val = candidate.engagement if candidate.engagement is not None else 0.0
@@ -1538,22 +1337,14 @@ def _final_score(candidate: schema.Candidate) -> float:
         + ENGAGEMENT_FINAL_WEIGHT * max(0.0, min(engagement_val, 100.0))
         + _digg_confirmation_bonus(candidate)
     )
-    # The cliff demotes items a judge explicitly called irrelevant. A fallback
-    # score below 20 only means weak lexical overlap, which the 0.60 weight
-    # already prices in; cliffing it too buried on-topic threads (a 254-upvote
-    # r/Ghostty post ranked last at score 7).
     if (
         candidate.rerank_score is not None
         and candidate.rerank_score < 20.0
         and not _is_fallback_scored(candidate)
     ):
         base *= 0.3
-    # Secondary entity-grounding penalty: when the fallback path flagged
-    # entity-miss via candidate.explanation, apply an additional penalty
-    # at final_score level so engagement signal can't mask the demotion.
     if candidate.explanation and "entity-miss" in candidate.explanation:
         base = max(0.0, base - ENTITY_MISS_FINAL_PENALTY)
-    # Recency contract: out-of-window evidence never leads the ranked output.
     if schema.candidate_out_of_window(candidate):
         base *= OUT_OF_WINDOW_FINAL_MULTIPLIER
     return base
@@ -1640,9 +1431,6 @@ def _extract_comment_text_scored(candidate: schema.Candidate) -> str:
                 if not body:
                     continue
                 score = comment.get("score")
-                # Only prefix POSITIVE scores: `and score` is truthy for
-                # negatives too, which would emit a misleading `[+-3]` and
-                # invert the traction signal to the judge.
                 prefix = f"[+{int(score)}] " if isinstance(score, (int, float)) and score > 0 else ""
                 parts.append(f"{prefix}{body[:150]}")
             else:
@@ -1689,9 +1477,6 @@ def _apply_single_fun_fallback(candidate: schema.Candidate) -> None:
     text = candidate.title + " " + (candidate.snippet or "") + " " + _extract_comment_text(candidate)
     text_len = len(text.strip())
     shortness = max(0, (200 - text_len) / 200) * 30
-    # Reward a highly-upvoted TOP COMMENT (the crowd-certified line), normalized
-    # per platform, rather than the post's overall engagement. Mirrors the LLM
-    # path's new emphasis so behavior is consistent when the LLM is unavailable.
     vote_bonus = signals.top_comment_vote_signal(candidate) * 40.0
     markers = ["lol", "lmao", "dead", "hilarious", "funny", "bruh", "ratio", "nah", "bro", "ain't no way", "i'm crying", "rent free"]
     marker_bonus = 10 if any(m in text.lower() for m in markers) else 0
@@ -1723,10 +1508,6 @@ def candidate_counts_for_topic(candidate: schema.Candidate, topic: str) -> bool:
     )
 
 
-# Report artifact: ``[source, url or id]`` of every item behind a candidate the
-# relevance prune removed. Fusion also drops candidates for reasons that say
-# nothing about the topic (the per-author cap, the pool size), so an item with
-# no ranked candidate is only known to be off topic when it is listed here.
 REJECTED_ITEMS_ARTIFACT = "relevance_rejected_items"
 
 
@@ -1776,9 +1557,6 @@ def item_topic_verdicts(
 
 
 def _normalized_rrf(rrf_score: float) -> float:
-    # Empirical ceiling for normalized RRF scores at the pool sizes we use.
-    # Max single-stream RRF at rank 1 is 1/(K+1) ~ 0.016; multi-stream
-    # accumulation reaches ~0.08.
     return max(0.0, min(100.0, (rrf_score / 0.08) * 100.0))
 
 
