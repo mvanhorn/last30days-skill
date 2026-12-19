@@ -276,7 +276,7 @@ Take the username from a `github.com/{username}` URL whose bio or pinned repos m
 
 Store: `RESOLVED_GITHUB_USER = {username or empty}`
 
-**Checkpoint for person topics:** before the Research Execution command you MUST have BOTH `RESOLVED_HANDLE` (from Step 0.5) AND `RESOLVED_GITHUB_USER` (from this step) OR an explicit "no X account" / "no GitHub profile" note. That command must include BOTH `--x-handle={handle}` AND `--github-user={handle}` when resolved. A person-topic run that shows only one of the two is a Step 0.5b regression.
+**Checkpoint for person topics (not `--quick`):** before the Research Execution command you MUST have BOTH `RESOLVED_HANDLE` (Step 0.5) AND `RESOLVED_GITHUB_USER` (this step) OR an explicit "no X account" / "no GitHub profile" note. That command must include BOTH `--x-handle={handle}` AND `--github-user={handle}` when resolved. Showing only one is a Step 0.5b regression.
 
 ### Step 0.5c: Resolve GitHub Repos (if topic is a product/project)
 
