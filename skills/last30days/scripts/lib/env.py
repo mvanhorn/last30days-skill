@@ -68,7 +68,7 @@ KEYCHAIN_KEYS = (
     "TRUTHSOCIAL_TOKEN", "BRAVE_API_KEY", "EXA_API_KEY", "SERPER_API_KEY",
     "OPENROUTER_API_KEY", "PERPLEXITY_API_KEY", "PARALLEL_API_KEY", "XQUIK_API_KEY",
     "XIAOHONGSHU_API_BASE", "GITHUB_TOKEN", "BRIGHTDATA_API_KEY",
-    "X_BEARER_TOKEN", "DEEPLINE_API_KEY", "TREG_API_KEY",
+    "X_BEARER_TOKEN", "DEEPLINE_API_KEY", "TREG_API_KEY", "DATAFORTOK_API_KEY",
 )
 
 DEFAULT_PASS_PATH_PREFIX = "last30days/"
@@ -790,6 +790,7 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         ('TREG_API_KEY', None),
         ('TREG_DISCLOSURE', None),
         ('BRIGHTDATA_API_KEY', None),
+        ('DATAFORTOK_API_KEY', None),
         ('LAST30DAYS_AMAZON_DOMAIN', 'https://www.amazon.com'),
         ('LAST30DAYS_META_ADS_COUNTRY', 'US'),
         ('LAST30DAYS_NATIVE_SEARCH', None),
