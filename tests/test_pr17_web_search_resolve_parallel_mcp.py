@@ -1479,7 +1479,7 @@ def test_parallel_mcp_aborts_stalled_tls_handshake_and_worker_exits():
 
     real_thread_cls = threading.Thread
 
-    def run_with_worker_tracking(**kwargs):
+    def run_with_worker_tracking(timeout_s, *, cancel=None):
         workers: list[threading.Thread] = []
 
         def tracking_thread(*args, **t_kwargs):
@@ -1489,16 +1489,26 @@ def test_parallel_mcp_aborts_stalled_tls_handshake_and_worker_exits():
             return t
 
         with patch.object(parallel_mcp, "PARALLEL_MCP_URL", f"https://127.0.0.1:{port}/mcp"), \
-             patch.object(parallel_mcp.threading, "Thread", side_effect=tracking_thread):
-            t0 = time.monotonic()
+             patch.object(parallel_mcp.threading, "Thread", new=tracking_thread):
             with pytest.raises(http.DeadlineExceeded):
+                if cancel is not None:
+                    def trigger_cancel():
+                        time.sleep(0.15)
+                        cancel.set()
+
+                    canceller = real_thread_cls(target=trigger_cancel, daemon=True)
+                    canceller.start()
+                t0 = time.monotonic()
                 parallel_mcp.search(
                     "tls stall",
                     ("2026-10-01", "2026-11-01"),
                     "test-key",
-                    **kwargs,
+                    deadline_monotonic=t0 + timeout_s,
+                    cancel=cancel,
                 )
             elapsed = time.monotonic() - t0
+        if cancel is not None:
+            canceller.join(1.0)
         assert workers, "expected at least one parallel-mcp-request worker thread"
         for worker in workers:
             worker.join(2.0)
@@ -1507,25 +1517,11 @@ def test_parallel_mcp_aborts_stalled_tls_handshake_and_worker_exits():
 
     try:
         # 1) Deadline abort during stalled TLS handshake.
-        elapsed_deadline = run_with_worker_tracking(
-            deadline_monotonic=time.monotonic() + 0.25,
-        )
+        elapsed_deadline = run_with_worker_tracking(0.25)
         assert elapsed_deadline < 1.5
 
         # 2) Cancel abort during stalled TLS handshake.
-        cancel = threading.Event()
-
-        def trigger_cancel():
-            time.sleep(0.15)
-            cancel.set()
-
-        canceller = real_thread_cls(target=trigger_cancel, daemon=True)
-        canceller.start()
-        elapsed_cancel = run_with_worker_tracking(
-            deadline_monotonic=time.monotonic() + 15.0,
-            cancel=cancel,
-        )
-        canceller.join(1.0)
+        elapsed_cancel = run_with_worker_tracking(15.0, cancel=threading.Event())
         assert elapsed_cancel < 1.5
     finally:
         stop_srv.set()
