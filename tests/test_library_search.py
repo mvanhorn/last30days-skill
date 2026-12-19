@@ -197,6 +197,36 @@ def test_search_merges_dated_store_sightings(tmp_path, monkeypatch):
     assert "2.1K engagement" in render.render_library_search("MCP servers", matches)
 
 
+def test_store_search_keeps_distinct_urls_with_the_same_headline(tmp_path, monkeypatch):
+    store_db = tmp_path / "research.db"
+    monkeypatch.setattr(store, "_db_override", store_db)
+    store.init_db()
+    topic_id = store.add_topic("Transit")["id"]
+    findings = [
+        {
+            "source": "web",
+            "source_url": url,
+            "source_title": "Transit service expands",
+            "content": "Transit service expands",
+        }
+        for url in ("https://example.org/1", "https://example.org/2")
+    ]
+    for day, batch in [("2026-07-01", findings[:1]), ("2026-07-02", findings)]:
+        run_id = store.record_run(topic_id, status="completed")
+        store.store_findings(run_id, topic_id, batch)
+        with sqlite3.connect(store_db) as conn:
+            conn.execute("UPDATE research_runs SET run_date = ? WHERE id = ?", (day, run_id))
+
+    matches = library_index.search(
+        "Transit", db_path=tmp_path / "library.db", store_db_path=store_db,
+    )
+
+    assert sorted((m.url, m.published_date) for m in matches) == [
+        ("https://example.org/1", date(2026, 7, 2)),
+        ("https://example.org/2", date(2026, 7, 2)),
+    ]
+
+
 def test_store_search_limits_findings_not_per_run_sightings(tmp_path, monkeypatch):
     store_db = tmp_path / "research.db"
     monkeypatch.setattr(store, "_db_override", store_db)
