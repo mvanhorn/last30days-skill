@@ -397,9 +397,8 @@ def hook_status(*, home: Path | str | None = None) -> dict[str, dict[str, Any]]:
         plugin_root_env
         and (Path(plugin_root_env).expanduser() / ".claude-plugin" / "hooks.json").is_file()
     )
-    repo_bundled = (
-        Path(__file__).resolve().parents[4] / ".claude-plugin" / "hooks.json"
-    ).is_file()
+    parents = Path(__file__).resolve().parents
+    repo_bundled = len(parents) > 4 and (parents[4] / ".claude-plugin" / "hooks.json").is_file()
 
     for harness in SUPPORTED_HARNESSES:
         path = _config_path(harness, home=base)

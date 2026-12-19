@@ -27,6 +27,18 @@ requires_rust = pytest.mark.skipif(
 )
 
 
+def test_shallow_install_keeps_binary_override_and_hook_status(monkeypatch, tmp_path):
+    from lib import hook_installer
+
+    prefix = Path(tmp_path.anchor) / "app" / "scripts" / "lib"
+    monkeypatch.setattr(rust_accel, "__file__", str(prefix / "rust_accel.py"))
+    monkeypatch.setattr(hook_installer, "__file__", str(prefix / "hook_installer.py"))
+    monkeypatch.setenv("LAST30DAYS_RUST_BIN", sys.executable)
+    monkeypatch.delenv("CLAUDE_PLUGIN_ROOT", raising=False)
+    assert rust_accel.find_binary() == str(Path(sys.executable))
+    assert hook_installer.hook_status(home=tmp_path)["claude"]["status"] == "not-installed"
+
+
 def test_python_fallback_works_when_binary_missing(monkeypatch):
     monkeypatch.setenv("LAST30DAYS_ENGINE", "auto")
     monkeypatch.setattr(rust_accel, "find_binary", lambda: None)
