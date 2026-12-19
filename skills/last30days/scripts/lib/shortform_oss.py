@@ -616,23 +616,214 @@ def _enrich_batch(
     return result.stdout or ""
 
 
+# --- Optional DataForTok hydration (DATAFORTOK_API_KEY) ---------------------
+# Optional DataForTok hydration for TikTok post URLs in the keyless lane.
+#
+# When ``DATAFORTOK_API_KEY`` is set, ``shortform_oss.enrich_urls`` reads each
+# discovered TikTok video URL through DataForTok's video endpoint
+# (``POST /v1/tiktok/video?wait=true``) before trying yt-dlp, so a TikTok that
+# blocks yt-dlp's extractor still yields views, likes, comments, shares,
+# caption and post date. URLs DataForTok does not answer for go on to yt-dlp
+# as before. Discovery (finding the URLs) is unchanged.
+#
+# DataForTok API docs: https://datafortok.com/docs
+#
+# Behavior:
+# - One request per URL, a few at a time, each bounded by the run's deadline.
+# - ``Idempotency-Key`` is derived from the video id, so a repeat of the same
+#   video within 24 hours returns the first job instead of a new charge.
+# - A deleted or private video comes back as a succeeded job with
+#   ``unavailable.reason`` and no results; it is logged and skipped.
+# - ``402`` (no credits, or the key's spending cap reached) and ``401`` stop
+#   all further DataForTok calls for the run; the remaining URLs go to yt-dlp.
+# - The key is sent only in the ``Authorization`` header to
+#   ``api.datafortok.com`` and is never logged.
+
+_DFT_API_BASE = "https://api.datafortok.com"
+_DFT_VIDEO_PATH = "/v1/tiktok/video"
+# Server-side wait for a job to finish, in seconds (the API allows 1-60).
+_DFT_SYNC_WAIT_SECONDS = 25
+_DFT_WORKERS = 4
+_DFT_STOP_STATUSES = frozenset({401, 402, 403})
+
+
+def _dft_log(msg: str) -> None:
+    log.source_log("TikTok", f"DataForTok: {msg}", tty_only=False)
+
+
+def dft_api_key(config: Optional[Dict[str, Any]]) -> str:
+    """The configured DataForTok key, or '' when the hydration is off."""
+    return str((config or {}).get("DATAFORTOK_API_KEY") or "").strip()
+
+
+def _dft_headers(key: str, video_id: str) -> Dict[str, str]:
+    headers = {
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+    }
+    if video_id:
+        headers["Idempotency-Key"] = f"last30days-tiktok-video-{video_id}"
+    return headers
+
+
+def dft_to_ytdlp_shape(result: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Map one DataForTok video result onto the yt-dlp ``--dump-json`` keys
+    that ``shortform_oss._item_from_ytdlp`` reads, so both backends share one
+    normalizer."""
+    video_id = str(result.get("id") or "")
+    if not video_id:
+        return None
+    author = result.get("author") if isinstance(result.get("author"), dict) else {}
+    stats = result.get("stats") if isinstance(result.get("stats"), dict) else {}
+    created = dates.parse_date(str(result.get("createdAt") or ""))
+    return {
+        "id": video_id,
+        "uploader": author.get("username") or "",
+        "description": result.get("description") or "",
+        "timestamp": created.timestamp() if created else None,
+        "view_count": stats.get("plays"),
+        "like_count": stats.get("likes"),
+        "comment_count": stats.get("comments"),
+        "repost_count": stats.get("shares"),
+        "duration": result.get("durationSeconds"),
+        "webpage_url": result.get("url") or "",
+    }
+
+
+def _dft_fetch_one(
+    url: str,
+    video_id: str,
+    key: str,
+    stop: threading.Event,
+    deadline: float | None,
+    cancel: threading.Event | None,
+) -> Optional[Dict[str, Any]]:
+    """One video job. Returns a yt-dlp-shaped dict, or None (miss)."""
+    if stop.is_set() or (cancel is not None and cancel.is_set()):
+        return None
+    if deadline is not None and time.monotonic() >= deadline:
+        return None
+    try:
+        job = http.post(
+            f"{_DFT_API_BASE}{_DFT_VIDEO_PATH}",
+            {"url": url},
+            headers=_dft_headers(key, video_id),
+            params={"wait": "true", "timeout": _DFT_SYNC_WAIT_SECONDS},
+            timeout=_DFT_SYNC_WAIT_SECONDS + 10,
+            retries=1,
+            deadline_monotonic=deadline,
+            cancel=cancel,
+        )
+    except http.DeadlineExceeded:
+        return None
+    except http.HTTPError as e:
+        if e.status_code in _DFT_STOP_STATUSES:
+            stop.set()
+            _dft_log(f"HTTP {e.status_code}; no more DataForTok calls this run")
+        else:
+            _dft_log(f"request failed: {e}")
+        return None
+    except Exception as e:  # never let a provider error end the lane
+        _dft_log(f"request failed: {type(e).__name__}")
+        return None
+    if not isinstance(job, dict):
+        return None
+    if job.get("status") != "succeeded":
+        # 202 (still running after the wait) or a failed job: failed jobs are
+        # not charged; a still-running one is left for yt-dlp.
+        return None
+    unavailable = job.get("unavailable")
+    if isinstance(unavailable, dict) and unavailable.get("reason"):
+        _dft_log(f"{unavailable.get('reason')}: {url}")
+        return None
+    results = job.get("results") or []
+    if not results or not isinstance(results[0], dict):
+        return None
+    return dft_to_ytdlp_shape(results[0])
+
+
+def dft_hydrate(
+    pairs: List[Tuple[str, str]],
+    key: str,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
+) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """Read ``(url, video_id)`` pairs through DataForTok.
+
+    Returns ``(raw_items, missed_urls)``: yt-dlp-shaped dicts for the posts
+    read, and the URLs to hand to the next extractor. Never raises.
+    """
+    if not key or not pairs:
+        return [], [url for url, _vid in pairs]
+    stop = threading.Event()
+    workers = min(_DFT_WORKERS, len(pairs))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [
+            http.submit_with_context(pool, _dft_fetch_one, url, vid, key, stop, deadline, cancel)
+            for url, vid in pairs
+        ]
+        outputs = [f.result() for f in futures]
+    raw_items: List[Dict[str, Any]] = []
+    missed: List[str] = []
+    for (url, _vid), raw in zip(pairs, outputs):
+        if raw:
+            raw_items.append(raw)
+        else:
+            missed.append(url)
+    _dft_log(f"read {len(raw_items)}/{len(pairs)} posts")
+    return raw_items, missed
+
+
+def _enrich_datafortok(
+    kind: str,
+    urls: List[str],
+    core_topic: str,
+    config: Dict[str, Any] | None,
+    deadline: float | None,
+    cancel: threading.Event | None,
+) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """TikTok URLs through DataForTok when DATAFORTOK_API_KEY is set.
+
+    Returns the items read and the URLs left for yt-dlp. With no key (or
+    for Instagram) every URL is left for yt-dlp and nothing is called.
+    """
+    key = dft_api_key(config)
+    if kind != "tiktok" or not key or not urls:
+        return [], urls
+    pairs = [(u, _post_id(kind, u)) for u in urls]
+    raws, missed = dft_hydrate(pairs, key, deadline=deadline, cancel=cancel)
+    items: List[Dict[str, Any]] = []
+    for raw in raws:
+        item = _item_from_ytdlp(kind, raw, core_topic)
+        if item:
+            item["_oss_backend"] = "datafortok"
+            items.append(item)
+    return items, missed
+
+
 def enrich_urls(
     kind: str,
     urls: List[str],
     core_topic: str,
     deadline: float | None = None,
     cancel: threading.Event | None = None,
+    config: Dict[str, Any] | None = None,
 ) -> List[Dict[str, Any]]:
     """yt-dlp --dump-json over a URL list. Never raises; stops at deadline/cancel.
 
     Each URL runs in its own yt-dlp, a few at a time, so a timeout or cancel
-    loses only the posts still running: posts already read are kept.
+    loses only the posts still running: posts already read are kept. With
+    DATAFORTOK_API_KEY in ``config``, TikTok URLs are read through DataForTok
+    first and only the ones it misses go to yt-dlp.
     """
     if not urls or _stopped(deadline, cancel):
         return []
+    dft_items, urls = _enrich_datafortok(kind, urls, core_topic, config, deadline, cancel)
+    if not urls or _stopped(deadline, cancel):
+        return dft_items
     if not youtube_yt.is_ytdlp_installed():
         _log(kind, "yt-dlp not installed; skip OSS enrich")
-        return []
+        return dft_items
     batches = [urls[i:i + _ENRICH_BATCH] for i in range(0, len(urls), _ENRICH_BATCH)]
     if len(batches) == 1:
         outputs = [_enrich_batch(kind, batches[0], deadline, cancel)]
@@ -644,8 +835,8 @@ def enrich_urls(
                 for b in batches
             ]
             outputs = [f.result() for f in futures]
-    items: List[Dict[str, Any]] = []
-    seen: set[str] = set()
+    items: List[Dict[str, Any]] = list(dft_items)
+    seen: set[str] = {item["video_id"] for item in dft_items}
     for output in outputs:
         for line in output.splitlines():
             line = line.strip()
@@ -663,7 +854,7 @@ def enrich_urls(
                 continue
             seen.add(vid)
             items.append(item)
-    _log(kind, f"yt-dlp enriched {len(items)}/{len(urls)} posts")
+    _log(kind, f"yt-dlp enriched {len(items) - len(dft_items)}/{len(urls)} posts")
     return items
 
 
@@ -768,7 +959,7 @@ def search(
             return {"items": [], "error": "oss discovery empty (the host passed no --shortform-urls)"}
         return {"items": [], "error": "oss discovery empty"}
 
-    items = enrich_urls(kind, urls, topic, deadline=deadline, cancel=cancel)
+    items = enrich_urls(kind, urls, topic, deadline=deadline, cancel=cancel, config=config)
     if not items:
         return {"items": [], "error": "yt-dlp extracted 0 posts"}
 

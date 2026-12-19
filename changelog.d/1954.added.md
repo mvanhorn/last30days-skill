@@ -1,0 +1,1 @@
+Optional `DATAFORTOK_API_KEY`: the keyless TikTok lane reads discovered video URLs through DataForTok's video endpoint before `yt-dlp`, and hands anything it misses to `yt-dlp` as before. Without the key nothing changes.

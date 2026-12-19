@@ -43,6 +43,7 @@ ALL_KEYS=(
   X_BEARER_TOKEN
   DEEPLINE_API_KEY
   TREG_API_KEY
+  DATAFORTOK_API_KEY
 )
 
 if [[ "${OSTYPE:-}" != darwin* ]]; then
