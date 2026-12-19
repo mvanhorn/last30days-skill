@@ -28,6 +28,16 @@ class ProviderPublicationDateTests(unittest.TestCase):
         self.assertCountEqual([(row["title"], row["date"]) for row in items],
                               [("web in window", day), ("news in window", day)])
 
+    def test_numeric_id_does_not_supply_a_publication_date(self):
+        rows = [
+            {"url": "https://example.com/id", "publishedDate": "1705276800123456789"},
+            {"url": "https://example.com/epoch", "publishedDate": "1705276800"},
+        ]
+        with patch("lib.grounding.http.request", return_value={"results": rows}):
+            items, _ = grounding.exa_search("topic", ("2024-01-16", "2024-01-16"), "fixture")
+        self.assertEqual([(row["url"], row["date"]) for row in items],
+                         [("https://example.com/id", None)])
+
     def test_publication_timestamps_are_filtered_on_their_utc_day(self):
         day = "2024-01-15"
         timestamps = {
