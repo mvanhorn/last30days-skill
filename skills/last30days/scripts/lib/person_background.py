@@ -242,6 +242,11 @@ def passage(text: str, full_name: str, anchors: Iterable[str]) -> str:
 def page_date(html: str, *, to_date: str | None = None) -> str:
     """The publication date the page's own metadata gives, as YYYY-MM-DD or
     YYYY-MM, or "". Dates in the page's text are never read."""
+    return _publication_date(html, to_date) or ""
+
+
+def _publication_date(html: str, to_date: str | None) -> str | None:
+    """Return None for post-cutoff metadata, or an empty string if undated."""
     raw: list[str] = []
     for tag in _META_DATE_RE.findall(html or ""):
         content = _CONTENT_RE.search(tag)
@@ -263,6 +268,7 @@ def page_date(html: str, *, to_date: str | None = None) -> str:
                 stack.extend(node.values())
             elif isinstance(node, list):
                 stack.extend(node)
+    undated = True
     for value in raw:
         match = _DATE_PREFIX_RE.match(value)
         if not match:
@@ -274,9 +280,10 @@ def page_date(html: str, *, to_date: str | None = None) -> str:
             continue
         found = f"{year}-{month}" + (f"-{day}" if day else "")
         if to_date and found[:len(to_date)] > to_date[:len(found)]:
+            undated = False
             continue
         return found
-    return ""
+    return "" if undated else None
 
 
 def _in_listing(root: Any, full_name: str) -> bool:
@@ -322,11 +329,14 @@ def _read_page(
     found = passage(employer_site._text(root), ctx.full_name, ctx.anchors)
     if not found or _in_listing(root, ctx.full_name):
         return None
+    published = _publication_date(html, to_date)
+    if published is None:
+        return None
     return {
         "url": url,
         "domain": _host(url).removeprefix("www."),
         "title": person_privacy.sanitize_headline(" ".join(str(title or "").split()))[:200],
-        "date": page_date(html, to_date=to_date),
+        "date": published,
         "snippet": employer_site._fence(found),
     }
 
