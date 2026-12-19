@@ -318,7 +318,7 @@ def search_telegram(
         to_date: End date (YYYY-MM-DD)
         depth: 'quick', 'default', or 'deep'
         token: ScrapeCreators API key
-        config: Config dict (for TELEGRAM_SOURCES)
+        config: Config dict for TELEGRAM_SOURCES and TELEGRAM_MAX_PAGES
 
     Returns:
         Dict with 'items' list and optional 'error'.
@@ -338,13 +338,10 @@ def search_telegram(
         return {"items": [], "error": "No TELEGRAM_SOURCES configured (channel list required)"}
 
     base_cap = DEPTH_PAGE_CAPS.get(depth, DEPTH_PAGE_CAPS["default"])
-    override = config.get("TELEGRAM_MAX_PAGES")
-    if override:
-        try:
-            max_pages = max(base_cap, int(override))
-        except (ValueError, TypeError):
-            max_pages = base_cap
-    else:
+    override = config.get("TELEGRAM_MAX_PAGES", os.environ.get("TELEGRAM_MAX_PAGES", base_cap))
+    try:
+        max_pages = max(1, int(override))
+    except (ValueError, TypeError):
         max_pages = base_cap
 
     _log(f"Searching {len(channels)} channel(s) for '{topic}' (depth={depth}, max_pages={max_pages})")
