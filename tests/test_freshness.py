@@ -324,6 +324,29 @@ def test_newer_in_report_status_disagreement_is_contradicted():
     assert verdict.evidence_timestamp == contradiction.published_at
 
 
+@pytest.mark.parametrize("subject, newer_subject, expected_status", [
+    ("Widget 2", "Widget 1", None),
+    ("Widget 2", "Widget 2", "unavailable"),
+    ("Widget 12", "Widget", None),
+    ("Widget X2", "Widget X3", None),
+    ("AI 2", "AI 2", None),
+])
+def test_status_contradiction_requires_the_same_numbered_subject(
+    subject, newer_subject, expected_status,
+):
+    report = _report(_item(
+        "reddit", title=f"{subject} is available", published_at="2026-07-01",
+    ))
+    report.items_by_source["grounding"] = [_item(
+        "grounding", title=f"{newer_subject} is unavailable", published_at="2026-07-02",
+    )]
+
+    verdict = freshness.verify_report(report, allow_network=False)[0]
+
+    assert verdict.verdict == ("contradicted" if expected_status else "unsupported")
+    assert verdict.current_value == expected_status
+
+
 def test_status_assertion_without_positive_rederivation_is_unsupported():
     report = _report(_item("reddit", title="Widget API is open"))
 
