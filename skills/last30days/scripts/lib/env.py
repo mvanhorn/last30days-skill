@@ -795,6 +795,7 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         ('LAST30DAYS_META_ADS_COUNTRY', 'US'),
         ('LAST30DAYS_NATIVE_SEARCH', None),
         ('LAST30DAYS_SEARXNG_URL', None),
+        ('LAST30DAYS_SEARXNG_FIRST', None),
         ('LAST30DAYS_SHORTFORM_FRESHNESS', None),
         ('LAST30DAYS_SHORTFORM_CREATOR_EXPANSION', None),
         ('LAST30DAYS_TIKTOK_PUBLIC_COMMENTS', None),
