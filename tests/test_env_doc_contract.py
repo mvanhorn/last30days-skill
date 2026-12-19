@@ -56,6 +56,9 @@ DOC_ONLY_KEYS = {
     "LAST30DAYS_NO_REPORT_CHECKLIST",
     # Same wrapper, same reason: a .env line cannot opt ambient tokens into xapi.
     "LAST30DAYS_X_API_OPT_IN",
+    # A project .env must not opt the operator into sending post URLs
+    # to a third-party metrics provider. Read only from the process.
+    "LAST30DAYS_INSTAGRAM_METRICS",
     # Same wrapper: the MCP server passes its build version for the report
     # badge, read from the process environment only.
     "LAST30DAYS_VERSION",

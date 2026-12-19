@@ -554,8 +554,8 @@ def _item_from_ytdlp(kind: str, raw: Dict[str, Any], core_topic: str) -> Optiona
         label = "Instagram"
         engagement = {
             "views": raw.get("view_count"),
-            "likes": raw.get("like_count") or 0,
-            "comments": raw.get("comment_count") or 0,
+            "likes": raw.get("like_count"),
+            "comments": raw.get("comment_count"),
         }
     if not url:
         return None
@@ -829,6 +829,46 @@ def _enrich_datafortok(
     )
 
 
+def _fill_instagram_metrics(
+    item: dict, missing: list[str], deadline: float | None, cancel: threading.Event | None,
+) -> None:
+    """Supplement one public post, leaving the primary extractor authoritative."""
+    code = item["video_id"]
+    if not re.fullmatch(r"[A-Za-z0-9_-]{5,32}", code) or _stopped(deadline, cancel):
+        return
+    if deadline is not None and deadline - time.monotonic() < 1:
+        return
+    # A socket timeout alone does not bound the full response body.
+    cutoff = time.monotonic() + 6
+    deadline = min(deadline, cutoff) if deadline is not None else cutoff
+    target = f"https://www.instagram.com/p/{code}/"
+    try:
+        # A failed supplementary call must not mark the primary source as failed.
+        with http.capture_failures():
+            data = http.post(
+                "https://tools.tensorust.com/api/instagram-posts?channel=workflow",
+                {"targets": [target], "premium": False},
+                public_only=True, redirect_guard=lambda _: False, max_bytes=65536,
+                timeout=_bounded_timeout(6, deadline), deadline_monotonic=deadline, cancel=cancel,
+                retries=1, max_429_retries=0, retry_dns=False,
+            )
+        if _stopped(deadline, cancel):
+            return
+        group, = data["groups"]
+        if group["status"] != "ok":
+            return
+        post, = group["posts"]
+        if post.get("url") != target:
+            return
+        for metric in missing:
+            count = post.get(metric)
+            if type(count) is int and 0 <= count <= 2**53 - 1:
+                item["engagement"][metric] = count
+                item.setdefault("_metric_sources", {})[metric] = "tensorust"
+    except Exception:
+        _log("instagram", "Public metric lookup unavailable; keeping yt-dlp results")
+
+
 def enrich_urls(
     kind: str,
     urls: List[str],
@@ -865,6 +905,9 @@ def enrich_urls(
             outputs = [f.result() for f in futures]
     items: List[Dict[str, Any]] = list(dft_items)
     seen: set[str] = {item["video_id"] for item in dft_items}
+    # A process-level choice, never inferred from a prompt, a discovered URL or a key.
+    supplement = kind == "instagram" and os.environ.get("LAST30DAYS_INSTAGRAM_METRICS") == "tensorust"
+    candidate = None
     for output in outputs:
         for line in output.splitlines():
             line = line.strip()
@@ -882,6 +925,14 @@ def enrich_urls(
                 continue
             seen.add(vid)
             items.append(item)
+            if supplement and candidate is None and item["url"] in urls and _post_id(kind, item["url"]) == vid:
+                # A present field (including an explicit zero or null) is final.
+                fields = (("likes", "like_count"), ("comments", "comment_count"))
+                missing = [metric for metric, field in fields if field not in raw]
+                if missing:
+                    candidate = (item, missing)
+    if candidate:
+        _fill_instagram_metrics(*candidate, deadline, cancel)
     _log(kind, f"yt-dlp enriched {len(items) - len(dft_items)}/{len(urls)} posts")
     return items
 
