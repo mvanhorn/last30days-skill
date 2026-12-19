@@ -1191,8 +1191,8 @@ COOKIE_DOMAINS: dict[str, dict[str, Any]] = {
     },
     "reddit": {
         "domain": ".reddit.com",
-        "cookies": ["reddit_session"],
-        "mapping": {"reddit_session": "REDDIT_SESSION_COOKIE"},
+        "cookies": ["token_v2", "reddit_session"],
+        "mapping": {"token_v2": "REDDIT_SESSION_COOKIE", "reddit_session": "REDDIT_SESSION_COOKIE"},
         "consent_key": "REDDIT_BROWSER_CONSENT",
     },
 }
@@ -1204,7 +1204,7 @@ REDDIT_SESSION_COOKIE_VAR = "REDDIT_SESSION_COOKIE"
 SCHEDULED_RUN_VAR = "LAST30DAYS_SCHEDULED_RUN"
 REDDIT_SESSION_SCHEDULED_VAR = "LAST30DAYS_REDDIT_SESSION_SCHEDULED"
 REDDIT_COOKIE_DOMAIN = ".reddit.com"
-REDDIT_COOKIE_NAMES = ("reddit_session",)
+REDDIT_COOKIE_NAMES = ("token_v2", "reddit_session")
 REDDIT_SETUP_BROWSERS = (
     "chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium", "firefox", "safari",
 )
@@ -1297,7 +1297,11 @@ def reddit_consent_state(config: dict[str, Any]) -> str:
 def read_reddit_session_cookie(
     config: dict[str, Any], browser: str | None = None,
 ) -> tuple[str | None, str]:
-    """The ``reddit_session`` cookie from one browser: ``(value, status)``.
+    """The Reddit login cookie from one browser: ``(cookie_header, status)``.
+
+    Current Reddit logins set ``token_v2``; older logins may still carry
+    ``reddit_session``. Prefer ``token_v2`` and return a ready-to-send
+    ``name=value`` cookie header so callers do not assume the old name.
 
     Reads only the recorded ``REDDIT_FROM_BROWSER`` (or ``browser``), never
     ``FROM_BROWSER``. ``status`` is ``ok``, ``not-logged-in``,
@@ -1317,11 +1321,13 @@ def read_reddit_session_cookie(
         return None, "permission-denied"
     except Exception:
         return None, "error"
-    value = (cookies or {}).get("reddit_session")
-    if not value:
+    cookies = cookies or {}
+    name_value = next(((name, cookies[name]) for name in REDDIT_COOKIE_NAMES if cookies.get(name)), None)
+    if not name_value:
         return None, "not-logged-in"
+    value = f"{name_value[0]}={name_value[1]}"
     from . import http as _http
-    _http.add_fixture_redactions([value])
+    _http.add_fixture_redactions([value, name_value[1]])
     return value, "ok"
 
 COOKIE_BROWSER_NAMES = (

@@ -284,7 +284,7 @@ class Session:
                 if not self._take(entity):
                     return None, None
                 status, body, from_memo = http.reddit_session_get(
-                    url, f"reddit_session={self._cookie}", accept=accept,
+                    url, self._cookie if "=" in self._cookie else f"reddit_session={self._cookie}", accept=accept,
                     deadline_monotonic=deadline, limiter=self.limiter,
                     on_extra_request=lambda: self._take(entity),
                 )
