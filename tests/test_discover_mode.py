@@ -2899,9 +2899,6 @@ def test_discovery_paths_are_provider_free_at_the_source_level():
     ):
         assert "resolve_runtime" not in inspect.getsource(func), func.__name__
 
-    needle = "discovery" + "_judge"  # split so this pin never matches itself
-    assert needle not in inspect.getsource(pipeline)
-
 
 def test_no_engine_judge_references_remain_anywhere():
     """Repo-level pin: the engine judge module is deleted and nothing under

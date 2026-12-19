@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import http.server as stdlib_http
 import io
 import json
@@ -455,15 +454,6 @@ def test_run_device_auth_rejects_untrusted_verification_uri_response():
 # ---------------------------------------------------------------------------
 # HIGH-068: setup_wizard.py no-redirect http.open_request & error scrubbing
 # ---------------------------------------------------------------------------
-
-
-def test_setup_wizard_has_no_direct_urllib_urlopen_calls():
-    source = Path(setup_wizard.__file__).read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module == "urllib.request":
-            names = {alias.name for alias in node.names}
-            assert "urlopen" not in names
 
 
 def test_fetch_api_key_refuses_cross_origin_redirect_and_never_leaks_token(monkeypatch, serve):

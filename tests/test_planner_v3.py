@@ -536,6 +536,10 @@ class IntentModifierBreadthTests(unittest.TestCase):
         self.assertFalse(planner._has_intent_modifier("Kanye West"))
         self.assertFalse(planner._has_intent_modifier("hermes agent"))
 
+    def test_has_intent_modifier_does_not_match_substring_preview(self):
+        self.assertFalse(planner._has_intent_modifier("Claude Code preview"))
+        self.assertFalse(planner._has_intent_modifier("Figma preview"))
+
     def test_fallback_fans_out_when_intent_modifier_present(self):
         plan = planner.plan_query(
             topic="Hermes Agent use cases",

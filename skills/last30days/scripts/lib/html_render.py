@@ -931,11 +931,6 @@ def _update_pre_code_depth(line: str, pre_depth: int, code_depth: int) -> tuple[
     return pre_depth, code_depth
 
 
-def _wrap_engine_footer(body: str) -> str:
-    """Compatibility shim: ``_markdown_to_html`` now renders protected footers inline."""
-    return body
-
-
 def _promote_meta_marker(body: str) -> str:
     """Promote standalone ``<!-- META: ... -->`` markers into ``<div class="meta">``.
 

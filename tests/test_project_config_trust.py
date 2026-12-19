@@ -127,37 +127,6 @@ def test_global_config_loads_when_project_config_is_untrusted(tmp_path, monkeypa
     assert cfg["_CONFIG_SOURCE"].startswith(f"global:{global_env}")
 
 
-def test_config_exists_ignores_untrusted_project_config(tmp_path, monkeypatch):
-    project_env = tmp_path / ".claude" / "last30days.env"
-    project_env.parent.mkdir()
-    project_env.write_text("XAI_API_KEY=xai-project\n", encoding="utf-8")
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(env, "CONFIG_FILE", None)
-    monkeypatch.delenv("LAST30DAYS_TRUST_PROJECT_CONFIG", raising=False)
-
-    assert env.config_exists() is False
-
-
-def test_config_exists_reports_trusted_project_config(tmp_path, monkeypatch):
-    project_env = tmp_path / ".claude" / "last30days.env"
-    project_env.parent.mkdir()
-    project_env.write_text("XAI_API_KEY=xai-project\n", encoding="utf-8")
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(env, "CONFIG_FILE", None)
-    monkeypatch.setenv("LAST30DAYS_TRUST_PROJECT_CONFIG", "1")
-
-    assert env.config_exists() is True
-
-
-def test_config_exists_reports_global_config(tmp_path, monkeypatch):
-    global_env = tmp_path / "global.env"
-    global_env.write_text("XAI_API_KEY=xai-global\n", encoding="utf-8")
-    monkeypatch.setattr(env, "CONFIG_FILE", global_env)
-    monkeypatch.delenv("LAST30DAYS_TRUST_PROJECT_CONFIG", raising=False)
-
-    assert env.config_exists() is True
-
-
 def test_diagnose_reports_ignored_untrusted_endpoint_override(tmp_path, monkeypatch):
     project_env = tmp_path / ".claude" / "last30days.env"
     project_env.parent.mkdir()

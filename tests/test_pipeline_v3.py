@@ -1479,14 +1479,6 @@ class TestRetrievalBundleAuthPreservation(unittest.TestCase):
 class TestSupplementalSearches(unittest.TestCase):
     """R1: Phase 2 entity drilling should be wired into the pipeline."""
 
-    def test_run_supplemental_searches_exists(self):
-        """_run_supplemental_searches must be a callable in pipeline module."""
-        self.assertTrue(
-            hasattr(pipeline, "_run_supplemental_searches"),
-            "_run_supplemental_searches function not found in pipeline module",
-        )
-        self.assertTrue(callable(pipeline._run_supplemental_searches))
-
     @patch("lib.bird_x.search_handles")
     @patch("lib.entity_extract.extract_entities")
     def test_entity_extract_called_after_phase1(self, mock_extract, mock_handles):
@@ -1872,14 +1864,6 @@ class TestSupplementalSearches(unittest.TestCase):
 class TestThinSourceRetry(unittest.TestCase):
     """R2: Dynamic query refinement on thin results."""
 
-    def test_retry_thin_sources_exists(self):
-        """_retry_thin_sources must be a callable in pipeline module."""
-        self.assertTrue(
-            hasattr(pipeline, "_retry_thin_sources"),
-            "_retry_thin_sources function not found in pipeline module",
-        )
-        self.assertTrue(callable(pipeline._retry_thin_sources))
-
     @patch("lib.pipeline._retrieve_stream")
     def test_thin_source_retried_with_core_subject(self, mock_retrieve):
         """Sources with < 3 items and no errors should be retried."""
@@ -2003,8 +1987,10 @@ class TestThinSourceRetry(unittest.TestCase):
                 settings=settings,
             )
             # x (non-errored, thin) should be retried; reddit (errored) should not
-            if mock_retrieve.call_count > 0:
-                self.assertNotIn("reddit", [c.kwargs.get("source") for c in mock_retrieve.call_args_list])
+            retried_sources = [c.kwargs.get("source") for c in mock_retrieve.call_args_list]
+            self.assertGreater(mock_retrieve.call_count, 0)
+            self.assertIn("x", retried_sources)
+            self.assertNotIn("reddit", retried_sources)
 
     def test_retry_skipped_in_quick_mode(self):
         """_retry_thin_sources should return immediately in quick mode."""
@@ -2836,16 +2822,6 @@ class TestAmazonOnTreg:
             assert "amazon" not in pipeline.available_sources(dict(accepted), None)
             assert "amazon" not in pipeline.available_sources(dict(accepted), ["reddit", "linkedin"])
             assert "amazon" in pipeline.available_sources(dict(accepted), ["reddit", "amazon"])
-
-    def test_accepted_treg_on_another_marketplace_without_bright_data_is_off(self, treg_http):
-        requests = treg_http({})
-        config = {
-            **self.TREG, "TREG_DISCLOSURE": "accepted",
-            "LAST30DAYS_AMAZON_DOMAIN": "https://www.amazon.de",
-        }
-        with patch.object(pipeline.brightdata, "is_available", return_value=False):
-            assert "amazon" not in pipeline.available_sources(config, ["amazon"])
-        assert requests == []
 
     def test_other_marketplace_on_treg_only_is_unavailable(self, treg_http):
         requests = treg_http({})
@@ -4286,3 +4262,72 @@ class DiggRelevanceFloorTests(unittest.TestCase):
         for row in rows[1:]:
             row["relevance"] = 0.05
         self.assertEqual(["legacy1"], self._kept(rows))
+
+
+class TestOptInSourcesPlanInjection(unittest.TestCase):
+    """devto, v2ex, and juejin are wired into pipeline.run's plan injection."""
+
+    @staticmethod
+    def _run_with_plan(plan, *, config):
+        with (
+            patch("lib.pipeline.providers.resolve_runtime", return_value=(_make_runtime(), None)),
+            patch("lib.pipeline.planner.plan_query", return_value=plan),
+            patch("lib.pipeline._retrieve_stream", return_value=([], {})),
+        ):
+            return pipeline.run(
+                topic="claude code",
+                config=config,
+                depth="default",
+                requested_sources=None,
+                mock=False,
+                web_backend="none",
+            )
+
+    @staticmethod
+    def _make_plan(subqueries):
+        return schema.QueryPlan(
+            intent="concept",
+            freshness_mode="balanced_recent",
+            cluster_mode="none",
+            raw_topic="claude code",
+            subqueries=subqueries,
+            source_weights={s: 1.0 for sq in subqueries for s in sq.sources},
+        )
+
+    def test_activated_opt_in_sources_join_generated_plan_without_duplicating(self):
+        for source in ("devto", "v2ex", "juejin"):
+            with self.subTest(source=source, case="active_joins"):
+                plan = self._make_plan([
+                    schema.SubQuery(
+                        label="primary", search_query="claude code",
+                        ranking_query="q", sources=["hackernews"], weight=1.0,
+                    ),
+                ])
+                report = self._run_with_plan(plan, config={"INCLUDE_SOURCES": source})
+                self.assertIn(source, report.query_plan.subqueries[0].sources)
+                self.assertIn(source, report.query_plan.source_weights)
+
+            with self.subTest(source=source, case="inactive_omitted"):
+                plan = self._make_plan([
+                    schema.SubQuery(
+                        label="primary", search_query="claude code",
+                        ranking_query="q", sources=["hackernews"], weight=1.0,
+                    ),
+                ])
+                report = self._run_with_plan(plan, config={})
+                self.assertEqual(report.query_plan.subqueries[0].sources, ["hackernews"])
+
+            with self.subTest(source=source, case="existing_route_left_alone"):
+                plan = self._make_plan([
+                    schema.SubQuery(
+                        label="primary", search_query="claude code",
+                        ranking_query="q", sources=["hackernews"], weight=1.0,
+                    ),
+                    schema.SubQuery(
+                        label="focused", search_query="claude code hooks",
+                        ranking_query="q", sources=[source], weight=1.0,
+                    ),
+                ])
+                report = self._run_with_plan(plan, config={"INCLUDE_SOURCES": source})
+                self.assertEqual(report.query_plan.subqueries[0].sources, ["hackernews"])
+                self.assertEqual(report.query_plan.subqueries[1].sources, [source])

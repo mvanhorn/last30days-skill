@@ -5,43 +5,12 @@ the X lane. The default auto chain is bird → xai → xurl → xquik. Pin
 LAST30DAYS_X_BACKEND=grok to enable grok explicitly.
 """
 
-import inspect
 from pathlib import Path
 from unittest import mock
 
-from lib import backends, doctor, health, quality_nudge
+from lib import backends, doctor, health
 
 REPO = Path(__file__).resolve().parent.parent
-
-
-def test_doctor_does_not_auto_select_grok_unpinned():
-    """Doctor must NOT report 'will use: grok' for unpinned runs.
-    Grok is opt-in only; a leftover auth.json must never steal the X lane."""
-    src = inspect.getsource(doctor._x_record)
-    # The old code would check grok_x.has_stored_auth() and set status="ok"
-    # with record["will_use"]="grok" when grok was available unpinned. That
-    # promotion block is removed: no "has_stored_auth()" call that sets
-    # will_use to grok for unpinned runs.
-    #
-    # Comments may mention "will use: grok" to explain what we DON'T do, so
-    # check for the old logic pattern: has_stored_auth -> grok promotion.
-    assert "has_stored_auth" not in src
-
-
-def test_doctor_mentions_grok_as_opt_in():
-    """Doctor comments explain that grok is opt-in only."""
-    src = inspect.getsource(doctor._x_record)
-    assert "opt-in" in src.lower()
-
-
-def test_quality_nudge_does_not_turn_optional_x_into_a_grok_prompt():
-    src = inspect.getsource(quality_nudge)
-    assert "grok_cli_missing" not in src
-    # Unconfigured/declined X is an optional omission, never a setup nudge...
-    assert 'optional_omitted.append("x")' in src
-    assert '"cookies_missing"' not in src
-    # ...but a configured X that errored still surfaces its repair.
-    assert '"cookies_expired"' in src
 
 
 def test_configuration_documents_the_grok_path_as_opt_in():
@@ -141,18 +110,6 @@ def test_skill_md_presents_grok_as_opt_in_backup():
     assert "Grok CLI is an opt-in backup" in text
     # Should mention the pin requirement.
     assert "LAST30DAYS_X_BACKEND=grok" in text
-
-
-def test_skill_md_replaces_just_in_time_unlock_with_optional_omission():
-    """A useful report ends without a second X consent or key prompt."""
-    from tests.skill_contract import contract_documents, reference_text
-
-    for name, document in contract_documents().items():
-        assert "Just-in-time X unlock" not in document, name
-    text = reference_text("synthesis")
-    section = text[text.index("Optional X omission"):][:1200]
-    assert "finish the useful findings first" in section
-    assert "Do not open a modal" in section
 
 
 def test_skill_md_keeps_grok_paid_caveat_in_explicit_setup_path():

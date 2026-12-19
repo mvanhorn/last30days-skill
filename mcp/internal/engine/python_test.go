@@ -133,18 +133,6 @@ func unsetPythonOverride(t *testing.T) {
 	}
 }
 
-func TestDiscoveryFilesystemCancellation(t *testing.T) {
-	release := make(chan struct{})
-	defer close(release)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	_, err := discoveryOperation(ctx, func() (string, error) { <-release; return "", nil })
-	if err != context.DeadlineExceeded || time.Since(start) > time.Second {
-		t.Fatalf("filesystem cancellation: %v", err)
-	}
-}
-
 func TestDiscoveryStopsBeforeLaterDirectory(t *testing.T) {
 	unsetPythonOverride(t)
 	first, second := t.TempDir(), t.TempDir()

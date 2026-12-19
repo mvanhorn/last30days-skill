@@ -1007,38 +1007,6 @@ def fetch_top_posts(
     return out
 
 
-def enrich_with_top_posts(
-    items: List[Dict[str, Any]],
-    top_k: int = 3,
-    posts_per: int = POSTS_PER_CLUSTER,
-) -> List[Dict[str, Any]]:
-    """Attach top X posts to the first ``top_k`` clusters by Digg rank order.
-
-    Mutates and returns the same list. Items that already have posts, or
-    whose ``postCount`` is 0, are skipped.
-    """
-    if top_k <= 0 or posts_per <= 0:
-        return items
-    enriched = 0
-    for item in items:
-        if enriched >= top_k:
-            break
-        if item.get("posts"):
-            continue
-        engagement = item.get("engagement") or {}
-        if not engagement.get("postCount"):
-            continue
-        cluster_url_id = item.get("id")
-        if not cluster_url_id:
-            continue
-        posts = fetch_top_posts(str(cluster_url_id), posts_per=posts_per)
-        item["posts"] = posts
-        enriched += 1
-    if enriched:
-        _log(f"enriched {enriched} clusters with X posts")
-    return items
-
-
 def enrich_source_items(
     items: list,
     top_k: int = 3,

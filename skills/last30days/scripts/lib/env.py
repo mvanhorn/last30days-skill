@@ -1602,38 +1602,6 @@ _X_METHOD_LABELS = {
 }
 
 
-def get_x_source_with_method(config: dict[str, Any]) -> tuple[str | None, str]:
-    """Return (source, method) for X search, where method describes the auth origin.
-
-    Walks the policy's unpinned auto chain (``x_auto_chain``): on a default
-    host bird first (cookies beat XAI_API_KEY when both are present), then
-    xai, xurl, xquik; on an official-only host xapi, xai, xurl. Opt-in
-    backends (grok, and xapi off Grok Bot) are never auto-selected here.
-    """
-    has_bird_creds = bool(config.get("AUTH_TOKEN") and config.get("CT0"))
-    for backend in x_auto_chain(config):
-        if backend == "bird":
-            if not has_bird_creds:
-                continue
-        elif not _x_backend_available(backend, config, has_bird_creds):
-            continue
-        if backend == "bird":
-            return "bird", config.get("_AUTH_TOKEN_SOURCE", "env")
-        return backend, _X_METHOD_LABELS.get(backend, "none")
-    return None, "none"
-
-
-def config_exists(policy: ConfigLoadPolicy | None = None) -> bool:
-    """Check if any configuration source exists."""
-    policy = policy or ConfigLoadPolicy()
-    file_env = load_env_file(CONFIG_FILE) if CONFIG_FILE and CONFIG_FILE.exists() else {}
-    if _project_config_trusted(policy, file_env) and _find_project_env():
-        return True
-    if CONFIG_FILE:
-        return CONFIG_FILE.exists()
-    return False
-
-
 def get_reddit_source(config: dict[str, Any]) -> str | None:
     """Determine which Reddit backend to use.
 
@@ -1682,11 +1650,6 @@ def agent_host_signal(environ: Any = None) -> str:
         if str(source.get(name) or '').strip():
             return name
     return ''
-
-
-def agent_hosted_run(environ: Any = None) -> bool:
-    """True when an agent runtime appears to be hosting this engine process."""
-    return bool(agent_host_signal(environ))
 
 
 def engine_plan_allowed(environ: Any = None) -> bool:
@@ -2421,9 +2384,6 @@ def is_xiaohongshu_available(config: dict[str, Any]) -> bool:
             )
             sys.stderr.flush()
     return False
-
-
-is_apify_available = is_tiktok_available
 
 
 def get_x_source_status(config: dict[str, Any], probe: bool = False) -> dict[str, Any]:

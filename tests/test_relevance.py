@@ -1,7 +1,4 @@
-"""Tests for relevance.py — shared relevance scoring.
-
-Migrated from test_youtube_relevance.py + new hashtag/synonym tests.
-"""
+"""Tests for relevance.py — shared relevance scoring."""
 
 import unittest
 
@@ -53,6 +50,19 @@ class TestTokenize(unittest.TestCase):
         tokens = tokenize("vue components")
         self.assertIn("vuejs", tokens)
 
+    def test_empty_and_all_stopwords(self):
+        self.assertEqual(tokenize(""), set())
+        self.assertEqual(tokenize("the a an to for how"), set())
+
+    def test_strips_apostrophe_punctuation(self):
+        tokens = tokenize("What's new in Claude?")
+        self.assertIn("claude", tokens)
+        self.assertNotIn("what's", tokens)
+
+    def test_expands_hiphop_synonym(self):
+        tokens = tokenize("How to use JS for hip hop apps")
+        self.assertIn("hiphop", tokens)
+
 
 class TestTokenOverlapRelevance(unittest.TestCase):
     """Tests for token_overlap_relevance()."""
@@ -100,6 +110,20 @@ class TestTokenOverlapRelevance(unittest.TestCase):
         generic_only = token_overlap_relevance("anthropic odds", "Republican house odds update")
         informative = token_overlap_relevance("anthropic odds", "Anthropic valuation market")
         self.assertGreater(informative, generic_only)
+
+    def test_empty_content_returns_zero(self):
+        self.assertEqual(token_overlap_relevance("Claude Code", ""), 0.0)
+
+    def test_rewards_exact_phrase_matches(self):
+        phrase_score = token_overlap_relevance(
+            "openclaw nanoclaw",
+            "A detailed openclaw nanoclaw comparison for agents.",
+        )
+        partial_score = token_overlap_relevance(
+            "openclaw nanoclaw",
+            "A detailed openclaw comparison for agents.",
+        )
+        self.assertGreater(phrase_score, partial_score)
 
 
 class TestHashtagRelevance(unittest.TestCase):

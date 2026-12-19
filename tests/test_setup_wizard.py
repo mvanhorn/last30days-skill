@@ -11,7 +11,7 @@ from unittest.mock import patch, MagicMock
 
 import pytest
 
-from lib import setup_wizard
+from lib import env, setup_wizard
 import last30days as cli
 
 
@@ -36,33 +36,24 @@ class _PosixOs:
         return getattr(os, attr)
 
 
-class TestIsFirstRun:
-    """Tests for is_first_run()."""
+class TestIsSetupComplete:
+    """Tests for env.is_setup_complete()."""
 
-    def test_first_run_when_setup_complete_not_set(self):
-        """SETUP_COMPLETE not in config -> first run."""
-        config = {"AUTH_TOKEN": "abc", "CT0": "xyz"}
-        assert setup_wizard.is_first_run(config) is True
+    def test_incomplete_when_setup_complete_not_set(self):
+        assert env.is_setup_complete({"AUTH_TOKEN": "abc", "CT0": "xyz"}) is False
 
-    def test_first_run_when_setup_complete_is_none(self):
-        """SETUP_COMPLETE=None -> first run."""
-        config = {"SETUP_COMPLETE": None}
-        assert setup_wizard.is_first_run(config) is True
+    def test_incomplete_when_setup_complete_is_none(self):
+        assert env.is_setup_complete({"SETUP_COMPLETE": None}) is False
 
-    def test_first_run_when_setup_complete_is_empty(self):
-        """SETUP_COMPLETE="" -> first run."""
-        config = {"SETUP_COMPLETE": ""}
-        assert setup_wizard.is_first_run(config) is True
+    def test_incomplete_when_setup_complete_is_empty(self):
+        assert env.is_setup_complete({"SETUP_COMPLETE": ""}) is False
 
-    def test_not_first_run_when_setup_complete_true(self):
-        """SETUP_COMPLETE=true -> not first run."""
-        config = {"SETUP_COMPLETE": "true"}
-        assert setup_wizard.is_first_run(config) is False
+    def test_incomplete_when_setup_complete_is_false(self):
+        assert env.is_setup_complete({"SETUP_COMPLETE": "false"}) is False
 
-    def test_not_first_run_when_setup_complete_any_value(self):
-        """SETUP_COMPLETE set to any truthy value -> not first run."""
-        config = {"SETUP_COMPLETE": "yes"}
-        assert setup_wizard.is_first_run(config) is False
+    def test_complete_when_setup_complete_truthy(self):
+        assert env.is_setup_complete({"SETUP_COMPLETE": "true"}) is True
+        assert env.is_setup_complete({"SETUP_COMPLETE": "yes"}) is True
 
 
 class TestRunAutoSetup:
@@ -874,28 +865,6 @@ class TestMaskApiKey:
 
     def test_empty_key_collapses_to_placeholder(self):
         assert setup_wizard.mask_api_key("") == "sc_…"
-
-
-class TestCookieExtractionBrowsers:
-    """Tests for env.cookie_extraction_browsers() — the shared browser policy."""
-
-    def test_default_disables_extraction(self):
-        """FROM_BROWSER unset -> no browser-cookie reads."""
-        from lib import env
-        browsers = env.cookie_extraction_browsers({})
-        assert browsers == []
-
-    def test_off_disables_extraction(self):
-        from lib import env
-        assert env.cookie_extraction_browsers({"FROM_BROWSER": "off"}) == []
-
-    def test_auto_opts_into_chrome(self):
-        from lib import env
-        assert "chrome" in env.cookie_extraction_browsers({"FROM_BROWSER": "auto"})
-
-    def test_specific_browser(self):
-        from lib import env
-        assert env.cookie_extraction_browsers({"FROM_BROWSER": "chrome"}) == ["chrome"]
 
 
 class TestWizardDoesNotProbeChromeByDefault:

@@ -20,10 +20,6 @@ from lib.company_names import (  # noqa: E402
 FIXTURE = ROOT / "tests" / "fixtures" / "ppubs_lists.json"
 
 
-def test_three_values():
-    assert (CONFIRMED, NAME_MATCHED, NEITHER) == ("confirmed", "name-matched", "neither")
-
-
 @pytest.mark.parametrize(
     "raw, key",
     [

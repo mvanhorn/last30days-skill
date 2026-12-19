@@ -142,9 +142,6 @@ def _default_profile_dir() -> str:
     return str(Path.home() / ".cache" / "last30days" / "x-chrome")
 
 
-DEFAULT_PROFILE_DIR = _default_profile_dir()
-
-
 def _harden_owned_dir_0700(path: Path, uid: int) -> tuple[int, int]:
     """Verify non-symlink ownership and enforce mode 0700 on ``path``, returning ``(st_dev, st_ino)``."""
     st = os.lstat(path)

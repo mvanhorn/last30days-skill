@@ -360,23 +360,6 @@ def _scored_listings_with_state(
     return posts, state
 
 
-def _scored_listings(
-    subreddits: List[str],
-    depth: str = "default",
-    query: str = "",
-    sorts: Optional[List[str]] = None,
-    from_date: Optional[str] = None,
-    to_date: Optional[str] = None,
-    deadline: Optional[float] = None,
-) -> List[Dict[str, Any]]:
-    """Scored subreddit listings: shreddit partials, arctic-shift supplement. Never raises."""
-    posts, _state = _scored_listings_with_state(
-        subreddits, depth=depth, query=query, sorts=sorts,
-        from_date=from_date, to_date=to_date, deadline=deadline,
-    )
-    return posts
-
-
 _WEB_HYDRATION_RESERVE_SECONDS = 8.0
 _WEB_HYDRATION_MIN_SECONDS = 0.5
 

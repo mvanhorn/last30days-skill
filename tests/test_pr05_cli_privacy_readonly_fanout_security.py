@@ -898,6 +898,7 @@ class TestComparisonFanoutConfigIsolation:
                 "--polymarket-keywords", "nvidia",
                 "--dedicated-subreddits", "r/nvidia",
                 "--jobs-board", "https://jobs.example.test/nvidia",
+                "--meta-ads-page", "123456789012345",
                 "--company", "Nvidia",
             ])
 
@@ -908,6 +909,7 @@ class TestComparisonFanoutConfigIsolation:
         assert id(outer_config) not in seen_ids.values()
 
         # All 6 entity reports survived without RuntimeError during iteration.
+        assert seen_configs["$NVDA stock"]["_meta_ads_page"] == "123456789012345"
         entity_reports = render_mock.call_args.args[2]
         assert [label for label, _ in entity_reports] == ["$NVDA stock", *peers]
 

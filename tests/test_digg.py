@@ -6,7 +6,7 @@ import json
 import os
 import shutil
 from datetime import datetime, timedelta, timezone
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -497,37 +497,15 @@ def test_search_digg_live_empty_is_still_no_results(monkeypatch):
     assert out["results"] == []
     assert "error" not in out
 
-# === enrich_with_top_posts ===
+# === enrich_source_items (post-dedupe path) ===
 
 
-def test_enrich_with_top_posts_attaches_posts(monkeypatch):
-    monkeypatch.setattr(digg.shutil, "which", lambda _: "/fake/path")
-
-    def fake_run(cmd, *, timeout, env=None, on_pid=None):
-        # cmd = ['digg-pp-cli', 'posts', '--agent', '--by', 'rank', '--limit', '3', '--', '<urlId>']
-        cluster_url_id = cmd[-1]
-        return _stdout_for(
-            {
-                "results": [
-                    _post(username=f"u_{cluster_url_id}", body=f"body for {cluster_url_id}"),
-                    _post(username=f"v_{cluster_url_id}", body=f"second for {cluster_url_id}"),
-                ]
-            }
-        )
-
-    monkeypatch.setattr(digg.subproc, "run_with_timeout", fake_run)
-
-    items = [
-        {"id": "aaa", "engagement": {"postCount": 5}, "posts": []},
-        {"id": "bbb", "engagement": {"postCount": 3}, "posts": []},
-        {"id": "ccc", "engagement": {"postCount": 9}, "posts": []},
-        {"id": "ddd", "engagement": {"postCount": 1}, "posts": []},
-    ]
-    digg.enrich_with_top_posts(items, top_k=2, posts_per=3)
-    assert len(items[0]["posts"]) == 2
-    assert items[0]["posts"][0]["username"] == "u_aaa"
-    assert len(items[1]["posts"]) == 2
-    assert items[2]["posts"] == []  # not enriched (top_k=2)
+class _FakeSourceItem:
+    def __init__(self, source, item_id, engagement, metadata):
+        self.source = source
+        self.item_id = item_id
+        self.engagement = engagement
+        self.metadata = metadata
 
 
 def test_enrich_skips_zero_postcount(monkeypatch):
@@ -536,12 +514,12 @@ def test_enrich_skips_zero_postcount(monkeypatch):
     monkeypatch.setattr(digg.subproc, "run_with_timeout", fake)
 
     items = [
-        {"id": "no-posts", "engagement": {"postCount": 0}, "posts": []},
-        {"id": "ok", "engagement": {"postCount": 7}, "posts": []},
+        _FakeSourceItem("digg", "no-posts", {"postCount": 0}, {"clusterUrlId": "no-posts", "posts": []}),
+        _FakeSourceItem("digg", "ok", {"postCount": 7}, {"clusterUrlId": "ok", "posts": []}),
     ]
-    digg.enrich_with_top_posts(items, top_k=2, posts_per=3)
-    assert items[0]["posts"] == []
-    assert len(items[1]["posts"]) == 1
+    digg.enrich_source_items(items, top_k=2, posts_per=3)
+    assert items[0].metadata["posts"] == []
+    assert len(items[1].metadata["posts"]) == 1
 
 
 def test_enrich_partial_timeout_does_not_break_others(monkeypatch):
@@ -557,32 +535,22 @@ def test_enrich_partial_timeout_does_not_break_others(monkeypatch):
     monkeypatch.setattr(digg.subproc, "run_with_timeout", fake_run)
 
     items = [
-        {"id": "a", "engagement": {"postCount": 3}, "posts": []},
-        {"id": "b", "engagement": {"postCount": 3}, "posts": []},
-        {"id": "c", "engagement": {"postCount": 3}, "posts": []},
+        _FakeSourceItem("digg", "a", {"postCount": 3}, {"clusterUrlId": "a", "posts": []}),
+        _FakeSourceItem("digg", "b", {"postCount": 3}, {"clusterUrlId": "b", "posts": []}),
+        _FakeSourceItem("digg", "c", {"postCount": 3}, {"clusterUrlId": "c", "posts": []}),
     ]
-    digg.enrich_with_top_posts(items, top_k=3, posts_per=3)
-    assert len(items[0]["posts"]) == 1
-    assert items[1]["posts"] == []  # timed out
-    assert len(items[2]["posts"]) == 1
+    digg.enrich_source_items(items, top_k=3, posts_per=3)
+    assert len(items[0].metadata["posts"]) == 1
+    assert items[1].metadata["posts"] == []  # timed out
+    assert len(items[2].metadata["posts"]) == 1
 
 
 def test_enrich_top_k_zero_skips_all(monkeypatch):
     fake = MagicMock()
     monkeypatch.setattr(digg.subproc, "run_with_timeout", fake)
-    items = [{"id": "a", "engagement": {"postCount": 5}, "posts": []}]
-    digg.enrich_with_top_posts(items, top_k=0)
+    items = [_FakeSourceItem("digg", "a", {"postCount": 5}, {"clusterUrlId": "a", "posts": []})]
+    digg.enrich_source_items(items, top_k=0)
     fake.assert_not_called()
-
-# === enrich_source_items (post-dedupe path) ===
-
-
-class _FakeSourceItem:
-    def __init__(self, source, item_id, engagement, metadata):
-        self.source = source
-        self.item_id = item_id
-        self.engagement = engagement
-        self.metadata = metadata
 
 
 def test_enrich_source_items_attaches_to_survivors(monkeypatch):
@@ -650,10 +618,16 @@ class TestLiveDigg:
         raw = digg.search_digg("claude code", "2026-04-09", "2026-05-09", depth="quick")
         items = digg.parse_digg_response(raw, query="claude code")
         assert items, "expected at least one parsed cluster"
-        digg.enrich_with_top_posts(items, top_k=1, posts_per=2)
+        source_item = _FakeSourceItem(
+            "digg",
+            items[0]["id"],
+            items[0]["engagement"],
+            {"clusterUrlId": items[0]["id"], "posts": []},
+        )
+        digg.enrich_source_items([source_item], top_k=1, posts_per=2)
         # Either the top cluster was successfully enriched, or it was a 0-post
         # cluster and posts stayed empty. Both are valid; we just want no crash.
-        assert isinstance(items[0]["posts"], list)
+        assert isinstance(source_item.metadata["posts"], list)
 
     def test_off_topic_returns_list(self):
         # Digg's live search uses fuzzy/popularity fallback so an impossible

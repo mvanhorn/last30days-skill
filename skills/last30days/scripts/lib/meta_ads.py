@@ -206,11 +206,6 @@ def match_strength(topic: str, name: str) -> str:
     return MATCH_NONE
 
 
-def names_match(topic: str, name: str) -> bool:
-    """True when an advertiser page name plausibly belongs to the topic."""
-    return match_strength(topic, name) != MATCH_NONE
-
-
 def _group_advertisers(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Collapse ad rows into advertiser pages, busiest first."""
     groups: Dict[str, Dict[str, Any]] = {}

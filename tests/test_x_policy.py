@@ -324,7 +324,7 @@ def test_non_grok_xapi_is_opt_in_only():
 
 
 # ---------------------------------------------------------------------------
-# get_x_source_status and get_x_source_with_method iterate the policy chain
+# get_x_source_status iterates the policy chain
 # ---------------------------------------------------------------------------
 
 _BIRD_OFF = {"installed": True, "authenticated": False, "username": "", "can_install": True}
@@ -394,22 +394,6 @@ def test_status_non_grok_ladder_unchanged():
             {"X_BEARER_TOKEN": "b", "LAST30DAYS_X_BACKEND": "xapi"}
         )
         assert pinned["source"] == "xapi"
-
-
-def test_source_with_method_iterates_policy_chain():
-    with mock.patch("lib.xurl_x.is_available", return_value=False):
-        assert env.get_x_source_with_method({**_COOKIES, "XAI_API_KEY": "k"}) == ("bird", "env")
-        assert env.get_x_source_with_method({"XAI_API_KEY": "k"}) == ("xai", "xai")
-        assert env.get_x_source_with_method(
-            _grok_bot(X_BEARER_TOKEN="b", **_COOKIES)
-        ) == ("xapi", "bearer")
-        assert env.get_x_source_with_method(_grok_bot(**_COOKIES)) == (None, "none")
-
-
-def test_source_with_method_reports_bird_from_cookies_without_checking_install():
-    with mock.patch("lib.bird_x.is_bird_installed", return_value=False) as is_installed:
-        assert env.get_x_source_with_method({"AUTH_TOKEN": "a", "CT0": "b"}) == ("bird", "env")
-    is_installed.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

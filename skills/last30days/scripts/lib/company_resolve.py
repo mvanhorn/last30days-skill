@@ -293,19 +293,6 @@ def _exa_hit_site(url: str) -> tuple[str, str, str] | None:
     return label, _exa_homepage(url), f"https://{host}/"
 
 
-def _exa_site_matches_topic(topic: str, url: str) -> bool:
-    """True when the URL's registrable label is this company, not a look-alike.
-
-    The compact topic (legal designators stripped via ``name_key``) must
-    equal the registrable label. If that misses, one trailing generic word
-    may be dropped from the topic (``Modal Labs`` → ``modal.com``). Shared
-    prefixes (``StripeCo`` / ``stripe.com``) and a matching first label on
-    someone else's domain (``stripeco.example.org``) do not count.
-    """
-    hit = _exa_hit_site(url)
-    return bool(hit) and hit[0] in _compact_topic_keys(topic)
-
-
 def _exa_homepage(url: str) -> str:
     """The site root when the path is a homepage, else ''."""
     host = _site_host(url)

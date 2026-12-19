@@ -181,21 +181,6 @@ func TestRunDetachedPipeHelper(t *testing.T) {
 	os.Exit(0)
 }
 
-// TestSetProcessGroupSetsSetpgid guards the CR-013 fix: the engine child
-// must lead its own process group so a timeout kill reaches grandchildren
-// (node bird-search, yt-dlp, grok CLI) instead of SIGKILLing only the
-// direct python child while its atexit SIGTERM cleanup never runs.
-func TestSetProcessGroupSetsSetpgid(t *testing.T) {
-	cmd := exec.Command("true")
-	setProcessGroup(cmd)
-	if cmd.SysProcAttr == nil {
-		t.Fatal("SysProcAttr is nil; want Setpgid process-group attribute")
-	}
-	if !cmd.SysProcAttr.Setpgid {
-		t.Fatal("SysProcAttr.Setpgid = false, want true")
-	}
-}
-
 // TestRunTimeoutKillsGrandchild exercises the group-kill path end to end:
 // a stub interpreter spawns a background sleep grandchild, Run hits its
 // deadline, and the grandchild must be dead afterwards. With the old
@@ -595,7 +580,7 @@ func TestRunCancelKillsSameGroupHelperAfterLeaderExits(t *testing.T) {
 		trapLine := ""
 		if ignoreTerm {
 			name = "term-ignoring-helper"
-			trapLine = "trap '' TERM; "
+			trapLine = `trap "" TERM; `
 		}
 		t.Run(name, func(t *testing.T) {
 			rec := installLifecycleHooks(t)

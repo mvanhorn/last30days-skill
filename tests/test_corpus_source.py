@@ -695,7 +695,7 @@ Public verification continues.
 """,
         encoding="utf-8",
     )
-    entry = library._parse_markdown(raw)
+    entry = library.parse_markdown_file(raw, source_format="markdown")
     public_raw = memory / "public-raw.md"
     public_raw.write_text(
         """# last30days: Public release
@@ -713,7 +713,7 @@ Public verification continues.
 """,
         encoding="utf-8",
     )
-    public_entry = library._parse_markdown(public_raw)
+    public_entry = library.parse_markdown_file(public_raw, source_format="markdown")
     marked_raw = memory / "marked-raw.md"
     marked_raw.write_text(
         f"""# last30days: Marked release
@@ -728,7 +728,7 @@ Public verification continues.
 """,
         encoding="utf-8",
     )
-    marked_entry = library._parse_markdown(marked_raw)
+    marked_entry = library.parse_markdown_file(marked_raw, source_format="markdown")
     publish_many = mock.Mock(return_value={})
     monkeypatch.setattr("lib.html_publish.publish_html_documents", publish_many)
     monkeypatch.setattr("lib.html_publish.publish_html", mock.Mock(return_value={"url": "https://example.test/index"}))
@@ -840,13 +840,13 @@ Router notes.
     args = cli.build_parser().parse_args(["library", "feed", "--save-dir", str(memory), "--publish"])
     assert cli._run_library_feed(args, {}) == 0
     published = publish_many.call_args.args[0]
-    legacy_entry = library._parse_markdown(legacy_path)
+    legacy_entry = library.parse_markdown_file(legacy_path, source_format="markdown")
     legacy_html = published[legacy_entry.entry_id]
     local_html = (memory / "briefs" / legacy_entry.output_name).read_text(encoding="utf-8")
     assert "Stable route identifiers simplify deployments." in legacy_html
     assert "How do stable route identifiers work?" in legacy_html
     for path in (current_path, public_path):
-        assert published[library._parse_markdown(path).entry_id].count("Public deploy headline") >= 3
+        assert published[library.parse_markdown_file(path, source_format="markdown").entry_id].count("Public deploy headline") >= 3
     assert library.PUBLIC_CLUSTERS_MARKER not in public_path.read_text(encoding="utf-8")
 
     db_path = tmp_path / "library.db"
@@ -867,7 +867,7 @@ def test_private_corpus_cannot_escape_via_library_search_and_feed_publish(tmp_pa
 
     db_path = tmp_path / "index" / "library.db"
     library_index.sync_library(memory, tmp_path / "no-briefings", db_path=db_path)
-    entry = library._parse_markdown(saved)
+    entry = library.parse_markdown_file(saved, source_format="markdown")
     legacy_hash = hashlib.sha256(entry.content.encode("utf-8")).hexdigest()
     with sqlite3.connect(db_path) as conn:
         conn.execute(
@@ -961,7 +961,7 @@ def test_corpus_env_keys_are_registered(monkeypatch):
 def test_library_renderer_private_switch_is_load_bearing(tmp_path):
     report_path = tmp_path / "mcp-raw.md"
     report_path.write_text(render.render_full(_privacy_report()), encoding="utf-8")
-    entry = library._parse_markdown(report_path)
+    entry = library.parse_markdown_file(report_path, source_format="markdown")
 
     assert "PRIVATE-CORPUS-SENTINEL" in html_render.render_library_brief(entry)
     assert "PRIVATE-CORPUS-SENTINEL" not in html_render.render_library_brief(

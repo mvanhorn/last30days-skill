@@ -1185,10 +1185,6 @@ def parse_markdown_file(
     )
 
 
-def _parse_markdown(path: Path) -> LibraryEntry:
-    return parse_markdown_file(path, source_format="markdown")
-
-
 def _parse_badge_line(content: str) -> tuple[str, date | None]:
     match = _BADGE_LINE.search(content)
     if match is None:

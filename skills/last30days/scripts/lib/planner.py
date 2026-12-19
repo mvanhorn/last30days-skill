@@ -126,16 +126,6 @@ QUICK_SOURCE_PRIORITY = {
     "breaking_news": ["x", "xquik", "reddit", "hackernews", "youtube", "polymarket"],
     "prediction": ["polymarket", "x", "xquik", "hackernews", "reddit", "youtube"],
 }
-SOURCE_PRIORITY = {
-    "factual": ["hackernews", "reddit", "x", "youtube", "podcasts"],
-    "product": ["jobs", "youtube", "podcasts", "reddit", "x", "tiktok", "hackernews"],
-    "concept": ["hackernews", "reddit", "x", "youtube", "podcasts"],
-    "opinion": ["reddit", "x", "stocktwits", "dripstack", "youtube", "podcasts", "hackernews"],
-    "how_to": ["youtube", "podcasts", "reddit", "x", "hackernews"],
-    "comparison": ["reddit", "x", "hackernews", "youtube", "podcasts"],
-    "breaking_news": ["x", "stocktwits", "reddit", "hackernews", "youtube", "podcasts", "polymarket"],
-    "prediction": ["polymarket", "stocktwits", "dripstack", "x", "hackernews", "reddit", "youtube", "podcasts"],
-}
 SOURCE_LIMITS = {
     "quick": {
         "factual": 2,

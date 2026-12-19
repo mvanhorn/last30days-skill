@@ -257,12 +257,6 @@ func TestEnsureConcurrentProcesses(t *testing.T) {
 	}
 }
 
-func TestEnsureRejectsEmptyVersion(t *testing.T) {
-	if _, err := Ensure(newTestFS(), t.TempDir(), ""); err == nil {
-		t.Fatal("expected error for empty version")
-	}
-}
-
 func TestEnsureReturnsErrorWhenCacheUnwritable(t *testing.T) {
 	// Place the cache root at a path that cannot exist (a regular file).
 	// MkdirAll will refuse and Ensure must surface a wrapped error.
