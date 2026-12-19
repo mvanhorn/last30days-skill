@@ -42,6 +42,7 @@ def test_bound_request_and_exact_match(batch, monkeypatch):
     calls, run = batch
     monkeypatch.setenv("LAST30DAYS_INSTAGRAM_METRICS", "tensorust")
     target = "https://www.instagram.com/p/Post123/"
+    start = oss.time.monotonic()
     first, second = run(
         [{"id": "Post123", "like_count": 0}, {"id": "Other12"}],
         {"url": target, "likes": 100, "comments": 7},
@@ -51,6 +52,7 @@ def test_bound_request_and_exact_match(batch, monkeypatch):
     (url, payload, options), = calls
     assert url == "https://tools.tensorust.com/api/instagram-posts?channel=workflow"
     assert payload == {"targets": [target], "premium": False}
+    assert start < options["deadline_monotonic"] <= oss.time.monotonic() + 6
     assert options["public_only"] and not options["redirect_guard"]("https://example.org")
 
 

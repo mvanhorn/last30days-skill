@@ -838,6 +838,9 @@ def _fill_instagram_metrics(
         return
     if deadline is not None and deadline - time.monotonic() < 1:
         return
+    # A socket timeout alone does not bound the full response body.
+    cutoff = time.monotonic() + 6
+    deadline = min(deadline, cutoff) if deadline is not None else cutoff
     target = f"https://www.instagram.com/p/{code}/"
     try:
         # A failed supplementary call must not mark the primary source as failed.
