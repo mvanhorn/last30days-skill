@@ -173,6 +173,7 @@ SOURCE_ORDER = (
     "github",
     "trendshift",
     "devto",
+    "fxmacrodata",
     "v2ex",
     "juejin",
     "digg",
@@ -215,6 +216,7 @@ _OPTIONAL_CLI_SOURCES = frozenset({"github"})
 
 KEY_PRESENCE_VARS = (
     "SCRAPECREATORS_API_KEY",
+    "DATAFORTOK_API_KEY",
     "XAI_API_KEY",
     "XQUIK_API_KEY",
     "X_BEARER_TOKEN",
@@ -820,6 +822,17 @@ def _devto_record(config):
         status="opt-in", requires=requires,
         fix="add devto to INCLUDE_SOURCES (or request it via --search devto)",
         note="off by default; --devto-tags activates it for a run",
+    )
+
+
+def _fxmacrodata_record(config):
+    requires = "none for USD (public API); FXMACRODATA_API_KEY for other currencies"
+    if "fxmacrodata" in env.include_sources(config):
+        return _record(status=health.OK, requires=requires)
+    return _record(
+        status="opt-in", requires=requires,
+        fix="add fxmacrodata to INCLUDE_SOURCES (or request it via --search fxmacrodata)",
+        note="off by default; quiet for topics without a currency, central bank or economy",
     )
 
 
@@ -1456,6 +1469,7 @@ _SOURCE_BUILDERS: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
     "github": _github_record,
     "trendshift": _trendshift_record,
     "devto": _devto_record,
+    "fxmacrodata": _fxmacrodata_record,
     "v2ex": _v2ex_record,
     "juejin": _juejin_record,
     "digg": _digg_record,

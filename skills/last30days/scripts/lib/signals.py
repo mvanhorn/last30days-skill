@@ -19,6 +19,8 @@ SOURCE_QUALITY = {
     "podcasts": 0.88,
     "digg": 0.85,
     "arxiv": 0.9,
+    # Official statistics and central-bank releases, cited to the publisher.
+    "fxmacrodata": 0.9,
     "techmeme": 0.85,
     "trendshift": 0.7,
     "news_rss": 0.55,
@@ -306,7 +308,7 @@ _ENGAGEMENT_LOG_REFERENCE: dict[str, float] = {
 
 _NO_ENGAGEMENT_SCORE_SOURCES = frozenset({
     "jobs", "meta_ads", "grounding", "perplexity", "stocktwits", "telegram",
-    "arxiv", "techmeme", "news_rss", "dripstack", "trendshift", "corpus",
+    "arxiv", "techmeme", "news_rss", "dripstack", "trendshift", "fxmacrodata", "corpus",
 })
 
 

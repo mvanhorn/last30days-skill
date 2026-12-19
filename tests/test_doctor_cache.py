@@ -506,6 +506,20 @@ class SchemaStamp(_CacheDirCase):
 class FingerprintInvalidation(_CacheDirCase):
     """F12a: credential/pin/opt-in changes invalidate the cache."""
 
+    def test_datafortok_toggle_refreshes_cached_permissions(self):
+        key = "dummy-datafortok-secret-000"
+        enabled = {"DATAFORTOK_API_KEY": key}
+        for before, after in (({}, enabled), (enabled, {})):
+            with self.subTest(enabled=bool(after)):
+                self.write_cache(seconds_ago=1, config=before)
+                rc, out, probes = self.run_doctor(after, cached=True)
+                self.assertEqual(rc, 0)
+                self.assertTrue(probes.called)
+                self.assertNotIn(key, out)
+                report = json.loads(out)
+                self.assertIs(report["setup"]["keys_present"]["DATAFORTOK_API_KEY"], bool(after))
+                self.assertIs(report["permissions"]["credentials"]["datafortok"]["present"], bool(after))
+
     def test_key_added_invalidates(self):
         self.write_cache(seconds_ago=1)  # fingerprint for empty config
         rc, out, probe_spy = self.run_doctor(
