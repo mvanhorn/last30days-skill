@@ -989,16 +989,16 @@ Two-step flow (the watchlist holds the topic; an external scheduler invokes the 
 ```bash
 # 1. Add the topic to the watchlist
 #    Default schedule daily 8am; --weekly switches to Mondays 8am
-python3 scripts/watchlist.py add "british airways middle east" --weekly
+python3 skills/last30days/scripts/watchlist.py add "british airways middle east" --weekly
 
 # 2. Configure delivery and budget (optional)
-python3 scripts/watchlist.py config delivery "https://hooks.slack.com/services/..."
-python3 scripts/watchlist.py config budget 5.00
+python3 skills/last30days/scripts/watchlist.py config delivery "https://hooks.slack.com/services/..."
+python3 skills/last30days/scripts/watchlist.py config budget 5.00
 
 # 3. Trigger via cron / Task Scheduler / GitHub Actions
-python3 scripts/watchlist.py run-one "british airways middle east"
+python3 skills/last30days/scripts/watchlist.py run-one "british airways middle east"
 # or run every enabled topic, gated by daily_budget
-python3 scripts/watchlist.py run-all
+python3 skills/last30days/scripts/watchlist.py run-all
 ```
 
 The schedule field stored on each topic is metadata - the actual cron / Task Scheduler invocation is your responsibility. A cron job that calls `last30days.py` directly should export `LAST30DAYS_SCHEDULED_RUN=1` so it is treated as unattended (no logged-in Reddit session without `LAST30DAYS_REDDIT_SESSION_SCHEDULED=1`); `watchlist.py` and `briefing.py` set it for you. Watchlist runs hardcode `--quick` and `--lookback-days 90` when spawning the underlying engine.
@@ -1022,8 +1022,8 @@ If a paid backend does not report a supported USD amount, its cost is **unknown*
 | Step | Cadence | Command |
 |---|---|---|
 | Baseline | one-time per topic | `/last30days "<topic>" --days=30 --store` |
-| Add to watchlist | one-time per topic | `python3 scripts/watchlist.py add "<topic>" --weekly` |
-| Recurring run | daily or weekly (external scheduler) | `python3 scripts/watchlist.py run-all` |
+| Add to watchlist | one-time per topic | `python3 skills/last30days/scripts/watchlist.py add "<topic>" --weekly` |
+| Recurring run | daily or weekly (external scheduler) | `python3 skills/last30days/scripts/watchlist.py run-all` |
 | Digest | weekly | `python3 scripts/briefing.py generate --weekly` |
 
 ---
