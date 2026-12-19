@@ -22,6 +22,22 @@ def test_listing_parser_preserves_rank_and_deduplicates_repositories():
     assert items[0]["date"] == "2026-09-28"
 
 
+def test_listing_accepts_badges_after_repo_name_and_distinguishes_empty_matches(monkeypatch):
+    page = '<a href="/repositories/42">acme/rocket<span class="relative inline-block"><span>New</span></span></a>'
+    monkeypatch.setattr(trendshift.http, "get_text", lambda *args, **kwargs: page)
+    items, error = trendshift.fetch_trendshift("acme/rocket", "2026-08-29", "2026-09-28")
+    assert error is None
+    assert [item["title"] for item in items] == ["acme/rocket"]
+    assert trendshift.fetch_trendshift("unrelated", "2026-08-29", "2026-09-28") == ([], None)
+
+
+def test_unparseable_listing_is_a_source_failure(monkeypatch):
+    monkeypatch.setattr(trendshift.http, "get_text", lambda *args, **kwargs: "<html>Changed</html>")
+    items, error = trendshift.fetch_trendshift("acme", "2026-08-29", "2026-09-28")
+    assert items == []
+    assert "no recognizable repositories" in error
+
+
 def test_source_is_off_by_default_and_available_only_on_opt_in():
     assert "trendshift" not in pipeline.available_sources({}, None, x_pending=False)
     assert "trendshift" in pipeline.available_sources({}, ["trendshift"], x_pending=False)

@@ -17,7 +17,7 @@ from . import http, log
 from .relevance import token_overlap_relevance
 
 BASE_URL = "https://trendshift.io"
-_REPO_LINK = re.compile(r'href=["\'](/repositories/(\d+))["\'][^>]*>\s*([^<]+?)\s*</a>', re.I)
+_REPO_LINK = re.compile(r'href=["\'](/repositories/(\d+))["\'][^>]*>([^<]+)(?=</a>|<span\b)', re.I)
 _REPO_NAME = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _DEPTH_LIMITS = {"quick": 10, "default": 25, "deep": 50}
 
@@ -100,6 +100,10 @@ def fetch_trendshift(
         _log(message)
         return [], message
     items = parse_listing(page, topic=topic, as_of=snapshot_date, depth=depth)
+    if not items:
+        message = "Trendshift listing contained no recognizable repositories"
+        _log(message)
+        return [], message
     if topic.strip():
         # Keep only meaningful topic matches.  A direct owner/repo request is
         # exact and should survive even when its token-overlap score is low.
