@@ -7,6 +7,7 @@ import http.client
 import os
 import random
 import stat
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -25,6 +26,10 @@ requires_rust = pytest.mark.skipif(
     not _has_rust_binary(),
     reason="last30days-core release binary not built",
 )
+
+
+# Built from this checkout; find_binary() may return an older installed release.
+_BUILT_BINARY = Path(__file__).parents[1] / "rust" / "target" / "release" / "last30days-core"
 
 
 def test_shallow_install_keeps_binary_override_and_hook_status(monkeypatch, tmp_path):
@@ -449,6 +454,28 @@ def test_rust_scan_rejects_fifo_without_blocking(tmp_path: Path, monkeypatch):
     assert outcomes is not None
     assert len(outcomes) == 1
     assert outcomes[0]["status"] == "skipped"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX pseudo-terminal required")
+@pytest.mark.skipif(not _BUILT_BINARY.is_file(), reason="last30days-core release binary not built")
+def test_direct_launch_from_terminal_explains_itself_and_exits():
+    """A person opening the binary gets an answer, not a silent JSON worker (#1932)."""
+    main_fd, terminal_fd = os.openpty()
+    try:
+        proc = subprocess.run(
+            [str(_BUILT_BINARY)],
+            stdin=terminal_fd,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    finally:
+        os.close(terminal_fd)
+        os.close(main_fd)
+
+    assert proc.returncode == 0, proc.stderr
+    assert "It is not an installer" in proc.stdout
 
 
 def test_platform_asset_name_and_checksums_and_url_validation():

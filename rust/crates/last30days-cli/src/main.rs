@@ -1,7 +1,7 @@
 //! Standalone native accelerator CLI and JSON-RPC stdio worker for `last30days-skill`.
 
 use std::env;
-use std::io::{self, BufRead, BufWriter, Write};
+use std::io::{self, BufRead, BufWriter, IsTerminal as _, Write};
 
 use anyhow::{Context, Result};
 use last30days_core::cluster::{ClusterCandidate, ClusterOutput, ClusterPlan, cluster_candidates};
@@ -17,6 +17,17 @@ use last30days_core::signals::{AnnotatedSignal, FreshnessMode, SignalItem, annot
 use serde::{Deserialize, Serialize};
 
 const PROTOCOL_VERSION: u32 = 1;
+
+/// Shown when a person opens the binary directly instead of the skill running it.
+const DIRECT_LAUNCH_NOTICE: &str = "\
+last30days-core is a helper program for the last30days skill. It is not an installer.
+
+The skill downloads and runs its own copy when it needs one, so there is nothing
+to do here. Opening this file installed nothing and changed nothing on this
+computer. If you downloaded it by hand, you can delete it.
+
+To install the skill: https://github.com/mvanhorn/last30days-skill#install
+";
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -228,9 +239,50 @@ fn run_serve_loop() -> Result<()> {
     Ok(())
 }
 
+/// What to do once the direct-launch notice is on screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AfterNotice {
+    Exit,
+    /// A double-click on Windows opens a console that closes with the process.
+    WaitForEnter,
+}
+
+/// Explains a launch with no subcommand from a terminal, where the JSON worker
+/// would otherwise sit silent.
+fn explain_direct_launch(
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+    after: AfterNotice,
+) -> Result<()> {
+    output
+        .write_all(DIRECT_LAUNCH_NOTICE.as_bytes())
+        .context("writing launch notice")?;
+    if after == AfterNotice::WaitForEnter {
+        output
+            .write_all(b"\nPress Enter to close this window.\n")
+            .context("writing close prompt")?;
+    }
+    output.flush().context("flushing launch notice")?;
+    if after == AfterNotice::WaitForEnter {
+        input
+            .read_until(b'\n', &mut Vec::new())
+            .context("waiting for Enter")?;
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
+        None if io::stdin().is_terminal() => explain_direct_launch(
+            &mut io::stdin().lock(),
+            &mut io::stdout().lock(),
+            if cfg!(windows) {
+                AfterNotice::WaitForEnter
+            } else {
+                AfterNotice::Exit
+            },
+        ),
         Some("serve") | None => run_serve_loop(),
         Some("--version" | "-V" | "version") => {
             let mut stdout = io::stdout().lock();
@@ -258,5 +310,42 @@ fn main() -> Result<()> {
         Some(unknown) => {
             anyhow::bail!("unknown subcommand `{unknown}`; expected `serve`, `version`, or `help`")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn launch(after: AfterNotice) -> (String, Vec<u8>) {
+        let mut input = b"\nunread".as_slice();
+        let mut output = Vec::new();
+        explain_direct_launch(&mut input, &mut output, after).expect("write notice");
+        (
+            String::from_utf8(output).expect("notice is UTF-8"),
+            input.to_vec(),
+        )
+    }
+
+    #[test]
+    fn direct_launch_explains_itself_and_returns() {
+        let (text, unread) = launch(AfterNotice::Exit);
+        assert!(text.contains("It is not an installer"), "notice: {text}");
+        assert!(
+            !text.contains("Press Enter"),
+            "no prompt to wait on: {text}"
+        );
+        assert_eq!(unread, b"\nunread", "stdin is left alone");
+    }
+
+    #[test]
+    fn direct_launch_holds_the_window_until_enter() {
+        let (text, unread) = launch(AfterNotice::WaitForEnter);
+        assert!(text.contains("It is not an installer"), "notice: {text}");
+        assert!(
+            text.ends_with("Press Enter to close this window.\n"),
+            "the prompt comes last: {text}"
+        );
+        assert_eq!(unread, b"unread", "exactly one line is consumed");
     }
 }

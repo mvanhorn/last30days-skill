@@ -945,6 +945,8 @@ MCP returns the completed report with `status: "degraded"` and a visible coverag
 
 `last30days-core` is the built-in default native binary for CPU-bound local work (parallel library Markdown scanning and redaction, near-duplicate filtering, candidate clustering, and signal annotation). End users never need Rust installed: `setup` and the first live local run download the matching prebuilt binary from GitHub Releases, verify its SHA-256 checksum against `last30days-core-SHA256SUMS.txt` and its protocol handshake, and install it to `~/.local/share/last30days/bin/last30days-core` (upgrading automatically when the skill version bumps). If a platform has no prebuilt binary or downloads are blocked offline, the engine falls back automatically to pure Python. Run `doctor` to see whether Rust core or Python fallback is active.
 
+The binary is not an installer, so there is no reason to download it from the release page or open it by hand. Opened directly (for example, by double-clicking `last30days-core-windows-amd64.exe`), it opens a console window, explains what it is, and changes nothing on the computer. Versions up to 5.1.0 show an empty window instead, which is safe to close.
+
 These variables are read from the process environment (not from `.env` files):
 
 | Env var | Default | Accepted values | Behavior |

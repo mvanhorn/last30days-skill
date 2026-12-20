@@ -388,6 +388,18 @@ jobs:
             printf '\n\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n' \
               "${REPOSITORY}" "${PREV_TAG}" "${RELEASE_TAG}" >> "${NOTES_FILE}"
           fi
+          # GitHub lists the raw binaries right below these notes, and a Windows
+          # visitor sees a lone .exe there that looks like an installer.
+          cat >> "${NOTES_FILE}" <<'DOWNLOADS'
+
+          ## Which file do I need?
+
+          Most people need none of these files: follow the [install instructions](https://github.com/mvanhorn/last30days-skill#install).
+
+          - `last30days.skill`: upload it to claude.ai.
+          - `last30days-pp-mcp-*.mcpb`: the Claude Desktop extension for macOS and Linux.
+          - `last30days-core-*`, including `last30days-core-windows-amd64.exe`: a helper program, not an installer. The skill downloads and runs it by itself, so there is no reason to download or open it by hand.
+          DOWNLOADS
 
       - name: Create GitHub release
         env:
