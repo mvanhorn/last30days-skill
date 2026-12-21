@@ -1,6 +1,6 @@
 ---
 name: last30days
-version: "5.1.1"
+version: "5.1.2"
 description: "Research the last 30 days; doctor diagnoses broken sources."
 argument-hint: 'last30days nvidia earnings reaction | last30days AI video tools | last30days what users want in react'
 allowed-tools: Bash, Read, Write, AskUserQuestion, WebSearch
@@ -77,7 +77,7 @@ metadata:
 ---
 
 
-# last30days v5.1.1: Research Any Topic from the Last 30 Days
+# last30days v5.1.2: Research Any Topic from the Last 30 Days
 
 ## Skill contract
 
