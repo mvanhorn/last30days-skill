@@ -36,8 +36,14 @@ PROVIDER_BASE_URL_KEYS = frozenset({"OPENAI_BASE_URL", "XAI_BASE_URL", "OPENROUT
 
 
 def _is_loopback(host: str) -> bool:
-    """True for hosts that never leave the machine."""
-    if host == "localhost":
+    """True for loopback and Docker's host-gateway DNS aliases.
+
+    Docker Desktop resolves these aliases to the host gateway. Containers use
+them to reach services bound on the host (for example, a local model gateway).
+    Keep the match exact: accepting arbitrary subdomains would weaken the
+    cleartext API-key transport guard in ``allowed_base_url_override``.
+    """
+    if host in {"localhost", "host.docker.internal", "gateway.docker.internal"}:
         return True
     try:
         return ipaddress.ip_address(host).is_loopback
