@@ -19,7 +19,7 @@ import time
 import sys
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Mapping, Optional, Set
 from urllib.parse import quote, urlencode
 
 from . import http, reddit_refs
@@ -52,6 +52,9 @@ _BLOCK_MARKERS = (
     "cf-browser-verification",
     "challenge-platform",
     "/svc/shreddit/js-challenge",
+    # Reddit's proof-of-work page: a hidden GET form carrying js_challenge=1
+    # and a jsc_token, with no post cards. Served to keyless r/all requests.
+    'name="js_challenge"',
     "please wait for verification",
     "enable javascript and reload",
     "you've been blocked",
@@ -196,6 +199,184 @@ def parse_cards(html_text: str, query: str = "") -> List[Dict[str, Any]]:
             reddit_refs.LIVE if has_live_score else reddit_refs.UNKNOWN
         )
         posts.append(card)
+    return posts
+
+
+_OLD_THING = re.compile(rf"<div(?=\s){_TAG_BODY}>", re.IGNORECASE)
+_OLD_TITLE = re.compile(
+    r'<a\b[^>]*\bclass="(?:[^"]*\s)?title(?:\s[^"]*)?"[^>]*>(.*?)</a>',
+    re.IGNORECASE | re.DOTALL,
+)
+_OLD_LISTING_START = 'id="siteTable"'
+_OLD_LISTING_END = 'class="nav-buttons"'
+# Community types a logged-out reader could also see; private and paid-only
+# communities only show up because of who is logged in.
+_OLD_PUBLIC_TYPES = frozenset({"public", "restricted", "archived"})
+
+
+def _old_is_post(tag: str) -> bool:
+    classes = (_attr(tag, "class") or "").split()
+    return "thing" in classes and (_attr(tag, "data-fullname") or "").startswith("t3_")
+
+
+def _old_listing_region(text: str) -> tuple[int, int]:
+    start = text.find(_OLD_LISTING_START)
+    if start < 0:
+        return 0, 0
+    end = text.find(_OLD_LISTING_END, start)
+    return start, (end if end >= 0 else len(text))
+
+
+def parse_old_listing(html_text: str, query: str = "") -> List[Dict[str, Any]]:
+    """Parse an old.reddit.com listing page into the parse_cards shape.
+
+    Only the main listing (``#siteTable`` up to the page's nav buttons) is
+    read. Each post there is a ``<div class="thing ...">`` whose data
+    attributes carry the score, comment count, permalink, author, subreddit,
+    community type and a millisecond timestamp; the title is the post's
+    ``a.title`` link. Promoted posts, NSFW posts and posts from communities a
+    logged-out reader could not see are skipped.
+    """
+    text = html_text or ""
+    start, end = _old_listing_region(text)
+    if end <= start:
+        return []
+    tags = [m for m in _OLD_THING.finditer(text, start, end) if _old_is_post(m.group(0))]
+    posts: List[Dict[str, Any]] = []
+    for index, m in enumerate(tags):
+        tag = m.group(0)
+        if (_attr(tag, "data-promoted") or "").lower() == "true":
+            continue
+        if (_attr(tag, "data-nsfw") or "").lower() == "true":
+            continue
+        sub_type = (_attr(tag, "data-subreddit-type") or "public").lower()
+        if sub_type not in _OLD_PUBLIC_TYPES:
+            continue
+        permalink = _attr(tag, "data-permalink") or ""
+        if "/comments/" not in permalink:
+            continue
+        stop = tags[index + 1].start() if index + 1 < len(tags) else end
+        title_match = _OLD_TITLE.search(text, m.end(), stop)
+        title = (
+            _html.unescape(re.sub(r"<[^>]+>", "", title_match.group(1))).strip()
+            if title_match
+            else ""
+        )
+        if not title:
+            continue
+        score_raw = _attr(tag, "data-score")
+        try:
+            score = int(score_raw or 0)
+            has_live_score = bool((score_raw or "").strip())
+        except ValueError:
+            score, has_live_score = 0, False
+        try:
+            num_comments = int(_attr(tag, "data-comments-count") or 0)
+        except ValueError:
+            num_comments = 0
+        created_utc: Optional[float] = None
+        date: Optional[str] = None
+        try:
+            created_utc = int(_attr(tag, "data-timestamp") or "") / 1000.0
+            date = datetime.fromtimestamp(created_utc, tz=timezone.utc).date().isoformat()
+        except (ValueError, OverflowError, OSError):
+            created_utc, date = None, None
+        author = _attr(tag, "data-author") or "[deleted]"
+        card: Dict[str, Any] = {
+            "id": "",
+            "title": title,
+            "url": f"https://www.reddit.com{permalink}",
+            "score": score,
+            "num_comments": num_comments,
+            "subreddit": _attr(tag, "data-subreddit") or "",
+            "created_utc": created_utc,
+            "author": author if author not in ("[deleted]", "[removed]") else "[deleted]",
+            "selftext": "",
+            "date": date,
+            "engagement": {
+                "score": score,
+                "num_comments": num_comments,
+                "upvote_ratio": None,
+            },
+            "relevance": round(token_overlap_relevance(query, title), 3) if query else 0.0,
+            "why_relevant": "Reddit listing",
+            "metadata": {"post_id": _post_id(permalink)},
+        }
+        card["engagement_source"] = (
+            reddit_refs.LIVE if has_live_score else reddit_refs.UNKNOWN
+        )
+        posts.append(card)
+    return posts
+
+
+def _old_listing_url(subreddit: str, sort: str, timeframe: str) -> str:
+    sub = reddit_refs.normalize_subreddit(subreddit, allow_all=True)
+    clean_sort = str(sort or "").strip().lower()
+    if not sub or clean_sort not in _VALID_SORTS:
+        raise ValueError(f"Invalid listing for old.reddit URL: {subreddit!r} {sort!r}")
+    url = f"https://old.reddit.com/r/{quote(sub, safe='')}/{quote(clean_sort, safe='')}/"
+    if clean_sort == "top":
+        url += f"?{urlencode({'t': timeframe})}"
+    return url
+
+
+def _session_listing(
+    subreddit: str,
+    sort: str,
+    query: str,
+    timeframe: str,
+    config: Mapping[str, Any],
+) -> List[Dict[str, Any]]:
+    """A subreddit listing through the user's consented Reddit login, via
+    old.reddit.com.
+
+    Keyless r/all requests get Reddit's JS challenge, keyless
+    ``/svc/shreddit/community-more-posts/`` partials can be 403 Blocked, and
+    the logged-in new site renders only the first few cards server-side.
+    old.reddit.com (which the session search lane already uses) renders the
+    whole listing for a logged-in session.
+
+    Only evidence about the login itself changes the session's health: a
+    logged-out page (or a 403 whose body says the user is logged out) marks it
+    expired, and a 429 that survives one retry marks it throttled. Any other
+    403 belongs to that one feed (a private, banned or quarantined
+    subreddit), so it is skipped and the other lanes keep the login. Returns
+    [] whenever the session gate refuses, the run is stopping, there is no
+    usable login, or the page is not a logged-in listing.
+    """
+    from . import reddit_session
+
+    cancel = config.get("_enrich_cancel")
+    deadline = config.get("_research_deadline")
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        return []
+    session = reddit_session.session_for(config)
+    if session is None or not session.alive:
+        return []
+    url = _old_listing_url(subreddit, sort, timeframe)
+    status, body = session.fetch(url, deadline=deadline, cancel=cancel)
+    if status == 429:
+        status, body = session.fetch(url, deadline=deadline, cancel=cancel)
+        if status in (None, 429):
+            reddit_session._record(session, reddit_session.THROTTLED, "HTTP 429")
+            return []
+    if status == 403:
+        if reddit_session._is_logged_out_403(body):
+            reddit_session._record(session, reddit_session.EXPIRED, "HTTP 403")
+        else:
+            _log(f"r/{subreddit} {sort}: 403 through the Reddit login, skipping this feed")
+        return []
+    if status != 200:
+        return []
+    if reddit_session.page_state(status, body) != reddit_session.OK:
+        reddit_session._record(session, reddit_session.EXPIRED, "logged-out page")
+        return []
+    reddit_session._record(session, reddit_session.OK)
+    posts = parse_old_listing(body or "", query)
+    if posts:
+        _log(f"r/{subreddit} {sort}: {len(posts)} posts through the Reddit login (old.reddit)")
     return posts
 
 
@@ -350,8 +531,13 @@ def fetch_discovery_listings(
     *,
     query: str,
     depth: str = "default",
+    config: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Fetch rising/top-week listings while preserving per-feed failures.
+
+    When ``config`` is given, a keyless lane that comes back without cards
+    (a JS challenge on r/all, a 403 on the subreddit partials) is retried
+    through the user's consented Reddit login; see ``_session_listing``.
 
     When shreddit fails and arctic-shift recovers, errors are cleared only for
     subreddits whose posts survive the keyword gate. If query is empty (global
@@ -383,6 +569,20 @@ def fetch_discovery_listings(
                 errors.append(f"r/{subreddit} {sort}: {error}")
             elif fetched:
                 shreddit_successes.add((subreddit.lower(), sort.lower()))
+
+    if config is not None:
+        for subreddit, sort in jobs:
+            key = (subreddit.lower(), sort.lower())
+            if key in shreddit_successes:
+                continue
+            try:
+                fetched = _session_listing(subreddit, sort, query, "week", config)
+            except Exception as exc:
+                _log(f"r/{subreddit} {sort} through the Reddit login failed: {exc}")
+                continue
+            if fetched:
+                items.extend(fetched)
+                shreddit_successes.add(key)
 
     seen: set[str] = set()
     unique = []
