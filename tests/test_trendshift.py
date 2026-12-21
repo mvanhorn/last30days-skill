@@ -1,8 +1,9 @@
 """Trendshift is a keyless, explicitly requested repository-momentum source."""
 
+from datetime import date, datetime, timezone
 from unittest import mock
 
-from lib import pipeline, planner, schema, signals, trendshift
+from lib import normalize, pipeline, planner, schema, signals, trendshift
 
 
 LISTING = '''
@@ -10,6 +11,32 @@ LISTING = '''
 <a href="/repositories/7">other/widget</a>
 <a href="/repositories/42">acme/rocket</a>
 '''
+
+
+def test_snapshot_date_uses_utc_calendar_when_local_day_is_ahead(monkeypatch):
+    class FrozenDateTime:
+        @classmethod
+        def now(cls, tz=None):
+            frozen = datetime(2026, 9, 27, 16, 30, tzinfo=timezone.utc)
+            return frozen.astimezone(tz) if tz is not None else frozen.replace(tzinfo=None)
+
+    class LocalDayAhead:
+        @classmethod
+        def today(cls):
+            return date(2026, 9, 28)
+
+    monkeypatch.setattr(trendshift, "datetime", FrozenDateTime, raising=False)
+    monkeypatch.setattr(trendshift, "date", LocalDayAhead, raising=False)
+    monkeypatch.setattr(trendshift.http, "get_text", lambda *args, **kwargs: LISTING)
+
+    items, error = trendshift.fetch_trendshift("acme/rocket", "2026-08-29", "2026-09-27")
+
+    assert error is None
+    assert [item["date"] for item in items] == ["2026-09-27"]
+    kept = normalize.normalize_source_items(
+        "trendshift", items, "2026-08-29", "2026-09-27",
+    )
+    assert [item.title for item in kept] == ["acme/rocket"]
 
 
 def test_listing_parser_preserves_rank_and_deduplicates_repositories():

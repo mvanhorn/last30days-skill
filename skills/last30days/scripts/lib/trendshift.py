@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import html
 import re
-from datetime import date
+from datetime import datetime, timezone
 from typing import Any
 
 from . import http, log
@@ -23,8 +23,8 @@ _DEPTH_LIMITS = {"quick": 10, "default": 25, "deep": 50}
 
 
 def _current_snapshot_date() -> str:
-    """Return the UTC-independent calendar date for the live listing."""
-    return date.today().isoformat()
+    """Return the UTC calendar date for the live listing."""
+    return datetime.now(timezone.utc).date().isoformat()
 
 
 def _log(message: str) -> None:
