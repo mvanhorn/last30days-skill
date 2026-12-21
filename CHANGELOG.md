@@ -9,6 +9,13 @@ This project uses [towncrier](https://towncrier.readthedocs.io/). Upcoming notes
 
 <!-- towncrier release notes start -->
 
+## [5.1.2] - 2026-12-21
+
+### Fixed
+
+- OpenRouter reasoning now defaults to Gemini 3.1 Flash Lite GA before the preview retires. Explicit model pins and custom gateway defaults stay unchanged.
+
+
 ## [5.1.1] - 2026-12-21
 
 ### Fixed
