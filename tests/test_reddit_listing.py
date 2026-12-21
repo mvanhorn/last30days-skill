@@ -278,3 +278,172 @@ class TestMatchesDiscoveryDomainParity:
             assert pipeline_result == expected, (
                 f"Expected {expected} for ({domain!r}, {text!r}), got {pipeline_result}"
             )
+
+
+
+_JS_CHALLENGE_PAGE = (
+    "<html><head><title>Reddit</title></head><body>"
+    '<form hidden method="GET" action="/rising/">'
+    '<input type="hidden" name="solution" />'
+    '<input type="hidden" name="js_challenge" value="1"/>'
+    '<input type="hidden" name="jsc_token" value="abc123"/>'
+    "</form></body></html>"
+)
+_INTERSTITIAL = "Unrecognized response (Reddit listing interstitial: HTTP 2xx with no post cards)"
+
+
+def _old_thing(fullname, title, *, score="120", comments="45", promoted="false", nsfw="false",
+               sub_type="public", timestamp="1797631748000", title_class="title may-blank"):
+    pid = fullname.split("_", 1)[1]
+    return (
+        f'<div class=" thing id-{fullname} odd link " data-fullname="{fullname}" '
+        f'data-author="poster" data-subreddit="technology" data-subreddit-type="{sub_type}" '
+        f'data-timestamp="{timestamp}" '
+        f'data-permalink="/r/technology/comments/{pid}/slug/" data-score="{score}" '
+        f'data-comments-count="{comments}" data-promoted="{promoted}" data-nsfw="{nsfw}">'
+        f'<div class="entry"><p class="title"><a class="{title_class}" href="/x">{title}</a></p></div>'
+        "</div>"
+    )
+
+
+def _old_page(*things, side=""):
+    return (
+        '<html><body class="listing-page loggedin">'
+        f'<div class="side">{side}</div>'
+        '<div id="siteTable" class="sitetable linklisting">' + "".join(things) + "</div>"
+        '<div class="nav-buttons"></div>'
+        f"<div class='footer'>{side}</div></body></html>"
+    )
+
+
+class TestJsChallenge:
+    def test_rall_js_challenge_is_an_interstitial_not_schema_drift(self):
+        problem = rl._listing_body_problem("all", _JS_CHALLENGE_PAGE)
+        assert problem == "Reddit listing interstitial: HTTP 2xx with no post cards"
+
+    def test_subreddit_js_challenge_is_an_interstitial(self):
+        assert rl._listing_body_problem("technology", _JS_CHALLENGE_PAGE) == (
+            "Reddit listing interstitial: HTTP 2xx with no post cards"
+        )
+
+
+class TestParseOldListing:
+    def test_parses_scores_comments_and_dates(self):
+        page = _old_page(_old_thing("t3_aaa111", "First &amp; best"), _old_thing("t3_bbb222", "Second", score="7"))
+        posts = rl.parse_old_listing(page, query="best")
+        assert [p["title"] for p in posts] == ["First & best", "Second"]
+        top = posts[0]
+        assert top["score"] == 120 and top["engagement"]["score"] == 120
+        assert top["num_comments"] == 45
+        assert top["subreddit"] == "technology"
+        assert top["url"] == "https://www.reddit.com/r/technology/comments/aaa111/slug/"
+        assert top["metadata"]["post_id"] == "aaa111"
+        assert top["date"] == "2026-12-18"
+        assert top["created_utc"] == 1797631748.0
+        assert top["why_relevant"] == "Reddit listing"
+
+    def test_skips_promoted_nsfw_and_private_communities(self):
+        page = _old_page(
+            _old_thing("t3_ccc333", "Ad", promoted="true"),
+            _old_thing("t3_ddd444", "Adult", nsfw="true"),
+            _old_thing("t3_fff666", "Members only", sub_type="private"),
+            _old_thing("t3_ggg777", "Paid", sub_type="gold_restricted"),
+            _old_thing("t3_eee555", "Kept"),
+        )
+        assert [p["title"] for p in rl.parse_old_listing(page)] == ["Kept"]
+
+    def test_reads_only_the_main_listing(self):
+        page = _old_page(_old_thing("t3_eee555", "Kept"), side=_old_thing("t3_hhh888", "Sidebar"))
+        assert [p["title"] for p in rl.parse_old_listing(page)] == ["Kept"]
+        assert rl.parse_old_listing(_old_thing("t3_iii999", "No listing")) == []
+
+    def test_ignores_comment_things_and_empty_pages(self):
+        comment = '<div class=" thing comment" data-fullname="t1_zzz" data-permalink="/r/x/comments/1/y/z/"><a class="title">c</a></div>'
+        assert rl.parse_old_listing(_old_page(comment)) == []
+        assert rl.parse_old_listing("") == []
+        assert rl.parse_old_listing(_JS_CHALLENGE_PAGE) == []
+
+    def test_bad_timestamp_drops_the_date_not_the_listing(self):
+        page = _old_page(
+            _old_thing("t3_jjj000", "Odd time", timestamp="99999999999999999999"),
+            _old_thing("t3_kkk111", "Normal"),
+        )
+        posts = rl.parse_old_listing(page)
+        assert [p["title"] for p in posts] == ["Odd time", "Normal"]
+        assert posts[0]["date"] is None and posts[0]["created_utc"] is None
+        assert posts[1]["date"] == "2026-12-18"
+
+    def test_title_class_order_and_missing_title(self):
+        page = _old_page(
+            _old_thing("t3_lll222", "Reordered", title_class="may-blank title outbound"),
+            _old_thing("t3_mmm333", "", title_class="nope"),
+        )
+        assert [p["title"] for p in rl.parse_old_listing(page)] == ["Reordered"]
+
+
+class _FakeSession:
+    alive = True
+
+    def __init__(self, status=200, body=""):
+        self.status, self.body, self.urls = status, body, []
+
+    def fetch(self, url, *, accept="text/html", deadline=None, cancel=None):
+        self.urls.append(url)
+        return self.status, self.body
+
+
+class TestRallSessionFallback:
+    """Keyless r/all gets a JS challenge; with config, those lanes retry through
+    the consented Reddit login (old.reddit) and their errors clear."""
+
+    def _run(self, session, config=None, subs=("all",)):
+        with mock.patch.object(rl, "_fetch_one_with_status", return_value=([], _INTERSTITIAL)), \
+             mock.patch("lib.reddit_session.session_for", return_value=session), \
+             mock.patch("lib.reddit_session._record") as record, \
+             mock.patch("lib.reddit_arctic.fetch_listings", return_value=[]):
+            result = rl.fetch_discovery_listings(list(subs), query="", config=config)
+        return result, record
+
+    def test_config_retries_rall_lanes_through_the_login(self):
+        session = _FakeSession(body=_old_page(_old_thing("t3_aaa111", "Big story")))
+        result, _ = self._run(session, config={"x": 1})
+        assert [p["title"] for p in result["items"]] == ["Big story"]
+        assert result["errors"] == []
+        assert sorted(session.urls) == [
+            "https://old.reddit.com/r/all/rising/",
+            "https://old.reddit.com/r/all/top/?t=week",
+        ]
+
+    def test_without_config_the_login_is_never_used(self):
+        session = _FakeSession(body=_old_page(_old_thing("t3_aaa111", "Big story")))
+        result, _ = self._run(session, config=None)
+        assert session.urls == []
+        assert result["items"] == []
+        assert result["errors"] and all("interstitial" in e for e in result["errors"])
+
+    def test_named_subreddits_never_use_the_login_lane(self):
+        session = _FakeSession(body=_old_page(_old_thing("t3_aaa111", "Big story")))
+        self._run(session, config={"x": 1}, subs=("tea",))
+        assert session.urls == []
+
+    def test_logged_out_page_keeps_the_error_and_marks_the_session(self):
+        page = _old_page(_old_thing("t3_aaa111", "Big story")).replace(" loggedin", "")
+        result, record = self._run(_FakeSession(body=page), config={"x": 1})
+        assert result["items"] == []
+        assert result["errors"]
+        assert record.call_args_list and record.call_args_list[0].args[1] == "session-expired"
+
+    def test_forbidden_and_throttled_pages_mark_the_session(self):
+        for status, state in ((403, "session-expired"), (429, "throttled")):
+            result, record = self._run(_FakeSession(status=status, body="nope"), config={"x": 1})
+            assert result["items"] == [] and result["errors"]
+            assert any(c.args[1] == state for c in record.call_args_list)
+
+    def test_no_session_or_stopped_run_sends_nothing(self):
+        assert self._run(None, config={"x": 1})[0]["items"] == []
+        import threading
+        cancel = threading.Event()
+        cancel.set()
+        session = _FakeSession(body=_old_page(_old_thing("t3_aaa111", "Big story")))
+        result, _ = self._run(session, config={"_enrich_cancel": cancel})
+        assert session.urls == [] and result["items"] == []
