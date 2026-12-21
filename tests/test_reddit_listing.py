@@ -421,10 +421,31 @@ class TestRallSessionFallback:
         assert result["items"] == []
         assert result["errors"] and all("interstitial" in e for e in result["errors"])
 
-    def test_named_subreddits_never_use_the_login_lane(self):
+    def test_blocked_named_subreddits_use_the_login_lane(self):
         session = _FakeSession(body=_old_page(_old_thing("t3_aaa111", "Big story")))
-        self._run(session, config={"x": 1}, subs=("tea",))
+        result, _ = self._run(session, config={"x": 1}, subs=("LocalLLaMA",))
+        assert [p["title"] for p in result["items"]] == ["Big story"]
+        assert result["errors"] == []
+        assert sorted(session.urls) == [
+            "https://old.reddit.com/r/LocalLLaMA/rising/",
+            "https://old.reddit.com/r/LocalLLaMA/top/?t=week",
+        ]
+
+    def test_lanes_that_worked_keylessly_are_not_retried(self):
+        session = _FakeSession(body=_old_page(_old_thing("t3_aaa111", "Big story")))
+        with mock.patch.object(rl, "_fetch_one_with_status", return_value=([{"url": "u1", "title": "t"}], None)), \
+             mock.patch("lib.reddit_session.session_for", return_value=session), \
+             mock.patch("lib.reddit_arctic.fetch_listings", return_value=[]):
+            result = rl.fetch_discovery_listings(["tea"], query="", config={"x": 1})
         assert session.urls == []
+        assert result["errors"] == []
+
+    def test_old_listing_url_rejects_bad_input(self):
+        import pytest
+        with pytest.raises(ValueError):
+            rl._old_listing_url("../evil", "top", "week")
+        with pytest.raises(ValueError):
+            rl._old_listing_url("tea", "sideways", "week")
 
     def test_logged_out_page_keeps_the_error_and_marks_the_session(self):
         page = _old_page(_old_thing("t3_aaa111", "Big story")).replace(" loggedin", "")

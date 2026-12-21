@@ -309,25 +309,32 @@ def parse_old_listing(html_text: str, query: str = "") -> List[Dict[str, Any]]:
     return posts
 
 
-def _old_all_url(sort: str, timeframe: str) -> str:
-    url = f"https://old.reddit.com/r/all/{quote(sort, safe='')}/"
-    if sort == "top":
+def _old_listing_url(subreddit: str, sort: str, timeframe: str) -> str:
+    sub = reddit_refs.normalize_subreddit(subreddit, allow_all=True)
+    clean_sort = str(sort or "").strip().lower()
+    if not sub or clean_sort not in _VALID_SORTS:
+        raise ValueError(f"Invalid listing for old.reddit URL: {subreddit!r} {sort!r}")
+    url = f"https://old.reddit.com/r/{quote(sub, safe='')}/{quote(clean_sort, safe='')}/"
+    if clean_sort == "top":
         url += f"?{urlencode({'t': timeframe})}"
     return url
 
 
-def _session_all_listing(
+def _session_listing(
+    subreddit: str,
     sort: str,
     query: str,
     timeframe: str,
     config: Mapping[str, Any],
 ) -> List[Dict[str, Any]]:
-    """r/all through the user's consented Reddit login, via old.reddit.com.
+    """A subreddit listing through the user's consented Reddit login, via
+    old.reddit.com.
 
-    Keyless r/all requests get Reddit's JS challenge, and the logged-in new
-    site renders only the first few cards server-side. old.reddit.com (which
-    the session search lane already uses) renders the whole listing for a
-    logged-in session. The page goes through the session lane's own page
+    Keyless r/all requests get Reddit's JS challenge, keyless
+    ``/svc/shreddit/community-more-posts/`` partials can be 403 Blocked, and
+    the logged-in new site renders only the first few cards server-side.
+    old.reddit.com (which the session search lane already uses) renders the
+    whole listing for a logged-in session. The page goes through the session lane's own page
     check, so a logged-out page, a 403 or a 429 updates the session's health
     the same way a search page does. Returns [] whenever the session gate
     refuses, the run is stopping, there is no usable login, or the page is
@@ -345,13 +352,13 @@ def _session_all_listing(
     if session is None or not session.alive:
         return []
     state, body = reddit_session._search_page(
-        session, _old_all_url(sort, timeframe), deadline, cancel
+        session, _old_listing_url(subreddit, sort, timeframe), deadline, cancel
     )
     if state != reddit_session.OK or not body:
         return []
     posts = parse_old_listing(body, query)
     if posts:
-        _log(f"r/all {sort}: {len(posts)} posts through the Reddit login (old.reddit)")
+        _log(f"r/{subreddit} {sort}: {len(posts)} posts through the Reddit login (old.reddit)")
     return posts
 
 
@@ -510,9 +517,9 @@ def fetch_discovery_listings(
 ) -> Dict[str, Any]:
     """Fetch rising/top-week listings while preserving per-feed failures.
 
-    When ``config`` is given and a keyless r/all lane comes back empty (Reddit
-    serves keyless r/all a JS challenge), that lane is retried through the
-    user's consented Reddit login; see ``_session_all_listing``.
+    When ``config`` is given, a keyless lane that comes back without cards
+    (a JS challenge on r/all, a 403 on the subreddit partials) is retried
+    through the user's consented Reddit login; see ``_session_listing``.
 
     When shreddit fails and arctic-shift recovers, errors are cleared only for
     subreddits whose posts survive the keyword gate. If query is empty (global
@@ -548,12 +555,12 @@ def fetch_discovery_listings(
     if config is not None:
         for subreddit, sort in jobs:
             key = (subreddit.lower(), sort.lower())
-            if subreddit.lower() != "all" or key in shreddit_successes:
+            if key in shreddit_successes:
                 continue
             try:
-                fetched = _session_all_listing(sort, query, "week", config)
+                fetched = _session_listing(subreddit, sort, query, "week", config)
             except Exception as exc:
-                _log(f"r/all {sort} through the Reddit login failed: {exc}")
+                _log(f"r/{subreddit} {sort} through the Reddit login failed: {exc}")
                 continue
             if fetched:
                 items.extend(fetched)
