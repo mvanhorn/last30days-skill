@@ -392,6 +392,24 @@ class _FakeSession:
         return self.status, self.body
 
 
+class _ScriptedSession(_FakeSession):
+    """Answers each fetch from a list of (url fragment, status, body), first match wins,
+    consuming one-shot entries so a retry can see a different answer."""
+
+    def __init__(self, script):
+        super().__init__()
+        self.script = list(script)
+
+    def fetch(self, url, *, accept="text/html", deadline=None, cancel=None):
+        self.urls.append(url)
+        for i, (frag, status, body, once) in enumerate(self.script):
+            if frag in url:
+                if once:
+                    self.script.pop(i)
+                return status, body
+        return 404, ""
+
+
 class TestRallSessionFallback:
     """Keyless r/all gets a JS challenge; with config, those lanes retry through
     the consented Reddit login (old.reddit) and their errors clear."""
@@ -454,11 +472,37 @@ class TestRallSessionFallback:
         assert result["errors"]
         assert record.call_args_list and record.call_args_list[0].args[1] == "session-expired"
 
-    def test_forbidden_and_throttled_pages_mark_the_session(self):
-        for status, state in ((403, "session-expired"), (429, "throttled")):
-            result, record = self._run(_FakeSession(status=status, body="nope"), config={"x": 1})
-            assert result["items"] == [] and result["errors"]
-            assert any(c.args[1] == state for c in record.call_args_list)
+    def test_one_forbidden_feed_stays_local_to_that_feed(self):
+        good = _old_page(_old_thing("t3_aaa111", "Big story"))
+        session = _ScriptedSession([
+            ("/r/privatesub/", 403, '{"reason": "private"}', False),
+            ("/r/tea/", 200, good, False),
+        ])
+        result, record = self._run(session, config={"x": 1}, subs=("privatesub", "tea"))
+        assert [p["title"] for p in result["items"]] == ["Big story"]
+        assert all(c.args[1] != "session-expired" for c in record.call_args_list)
+        assert any("/r/tea/" in u for u in session.urls)
+        assert any("privatesub" in e for e in result["errors"])
+
+    def test_logged_out_403_marks_the_session(self):
+        session = _FakeSession(status=403, body="<p>Try logging in or creating an account</p>")
+        result, record = self._run(session, config={"x": 1})
+        assert result["items"] == [] and result["errors"]
+        assert any(c.args[1] == "session-expired" for c in record.call_args_list)
+
+    def test_429_is_retried_once_then_marks_the_session_throttled(self):
+        session = _FakeSession(status=429, body="slow down")
+        result, record = self._run(session, config={"x": 1})
+        assert result["items"] == [] and result["errors"]
+        assert any(c.args[1] == "throttled" for c in record.call_args_list)
+        assert len([u for u in session.urls if u.endswith("/rising/")]) == 2
+
+    def test_429_then_success_keeps_the_session(self):
+        good = _old_page(_old_thing("t3_aaa111", "Big story"))
+        session = _ScriptedSession([("/r/all/", 429, "slow down", True), ("/r/all/", 200, good, False)])
+        result, record = self._run(session, config={"x": 1})
+        assert [p["title"] for p in result["items"]] == ["Big story"]
+        assert all(c.args[1] != "throttled" for c in record.call_args_list)
 
     def test_no_session_or_stopped_run_sends_nothing(self):
         assert self._run(None, config={"x": 1})[0]["items"] == []
@@ -468,3 +512,38 @@ class TestRallSessionFallback:
         session = _FakeSession(body=_old_page(_old_thing("t3_aaa111", "Big story")))
         result, _ = self._run(session, config={"_enrich_cancel": cancel})
         assert session.urls == [] and result["items"] == []
+
+
+OLD_FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "reddit_old_listing_sample.html"
+
+
+class TestRealOldListingCapture:
+    """A sanitised capture of a real logged-in old.reddit.com /r/all/top/?t=week
+    page (usernames, titles, slugs, media and vote state replaced), run through
+    the session lane's real page check and the real parser."""
+
+    def _page(self):
+        return OLD_FIXTURE.read_text(encoding="utf-8")
+
+    def test_capture_passes_the_session_page_check(self):
+        from lib import reddit_session
+        assert reddit_session.page_state(200, self._page()) == reddit_session.OK
+        logged_out = self._page().replace(" loggedin ", " ")
+        assert reddit_session.page_state(200, logged_out) == reddit_session.EXPIRED
+
+    def test_capture_parses_every_listed_post(self):
+        posts = rl.parse_old_listing(self._page())
+        assert [p["title"] for p in posts] == [f"Sample post {n}" for n in range(1, 6)]
+        first = posts[0]
+        assert first["subreddit"] == "MadeMeSmile"
+        assert first["url"] == "https://www.reddit.com/r/MadeMeSmile/comments/1yo7osh/sample_post/"
+        assert first["score"] == 207342 and first["num_comments"] == 2658
+        assert first["date"] == "2026-12-18"
+        assert all(p["score"] > 0 and p["date"] for p in posts)
+
+    def test_capture_through_the_session_fallback(self):
+        session = _FakeSession(body=self._page())
+        result, record = TestRallSessionFallback()._run(session, config={"x": 1})
+        assert len(result["items"]) == 5
+        assert result["errors"] == []
+        assert [c.args[1] for c in record.call_args_list] == ["ok", "ok"]

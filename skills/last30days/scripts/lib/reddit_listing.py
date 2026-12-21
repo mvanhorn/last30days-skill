@@ -334,11 +334,15 @@ def _session_listing(
     ``/svc/shreddit/community-more-posts/`` partials can be 403 Blocked, and
     the logged-in new site renders only the first few cards server-side.
     old.reddit.com (which the session search lane already uses) renders the
-    whole listing for a logged-in session. The page goes through the session lane's own page
-    check, so a logged-out page, a 403 or a 429 updates the session's health
-    the same way a search page does. Returns [] whenever the session gate
-    refuses, the run is stopping, there is no usable login, or the page is
-    not a logged-in listing.
+    whole listing for a logged-in session.
+
+    Only evidence about the login itself changes the session's health: a
+    logged-out page (or a 403 whose body says the user is logged out) marks it
+    expired, and a 429 that survives one retry marks it throttled. Any other
+    403 belongs to that one feed (a private, banned or quarantined
+    subreddit), so it is skipped and the other lanes keep the login. Returns
+    [] whenever the session gate refuses, the run is stopping, there is no
+    usable login, or the page is not a logged-in listing.
     """
     from . import reddit_session
 
@@ -351,12 +355,26 @@ def _session_listing(
     session = reddit_session.session_for(config)
     if session is None or not session.alive:
         return []
-    state, body = reddit_session._search_page(
-        session, _old_listing_url(subreddit, sort, timeframe), deadline, cancel
-    )
-    if state != reddit_session.OK or not body:
+    url = _old_listing_url(subreddit, sort, timeframe)
+    status, body = session.fetch(url, deadline=deadline, cancel=cancel)
+    if status == 429:
+        status, body = session.fetch(url, deadline=deadline, cancel=cancel)
+        if status in (None, 429):
+            reddit_session._record(session, reddit_session.THROTTLED, "HTTP 429")
+            return []
+    if status == 403:
+        if reddit_session._is_logged_out_403(body):
+            reddit_session._record(session, reddit_session.EXPIRED, "HTTP 403")
+        else:
+            _log(f"r/{subreddit} {sort}: 403 through the Reddit login, skipping this feed")
         return []
-    posts = parse_old_listing(body, query)
+    if status != 200:
+        return []
+    if reddit_session.page_state(status, body) != reddit_session.OK:
+        reddit_session._record(session, reddit_session.EXPIRED, "logged-out page")
+        return []
+    reddit_session._record(session, reddit_session.OK)
+    posts = parse_old_listing(body or "", query)
     if posts:
         _log(f"r/{subreddit} {sort}: {len(posts)} posts through the Reddit login (old.reddit)")
     return posts
