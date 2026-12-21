@@ -535,28 +535,23 @@ def _item_from_ytdlp(kind: str, raw: Dict[str, Any], core_topic: str) -> Optiona
     ts = raw.get("timestamp")
     date_str = dates.timestamp_to_date(ts) if ts else None
     hashtags = _HASHTAG_RE.findall(text)
+    engagement = {
+        "views": raw.get("view_count"),
+        "likes": raw.get("like_count"),
+        "comments": raw.get("comment_count"),
+    }
     if kind == "tiktok":
         url = (
             normalize_post_url(kind, raw.get("webpage_url") or "")
             or (f"https://www.tiktok.com/@{author}/video/{video_id}" if author else "")
         )
         label = "TikTok"
-        engagement = {
-            "views": raw.get("view_count"),
-            "likes": raw.get("like_count") or 0,
-            "comments": raw.get("comment_count") or 0,
-            "shares": raw.get("repost_count") or 0,
-        }
+        engagement["shares"] = raw.get("repost_count")
     else:
         url = normalize_post_url(kind, raw.get("webpage_url") or "") or (
             f"https://www.instagram.com/reel/{video_id}/"
         )
         label = "Instagram"
-        engagement = {
-            "views": raw.get("view_count"),
-            "likes": raw.get("like_count") or 0,
-            "comments": raw.get("comment_count") or 0,
-        }
     if not url:
         return None
     snippet = text
