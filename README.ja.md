@@ -312,6 +312,7 @@ Reddit(コメント込み)、Hacker News、Polymarket、GitHub はすぐに使�
 | Threads | ScrapeCreators キーなし · [Chrome / Chromium + (Playwright / `uv`)](CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn (投稿と人物) + Amazon レビュー (amazon.com) | treg のキー: 初回セットアップで `treg login --github --source last30days` を提案 | treg のチーム残高から呼び出しごとに請求: LinkedIn の検索 1 回約 $0.001-0.004、Amazon の検索 1 回 $0.0135、レビュー取得 1 回 $0.00015 |
 | キーなしの TikTok（Instagram は限定的） | `yt-dlp`。ScrapeCreators のキーがないときに使われます。取得件数は少なめで、コメントは取得しません | 無料 |
+| `yt-dlp` の前に行う TikTok 動画の読み取り（任意） | [DataForTok](https://datafortok.com) の `DATAFORTOK_API_KEY`。ScrapeCreators のキーなしで TikTok を使うとき、見つかった公開動画の URL をまず DataForTok で読み取ります。TikTok がローカルでの取得をブロックしても、再生数・いいね・シェア・キャプション・投稿日を取得できる場合があります。`yt-dlp` と検索用のソースは引き続き必要です | 従量課金: 動画 1 件の読み取りにつき 2 クレジット。200 クレジット（100 件分）まで無料でカード不要、以降はプリペイドのクレジット |
 | Xiaohongshu(RED) | ログイン済みの x-mcp ブラウザプラグインか `xiaohongshu-mcp` サービスを動かしたうえで、実行ごとに `--search xhs` を付けるか `.env` に `INCLUDE_SOURCES=xiaohongshu` を設定して有効化します。last30days は `http://localhost:18060`、次に `http://host.docker.internal:18060` の順に自動で接続を試し、独自のURLを使う場合は `XIAOHONGSHU_API_BASE` を指定します | last30days 側のAPIキーは不要。ローカルのブラウザセッションのサービス次第です |
 | DripStack(有料の金融ニュースレター) | 任意で有効化: 実行ごとに `--search dripstack`、または `.env` に `INCLUDE_SOURCES=dripstack` | キー不要。無料の公開検索APIを使います |
 | Perplexity Agent API / Search API / Deep Research | Perplexity のキー、または Sonar の代替として OpenRouter のキー | 従量課金。直接キーで Agent API とバックグラウンド Deep Research が有効になります |

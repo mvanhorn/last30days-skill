@@ -311,6 +311,7 @@ Reddit（含评论）、Hacker News、Polymarket 和 GitHub 无需任何配置�
 | Threads | 无 ScrapeCreators 密钥 · [Chrome / Chromium + (Playwright / `uv`)](CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn（帖子和人物）+ Amazon 评价（amazon.com） | treg 密钥：首次设置会提供 `treg login --github --source last30days` | 按次从你的 treg 团队余额扣费：LinkedIn 查找或搜索每次约 $0.001-0.004，Amazon 搜索每次 $0.0135，评价拉取每次 $0.00015 |
 | 无密钥的 TikTok（Instagram 覆盖有限） | `yt-dlp`，未设置 ScrapeCreators 密钥时使用；结果较少，不含评论 | 免费 |
+| 在 `yt-dlp` 之前读取 TikTok 视频（可选） | 来自 [DataForTok](https://datafortok.com) 的 `DATAFORTOK_API_KEY`：未设置 ScrapeCreators 密钥时，每个发现的公开视频 URL 会先通过 DataForTok 读取，在 TikTok 阻止本地提取时仍可能取回播放量、点赞、分享、文案和日期。仍需要 `yt-dlp` 和一个发现来源 | 按量计费：每读取一个视频 2 个额度；200 个免费额度（100 次读取），无需绑卡，之后使用预付额度 |
 | 小红书（RED） | 运行已登录的 x-mcp 浏览器插件或 `xiaohongshu-mcp` 服务，并在单次运行中通过 `--search xhs` 启用，或在 `.env` 中设置 `INCLUDE_SOURCES=xiaohongshu`；last30days 会依次自动探测 `http://localhost:18060` 和 `http://host.docker.internal:18060`，也可通过 `XIAOHONGSHU_API_BASE` 指定自定义地址 | last30days 不需要 API 密钥；依赖本地浏览器会话服务 |
 | DripStack（付费金融通讯） | 每次运行通过 `--search dripstack` 启用，或在 `.env` 中设置 `INCLUDE_SOURCES=dripstack` | 无需密钥；公共搜索 API 免费 |
 | Perplexity Agent API / Search API / Deep Research | Perplexity 密钥，或作为 Sonar 回退方案的 OpenRouter 密钥 | 按量付费；直接密钥启用 Agent API 和后台 Deep Research |

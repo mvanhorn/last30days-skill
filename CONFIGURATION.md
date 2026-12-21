@@ -377,6 +377,9 @@ INCLUDE_SOURCES=tiktok,instagram
 # product questions; declined = v4.10.0 opt-in behavior; unset = ask once.
 # TREG_API_KEY=<your-treg-key>
 # TREG_DISCLOSURE=accepted
+# DataForTok: optional metered reads of discovered public TikTok video URLs,
+# tried before yt-dlp. Spends DataForTok credits.
+# DATAFORTOK_API_KEY=<your-datafortok-key>
 
 # X authentication (one option only)
 AUTH_TOKEN=<your-auth-token>
