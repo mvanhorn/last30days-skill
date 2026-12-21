@@ -826,6 +826,7 @@ def _search_api(
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
+        "X-Pplx-Integration": "last30days-skill",
     }
     payload = _build_search_payload(query, date_range, config)
     _log(f"Querying Perplexity Search API for '{query}' ({from_date} to {to_date})")
@@ -1031,6 +1032,7 @@ def _agent_search(
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
+        "X-Pplx-Integration": "last30days-skill",
     }
     _log(f"Querying Perplexity Agent API for '{query}' ({from_date} to {to_date})")
 
