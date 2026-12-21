@@ -1,0 +1,1 @@
+The "Bring your own keys" table in the English and all 14 translated READMEs, and the example `.env` skeleton in `CONFIGURATION.md`, now list the optional `DATAFORTOK_API_KEY` that v5.1.0 added for metered TikTok video reads before `yt-dlp`.
