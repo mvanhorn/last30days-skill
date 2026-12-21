@@ -1,4 +1,7 @@
 ---
+type: Explanation
+description: "Filter semantic search hits for topic relevance before rewarding engagement."
+generated: { by: claude-code/claude-fable-5-2, at: "2026-11-13T03:02:52Z" }
 title: "A source whose search always answers needs its own topic bar before size counts"
 date: 2026-11-12
 category: design-patterns

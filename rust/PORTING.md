@@ -1,3 +1,10 @@
+---
+type: Explanation
+title: "Porting notes for last30days-core"
+description: "Architecture, parity constraints, and porting notes for the Rust core."
+generated: { by: human:mvanhorn, at: "2026-11-26T21:13:59Z" }
+---
+
 # Porting Notes: `last30days-core`
 
 Follows the `rust-port` and `rust-best-practices` skills and lints from

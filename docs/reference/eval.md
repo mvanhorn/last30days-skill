@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Research-quality eval harness"
+description: "Offline fixture replay measures grounding, coverage, clustering, and determinism."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-18T04:33:19Z" }
+---
+
 # Research-quality eval harness
 
 The eval suite measures the quality properties that ordinary unit tests do not: whether ranked evidence is grounded in retrieved inputs, stays inside the requested window, forms coherent clusters, accounts for every usable fixture source, and remains deterministic.

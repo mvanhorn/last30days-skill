@@ -1,4 +1,7 @@
 ---
+type: Explanation
+description: "Isolate web searches to avoid citation lists imposed by the search tool."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-10-09T23:23:29Z" }
 title: "A trailing Sources: list comes from the web-search tool's citation contract; isolate the searches instead of out-ranking the contract"
 date: "2026-10-09"
 category: "design-patterns"

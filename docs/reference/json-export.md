@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Agent JSON export"
+description: "Versioned JSON fields and usage for downstream research consumers."
+generated: { by: human:iliaal, at: "2026-10-08T15:54:04Z" }
+---
+
 # Agent JSON export
 
 The agent JSON profile is the stable machine-readable research contract for downstream agents, scripts, dashboards, and workflow tools. Ask the slash command for machine-readable JSON:

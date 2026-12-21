@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Contributors"
+description: "Credits community contributors and ideas that influenced version 3."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-11-15T16:12:04Z" }
+---
+
 # Contributors
 
 last30days is built by [@mvanhorn](https://github.com/mvanhorn) with help from the community.

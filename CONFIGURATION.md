@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Configuration"
+description: "Lists per-run flags, environment settings, and host-specific installation options."
+generated: { by: human:mvanhorn, at: "2026-12-19T13:58:10Z" }
+---
+
 # Configuration
 
 Everything you can tune in `/last30days` without editing the engine source.

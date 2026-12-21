@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Hermes setup guide for last30days"
+description: "Steps for installing and using last30days with the Hermes agent."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-11-17T14:44:57Z" }
+---
+
 # Hermes Setup Guide for last30days
 
 This guide covers installing last30days on Hermes AI Agent.

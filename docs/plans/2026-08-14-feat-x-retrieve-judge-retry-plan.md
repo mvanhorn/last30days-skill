@@ -1,3 +1,10 @@
+---
+type: Plan
+title: "Retrieve, judge, and retry X search"
+description: "Plan for recovering relevant X results when phrase-quoted queries return off-topic hits."
+generated: { by: cursor/composer-2.5, at: "2026-08-14T12:27:11Z" }
+---
+
 # Retrieve-Judge-Retry for X Search
 
 **Date:** 2026-08-14  

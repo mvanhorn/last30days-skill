@@ -1,4 +1,7 @@
 ---
+type: Explanation
+description: "Release-time consistency checks caused unrelated open pull requests to fail."
+generated: { by: human:tmchow, at: "2026-05-17T02:08:02Z" }
 title: Release-time consistency tests cause cascade CI failures across all open PRs
 date: 2026-05-16
 category: docs/solutions/workflow-issues

@@ -1,4 +1,7 @@
 ---
+type: Explanation
+description: "Checkpointing lets the host model make semantic judgments between engine runs."
+generated: { by: claude-code/claude-fable-5, at: "2026-07-21T21:49:15Z" }
 title: "Checkpointed discovery protocol: five design conventions for host-side LLM judgment"
 date: 2026-07-21
 category: architecture-patterns

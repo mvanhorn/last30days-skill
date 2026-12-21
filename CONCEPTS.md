@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Concepts"
+description: "Defines project-specific terms used by contributors and agent hosts."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-11-26T20:22:10Z" }
+---
+
 # Concepts
 
 Shared vocabulary for `last30days-skill`. Terms here have a precise project-specific meaning — distinct enough from their general technical sense that a new contributor would need them defined to follow conversations, PR descriptions, or the SKILL.md contract.

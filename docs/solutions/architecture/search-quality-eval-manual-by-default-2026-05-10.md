@@ -1,4 +1,7 @@
 ---
+type: Explanation
+description: "Search-quality evaluation stays manual because it is unsuitable as a routine CI gate."
+generated: { by: unknown/claude-opus-5-5, at: "2026-11-16T07:37:14Z" }
 title: Search-quality eval is manual by default, not a CI gate on every PR
 date: 2026-05-10
 category: docs/solutions/architecture

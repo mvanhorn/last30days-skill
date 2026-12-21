@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Security policy"
+description: "Private vulnerability reporting and security guidance for users and contributors."
+generated: { by: human:mvanhorn, at: "2026-12-19T13:58:10Z" }
+---
+
 # Security policy
 
 ## Report a vulnerability

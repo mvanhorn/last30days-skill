@@ -1,4 +1,7 @@
 ---
+type: Explanation
+description: "An expired earlier browser session masked a valid X session."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-11-26T20:22:10Z" }
 title: "An expired x.com session in an earlier browser shadowed a live one, and bird reported it as \"Internal server error\""
 date: 2026-11-10
 category: integration-issues

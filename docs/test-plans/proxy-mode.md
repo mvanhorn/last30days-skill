@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Proxy mode live test plan"
+description: "Manual checks for proxy-mode source routing and reported charges."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-11-19T08:23:34Z" }
+---
+
 # Proxy mode: live test plan
 
 Manual end-to-end check for `LAST30DAYS_API_MODE=proxy` against the hosted service. It proves that one API key and no other provider keys produce a full local report, that free sources stay local and free, and that what the skill reports as charged matches what the service billed. Run it before merging any change to proxy mode.

@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Contributing"
+description: "Covers development setup, pull requests, changelog fragments, tests, and releases."
+generated: { by: human:tmchow, at: "2026-09-18T15:23:58Z" }
+---
+
 # Contributing
 
 Thanks for helping with last30days. Most PRs here are opened by coding agents following [`AGENTS.md`](AGENTS.md); this file is the short path for humans and agents alike.

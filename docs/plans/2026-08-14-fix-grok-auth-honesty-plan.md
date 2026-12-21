@@ -1,3 +1,10 @@
+---
+type: Plan
+title: "Report Grok authentication status accurately"
+description: "Plan to distinguish expired Grok sessions from usable authentication."
+generated: { by: cursor/composer-2.5, at: "2026-08-14T11:50:34Z" }
+---
+
 # Plan: Fix Grok Auth Honesty
 
 **Date:** 2026-08-14  
