@@ -27,11 +27,8 @@ _GEMINI_MODEL_SEGMENT_RE = re.compile(r"[A-Za-z0-9._-]+", re.ASCII)
 OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses"
 XAI_RESPONSES_URL = "https://api.x.ai/v1/responses"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-# OpenRouter routes the Gemini Flash Lite tier as the -preview slug; that is the
-# stable form on that routing layer even though native Gemini's GEMINI_FLASH_LITE
-# constant is suffix-free. If GEMINI_FLASH_LITE moves to a non-preview stable ID,
-# double-check that OpenRouter's slug still maps to the same upstream model.
-OPENROUTER_DEFAULT = "google/gemini-3.1-flash-lite-preview"
+OPENROUTER_DEFAULT = "google/gemini-3.1-flash-lite"
+_OPENROUTER_CUSTOM_ENDPOINT_DEFAULT = "google/gemini-3.1-flash-lite-preview"
 PROVIDER_BASE_URL_KEYS = frozenset({"OPENAI_BASE_URL", "XAI_BASE_URL", "OPENROUTER_BASE_URL", "SCRAPECREATORS_BASE_URL"})
 
 
@@ -475,6 +472,10 @@ def _resolve_model_pins(config: dict[str, Any], depth: str, provider_name: str) 
     default_planner, default_rerank = _MODEL_DEFAULTS.get(provider_name, (GEMINI_FLASH_LITE, GEMINI_FLASH_LITE))
     if depth == "deep" and provider_name == "gemini":
         default_rerank = GEMINI_PRO
+    if provider_name == "openrouter":
+        endpoint = resolve_endpoint("OPENROUTER_BASE_URL", OPENROUTER_URL)
+        if urlsplit(endpoint).hostname != urlsplit(OPENROUTER_URL).hostname:
+            default_planner = default_rerank = _OPENROUTER_CUSTOM_ENDPOINT_DEFAULT
 
     planner_model = config.get("LAST30DAYS_PLANNER_MODEL") or default_planner
     rerank_model = config.get("LAST30DAYS_RERANK_MODEL") or default_rerank
