@@ -9,6 +9,46 @@ This project uses [towncrier](https://towncrier.readthedocs.io/). Upcoming notes
 
 <!-- towncrier release notes start -->
 
+## [5.1.1] - 2026-12-21
+
+### Fixed
+
+- Opening `last30days-core-windows-amd64.exe` directly now explains that it is a helper program rather than an installer and waits for Enter, instead of showing an empty console window. Release pages now say which file to download. ([#1932](https://github.com/mvanhorn/last30days-skill/issues/1932))
+- Instagram and TikTok results from yt-dlp now distinguish missing likes and comments from reported zeros. TikTok shares follow the same rule, including when DataForTok supplies the counts. Thanks to @Mattbusel for the Instagram fix. ([#1996](https://github.com/mvanhorn/last30days-skill/issues/1996))
+- Doctor recognizes YouTube and podcast searches routed over SSH without requiring local yt-dlp, and labels remote availability as unverified.
+- Freshness checks distinguish short model and region labels such as Model X and Model Y when comparing status claims.
+- Historical corpus searches now apply the date window before selecting the newest files and report when the scan limit omits eligible files.
+- Historical dev.to research excludes comments and replies posted after the requested day or missing a publication date.
+- Historical person research excludes background pages published after the requested cutoff while keeping genuinely undated evidence labeled as undated.
+- Historical web searches now try the configured SearXNG fallback when earlier search results lack usable dates.
+- Honor per-source fetch caps when retrying sparse results and avoid repeated Amazon searches.
+- Hook setup and removal preserve unrelated commands that mention the brief capture filename.
+- Independent research runs now refresh dev.to articles and comments, including previously empty results.
+- Instagram keyword and creator searches now exclude reels dated outside the research window before allocating paid transcript requests.
+- Keep explicitly selected sources unchanged when a web backend is pinned, including during discovery enrichment.
+- Keep named creators’ ranking boosts and author limits scoped to their platform when another account uses the same handle.
+- Keep original posters’ comments out of community quotes when Reddit replies arrive through a second provider.
+- Mock research now uses separate caches and a separate findings database. Saved mock Markdown stays out of live library searches, drills, and cached exports.
+- Mock research rejects live auto-resolution and automatic peer discovery. Supply explicit peers with `--competitors-list` or a comparison topic.
+- Overlapping watchlist runs now reserve the daily budget before starting research, so a second run waits for a known cost or skips the topic.
+- Paid web searches now honor research deadlines and cancellation. Perplexity keeps search results when the remaining budget expires before its agent request.
+- Podcast searches now report timeouts and partial caption coverage and retry failed searches instead of reusing cached failures.
+- Preflight lists the resolved `--output` file alongside other planned local writes for research and discovery.
+- Standalone skill installations near the filesystem root can check hook status and discover the native core without an indexing error.
+- Telegram now reads TELEGRAM_SOURCES from your configuration file. Shell settings take precedence and Telegram still requires opt-in.
+- The Claude Desktop setup prompt now explains which research features use the optional OpenAI API key.
+- The MCP research tool now returns hosted clarification choices and accepts a selected angle or a broad search on the next request.
+- The jobs footer now shows the actual date range for new roles outside the default 30-day window.
+- Top Community Comments now uses the Best Takes funny score floor of 40 for tagging and ordering within a story.
+- Trendshift live snapshots are now dated in UTC, matching the UTC research-window end so runs east of UTC no longer drop every Trendshift result after local midnight.
+- Watchlist deltas and saved research now distinguish FXMacroData events that cite the same calendar page. Existing saved URLs and observations are preserved.
+- Watchlist deltas report insufficient history when a completed run has fewer recorded sightings than its finding counts require.
+- Workday and SmartRecruiters counts now show a lower bound when a listing page is missing, empty, or shorter than the advertised total requires.
+- Workday now honors `LAST30DAYS_JOBS_RESPECT_ROBOTS=1` for primary job listings discovered on careers pages or supplied with `--jobs-board`.
+- X API searches retain posts from successful pages and report the cause when a later page fails.
+- Xiaohongshu now selects a search interval covering the requested dates and keeps only dated, in-window notes for historical research.
+
+
 ## [5.1.0] - 2026-12-19
 
 ### Added
