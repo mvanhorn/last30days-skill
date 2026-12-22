@@ -596,15 +596,13 @@ def test_env_file_key_is_seen_by_run_and_doctor():
 REVIEWS = {"output": {"reviews": [{"title": "Sturdy"}]}}
 POSTS_SEARCH = {"output": {"posts": []}}
 FREE = treg.FREE_SUFFIX
+OPEN_FREE_ROUTES = treg.FREE_ROUTES
 
 
 @pytest.fixture
 def free_routes(monkeypatch):
     """Open the free routes that conftest closes; record waits instead of sleeping."""
-    monkeypatch.setattr(
-        treg, "FREE_ROUTES",
-        frozenset({treg.AMAZON_REVIEWS, treg.LINKEDIN_SEARCH, treg.POSTS, treg.PROFILE, treg.LOOKUP}),
-    )
+    monkeypatch.setattr(treg, "FREE_ROUTES", OPEN_FREE_ROUTES)
     waits: list[float] = []
     monkeypatch.setattr(treg.time, "sleep", waits.append)
     return waits
@@ -632,26 +630,34 @@ def test_free_route_is_called_free_first_with_the_same_headers(transport, free_r
 def test_a_free_answer_keeps_the_out_of_balance_marker(transport, free_routes, monkeypatch, tmp_path):
     monkeypatch.setattr(treg.env, "CONFIG_DIR", tmp_path)
     treg._record_balance(True)
-    transport(REVIEWS, {"output": {"products": []}})
+    transport(REVIEWS, _refusal(400, "sponsored_not_offered"), {"output": {"results": []}})
     client = _client()
 
     assert client.amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())["status"] == "ok"
     assert treg.out_of_balance() is not None
 
-    assert client.amazon_search("standing desk", deadline_monotonic=_deadline())["status"] == "ok"
+    assert client.google_search("standing desk", deadline_monotonic=_deadline())["status"] == "ok"
     assert treg.out_of_balance() is None
 
 
-def test_amazon_search_is_never_called_free(transport, free_routes):
-    fake = transport({"output": {"products": []}})
-    _client().amazon_search("standing desk", deadline_monotonic=_deadline())
-    assert _urls(fake) == [treg.AMAZON_SEARCH]
+@pytest.mark.parametrize(
+    ("search", "endpoint", "answer"),
+    [
+        ("amazon_search", treg.AMAZON_SEARCH, {"output": {"products": []}}),
+        ("google_search", treg.GOOGLE_SEARCH, {"output": {"results": []}}),
+    ],
+)
+def test_searches_are_called_free_first(transport, free_routes, search, endpoint, answer):
+    fake = transport(answer)
+    getattr(_client(), search)("standing desk", deadline_monotonic=_deadline())
+    assert _urls(fake) == [endpoint + FREE]
 
 
 @pytest.mark.parametrize(
     ("code", "error", "retry_after", "free_again"),
     [
-        (400, "sponsored_not_offered", None, False),
+        (400, "sponsored_not_offered", None, True),
+        (400, "sponsored_refused", None, False),
         (403, "sponsored_refused", None, False),
         (503, "sponsored_unavailable", 5, True),
         (429, "sponsored_refused", None, True),
@@ -665,6 +671,15 @@ def test_a_refused_free_call_is_paid_now(transport, free_routes, code, error, re
     search = treg.LINKEDIN_SEARCH + FREE if free_again else treg.LINKEDIN_SEARCH
     assert _urls(fake) == [treg.AMAZON_REVIEWS + FREE, treg.AMAZON_REVIEWS, search]
     assert treg.free_notice({"_treg_client": client}) is None
+
+
+def test_a_route_not_offered_free_is_asked_once_per_run(transport, free_routes):
+    fake = transport(_refusal(400, "sponsored_not_offered"), REVIEWS, REVIEWS)
+    client = _client()
+
+    client.amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())
+    client.amazon_reviews("B0F5HSNDXF", deadline_monotonic=_deadline())
+    assert _urls(fake) == [treg.AMAZON_REVIEWS + FREE, treg.AMAZON_REVIEWS, treg.AMAZON_REVIEWS]
 
 
 def test_used_up_route_is_paid_for_the_rest_of_the_run_and_the_report_says_so(transport, free_routes):
