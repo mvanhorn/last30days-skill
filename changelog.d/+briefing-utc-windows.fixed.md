@@ -1,0 +1,1 @@
+Watchlist briefing windows (daily since, weekly week-over-week bounds) are now computed against the UTC calendar to match the UTC `first_seen` timestamps stored for findings; east-of-UTC users no longer lose a day of findings after local midnight and west-of-UTC users no longer see findings re-reported.
