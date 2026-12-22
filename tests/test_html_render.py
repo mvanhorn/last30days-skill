@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import tempfile
 import unittest
 from html.parser import HTMLParser
@@ -223,6 +224,52 @@ class HtmlRenderBehaviorTests(unittest.TestCase):
     def test_an_escaped_trailing_backslash_is_kept(self):
         rendered = html_render._markdown_to_html("Path is C:\\\\")
         self.assertIn("\\", rendered)
+
+    def test_escaped_engine_text_renders_without_backslashes(self):
+        """`render._escape_markdown_plain_text` output must read as the original text."""
+        titles = [
+            "Sr. Engineer - Backend (Remote)",
+            "[Contract] R&D Lead <EMEA>",
+            "C++ `core` *infra* | tools_team",
+        ]
+        report = _report("Acme", ["One"])
+        report.clusters = []
+        report.artifacts["hiring_signals"] = {
+            "mode": "standard",
+            "include": True,
+            "signals": [{
+                "theme": "infrastructure",
+                "evidence": [
+                    {"title": title, "url": f"https://example.test/jobs/{index}"}
+                    for index, title in enumerate(titles)
+                ],
+            }],
+        }
+        rendered = html_render.render_html(report)
+        for index, title in enumerate(titles):
+            self.assertIn(
+                f'<a href="https://example.test/jobs/{index}" rel="noopener noreferrer">'
+                f"{html.escape(title)}</a>",
+                rendered,
+            )
+
+    def test_backslash_escapes_follow_markdown_rules(self):
+        for md, expected in (
+            (r"\*not bold\*\* and **bold \* star**", "*not bold** and <strong>bold * star</strong>"),
+            (r"`a\_b &amp;` and C:\temp", r"<code>a\_b &amp;amp;</code> and C:\temp"),
+            (r"\`not code\`", "`not code`"),
+            (r"\[not a link](https://example.test)", "[not a link](https://example.test)"),
+            ("&lt;script&gt; &copy;", "&lt;script&gt; &amp;copy;"),
+        ):
+            self.assertEqual(f"<p>{expected}</p>", html_render._markdown_to_html(md))
+        link = html_render._markdown_to_html(r"[a](https://example.test/x\_y\)?p=1&amp;q=2)")
+        self.assertIn('href="https://example.test/x_y)?p=1&amp;q=2"', link)
+        table = html_render._markdown_to_html("| a | b |\n| --- | --- |\n| " + r"x\|y | d\\[e |")
+        self.assertIn("<td>x|y</td>\n<td>d\\[e</td>", table)
+
+    def test_escaped_link_scheme_is_still_rejected(self):
+        for md in (r"[click](javascript\:alert\(1\))", r"[click](\/\/evil.example)"):
+            self.assertNotIn("<a ", html_render._markdown_to_html(md))
 
     def test_each_story_keeps_its_own_pulled_quote(self):
         md = (
