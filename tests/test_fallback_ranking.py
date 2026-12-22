@@ -572,6 +572,11 @@ def test_historical_project_card_recovers_description_past_notes_and_releases():
     )
     for note in notes:
         for release in ("No verified release evidence through 2026-10-11 is available for this card.",
+                        "Latest release: v1 (2026-10-10) - Updated UI",
+                        f"Latest release: v1 (2026-10-10) - Roadmap\n  {description}",
+                        f"Release: v1 (2026-10-10) - Notes\r\n## Planned features:\r\n\r\n  {description}",
+                        "Latest release: v1 (2026-10-10) - " + f"\r\n  {description}".rjust(150, "x"),
+                        "Release: v1 (2026-10-10) - " + f"Notes\n  {description}\nMore".ljust(150, "x"),
                         "Latest release: v1 (2026-10-10) - Updated UI\nRelease notes continued",
                         "Latest release: v1 (2026-10-10) - Requests\n  - Transcribe meeting recordings.",
                         "Release: v1 (2026-10-10)"):
@@ -582,6 +587,7 @@ def test_historical_project_card_recovers_description_past_notes_and_releases():
             assert rerank._project_description(card) == description
             assert rerank.candidate_counts_for_topic(_rank(topic, {"github": [card]})[0], topic)
             card.body = f"{card.title}\n{header}\n  README: {description}"
+            assert rerank._project_description(card) == "", release
             assert not rerank.candidate_counts_for_topic(_rank(topic, {"github": [card]})[0], topic)
 
 

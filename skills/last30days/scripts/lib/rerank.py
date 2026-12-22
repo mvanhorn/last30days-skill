@@ -997,6 +997,19 @@ def _entity_grounding_verdict(haystack: str, primary_entity: str) -> bool | None
     return any(re.search(rf"\b{re.escape(token)}", haystack) for token in anchors)
 
 
+_LEGACY_RELEASE_LIMIT = 150  # github._add_repo_details sliced the body before joining card fields.
+
+
+def _release_continuation(preview: str) -> bool:
+    """Old cards used the same indentation for release text and the repository description."""
+    text = preview.rstrip("\r\n")
+    if len(text) >= _LEGACY_RELEASE_LIMIT:
+        return len(text) == _LEGACY_RELEASE_LIMIT
+    preceding, _, _ = text.rpartition("\n")
+    heading = preceding.rstrip().rsplit("\n", 1)[-1].strip(" #*:\t").casefold()
+    return heading in {"roadmap", "planned features", "planned work", "future work", "coming soon"}
+
+
 def _project_description(item: schema.SourceItem) -> str:
     description = (item.metadata or {}).get("repo_description")
     if isinstance(description, str):
@@ -1006,8 +1019,10 @@ def _project_description(item: schema.SourceItem) -> str:
     card_text = body if has_header else (item.snippet or body)
     historical = False
     saved_description = ""
-    release_preview = False
-    for raw_line in card_text.splitlines():
+    release_preview = ""
+    for raw_line in card_text.splitlines(keepends=True):
+        if release_preview and len(release_preview.rstrip("\r\n")) <= _LEGACY_RELEASE_LIMIT:
+            release_preview += raw_line
         line = raw_line.strip()
         if not line or line == item.title or line.startswith("Project: "):
             continue
@@ -1017,18 +1032,22 @@ def _project_description(item: schema.SourceItem) -> str:
         ):
             historical = True
             continue
-        if historical and not raw_line.startswith("  "):
-            continue
-        if line.startswith(("README:", "Open issue (", "Top feature request:", "Top complaint:")):
+        field = not historical or raw_line.startswith("  ")
+        if field and line.startswith(("README:", "Open issue (", "Top feature request:", "Top complaint:")):
             break
-        if line.startswith(("Latest release:", "Release:", "No verified release evidence through ")):
+        if field and line.startswith(("Latest release:", "Release:", "No verified release evidence through ")):
             if not historical:
                 break
             saved_description = ""
-            release_preview = " - " in line
+            release_preview = raw_line.partition(") - ")[2] or raw_line.partition(" - ")[2]
             continue
         if not historical:
             return line
+        if release_preview and _release_continuation(release_preview):
+            saved_description = ""
+            continue
+        if not field:
+            continue
         if not release_preview or (
             raw_line.startswith("  " + line) and not line.startswith(("- ", "* ", "+ ", "> ", "```"))
         ):
