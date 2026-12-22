@@ -385,6 +385,20 @@ class TestPerAuthorCap(unittest.TestCase):
 
 
 class TestUrlNormalization(unittest.TestCase):
+    def test_path_parameters_distinguish_reports_but_tracking_does_not(self):
+        first = "https://example.com/reports;year=2025"
+        second = "https://example.com/reports;year=2026"
+        items = [
+            make_item("w1", "web", first, "2025 report", 0.8),
+            make_item("w2", "web", second, "2026 report", 0.8),
+            make_item("w3", "web", second + "?utm_source=feed#summary", "2026 report", 0.8),
+        ]
+
+        kept = fusion.collapse_duplicate_urls(items)
+
+        self.assertEqual([first, second], [item.url for item in kept])
+        self.assertEqual(second, fusion._normalize_url(second + "/"))
+
     def test_strips_www(self):
         from lib.fusion import _normalize_url
         self.assertEqual(

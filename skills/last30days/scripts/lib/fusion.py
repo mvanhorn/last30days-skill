@@ -9,7 +9,7 @@ import re
 from collections.abc import Iterable
 from datetime import date, datetime, timezone
 
-from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qs, urlencode, urlparse, urlsplit, urlunsplit
 
 from . import entity_extract, reddit_refs, schema
 
@@ -33,7 +33,8 @@ def _normalize_url(url: str) -> str:
     drop fragments and utm_* params, and sort remaining query parameters."""
     cleaned = url.strip()
     try:
-        parsed = urlparse(cleaned)
+        # Keep semicolon parameters on the final path segment in the dedup key.
+        parsed = urlsplit(cleaned)
     except ValueError:
         return cleaned
     netloc = parsed.netloc.lower()
@@ -54,7 +55,7 @@ def _normalize_url(url: str) -> str:
         key=lambda kv: kv[0],
     )
     query = urlencode(clean_params, doseq=True)
-    return urlunparse((parsed.scheme.lower(), netloc, parsed.path.rstrip("/"), "", query, ""))
+    return urlunsplit((parsed.scheme.lower(), netloc, parsed.path.rstrip("/"), query, ""))
 
 
 _YT_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
