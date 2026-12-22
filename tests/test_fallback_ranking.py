@@ -443,6 +443,21 @@ def test_project_tool_matching_the_requested_task_outranks_host_only_discussion(
     assert not rerank.candidate_counts_for_topic(by_id["other"], topic)
 
 
+def test_description_does_not_dilute_an_explicit_tool_name_match():
+    topic = "Agent skills to test web forms with Playwright"
+    cli = _repo_snapshot("cli", "one/playwright-cli", 3000, 2, "one")
+    other = _repo_snapshot("other", "two/playwright-reporter", 9000, 5, "two")
+    other.metadata["repo_description"] = "Publish Playwright results to a dashboard."
+    for description, expected in (
+        ("", ["cli"]),
+        ("CLI for common Playwright actions. Inspect selectors and take screenshots.", ["cli"]),
+        ("A command-line client for the Playwrights theatre calendar.", []),
+    ):
+        cli.metadata["repo_description"] = description
+        ranked = _rank(topic, {"github": [other, cli]})
+        assert [c.item_id for c in ranked if rerank.candidate_counts_for_topic(c, topic)] == expected
+
+
 def test_task_named_in_the_repository_can_precede_the_tool_noun():
     for topic in ("Claude Code and Codex: PPT and HTML presentation skills",
                   "Claude Code 和 Codex 有哪些 PPT 和 HTML 演示工具？"):
