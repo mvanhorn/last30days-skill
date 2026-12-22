@@ -1098,13 +1098,23 @@ def _pinned_project_matches_task(candidate: schema.Candidate, topic: str) -> boo
     if not tool:
         return False
     name = (item.container or item.url).rstrip("/").rsplit("/", 1)[-1]
-    text = f"{name.replace('_', '-')} {_project_description(item)}"
+    name = name.replace("_", "-").lower()
+    command = name.removesuffix("-cli")
+    description = _project_description(item)
+    text = f"{name} {description}"
     for option in _TOOL_OR_RE.split(_tool_task_text(topic, tool)):
         for phrase in _ground_shared_tool_task(_TOOL_AND_RE.split(option), text):
             task = relevance.PreparedQuery(phrase)
+            if not task.q_tokens - relevance.LOW_SIGNAL_QUERY_TOKENS:
+                continue
+            if relevance.token_overlap_relevance(task, text) >= FALLBACK_ENTITY_MISS_TOPIC_ESCAPE:
+                return True
+            # Extra words in a CLI's own description can dilute a direct "with X" match.
             if (
-                task.q_tokens - relevance.LOW_SIGNAL_QUERY_TOKENS
-                and relevance.token_overlap_relevance(task, text) >= FALLBACK_ENTITY_MISS_TOPIC_ESCAPE
+                command != name
+                and phrase.lower().endswith((f" with {command}", f" using {command}"))
+                and _contains_ascii_word(description.lower(), command)
+                and relevance.token_overlap_relevance(task, name) >= FALLBACK_ENTITY_MISS_TOPIC_ESCAPE
             ):
                 return True
     return False
