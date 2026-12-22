@@ -57,7 +57,9 @@ def generate_daily(since: str = None) -> dict:
         }
 
     if not since:
-        since = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        # first_seen is stored in UTC (store schema default datetime('now')) and
+        # compared lexicographically, so the window must be a UTC calendar date.
+        since = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%d")
 
     briefing_topics = []
     total_new = 0
@@ -155,8 +157,9 @@ def generate_weekly() -> dict:
     """Generate weekly digest data with trend analysis."""
     store.init_db()
 
-    week_ago = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
-    two_weeks_ago = (datetime.now() - timedelta(days=14)).strftime("%Y-%m-%d")
+    # Window bounds match the UTC first_seen column; display dates stay reader-local.
+    week_ago = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d")
+    two_weeks_ago = (datetime.now(timezone.utc) - timedelta(days=14)).strftime("%Y-%m-%d")
 
     topics = store.list_topics()
     if not topics:

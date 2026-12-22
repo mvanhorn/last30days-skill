@@ -8,6 +8,21 @@ from unittest import mock
 import briefing
 import store
 
+# Frozen clock for UTC-window regression tests: local wall clock is one
+# calendar day ahead of UTC (east of UTC just after local midnight, UTC+8).
+_FROZEN_LOCAL_NOW = datetime(2026, 12, 23, 0, 30)
+_FROZEN_UTC_NOW = datetime(2026, 12, 22, 16, 30, tzinfo=timezone.utc)
+
+
+class _FrozenDatetime(datetime):
+    """datetime whose now() reports the frozen local wall clock / UTC instant."""
+
+    @classmethod
+    def now(cls, tz=None):
+        if tz is None:
+            return _FROZEN_LOCAL_NOW
+        return _FROZEN_UTC_NOW.astimezone(tz)
+
 
 class BriefingV3Tests(unittest.TestCase):
     def test_show_briefing_skips_unreadable_daily_archive(self):
@@ -43,6 +58,58 @@ class BriefingV3Tests(unittest.TestCase):
                 self.assertEqual(result["topics"][0]["name"], "test topic")
                 self.assertIsNotNone(result["topics"][0]["hours_ago"])
                 self.assertGreaterEqual(result["topics"][0]["hours_ago"], 0.0)
+            finally:
+                store._db_override = old_db_override
+                briefing.BRIEFS_DIR = old_briefs_dir
+
+    def test_generate_daily_window_uses_utc_calendar_when_local_day_is_ahead(self):
+        """The default since window must follow the UTC calendar, not the local one.
+
+        first_seen is stored UTC (store schema datetime('now')) and compared
+        lexicographically. With local 2026-12-23 00:30 and UTC 2026-12-22 16:30,
+        a finding first seen 2026-12-21 10:00 UTC sits inside the UTC 24h window
+        (since 2026-12-21) but outside a local window (since 2026-12-22), which
+        silently dropped it.
+        """
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "research.db"
+            briefs_dir = Path(tmpdir) / "briefs"
+            old_db_override = store._db_override
+            old_briefs_dir = briefing.BRIEFS_DIR
+            try:
+                store._db_override = db_path
+                briefing.BRIEFS_DIR = briefs_dir
+                topic = store.add_topic("test topic")
+                run_id = store.record_run(
+                    topic["id"], source_mode="v3", status="completed"
+                )
+                conn = store._connect()
+                try:
+                    conn.execute(
+                        """INSERT INTO findings
+                           (run_id, topic_id, source, source_url,
+                            source_title, content, engagement_score, first_seen)
+                           VALUES (?, ?, 'reddit', ?, ?, ?, ?, ?)""",
+                        (
+                            run_id,
+                            topic["id"],
+                            "https://example.com/utc-window",
+                            "utc-window finding",
+                            "utc window finding body",
+                            1.0,
+                            "2026-12-21 10:00:00",
+                        ),
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+
+                with mock.patch.object(briefing, "datetime", _FrozenDatetime):
+                    result = briefing.generate_daily()
+
+                self.assertEqual(result["status"], "ok")
+                self.assertEqual(result["since"], "2026-12-21")
+                self.assertEqual(result["topics"][0]["new_count"], 1)
             finally:
                 store._db_override = old_db_override
                 briefing.BRIEFS_DIR = old_briefs_dir
@@ -100,6 +167,56 @@ class BriefingV3Tests(unittest.TestCase):
                 self.assertEqual(scores, [5.0, 4.0, 3.0, 2.0, 1.0])
                 # The most-recent, lowest-engagement finding is dropped, not kept.
                 self.assertNotIn(0.0, scores)
+            finally:
+                store._db_override = old_db_override
+                briefing.BRIEFS_DIR = old_briefs_dir
+
+    def test_generate_weekly_window_uses_utc_calendar_when_local_day_is_ahead(self):
+        """Weekly window bounds must follow the UTC calendar, not the local one.
+
+        With local 2026-12-23 00:30 and UTC 2026-12-22 16:30, week_of must be
+        2026-12-15 (UTC), not the local 2026-12-16, so a finding first seen
+        2026-12-15 10:00 UTC counts in this_week instead of landing in
+        last_week.
+        """
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "research.db"
+            briefs_dir = Path(tmpdir) / "briefs"
+            old_db_override = store._db_override
+            old_briefs_dir = briefing.BRIEFS_DIR
+            try:
+                store._db_override = db_path
+                briefing.BRIEFS_DIR = briefs_dir
+                topic = store.add_topic("test topic")
+                run_id = store.record_run(
+                    topic["id"], source_mode="v3", status="completed"
+                )
+                conn = store._connect()
+                try:
+                    conn.execute(
+                        """INSERT INTO findings
+                           (run_id, topic_id, source, source_url,
+                            source_title, engagement_score, first_seen)
+                           VALUES (?, ?, 'reddit', ?, ?, ?, ?)""",
+                        (
+                            run_id,
+                            topic["id"],
+                            "https://example.com/utc-week",
+                            "utc-week finding",
+                            1.0,
+                            "2026-12-15 10:00:00",
+                        ),
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+
+                with mock.patch.object(briefing, "datetime", _FrozenDatetime):
+                    result = briefing.generate_weekly()
+
+                self.assertEqual(result["week_of"], "2026-12-15")
+                self.assertEqual(result["topics"][0]["this_week_count"], 1)
+                self.assertEqual(result["topics"][0]["last_week_count"], 0)
             finally:
                 store._db_override = old_db_override
                 briefing.BRIEFS_DIR = old_briefs_dir
