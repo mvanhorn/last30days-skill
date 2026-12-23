@@ -17,6 +17,7 @@ Surface choice: ``news --json --days <N> --limit <L> -- <query>`` (NOT
 from __future__ import annotations
 
 import datetime
+from email.utils import parsedate_to_datetime
 import json
 import os
 import re
@@ -76,25 +77,50 @@ def _is_available() -> bool:
     return shutil.which(CLI_BIN) is not None
 
 
+def _today_utc() -> datetime.date:
+    return datetime.datetime.now(datetime.timezone.utc).date()
+
+
+def _utc_date(moment: datetime.datetime) -> datetime.date:
+    """The UTC calendar day of a timestamp; naive timestamps are treated as UTC."""
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(datetime.timezone.utc)
+    return moment.date()
+
+
 def _parse_iso_date(value: Any) -> datetime.date | None:
     if not isinstance(value, str):
         return None
     raw = value.strip()
     if len(raw) >= 10 and _ISO_DATE_RE.match(raw[:10]):
+        if len(raw) == 10:
+            try:
+                return datetime.date.fromisoformat(raw)
+            except ValueError:
+                return None
+        candidate = raw[:-1] + "+00:00" if raw[-1:] in ("Z", "z") else raw
         try:
-            return datetime.date.fromisoformat(raw[:10])
+            return _utc_date(datetime.datetime.fromisoformat(candidate))
         except ValueError:
-            return None
-    return None
+            # An unrecognized suffix after a valid calendar-date prefix keeps
+            # the date-only fallback this parser has always accepted.
+            try:
+                return datetime.date.fromisoformat(raw[:10])
+            except ValueError:
+                return None
+    try:
+        return _utc_date(parsedate_to_datetime(raw))
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
 
 
 def _window_days(from_date: str | None, to_date: str | None) -> int:
-    """Compute a safe ``--days`` value covering ``from_date`` through today."""
+    """Compute a safe ``--days`` value covering ``from_date`` through today in UTC."""
     start = _parse_iso_date(from_date)
     if start is None:
         return 30
-    end = _parse_iso_date(to_date) or datetime.date.today()
-    today = datetime.date.today()
+    today = _today_utc()
+    end = _parse_iso_date(to_date) or today
     anchor = max(end, today)
     span = (anchor - start).days + 1
     return max(1, min(365, span))

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import datetime
 import json
 import subprocess
+import types
 
 import pytest
 
@@ -186,6 +188,70 @@ def test_search_news_rss_windows_dates_and_caps_depth(monkeypatch):
     assert norm[0].date_confidence == "high"
     assert norm[0].metadata["cluster_count"] == 3
     assert norm[1].date_confidence == "low"
+
+
+def test_news_rss_record_timestamps_are_normalized_to_utc_days():
+    assert news_rss._record_iso_date({"published_at": "2026-06-15T23:30:00-07:00"}) == "2026-06-16"
+    assert news_rss._record_iso_date({"published_at": "2026-06-16T00:30:00+09:00"}) == "2026-06-15"
+    assert news_rss._record_iso_date({"published_at": "2026-06-15T12:00:00Z"}) == "2026-06-15"
+    assert news_rss._record_iso_date({"published_at": "Wed, 15 Jun 2026 23:30:00 -0700"}) == "2026-06-16"
+    assert news_rss._record_iso_date({"published_at": "2026-06-15T12:00:00"}) == "2026-06-15"
+    # Keep the date-prefix fallback for an unrecognized trailing suffix.
+    assert news_rss._record_iso_date({"published_at": "2026-06-15T25:99:99"}) == "2026-06-15"
+
+
+def test_search_news_rss_windows_offset_timestamps_in_utc(monkeypatch):
+    monkeypatch.setattr(news_rss.shutil, "which", lambda _name: "/usr/local/bin/news-rss-pp-cli")
+    payload = {
+        "items": [
+            {
+                "id": "in-start",
+                "clean_title": "Anthropic starts the day in UTC",
+                "url": "https://reuters.com/in-start",
+                "published_at": "2026-10-31T23:30:00-07:00",
+            },
+            {
+                "id": "out-after",
+                "clean_title": "Anthropic story after the UTC window closes",
+                "url": "https://reuters.com/out-after",
+                "published_at": "2026-12-01T23:30:00-07:00",
+            },
+            {
+                "id": "in-date",
+                "clean_title": "Anthropic dated article mid window",
+                "url": "https://reuters.com/in-date",
+                "published_date": "2026-11-15",
+            },
+        ],
+    }
+    monkeypatch.setattr(
+        news_rss.subproc, "run_with_timeout",
+        lambda *_a, **_k: _ok_proc(stdout=json.dumps(payload)),
+    )
+
+    res = news_rss.search_news_rss("Anthropic", "2026-11-01", "2026-12-01", depth="quick")
+
+    assert [r["id"] for r in res["results"]] == ["in-start", "in-date"]
+
+
+def test_window_days_uses_utc_today_when_local_day_is_behind(monkeypatch):
+    class LocalDate(datetime.date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 1)
+
+    class UtcDateTime(datetime.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            utc = datetime.datetime(2026, 12, 2, 2, 0, tzinfo=datetime.timezone.utc)
+            return utc.astimezone(tz) if tz is not None else utc.replace(tzinfo=None)
+
+    monkeypatch.setattr(
+        news_rss, "datetime",
+        types.SimpleNamespace(date=LocalDate, datetime=UtcDateTime, timezone=datetime.timezone),
+    )
+
+    assert news_rss._window_days("2026-11-01", "2026-12-01") == 32
 
 
 def test_search_news_rss_distinguishes_malformed_json_and_errors(monkeypatch):
