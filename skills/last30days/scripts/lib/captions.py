@@ -14,6 +14,13 @@ _NON_SPEECH_BLOCK = re.compile(r"^(?:NOTE(?:[ \t]|$)|STYLE$|REGION$)")
 _CUE_TAG = re.compile(rf"<(?:/?[a-zA-Z][\w.-]*(?:[ \t][^<>]*)?|{_TIME})>")
 
 
+def _seconds(stamp: str) -> float:
+    total = 0.0
+    for part in stamp.split(":"):
+        total = total * 60 + float(part)
+    return total
+
+
 def transcript_text(value: object, *, dedupe_lines: bool = False) -> str:
     """Return caption words in source order, keeping a plaintext response intact."""
     if isinstance(value, list):
@@ -32,26 +39,37 @@ def transcript_text(value: object, *, dedupe_lines: bool = False) -> str:
         return " ".join(text.split())
 
     words = []
-    for block in re.split(r"\n[ \t]*\n", text):
+    previous, previous_end = [], 0.0
+    # Only an empty line ends a cue: YouTube puts a lone space inside its cues.
+    for block in re.split(r"\n{2,}", text):
         lines = block.strip().splitlines()
         if not lines or _NON_SPEECH_BLOCK.match(lines[0].strip()):
             continue
+        start = end = 0.0
         if timed:
             # A cue may have an arbitrary identifier before its timing line.
-            start = next((i for i, line in enumerate(lines) if _TIMING.fullmatch(line)), None)
-            if start is None:
+            timing = next((i for i, line in enumerate(lines) if _TIMING.fullmatch(line)), None)
+            if timing is None:
                 continue
-            lines = lines[start + 1:]
+            start, end = (_seconds(stamp) for stamp in lines[timing].split()[:3:2])
+            lines = lines[timing + 1:]
         elif _HEADER.fullmatch(lines[0]) or any("-->" in line for line in lines):
             continue
         # Some providers wrap already-untimed caption lines in a WEBVTT header.
+        cue = []
         for line in lines:
             if not _TIMING.fullmatch(line):
                 spoken = html.unescape(_CUE_TAG.sub("", line)).strip()
                 if spoken:
-                    words.append(spoken)
-    if dedupe_lines:
-        words = list(dict.fromkeys(words))
+                    cue.append(spoken)
+        if dedupe_lines:
+            # Rolling captions open a cue with the lines still on screen from the last one.
+            overlap = min(len(previous), len(cue)) if start <= previous_end else 0
+            while overlap and previous[-overlap:] != cue[:overlap]:
+                overlap -= 1
+            previous, previous_end = cue, end
+            cue = cue[overlap:]
+        words.extend(cue)
     return " ".join(" ".join(words).split())
 
 

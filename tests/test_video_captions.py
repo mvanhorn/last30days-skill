@@ -110,3 +110,58 @@ def test_the_caption_budget_preserves_original_mixed_script_words(monkeypatch):
     text = "磨豆机Model42研磨颗粒比较均匀"
     monkeypatch.setattr(tiktok, "CAPTION_MAX_WORDS", 4)
     assert _tiktok(monkeypatch, {"transcript": text}) == ("磨豆机Model42研磨...", True)
+
+
+def _vtt(*cues):
+    return "WEBVTT\n\n" + "\n\n".join(f"00:{start} --> 00:{end}\n{text}" for start, end, text in cues)
+
+
+def test_youtube_keeps_speech_that_repeats_later_in_the_video():
+    vtt = _vtt(
+        ("00:01.000", "00:02.000", "Should you buy the first one?"),
+        ("00:02.000", "00:03.000", "No."),
+        ("00:05.000", "00:06.000", "No."),
+        ("00:06.000", "00:07.000", "Should you buy the second one?"),
+        ("00:07.000", "00:08.000", "No."),
+    )
+    assert youtube_yt._clean_vtt(vtt) == (
+        "Should you buy the first one? No. No. Should you buy the second one? No."
+    )
+
+
+def test_youtube_keeps_a_line_said_again_after_the_screen_was_cleared():
+    vtt = _vtt(
+        ("00:01.000", "00:02.000", "No."),
+        ("00:02.000", "00:02.010", "No."),
+        ("00:02.010", "00:04.000", " "),
+        ("00:04.000", "00:05.000", "No."),
+        ("00:05.000", "00:05.010", "No."),
+    )
+    assert youtube_yt._clean_vtt(vtt) == "No. No."
+
+
+def test_youtube_removes_the_lines_a_rolling_cue_carries_over():
+    # The layout of YouTube's automatic captions: word timings, 10 ms carry cues
+    # and a space standing in for the empty second line.
+    rolling = _vtt(
+        ("00:01.000", "00:03.000", " \nwe<00:00:01.500><c> weigh</c>"),
+        ("00:03.000", "00:03.010", "we weigh\n "),
+        ("00:03.010", "00:05.000", "we weigh\nthe<00:00:03.500><c> beans</c>"),
+        ("00:05.000", "00:05.010", "the beans\n "),
+        ("00:05.010", "00:09.000", "the beans\nand<00:00:07.500><c> water</c>"),
+    )
+    assert youtube_yt._clean_vtt(rolling) == "we weigh the beans and water"
+    two_line = _vtt(
+        ("00:01.000", "00:03.000", "we weigh\nthe beans"),
+        ("00:02.000", "00:04.000", "the beans\nand water"),
+        ("00:04.000", "00:06.000", "the beans\nand water\nevery day"),
+    )
+    assert youtube_yt._clean_vtt(two_line) == "we weigh the beans and water every day"
+
+
+def test_youtube_keeps_the_words_under_a_blank_caption_line():
+    vtt = _vtt(
+        ("00:01.000", "00:03.000", " \nwe<00:00:01.500><c> weigh</c>"),
+        ("00:05.000", "00:07.000", " \nthe<00:00:05.500><c> beans</c>"),
+    )
+    assert youtube_yt._clean_vtt(vtt) == "we weigh the beans"
