@@ -1,0 +1,1 @@
+A discovery queue surfacing recorded without a run reference no longer clears the row's previous run identity, so retrying an earlier identified discovery run stays idempotent instead of double-counting the topic.
