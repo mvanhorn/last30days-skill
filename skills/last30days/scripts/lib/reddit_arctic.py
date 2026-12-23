@@ -588,20 +588,25 @@ def fetch_listings(
     window = bool(start or parsed_to)
     slices: Optional[List[tuple]] = None
     if window:
-        last_day = parsed_to if parsed_to is not None else date.today()
-        win_start = start if start is not None else last_day - _timedelta(days=30)
-        end = before or last_day
-        if win_start < end:
-            span = (end - win_start).days
+        last_day = (
+            parsed_to if parsed_to is not None else datetime.now(timezone.utc).date()
+        )
+        win_start = (
+            start
+            if start is not None
+            else last_day - _timedelta(days=min(30, (last_day - date.min).days))
+        )
+        if win_start <= last_day:
+            span = (last_day - win_start).days + 1
             n_slices = min(4, max(1, span // 7))
             step = max(1, -(-span // n_slices))
             slices = []
             cursor = win_start
-            while cursor < end:
-                if (end - cursor).days <= step:
-                    nxt = end
-                else:
-                    nxt = cursor + _timedelta(days=step)
+            while cursor <= last_day:
+                if (last_day - cursor).days + 1 <= step:
+                    slices.append((cursor, before))
+                    break
+                nxt = cursor + _timedelta(days=step)
                 slices.append((cursor, nxt))
                 cursor = nxt
     req_limit = 100 if window else n
@@ -630,7 +635,8 @@ def fetch_listings(
         ]
         if span_pair:
             params.append(("after", span_pair[0].isoformat()))
-            params.append(("before", span_pair[1].isoformat()))
+            if span_pair[1] is not None:
+                params.append(("before", span_pair[1].isoformat()))
         else:
             if clean_from:
                 params.append(("after", clean_from))
