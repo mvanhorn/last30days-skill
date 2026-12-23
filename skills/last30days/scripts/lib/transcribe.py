@@ -59,7 +59,7 @@ _PROVIDER_ENDPOINTS = {
 }
 _PROVIDER_MODELS = {
     "groq": "whisper-large-v3",
-    "openai": "whisper-1",
+    "openai": "gpt-transcribe",
 }
 
 
