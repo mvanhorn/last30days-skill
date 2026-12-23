@@ -110,3 +110,31 @@ def test_the_caption_budget_preserves_original_mixed_script_words(monkeypatch):
     text = "磨豆机Model42研磨颗粒比较均匀"
     monkeypatch.setattr(tiktok, "CAPTION_MAX_WORDS", 4)
     assert _tiktok(monkeypatch, {"transcript": text}) == ("磨豆机Model42研磨...", True)
+
+
+def _vtt(*cues):
+    return "WEBVTT\n\n" + "\n\n".join(f"00:{start} --> 00:{end}\n{text}" for start, end, text in cues)
+
+
+def test_youtube_keeps_speech_that_repeats_later_in_the_video():
+    vtt = _vtt(
+        ("00:01.000", "00:02.000", "Should you buy the first one?"),
+        ("00:02.000", "00:03.000", "No."),
+        ("00:05.000", "00:06.000", "No."),
+        ("00:06.000", "00:07.000", "Should you buy the second one?"),
+        ("00:07.000", "00:08.000", "No."),
+    )
+    assert youtube_yt._clean_vtt(vtt) == (
+        "Should you buy the first one? No. No. Should you buy the second one? No."
+    )
+
+
+def test_youtube_keeps_a_line_said_again_after_the_screen_was_cleared():
+    vtt = _vtt(
+        ("00:01.000", "00:02.000", "No."),
+        ("00:02.000", "00:02.010", "No."),
+        ("00:02.010", "00:04.000", " "),
+        ("00:04.000", "00:05.000", "No."),
+        ("00:05.000", "00:05.010", "No."),
+    )
+    assert youtube_yt._clean_vtt(vtt) == "No. No."
