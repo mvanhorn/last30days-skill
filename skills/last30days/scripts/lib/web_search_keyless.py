@@ -728,7 +728,7 @@ def parse_ddg(text: str, count: int) -> list[dict]:
     for idx, (_start, end, raw_href, raw_title) in enumerate(anchors):
         if len(items) >= count:
             break
-        target = _unwrap_ddg_redirect(raw_href)
+        target = _unwrap_ddg_redirect(html.unescape(raw_href))
         if not target.startswith("http"):
             continue
         next_start = anchors[idx + 1][0] if idx + 1 < len(anchors) else len(text)
