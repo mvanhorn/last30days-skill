@@ -138,3 +138,22 @@ def test_youtube_keeps_a_line_said_again_after_the_screen_was_cleared():
         ("00:05.000", "00:05.010", "No."),
     )
     assert youtube_yt._clean_vtt(vtt) == "No. No."
+
+
+def test_youtube_removes_the_lines_a_rolling_cue_carries_over():
+    # The layout of YouTube's automatic captions: word timings, 10 ms carry cues
+    # and a space standing in for the empty second line.
+    rolling = _vtt(
+        ("00:01.000", "00:03.000", " \nwe<00:00:01.500><c> weigh</c>"),
+        ("00:03.000", "00:03.010", "we weigh\n "),
+        ("00:03.010", "00:05.000", "we weigh\nthe<00:00:03.500><c> beans</c>"),
+        ("00:05.000", "00:05.010", "the beans\n "),
+        ("00:05.010", "00:09.000", "the beans\nand<00:00:07.500><c> water</c>"),
+    )
+    assert youtube_yt._clean_vtt(rolling) == "we weigh the beans and water"
+    two_line = _vtt(
+        ("00:01.000", "00:03.000", "we weigh\nthe beans"),
+        ("00:02.000", "00:04.000", "the beans\nand water"),
+        ("00:04.000", "00:06.000", "the beans\nand water\nevery day"),
+    )
+    assert youtube_yt._clean_vtt(two_line) == "we weigh the beans and water every day"
