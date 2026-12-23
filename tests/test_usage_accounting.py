@@ -108,6 +108,45 @@ def test_unscoped_calls_have_no_accounting_side_effects(tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize(
+    ("base_url", "call_url"),
+    [
+        ("https://GATEWAY.example.test/api/v1", "https://gateway.example.test/api/v1/chat/completions"),
+        ("https://gateway.example.test:443/api/v1", "https://gateway.example.test/api/v1/chat/completions"),
+        ("https://gateway.example.test:8443/api/v1", "https://gateway.example.test:8443/api/v1/chat/completions"),
+    ],
+    ids=["case-variant-host", "default-explicit-port", "matching-custom-port"],
+)
+def test_provider_base_url_override_matches_normalized_endpoints(
+    journal, monkeypatch, base_url, call_url,
+):
+    for name in ("OPENAI_BASE_URL", "XAI_BASE_URL", "OPENROUTER_BASE_URL", "SCRAPECREATORS_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OPENROUTER_BASE_URL", base_url)
+
+    request(monkeypatch, call_url, {"usage": {"cost": 0.25}})
+
+    assert usage.read_journal(journal) == {
+        "token_cost": 0.25, "cost_unknown": 0, "prompt_tokens": 0, "completion_tokens": 0,
+    }
+    with sqlite3.connect(journal) as conn:
+        assert conn.execute("SELECT provider FROM attempts").fetchall() == [("openrouter",)]
+
+
+def test_provider_base_url_override_requires_the_same_effective_port(journal, monkeypatch):
+    for name in ("OPENAI_BASE_URL", "XAI_BASE_URL", "OPENROUTER_BASE_URL", "SCRAPECREATORS_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OPENROUTER_BASE_URL", "https://gateway.example.test:8443/api/v1")
+
+    request(monkeypatch, "https://gateway.example.test/api/v1/chat/completions", {"usage": {"cost": 0.25}})
+
+    assert usage.read_journal(journal) == {
+        "token_cost": 0.0, "cost_unknown": 0, "prompt_tokens": 0, "completion_tokens": 0,
+    }
+    with sqlite3.connect(journal) as conn:
+        assert conn.execute("SELECT provider FROM attempts").fetchall() == []
+
+
 def test_broken_journal_remains_unknown(journal):
     with sqlite3.connect(journal) as conn:
         conn.execute("DROP TABLE attempts")
