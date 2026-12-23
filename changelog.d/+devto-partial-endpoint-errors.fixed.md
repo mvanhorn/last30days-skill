@@ -1,0 +1,1 @@
+dev.to now reports a partial-coverage note when either the tag feeds or the keyword search fails while the other endpoint still returns articles, so the run no longer presents an incomplete result as fully covered.

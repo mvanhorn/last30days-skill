@@ -286,12 +286,25 @@ def test_partial_failure_keeps_results_and_total_failure_reports_error(monkeypat
     partial = devto.search_devto("rust async", "2026-09-11", "2026-10-11", tags=["rust"])
     assert [a["id"] for a in partial["articles"]] == [1]
     assert "error" not in partial
+    assert partial["partial_error"] == "tag rust: tag feed down"
 
     fetch_memo.reset()
     _install(monkeypatch, FakeApi(fail={"tag", "search"}))
     failed = devto.search_devto("rust async", "2026-09-11", "2026-10-11", tags=["rust"])
     assert failed["articles"] == []
     assert "tag feed down" in failed["error"] and "search down" in failed["error"]
+    assert "partial_error" not in failed
+
+
+def test_search_failure_alongside_tag_results_reports_partial_coverage(monkeypatch):
+    _install(monkeypatch, FakeApi(
+        tags={"rust": [_article(2, "Rust ownership notes", tags=("rust",))]},
+        fail={"search"},
+    ))
+    partial = devto.search_devto("rust async", "2026-09-11", "2026-10-11", tags=["rust"])
+    assert [a["id"] for a in partial["articles"]] == [2]
+    assert "error" not in partial
+    assert partial["partial_error"] == "search: search down"
 
 
 def test_separate_runs_refresh_articles_and_comments(monkeypatch):
