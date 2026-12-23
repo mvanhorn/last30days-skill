@@ -1,0 +1,1 @@
+Comparisons run with `--competitors-plan` keep an entity's full name when it matches a plan entry, so the handles and subreddits given for "Attack on Titan" are used instead of the run researching "Attack".

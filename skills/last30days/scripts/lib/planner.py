@@ -8,6 +8,7 @@ import math
 import re
 import unicodedata
 from collections import Counter
+from collections.abc import Collection
 from contextlib import nullcontext
 from dataclasses import replace
 from threading import Event
@@ -1331,7 +1332,9 @@ _TRAILING_CONTEXT = re.compile(
 )
 
 
-def _comparison_entities(topic: str, *, uncapped: bool = False) -> list[str]:
+def _comparison_entities(
+    topic: str, *, uncapped: bool = False, plan_names: Collection[str] = (),
+) -> list[str]:
     """Split a comparison topic into entity names.
 
     Caps at ``competitors.COMPARISON_ENTITY_MAX`` unless ``uncapped`` (caller
@@ -1339,6 +1342,8 @@ def _comparison_entities(topic: str, *, uncapped: bool = False) -> list[str]:
 
     Standalone comparator tokens are syntax, including repeated tokens.
     Compact ``vs.`` separates entities only after a nonempty left entity.
+    ``plan_names`` are lower-cased ``--competitors-plan`` names; an entity that
+    is one of them in full keeps its trailing words ("Attack on Titan").
     """
     if _infer_intent(topic) != "comparison":
         return []
@@ -1373,7 +1378,10 @@ def _comparison_entities(topic: str, *, uncapped: bool = False) -> list[str]:
         parts.append(last_part)
     if len(parts) < 2:
         return []
-    parts = [_TRAILING_CONTEXT.sub("", part).strip() or part for part in parts]
+    parts = [
+        part if part.lower() in plan_names else _TRAILING_CONTEXT.sub("", part).strip() or part
+        for part in parts
+    ]
     deduped: list[str] = []
     for part in parts:
         if part and part not in deduped:
