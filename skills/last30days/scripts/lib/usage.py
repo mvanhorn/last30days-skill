@@ -84,6 +84,22 @@ def _remaining_budget(deadline_monotonic: float | None) -> float:
     return min(_JOURNAL_TIMEOUT_SECONDS, max(0.0, deadline_monotonic - time.monotonic()))
 
 
+def _endpoint_key(url: str) -> tuple[str, int | None] | None:
+    """Canonical (lowercase host, effective port) for comparing provider base URLs."""
+    try:
+        parts = urlsplit(url)
+        hostname = parts.hostname
+        port = parts.port
+    except ValueError:
+        return None
+    host = (hostname or "").rstrip(".").lower()
+    if not host:
+        return None
+    if port is None:
+        port = {"http": 80, "https": 443}.get(parts.scheme.lower())
+    return host, port
+
+
 def unknown_cost_marker(nonce: str | None = None) -> str:
     token = os.environ.get(NONCE_ENV) if nonce is None else nonce
     return f"{UNKNOWN_COST_MARKER}:{token}" if token else UNKNOWN_COST_MARKER
@@ -235,14 +251,14 @@ def begin_http(
 ) -> tuple[str, str, str] | None:
     if not os.environ.get(JOURNAL_ENV):
         return None
-    parts = urlsplit(url)
-    provider = _PAID_HOSTS.get(parts.hostname)
+    endpoint = _endpoint_key(url)
+    provider = _PAID_HOSTS.get(endpoint[0]) if endpoint else None
     if provider == "perplexity" and method == "GET":
         return None  # Retrieving an existing background operation does not start another charge.
-    if provider is None:
+    if provider is None and endpoint is not None:
         for name in ("OPENAI", "XAI", "OPENROUTER", "SCRAPECREATORS"):
             override = os.environ.get(f"{name}_BASE_URL")
-            if override and urlsplit(override).netloc == parts.netloc:
+            if override and _endpoint_key(override) == endpoint:
                 provider = name.lower()
                 break
     if not provider:
