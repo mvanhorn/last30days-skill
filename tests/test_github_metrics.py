@@ -339,6 +339,61 @@ def test_loading_older_whole_count_encodings_keeps_their_evidence():
     assert schema.source_item_from_dict(raw).engagement == {"score": -3}
 
 
+def test_public_snippet_link_gets_the_same_stars_live_and_on_replay():
+    payload = {
+        "candidate_id": "C1", "item_id": "W1", "source": "web", "title": "Release notes",
+        "url": "https://example.org/post",
+        "snippet": "See [the release](https://github.com/Example/Tool/releases/tag/v2).",
+    }
+    live = schema.candidate_from_dict(payload)
+    replay = schema.candidate_from_dict(payload)
+    snapshots = {}
+    assert github.enrich_candidates_with_stars([live], token="dummy-token", collect_snapshots=snapshots) == 1
+    assert live.metadata["github_stars"] == {"Example/Tool": 123}
+    assert github.apply_star_map([replay], snapshots) == 1
+    assert replay.metadata == live.metadata
+    assert live.snippet == replay.snippet == payload["snippet"]
+
+
+def test_non_repository_links_do_not_take_the_lookup_budget_or_get_replayed_stars():
+    other = SimpleNamespace(
+        url="https://docs.github.com/en/actions",
+        title="See github.com/trending/python",
+        evidence="https://notgithub.com/Example/Tool",
+        metadata={},
+    )
+    repo = SimpleNamespace(url="https://WWW.GitHub.com/Example/Tool.git", metadata={})
+    with patch.object(github, "_fetch_repo_info", return_value={"stars": 42}) as fetch:
+        assert github.enrich_candidates_with_stars([other, repo], token="dummy-token", max_repos=1) == 1
+        fetch.assert_called_once_with("Example/Tool", "dummy-token")
+    assert repo.metadata["github_stars"] == {"Example/Tool": 42}
+    assert github.apply_star_map([other], {"en/actions": 1, "trending/python": 2, "example/tool": 42}) == 0
+    assert other.metadata == {}
+
+
+def test_star_lookup_prefers_the_linked_repo_over_others_mentioned_in_text():
+    candidate = SimpleNamespace(
+        url="https://github.com/Example/Tool/issues/1",
+        title="Compare github.com/example/tool with github.com/other/lib",
+        snippet="See github.com/other/lib.git.",
+        evidence="Also github.com/third/project",
+        metadata={},
+    )
+    assert github.extract_repo_refs([candidate]) == ["Example/Tool", "other/lib", "third/project"]
+    assert github.apply_star_map([candidate], {"other/lib": 7, "example/tool": 42}) == 1
+    assert candidate.metadata["github_stars"] == {"Example/Tool": 42}
+
+
+def test_star_lookups_skip_candidates_with_local_corpus_text():
+    candidate = schema.candidate_from_dict({
+        "candidate_id": "C1", "item_id": "W1", "source": "web", "sources": ["web", "corpus"],
+        "title": "Notes", "snippet": "See github.com/example/tool",
+    })
+    assert github.extract_repo_refs([candidate]) == []
+    assert github.apply_star_map([candidate], {"example/tool": 123}) == 0
+    assert candidate.metadata == {}
+
+
 def test_recorded_star_enrichment_accepts_saved_count_encodings_without_loosening_live_reads(monkeypatch):
     candidate = SimpleNamespace(url="https://github.com/example/tool", title="Tool", metadata={})
     stamp = "2026-11-22T12:00:00Z"

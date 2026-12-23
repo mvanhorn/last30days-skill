@@ -21,7 +21,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from http.client import HTTPException
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional
 
 from . import dates, env, http, log, schema
 from .query import extract_core_subject
@@ -1818,8 +1818,10 @@ def _enrich_project_repo(repo: str, token: str, as_of: Optional[str] = None) -> 
     return {"info": info, **details, "failures": failures}
 
 
-_REPO_URL_PATTERN = re.compile(r"github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)")
-_SKIP_PATHS = {"topics", "search", "orgs", "settings", "features", "about", "pricing", "enterprise", "explore", "marketplace", "sponsors"}
+_REPO_URL_PATTERN = re.compile(
+    rf"(?<![\w./@-])(?:(?:https?:)?//)?(?:www\.)?github\.com/({_REPO_SLUG.pattern})",
+    re.IGNORECASE,
+)
 
 
 def _normalize_repo_slug(match: str) -> str:
@@ -1830,30 +1832,31 @@ def _normalize_repo_slug(match: str) -> str:
     return slug.rstrip(".")
 
 
+def _candidate_repo_refs(candidate: Any) -> Iterator[str]:
+    """Use the same public links for lookup and replay, preferring the candidate URL."""
+    from . import resolve
+
+    if isinstance(candidate, schema.Candidate) and schema.candidate_has_corpus(candidate):
+        return
+    for field in ("url", "title", "snippet", "evidence"):
+        text = str(getattr(candidate, field, "") or "")
+        for match in _REPO_URL_PATTERN.finditer(text):
+            slug = _normalize_repo_slug(match.group(1))
+            owner = slug.partition("/")[0].lower()
+            if owner not in resolve._GITHUB_NON_OWNERS and _REPO_SLUG.fullmatch(slug):
+                yield slug
+
+
 def extract_repo_refs(candidates: List[Any]) -> List[str]:
     """Extract unique owner/repo strings from candidate URLs, titles, and snippets."""
-    seen: set = set()
+    seen: set[str] = set()
     repos: List[str] = []
-    for c in candidates:
-        texts = [
-            getattr(c, "url", "") or "",
-            getattr(c, "title", "") or "",
-        ]
-        evidence = getattr(c, "evidence", None)
-        if evidence:
-            texts.append(str(evidence))
-        for text in texts:
-            for match in _REPO_URL_PATTERN.findall(text):
-                slug = _normalize_repo_slug(match)
-                if not _REPO_SLUG.fullmatch(slug):
-                    continue
-                repo = slug.lower()
-                owner = repo.split("/")[0]
-                if owner in _SKIP_PATHS:
-                    continue
-                if repo not in seen:
-                    seen.add(repo)
-                    repos.append(slug)
+    for candidate in candidates:
+        for slug in _candidate_repo_refs(candidate):
+            repo = slug.lower()
+            if repo not in seen:
+                seen.add(repo)
+                repos.append(slug)
     return repos
 
 
@@ -1915,15 +1918,7 @@ def apply_star_map(candidates: List[Any], star_map: Dict[str, Any]) -> int:
         return 0
     enriched_count = 0
     for c in candidates:
-        texts = [getattr(c, "url", "") or "", getattr(c, "title", "") or ""]
-        evidence = getattr(c, "evidence", None)
-        if evidence:
-            texts.append(str(evidence))
-        combined = " ".join(texts)
-        for match in _REPO_URL_PATTERN.findall(combined):
-            slug = _normalize_repo_slug(match)
-            if not _REPO_SLUG.fullmatch(slug):
-                continue
+        for slug in _candidate_repo_refs(c):
             repo_lower = slug.lower()
             snapshot = star_map.get(repo_lower)
             stars = schema.github_repo_count(snapshot.get("stars") if isinstance(snapshot, dict) else snapshot)
