@@ -1487,6 +1487,33 @@ def test_record_discovery_surfacing_blank_run_ref_keeps_legacy_increment(temp_db
     assert row["surface_count"] == 2
 
 
+def test_blank_run_ref_surfacing_preserves_prior_run_identity(temp_db):
+    """A blank run_ref still counts as a legacy surfacing, but must not erase
+    the last identified run; otherwise a retry of that run would count twice."""
+    store.record_discovery_surfacing(
+        "Gemma 4 chat templates", domain="AI agents", run_ref="run-1", as_of="2026-07-13",
+    )
+    blank = store.record_discovery_surfacing(
+        "Gemma 4 chat templates", domain="AI agents", as_of="2026-07-14",
+    )
+
+    assert blank["surface_count"] == 2
+    assert blank["last_surfaced"] == "2026-07-14"
+    assert blank["last_run_ref"] == "run-1"
+
+    retry = store.record_discovery_surfacing(
+        "Gemma 4 chat templates", domain="AI agents", run_ref="run-1", as_of="2026-07-15",
+    )
+    assert retry["surface_count"] == 2
+    assert retry["last_surfaced"] == "2026-07-14"
+
+    later = store.record_discovery_surfacing(
+        "Gemma 4 chat templates", domain="AI agents", run_ref="run-2", as_of="2026-07-16",
+    )
+    assert later["surface_count"] == 3
+    assert later["last_run_ref"] == "run-2"
+
+
 def test_mark_discovery_covered_by_exact_name(temp_db):
     store.record_discovery_surfacing(
         "Gemma 4 chat templates", domain="AI agents", run_ref="run-1", as_of="2026-07-13",

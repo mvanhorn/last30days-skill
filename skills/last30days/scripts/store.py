@@ -1109,7 +1109,11 @@ def record_discovery_surfacing(
                ON CONFLICT(normalized_name) DO UPDATE SET
                    surface_count = surface_count + 1,
                    last_surfaced = excluded.last_surfaced,
-                   last_run_ref = excluded.last_run_ref,
+                   last_run_ref = CASE
+                       WHEN excluded.last_run_ref IS NULL OR excluded.last_run_ref = ''
+                       THEN discovery_topics.last_run_ref
+                       ELSE excluded.last_run_ref
+                   END,
                    domain = CASE WHEN excluded.domain <> '' THEN excluded.domain ELSE domain END
                WHERE excluded.last_run_ref IS NULL
                   OR excluded.last_run_ref = ''
