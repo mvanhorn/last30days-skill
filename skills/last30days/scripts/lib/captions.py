@@ -40,7 +40,8 @@ def transcript_text(value: object, *, dedupe_lines: bool = False) -> str:
 
     words = []
     previous, previous_end = [], 0.0
-    for block in re.split(r"\n[ \t]*\n", text):
+    # Only an empty line ends a cue: YouTube puts a lone space inside its cues.
+    for block in re.split(r"\n{2,}", text):
         lines = block.strip().splitlines()
         if not lines or _NON_SPEECH_BLOCK.match(lines[0].strip()):
             continue

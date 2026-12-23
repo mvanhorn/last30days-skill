@@ -157,3 +157,11 @@ def test_youtube_removes_the_lines_a_rolling_cue_carries_over():
         ("00:04.000", "00:06.000", "the beans\nand water\nevery day"),
     )
     assert youtube_yt._clean_vtt(two_line) == "we weigh the beans and water every day"
+
+
+def test_youtube_keeps_the_words_under_a_blank_caption_line():
+    vtt = _vtt(
+        ("00:01.000", "00:03.000", " \nwe<00:00:01.500><c> weigh</c>"),
+        ("00:05.000", "00:07.000", " \nthe<00:00:05.500><c> beans</c>"),
+    )
+    assert youtube_yt._clean_vtt(vtt) == "we weigh the beans"
