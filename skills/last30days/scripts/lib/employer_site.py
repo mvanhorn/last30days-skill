@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 import time
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from typing import Any, Callable, Iterable
@@ -619,18 +619,27 @@ def _entry_url(node: ElementTree.Element) -> str:
     return ""
 
 
+def _utc_day(moment: datetime) -> str:
+    """The UTC calendar day of a feed timestamp; naive timestamps are already UTC."""
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(timezone.utc)
+    return moment.date().isoformat()
+
+
 def _entry_date(node: ElementTree.Element) -> str:
-    """The entry's publication day as YYYY-MM-DD, or ""."""
+    """The entry's publication day in UTC as YYYY-MM-DD, or ""."""
     rfc = _child_text(node, "pubdate")
     if rfc:
         try:
-            return parsedate_to_datetime(rfc).date().isoformat()
+            parsed = parsedate_to_datetime(rfc)
         except (TypeError, ValueError, IndexError):
-            pass
+            parsed = None
+        if parsed is not None:
+            return _utc_day(parsed)
     iso = _child_text(node, "published") or _child_text(node, "date") or _child_text(node, "updated")
     if iso:
         try:
-            return datetime.fromisoformat(iso).date().isoformat()
+            return _utc_day(datetime.fromisoformat(iso))
         except ValueError:
             pass
     return ""
