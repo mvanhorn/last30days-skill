@@ -12,6 +12,7 @@ READMES = {
     "Português (Brasil)": ROOT / "i18n" / "README.pt-BR.md",
     "日本語": ROOT / "i18n" / "README.ja.md",
     "简体中文": ROOT / "i18n" / "README.zh-CN.md",
+    "繁體中文": ROOT / "i18n" / "README.zh-TW.md",
     "العربية": ROOT / "i18n" / "README.ar.md",
     "فارسی": ROOT / "i18n" / "README.fa.md",
     "Türkçe": ROOT / "i18n" / "README.tr.md",
