@@ -1056,3 +1056,44 @@ def test_treg_errors_classify_to_expected_pipeline_outcome_states():
             "linkedin", {"posts": [], "error": _linkedin._TREG_ERRORS[status]},
         )
         assert artifact["_source_outcome"]["state"] == expected_state
+
+
+def test_buckets_for_window_uses_utc_today_across_timezones(monkeypatch):
+    from types import SimpleNamespace
+
+    def freeze(utc_now: _dt.datetime, local_day: _dt.date) -> None:
+        class FrozenDate(_dt.date):
+            @classmethod
+            def today(cls):
+                return local_day
+
+        class FrozenDateTime(_dt.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                if tz is not None:
+                    return utc_now.astimezone(tz)
+                return _dt.datetime(local_day.year, local_day.month, local_day.day, 4, 0)
+
+        monkeypatch.setattr(
+            _linkedin,
+            "datetime",
+            SimpleNamespace(date=FrozenDate, datetime=FrozenDateTime, timezone=_dt.timezone),
+        )
+
+    # East of UTC (e.g. UTC+8 at 04:00 local while UTC is still 2026-03-01):
+    # a 30-day UTC window (2026-01-30..2026-03-01) has age_days=31 and must stay in last-month.
+    freeze(_dt.datetime(2026, 3, 1, 20, 0, tzinfo=_dt.timezone.utc), _dt.date(2026, 3, 2))
+    assert _linkedin._buckets_for_window("2026-01-30", "2026-03-01", "last-month") == [
+        "last-week",
+        "last-month",
+    ]
+    assert _linkedin.treg_date_posted("2026-01-30", "2026-03-01") == "last-month"
+
+    # West of UTC (e.g. UTC-8 at 17:00 local while UTC is already 2026-03-02):
+    # a 1-day UTC window (2026-03-01..2026-03-02) has age_days=2 and must include last-week.
+    freeze(_dt.datetime(2026, 3, 2, 1, 0, tzinfo=_dt.timezone.utc), _dt.date(2026, 3, 1))
+    assert _linkedin._buckets_for_window("2026-03-01", "2026-03-02", "last-month") == [
+        "last-day",
+        "last-week",
+    ]
+    assert _linkedin.treg_date_posted("2026-03-01", "2026-03-02") == "last-week"
