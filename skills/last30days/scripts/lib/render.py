@@ -226,6 +226,22 @@ def render_discovery(report: schema.DiscoveryReport) -> str:
             [
                 f"**Evidence:** {_format_discovery_engagement(topic.engagement_by_source)}",
                 "",
+            ])
+        # Sorted + deduped: evidence order can vary between runs, and the
+        # brief must stay deterministic.
+        source_urls = sorted(
+                        {
+                url.strip()
+                for url in topic.evidence_urls
+                if url and url.strip() and not any(ch.isspace() for ch in url.strip())
+                        }
+        )[:3]
+        if source_urls:
+            lines.append("**Sources:**")
+            lines.extend(f"- {url}" for url in source_urls)
+            lines.append("")
+        lines.extend(
+            [
                 f"**Research next:** `{topic.command}`",
                 "",
             ]
