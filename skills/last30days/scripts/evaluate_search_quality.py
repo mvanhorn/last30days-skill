@@ -153,7 +153,7 @@ def precision_at_k(ranking: list[dict[str, Any]], judgments: dict[str, int], k: 
     top = ranking[:k]
     if not top:
         return 0.0
-    return sum(1 for item in top if judgments.get(item["key"], 0) >= 2) / len(top)
+    return sum(1 for item in top if judgments.get(item["key"], 0) >= 2) / k
 
 
 def ndcg_at_k(ranking: list[dict[str, Any]], judgments: dict[str, int], k: int, judged_pool: list[dict[str, Any]]) -> float:
@@ -168,7 +168,7 @@ def ndcg_at_k(ranking: list[dict[str, Any]], judgments: dict[str, int], k: int, 
         return total
 
     actual = [judgments.get(item["key"], 0) for item in top]
-    ideal = sorted((judgments.get(item["key"], 0) for item in judged_pool), reverse=True)[: len(top)]
+    ideal = sorted((judgments.get(item["key"], 0) for item in judged_pool), reverse=True)[:k]
     ideal_score = dcg(ideal)
     if ideal_score == 0:
         return 0.0
