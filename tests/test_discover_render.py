@@ -431,3 +431,40 @@ def test_reddit_stats_still_sum_upvotes():
         for i in range(2)
     ]
     assert render._aggregate_engagement("reddit", items) == "200pts, 20cmt"
+
+
+def test_discovery_sources_render_capped_after_evidence():
+    report = _report(topics=[_topic(
+        1, "OpenAI Agent SDK",
+        evidence_urls=[
+            "https://example.com/a",
+            "https://example.com/b",
+            "https://example.com/c",
+            "https://example.com/d",
+        ],
+    )])
+    rendered = render.render_discovery(report)
+    assert "**Sources:**\n- https://example.com/a\n- https://example.com/b\n- https://example.com/c\n" in rendered
+    assert "https://example.com/d" not in rendered
+    assert (
+        rendered.index("**Evidence:**")
+        < rendered.index("**Sources:**")
+        < rendered.index("**Research next:**")
+    )
+
+
+def test_no_sources_line_when_no_evidence_urls():
+    rendered = render.render_discovery(
+        _report(topics=[_topic(1, "OpenAI Agent SDK", evidence_urls=[])])
+    )
+    assert "**Sources:**" not in rendered
+
+
+def test_sources_skip_blank_and_whitespace_urls():
+    report = _report(topics=[_topic(
+        1, "OpenAI Agent SDK",
+        evidence_urls=["", "  ", "https://example.com/a b", " https://example.com/ok "],
+    )])
+    rendered = render.render_discovery(report)
+    assert "**Sources:**\n- https://example.com/ok\n" in rendered
+    assert "example.com/a b" not in rendered
