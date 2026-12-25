@@ -4988,6 +4988,7 @@ def _quality_research_results(report, diag, yt_fetch_stats):
         "youtube_transcript_fetch_attempts": yt_fetch_stats["attempts"],
         "youtube_transcript_fetch_failures": yt_fetch_stats["failures"],
         "youtube_transcript_target": yt_fetch_stats.get("target", 0),
+        "youtube_transcript_skipped": yt_fetch_stats.get("skipped", 0),
         "youtube_bot_checked": yt_fetch_stats.get("blocked", 0),
         "youtube_sc_rescued": yt_fetch_stats.get("sc_rescued", 0),
         "instagram_items_count": len(instagram_items),

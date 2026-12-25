@@ -156,6 +156,14 @@ def _is_youtube_degraded(research_results: dict, threshold: float) -> bool:
     fetch_failures = int(research_results.get("youtube_transcript_fetch_failures") or 0)
     if fetch_attempts > 0 and fetch_failures == 0:
         return False
+    # Only an explicit skip counts. A recorded target of 0 with no attempts
+    # is also what ScrapeCreators search and backfill leave behind when they
+    # fetch and fail without writing those counters.
+    if (
+        int(research_results.get("youtube_transcript_skipped") or 0) > 0
+        and fetch_attempts <= 0
+    ):
+        return False
     eligible = videos - captions_disabled
     if eligible <= 0:
         return False
