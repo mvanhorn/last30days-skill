@@ -1332,16 +1332,23 @@ def read_reddit_session_cookie(
         return None, "error"
     if os.name == "nt" and name != "firefox":
         return None, "unsupported-encryption"
+    value = None
+    fallback_status = "not-logged-in"
     try:
         from . import cookie_extract
         cookies = cookie_extract.extract_cookies(name, REDDIT_COOKIE_DOMAIN, list(REDDIT_COOKIE_NAMES))
+        value = (cookies or {}).get("reddit_session")
     except PermissionError:
         return None, "permission-denied"
     except Exception:
-        return None, "error"
-    value = (cookies or {}).get("reddit_session")
+        fallback_status = "error"
     if not value:
-        return None, "not-logged-in"
+        from . import chrome_cdp
+        cdp_cfg = dict(config)
+        cdp_cfg[REDDIT_FROM_BROWSER_VAR] = name
+        value = chrome_cdp.read_reddit_cookie(cdp_cfg)
+    if not value:
+        return None, fallback_status
     from . import http as _http
     _http.add_fixture_redactions([value])
     return value, "ok"
