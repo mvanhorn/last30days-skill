@@ -156,6 +156,13 @@ def _is_youtube_degraded(research_results: dict, threshold: float) -> bool:
     fetch_failures = int(research_results.get("youtube_transcript_fetch_failures") or 0)
     if fetch_attempts > 0 and fetch_failures == 0:
         return False
+    # quick depth records target 0 and does not fetch. That is a skip, not a failure.
+    if (
+        "youtube_transcript_target" in research_results
+        and int(research_results.get("youtube_transcript_target") or 0) <= 0
+        and fetch_attempts <= 0
+    ):
+        return False
     eligible = videos - captions_disabled
     if eligible <= 0:
         return False

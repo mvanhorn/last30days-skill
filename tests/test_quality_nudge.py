@@ -1254,6 +1254,22 @@ class TestYouTubeTranscriptTargetAndBotCheck:
         )
         assert "youtube" in q["core_degraded"]
 
+    def test_quick_target_zero_is_not_degraded(self):
+        q = _compute(
+            ytdlp_installed=True,
+            result_overrides={
+                "youtube_videos_count": 1,
+                "youtube_transcripts_count": 0,
+                "youtube_transcript_target": 0,
+                "youtube_transcript_fetch_attempts": 0,
+                "youtube_transcript_fetch_failures": 0,
+            },
+        )
+        assert "youtube" not in q["core_degraded"]
+        text = q["nudge_text"] or ""
+        assert "Degraded: YouTube" not in text
+        assert "stale yt-dlp" not in text
+
     def test_bot_check_with_rescues_names_the_cause_without_upgrade_advice(self):
         q = _compute(
             config_overrides={"SCRAPECREATORS_API_KEY": "sc-dummy"},
