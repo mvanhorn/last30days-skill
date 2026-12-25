@@ -556,3 +556,57 @@ def test_sc_transcript_keeps_its_own_deadline_outside_a_run():
     kwargs = paid_get.call_args.kwargs
     assert "cancel" not in kwargs
     assert kwargs["deadline_monotonic"] > 0
+
+
+def test_empty_free_results_failed_fallback_still_degrades_youtube():
+    """Free search can return nothing while ScrapeCreators returns videos
+    whose transcripts fail. Neither that pass nor backfill records a target
+    or fetch attempts, and the quality result still includes a zero target.
+    That shape is a real miss, not a quick-depth skip.
+    """
+    from types import SimpleNamespace
+
+    import last30days
+    from lib import quality_nudge
+
+    youtube_yt.reset_transcript_fetch_stats()
+    paid = {"video_id": "paid1", "title": "Paid", "transcript_snippet": ""}
+    with (
+        mock.patch.object(pipeline, "which", return_value="/usr/bin/yt-dlp"),
+        mock.patch.object(youtube_yt, "search_and_transcribe", return_value={"items": []}),
+        mock.patch.object(youtube_yt, "search_youtube_sc", return_value={"items": [dict(paid)]}),
+        mock.patch.object(pipeline.env, "is_youtube_comments_available", return_value=False),
+    ):
+        items, _artifact = _youtube_stream({"SCRAPECREATORS_API_KEY": "dummy-key"})
+    assert [item["video_id"] for item in items] == ["paid1"]
+    assert not str(items[0].get("transcript_snippet") or "").strip()
+
+    source_item = SimpleNamespace(metadata={}, item_id="paid1")
+    with (
+        mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True),
+        mock.patch.object(
+            youtube_yt, "fetch_transcripts_parallel", return_value={"paid1": None},
+        ),
+    ):
+        youtube_yt.backfill_transcripts(
+            [source_item], topic="Vuori", depth="default", token="dummy-key",
+        )
+    assert not source_item.metadata.get("transcript_snippet")
+
+    stats = youtube_yt.get_transcript_fetch_stats()
+    assert stats["attempts"] == 0
+    assert stats["target"] == 0
+    assert stats["skipped"] == 0
+    report = mock.Mock()
+    report.items_by_source = {"youtube": [source_item]}
+    report.source_status = {}
+    report.errors_by_source = {}
+    results = last30days._quality_research_results(report, {}, stats)
+    assert results["youtube_transcript_target"] == 0
+    assert results["youtube_videos_count"] == 1
+    assert results["youtube_transcripts_count"] == 0
+    with mock.patch.object(quality_nudge, "_has_ytdlp", return_value=True):
+        quality = quality_nudge.compute_quality_score(
+            {"SCRAPECREATORS_API_KEY": "dummy-key"}, results,
+        )
+    assert "youtube" in quality["core_degraded"]

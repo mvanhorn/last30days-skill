@@ -60,6 +60,7 @@ TRANSCRIPT_LIMITS = {
 
 _TRANSCRIPT_FETCH_STATS = {
     "attempts": 0, "failures": 0, "target": 0, "blocked": 0, "sc_rescued": 0,
+    "skipped": 0,
 }
 _TRANSCRIPT_FETCH_STATS_LOCK = threading.Lock()
 
@@ -73,6 +74,8 @@ def get_transcript_fetch_stats() -> Dict[str, int]:
         target: Sum of each search's transcript target count.
         blocked: Searches where yt-dlp hit a YouTube bot check or rate limit.
         sc_rescued: Transcripts recovered via the ScrapeCreators fallback.
+        skipped: Searches that returned videos and chose not to fetch
+            transcripts. Untouched counters are not a skip.
     """
     with _TRANSCRIPT_FETCH_STATS_LOCK:
         return dict(_TRANSCRIPT_FETCH_STATS)
@@ -2099,6 +2102,7 @@ def _search_and_transcribe(
         )
     else:
         _log(f"Transcript limit is 0 for depth={depth}, skipping transcript fetch")
+        _add_transcript_fetch_stats(skipped=1)
 
     core_topic = _extract_core_subject(topic)
     for item in items:
@@ -2531,6 +2535,8 @@ def search_youtube_sc(
         for item in items:
             item["transcript_snippet"] = ""
             item["transcript_highlights"] = []
+        if items and transcript_limit <= 0:
+            _add_transcript_fetch_stats(skipped=1)
 
     _log(f"SC YouTube: {len(items)} videos returned")
     return {"items": items}

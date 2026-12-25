@@ -156,10 +156,11 @@ def _is_youtube_degraded(research_results: dict, threshold: float) -> bool:
     fetch_failures = int(research_results.get("youtube_transcript_fetch_failures") or 0)
     if fetch_attempts > 0 and fetch_failures == 0:
         return False
-    # quick depth records target 0 and does not fetch. That is a skip, not a failure.
+    # Only an explicit skip counts. A recorded target of 0 with no attempts
+    # is also what ScrapeCreators search and backfill leave behind when they
+    # fetch and fail without writing those counters.
     if (
-        "youtube_transcript_target" in research_results
-        and int(research_results.get("youtube_transcript_target") or 0) <= 0
+        int(research_results.get("youtube_transcript_skipped") or 0) > 0
         and fetch_attempts <= 0
     ):
         return False

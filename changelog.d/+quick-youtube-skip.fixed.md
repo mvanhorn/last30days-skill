@@ -1,1 +1,1 @@
-Quick research no longer calls YouTube degraded when that depth skips transcript fetches. A real transcript miss still warns.
+Quick research records an explicit transcript skip, so that depth is not called YouTube-degraded. A fallback that never records its counters still warns.
