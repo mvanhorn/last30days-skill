@@ -432,6 +432,34 @@ def test_run_topic_failure(mock_subprocess, temp_db):
     assert result["status"] == "failed"
     assert "Error message" in result["error"]
 
+
+def test_run_topic_failure_keeps_the_end_of_stderr(temp_db, monkeypatch):
+    """The child prints its banner and planner notice first; the cause comes last."""
+    topic = store.add_topic("Test Topic")
+    stderr = (
+        "/last30days · researching: Test Topic\n"
+        + "[Planner] No --plan passed. " + "x" * 500 + "\n"
+        + "Traceback (most recent call last):\n"
+        + "RuntimeError: synthetic child crash\n"
+    )
+    monkeypatch.setattr(
+        watchlist.subprocess, "run",
+        Mock(return_value=subprocess.CompletedProcess([], 1, "", stderr)),
+    )
+
+    result = watchlist._run_topic(topic)
+
+    assert result["status"] == "failed"
+    assert "RuntimeError: synthetic child crash" in result["error"]
+    conn = store._connect()
+    try:
+        (stored,) = conn.execute(
+            "SELECT error_message FROM research_runs WHERE topic_id = ?", (topic["id"],)
+        ).fetchone()
+    finally:
+        conn.close()
+    assert "RuntimeError: synthetic child crash" in stored
+
 @patch('watchlist.subprocess.run')
 
 
