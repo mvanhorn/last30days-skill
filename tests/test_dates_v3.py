@@ -54,5 +54,11 @@ class DatesV3Tests(unittest.TestCase):
         self.assertEqual(100, dates.recency_score(future))
         self.assertEqual(0, dates.recency_score(None))
 
+
+def test_days_ago_uses_the_utc_day_across_leap_day():
+    for stamp in ("2024-02-29T23:30:00Z", "2024-03-01T01:30:00+02:00"):
+        assert dates.days_ago(stamp, reference_date="2024-03-01") == 1
+
+
 if __name__ == "__main__":
     unittest.main()
