@@ -465,6 +465,7 @@ class TestSearchPodcastsEndToEnd:
         assert "--" in called_cmd
         assert youtube_yt.get_transcript_fetch_stats() == {
             "attempts": 0, "failures": 0, "target": 0, "blocked": 0, "sc_rescued": 0,
+            "skipped": 0,
         }
 
     def test_unspaced_cjk_title_matches_topic(self):
