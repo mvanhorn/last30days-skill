@@ -54,5 +54,14 @@ class DatesV3Tests(unittest.TestCase):
         self.assertEqual(100, dates.recency_score(future))
         self.assertEqual(0, dates.recency_score(None))
 
+
+def test_date_range_can_start_on_the_first_calendar_day():
+    try:
+        window = dates.get_date_range(1, "0001-01-02")
+    except ValueError:
+        window = None
+    assert window == ("0001-01-01", "0001-01-02")
+
+
 if __name__ == "__main__":
     unittest.main()
