@@ -1,0 +1,1 @@
+Support Microsoft Edge CDP endpoints (`Edg/<version>`) for consented live X cookie discovery, and add a consented CDP fallback for `reddit_session` when on-disk cookie extraction misses a stale or undecryptable Linux store.

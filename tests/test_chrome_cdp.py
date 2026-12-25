@@ -396,3 +396,77 @@ def test_read_x_cookies_no_reachable_endpoint_returns_none():
         assert chrome_cdp.read_x_cookies(config) is None
     request.assert_called_once()
     assert request.call_args.args[0] == "http://127.0.0.1:18800/json/version"
+
+
+def test_read_x_cookies_accepts_edge_endpoint():
+    cookies = [
+        {"name": "auth_token", "value": "test-auth-token", "domain": ".x.com"},
+        {"name": "ct0", "value": "test-ct0", "domain": ".x.com"},
+    ]
+    with _FakeCDPServer(cookies, browser="Edg/157.0.4341.60") as server:
+        config = {
+            "BROWSER_CDP_URL": f"http://127.0.0.1:{server.port}",
+            "BROWSER_CONSENT": "true",
+            "FROM_BROWSER": "edge",
+        }
+        result = chrome_cdp.read_x_cookies(config)
+    assert result == {"auth_token": "test-auth-token", "ct0": "test-ct0"}
+
+
+def test_reddit_cookie_from_cookies_filters_host_and_prefers_root_unpartitioned():
+    cookies = [
+        {"name": "reddit_session", "value": "bad-host", "domain": "notreddit.com", "path": "/"},
+        {"name": "reddit_session", "value": "www-val", "domain": "www.reddit.com", "path": "/"},
+        {"name": "reddit_session", "value": "part-val", "domain": ".reddit.com", "path": "/",
+         "partitionKey": "https://other.example"},
+        {"name": "reddit_session", "value": "subpath-val", "domain": ".reddit.com", "path": "/r"},
+        {"name": "reddit_session", "value": "test-reddit-session", "domain": ".reddit.com", "path": "/"},
+    ]
+    assert chrome_cdp._reddit_cookie_from_cookies(cookies) == "test-reddit-session"
+
+
+def test_read_reddit_cookie_via_fake_edge_cdp_ignores_x_refusal():
+    cookies = [
+        {"name": "reddit_session", "value": "test-reddit-session", "domain": ".reddit.com", "path": "/"},
+    ]
+    with _FakeCDPServer(cookies, browser="Edg/157.0.4341.60") as server:
+        config = {
+            "BROWSER_CDP_URL": f"http://127.0.0.1:{server.port}",
+            "BROWSER_CONSENT": "false",
+            "REDDIT_BROWSER_CONSENT": "true",
+            "REDDIT_FROM_BROWSER": "edge",
+        }
+        assert chrome_cdp.read_reddit_cookie(config) == "test-reddit-session"
+
+
+@pytest.mark.parametrize("config", [
+    None,
+    {},
+    {"REDDIT_FROM_BROWSER": "edge"},
+    {"REDDIT_BROWSER_CONSENT": "false", "REDDIT_FROM_BROWSER": "edge"},
+    {"REDDIT_BROWSER_CONSENT": "true", "REDDIT_FROM_BROWSER": "firefox"},
+    {"REDDIT_BROWSER_CONSENT": "true", "REDDIT_FROM_BROWSER": "edge", "FROM_BROWSER": "off"},
+    {"REDDIT_BROWSER_CONSENT": "true", "REDDIT_FROM_BROWSER": "edge", "_BROWSER_COOKIE_MODE": "plan_only"},
+])
+def test_read_reddit_cookie_missing_consent_skips_cdp(config):
+    with mock.patch.object(chrome_cdp, "candidate_endpoints") as endpoints:
+        assert chrome_cdp.read_reddit_cookie(config) is None
+    endpoints.assert_not_called()
+
+
+def test_env_read_reddit_session_cookie_falls_back_to_edge_cdp():
+    from lib import env
+
+    cookies = [
+        {"name": "reddit_session", "value": "test-reddit-session", "domain": ".reddit.com", "path": "/"},
+    ]
+    with _FakeCDPServer(cookies, browser="Edg/157.0.4341.60") as server:
+        config = {
+            "BROWSER_CDP_URL": f"http://127.0.0.1:{server.port}",
+            "REDDIT_BROWSER_CONSENT": "true",
+            "REDDIT_FROM_BROWSER": "edge",
+            "_BROWSER_COOKIE_MODE": "read",
+        }
+        with mock.patch("lib.cookie_extract.extract_cookies", return_value={}):
+            value, status = env.read_reddit_session_cookie(config)
+    assert (value, status) == ("test-reddit-session", "ok")
