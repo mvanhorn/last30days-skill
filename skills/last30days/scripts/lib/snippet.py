@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from . import relevance, schema
+from . import cjk, relevance, schema
 
 
 QUOTE_LIMIT = 400
@@ -33,20 +33,20 @@ def cut_quote(text: str, limit: int = QUOTE_LIMIT) -> str:
 
 
 def _truncate_words(text: str, max_words: int) -> str:
-    words = text.split()
+    words, separator = cjk.split_words(text)
     if len(words) <= max_words:
         return text.strip()
-    return " ".join(words[:max_words]).strip() + "..."
+    return separator.join(words[:max_words]).strip() + "..."
 
 
-def _windows(words: list[str], size: int, overlap: int) -> list[str]:
+def _windows(words: list[str], size: int, overlap: int, separator: str = " ") -> list[str]:
     if not words:
         return []
     if len(words) <= size:
-        return [" ".join(words)]
+        return [separator.join(words).strip()]
     step = max(1, size - overlap)
     return [
-        " ".join(words[start:start + size])
+        separator.join(words[start:start + size]).strip()
         for start in range(0, len(words), step)
     ]
 
@@ -65,8 +65,8 @@ def extract_best_snippet(
     if not body:
         return _truncate_words(item.title, max_words)
 
-    words = body.split()
-    candidates = _windows(words, size=min(max_words, 110), overlap=30)
+    words, separator = cjk.split_words(body)
+    candidates = _windows(words, size=min(max_words, 110), overlap=30, separator=separator)
     if not candidates:
         return _truncate_words(body, max_words)
 
