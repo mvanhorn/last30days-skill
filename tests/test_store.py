@@ -1084,8 +1084,8 @@ def test_get_new_findings_filters_by_date(temp_db, sample_report):
 # === Tests for the discovery topic queue (migration 3, U6) ===
 
 
-def test_init_db_reaches_migration_6_with_discovery_topics_table(temp_db):
-    """A fresh database lands on migration 6 with the queue table present."""
+def test_init_db_reaches_migration_7_with_discovery_topics_table(temp_db):
+    """A fresh database lands on migration 7 with the queue table present."""
     conn = sqlite3.connect(str(temp_db))
     version = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
     table = conn.execute(
@@ -1096,7 +1096,7 @@ def test_init_db_reaches_migration_6_with_discovery_topics_table(temp_db):
     }
     conn.close()
 
-    assert version == 6
+    assert version == 7
     assert table is not None
     assert {
         "id", "name", "normalized_name", "entity_key", "domain",
@@ -1105,7 +1105,7 @@ def test_init_db_reaches_migration_6_with_discovery_topics_table(temp_db):
     } <= columns
 
 
-def test_migration_2_db_upgrades_to_6_without_data_loss(tmp_path, monkeypatch):
+def test_migration_2_db_upgrades_to_7_without_data_loss(tmp_path, monkeypatch):
     """A database built at migration 2 gains the queue table without losing rows."""
     db_path = tmp_path / "research.db"
     monkeypatch.setattr(store, "_db_override", db_path)
@@ -1140,7 +1140,7 @@ def test_migration_2_db_upgrades_to_6_without_data_loss(tmp_path, monkeypatch):
     store.init_db()
 
     conn = sqlite3.connect(str(db_path))
-    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 6
+    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 7
     assert conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='discovery_topics'"
     ).fetchone() is not None
@@ -1399,9 +1399,16 @@ def test_record_discovery_surfacing_same_run_ref_is_idempotent_concurrently(temp
             self._conn = conn
 
         def execute(self, sql, params=()):
-            if sql.strip().startswith("INSERT INTO discovery_topics"):
+            if sql.strip() == "BEGIN IMMEDIATE":
                 barrier.wait(timeout=5)
             return self._conn.execute(sql, params)
+
+        def __enter__(self):
+            self._conn.__enter__()
+            return self
+
+        def __exit__(self, *exc):
+            return self._conn.__exit__(*exc)
 
         def __getattr__(self, name):
             return getattr(self._conn, name)
@@ -1454,6 +1461,61 @@ def test_record_discovery_surfacing_guard_is_per_run_not_global(temp_db):
     assert row["surface_count"] == 2
     assert row["last_surfaced"] == "2026-07-20"
     assert row["last_run_ref"] == "run-2"
+
+
+def test_discovery_run_replays_fuzzy_prior_after_another_run(temp_db):
+    store.record_discovery_surfacing(
+        "Gemma 4 chat templates", domain="AI", run_ref="seed", as_of="2026-07-13",
+    )
+    store.mark_discovery_covered("Gemma 4 chat templates", as_of="2026-07-14")
+    names = ["Gemma 4 template fixes", "Gemma 4 enterprise"]
+    first = store.record_discovery_run(names, domain="AI", run_ref="A", as_of="2026-07-20")
+    assert all(prior["surface_count"] == 1 and prior["status"] == "covered" for prior in first)
+    second = store.record_discovery_run(names, domain="ML", run_ref="B", as_of="2026-07-21")
+    assert all(prior["surface_count"] == 1 for prior in second)
+    assert store.record_discovery_run(names, domain="AI", run_ref="A", as_of="2026-07-20") == first
+    for name in names:
+        row = store.match_discovery_topic(name)
+        assert row["surface_count"] == 2
+        assert row["last_run_ref"] == "B"
+        assert row["covered_at"] == "2026-07-14"
+
+
+def test_discovery_run_receipts_roll_back_with_queue_rows(temp_db, monkeypatch):
+    original = store._record_discovery_surfacing
+    def fail_second(conn, name, *args):
+        if name == "Second":
+            raise sqlite3.OperationalError("interrupted before second topic")
+        return original(conn, name, *args)
+
+    names = ["First", "Second"]
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_record_discovery_surfacing", fail_second)
+        with pytest.raises(sqlite3.OperationalError, match="interrupted"):
+            store.record_discovery_run(names, domain="AI", run_ref="A", as_of="2026-07-20")
+    assert store.list_discovery_queue() == []
+    conn = store._connect()
+    try:
+        assert conn.execute("SELECT count(*) FROM discovery_run_receipts").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+    assert store.record_discovery_run(names, domain="AI", run_ref="A", as_of="2026-07-20") == [None, None]
+    assert [row["surface_count"] for row in store.list_discovery_queue()] == [1, 1]
+
+
+def test_record_discovery_surfacing_nonconsecutive_retry_is_idempotent(temp_db):
+    store.record_discovery_surfacing(
+        "Gemma 4 chat templates", domain="AI", run_ref="A", as_of="2026-07-13",
+    )
+    second = store.record_discovery_surfacing(
+        "Gemma 4 chat templates", domain="ML", run_ref="B", as_of="2026-07-20",
+    )
+    retried = store.record_discovery_surfacing(
+        "Gemma 4 chat templates", domain="AI", run_ref="A", as_of="2026-07-13",
+    )
+    assert retried == second
+    assert retried["surface_count"] == 2
 
 
 def test_record_discovery_surfacing_same_run_ref_never_touches_covered(temp_db):

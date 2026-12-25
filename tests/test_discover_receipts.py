@@ -47,7 +47,7 @@ def test_sweep_warning_survives_saved_protocol_round_trip(tmp_path, monkeypatch,
 
     assert cli._run_discover_protocol_leg(_args(tmp_path, "--nominate-only"), config) == 0
     capsys.readouterr()
-    bundle_path = tmp_path / discovery_handoff.NOMINATIONS_BUNDLE_FILENAME
+    bundle_path = discovery_handoff.read_nominations_bundle(save_dir=tmp_path).path
     payload = json.loads(bundle_path.read_text(encoding="utf-8"))
     assert payload["nominations"]
     assert payload["warnings"] == [warning]
@@ -71,7 +71,7 @@ def test_sweep_warning_survives_saved_protocol_round_trip(tmp_path, monkeypatch,
     if discard:
         assert "Nothing solid this window." in resumed.out
         assert resumed.out.count(warning) == len(expected)
-        assert not (tmp_path / discovery_handoff.PENDING_REPORT_FILENAME).exists()
+        assert not list(tmp_path.glob("discover-pending*.json"))
         return
     assert len(calls) > 1
     pending = discovery_handoff.read_pending_report(save_dir=tmp_path)
