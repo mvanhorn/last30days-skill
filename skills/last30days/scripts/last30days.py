@@ -917,6 +917,14 @@ def build_parser() -> argparse.ArgumentParser:
             "ships the brief without angle lines)"
         ),
     )
+    parser.add_argument(
+        "--bundle-id",
+        metavar="ID",
+        help=(
+            "Select a discovery pending report for --discover --finalize "
+            "without --angles when multiple discovery runs share a state directory"
+        ),
+    )
     parser.add_argument("--debug", action="store_true", help="Enable HTTP debug logging")
     parser.add_argument("--mock", action="store_true", help="Use mock retrieval fixtures")
     parser.add_argument(
@@ -2482,29 +2490,6 @@ def _save_discovery_output(
     raise RuntimeError("Could not find a unique discovery output filename")
 
 
-def _pre_run_prior_state(
-    prior: dict[str, object] | None, run_ref: str
-) -> dict[str, object] | None:
-    """Reconstruct the queue state a topic had BEFORE this run identity
-    recorded it.
-
-    A row whose last_run_ref equals THIS run's run_ref was stamped by this
-    very run's own earlier attempt (a finalize retry), so its surface_count
-    already includes this run's surfacing: subtract it and keep the prior's
-    covered state (covered_at intact) so the retry renders exactly like the
-    first attempt did. Only when nothing remains after the subtraction AND
-    the row was never covered is the topic genuinely first-ever (no prior).
-    """
-    if not prior or prior.get("last_run_ref") != run_ref:
-        return prior
-    previously = max(0, int(prior["surface_count"]) - 1)
-    if previously == 0 and prior["status"] != "covered":
-        return None
-    adjusted = dict(prior)
-    adjusted["surface_count"] = previously
-    return adjusted
-
-
 def _annotate_and_record_discovery_queue(
     report: schema.DiscoveryReport,
     args: argparse.Namespace,
@@ -2523,9 +2508,9 @@ def _annotate_and_record_discovery_queue(
 
     ``run_ref`` overrides the run identity: the finalize leg passes the
     pending report's leg-2 run_ref through so a finalize retry records (and
-    annotates) as the SAME run - store.record_discovery_surfacing skips the
-    double-count, and rows this very run identity stamped are not "prior"
-    state, so retries render identically instead of claiming a resurfacing.
+    annotates) as the SAME run. The store atomically records the pre-run
+    snapshots with each surfacing, so retries neither double-count nor
+    inherit annotations from later runs.
     """
     queue_setting = str(config.get("LAST30DAYS_DISCOVERY_QUEUE") or "").strip().lower()
     if queue_setting == "off" or not report.topics:
@@ -2539,24 +2524,10 @@ def _annotate_and_record_discovery_queue(
     as_of = (report.generated_at or "")[:10] or report.range_to
     annotated: list[schema.DiscoveryTopic] = []
     with store.scoped_db(_scoped_store_db(args)):
-        store.init_db()
-        priors = [
-            _pre_run_prior_state(prior, run_ref)
-            for prior in (
-                store.match_discovery_topic(topic.name) for topic in report.topics
-            )
-        ]
-        for topic, prior in zip(report.topics, priors):
-            inherit_covered_at = None
-            if prior and prior["status"] == "covered":
-                inherit_covered_at = prior["covered_at"] or prior["last_surfaced"]
-            store.record_discovery_surfacing(
-                topic.name,
-                domain=report.domain,
-                run_ref=run_ref,
-                as_of=as_of,
-                inherit_covered_at=inherit_covered_at,
-            )
+        priors = store.record_discovery_run(
+            [topic.name for topic in report.topics],
+            domain=report.domain, run_ref=run_ref, as_of=as_of,
+        )
     for topic, prior in zip(report.topics, priors):
         if prior:
             topic = dataclasses.replace(
@@ -2858,8 +2829,8 @@ def _run_discover_nominate(args: argparse.Namespace, config: dict[str, object]) 
     this leg - the host judges from the bundle and leg 2 (--judgments)
     resumes from it. A zero-nomination sweep short-circuits to the existing
     nothing-solid brief with NO bundle written: there is nothing to judge.
-    Writing a fresh bundle starts a NEW protocol round, so any pending
-    report left by a prior round is deleted alongside it.
+    A fresh bundle starts a new round without altering other runs'
+    nominations or pending reports.
     """
     domain = _discover_domain(args)
     boundary = _resolve_discovery_source_boundary(args, config)
@@ -2911,9 +2882,6 @@ def _run_discover_nominate(args: argparse.Namespace, config: dict[str, object]) 
         save_dir=getattr(args, "save_dir", None),
         config_dir=env.CONFIG_DIR,
     )
-    state_dir = _discover_handoff_state_dir(args)
-    if state_dir is not None:
-        discovery_handoff.pending_report_path(state_dir).unlink(missing_ok=True)
     print(discovery_handoff.build_host_digest(bundle))
     print(
         "\nJudgments JSON (leg 2): "
@@ -2934,14 +2902,18 @@ def _run_discover_resume(args: argparse.Namespace, config: dict[str, object]) ->
     bundle whose mock provenance disagrees with this run's --mock flag, an
     unwritable pending-report path) raise HandoffContractError and map to
     exit 2 in _run_discover_protocol_leg. Zero floor survivors renders the
-    nothing-solid brief right here (clearing any stale prior-round pending
-    file): no pending file, no leg 3. No queue writes and no artifact saves
+    nothing-solid brief right here (clearing any prior pending file for
+    this bundle only): no pending file, no leg 3. No queue writes and no artifact saves
     happen on this leg - the topic queue and the rendered brief belong to
     leg 3.
     """
     save_dir = getattr(args, "save_dir", None)
+    # Load once: stdin cannot be read a second time, and a host file may
+    # change between reads. Select the run using the exact payload we apply.
+    host_payload = discovery_handoff.load_host_file(args.judgments, "judgments")
+    bundle_id = discovery_handoff.validate_bundle_id(host_payload.get("bundle_id"))
     bundle = discovery_handoff.read_nominations_bundle(
-        save_dir=save_dir, config_dir=env.CONFIG_DIR,
+        bundle_id=bundle_id, save_dir=save_dir, config_dir=env.CONFIG_DIR,
     )
     _require_discover_mock_parity(
         bundle.mock, args.mock,
@@ -2949,6 +2921,7 @@ def _run_discover_resume(args: argparse.Namespace, config: dict[str, object]) ->
     )
     judgments = discovery_handoff.read_judgments(
         args.judgments, bundle, save_dir=save_dir, config_dir=env.CONFIG_DIR,
+        payload=host_payload,
     )
     result = pipeline.run_discover_resume(
         bundle, judgments, config=config, mock=args.mock,
@@ -2958,7 +2931,7 @@ def _run_discover_resume(args: argparse.Namespace, config: dict[str, object]) ->
     if not report.topics:
         state_dir = _discover_handoff_state_dir(args)
         if state_dir is not None:
-            discovery_handoff.pending_report_path(state_dir).unlink(missing_ok=True)
+            discovery_handoff.clear_pending_report(state_dir, bundle.bundle_id)
         print(render.render_discovery(report))
         return _discovery_strict_exit_code(report.source_status, config)
 
@@ -2968,24 +2941,18 @@ def _run_discover_resume(args: argparse.Namespace, config: dict[str, object]) ->
             "No handoff location available to write the pending report: "
             "pass --save-dir or configure ~/.config/last30days/."
         )
-    pending_path = discovery_handoff.pending_report_path(state_dir)
     payload = {
         "kind": schema.DISCOVERY_PENDING_KIND,
         "schema_version": schema.DISCOVERY_PENDING_SCHEMA_VERSION,
         "bundle_id": bundle.bundle_id,
         "generated_at": report.generated_at,
-        "run_ref": f"discover:{report.domain or 'trending'}:{report.generated_at}",
+        # Concurrent runs of the same domain have distinct queue identities.
+        "run_ref": f"discover:{report.domain or 'trending'}:{bundle.bundle_id}:{report.generated_at}",
         "mock": bool(args.mock),
         "report": schema.to_dict(report),
         "angle_inputs": result.angle_inputs,
     }
-    try:
-        state_dir.mkdir(parents=True, exist_ok=True)
-        pending_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    except OSError as exc:
-        raise discovery_handoff.HandoffContractError(
-            f"Could not write pending discovery report {pending_path}: {exc}"
-        ) from exc
+    pending_path = discovery_handoff.write_pending_report(state_dir, payload)
 
     print(
         f"Judged discovery resume: {len(report.topics)} topic"
@@ -3001,7 +2968,8 @@ def _run_discover_resume(args: argparse.Namespace, config: dict[str, object]) ->
         '[{"id": "n1", "podcast": "<one-sentence hook>", '
         '"x_article": "<one-sentence hook>"}, ...]} - one row per topic id '
         "above.\n"
-        "Then finalize with: --discover --finalize --angles - (stdin) or supply a path."
+        "Then finalize with: --discover --finalize --angles - (stdin) or supply a path. "
+        f"Without angles, use --discover --finalize --bundle-id {bundle.bundle_id}."
     )
     return _discovery_strict_exit_code(report.source_status, config)
 
@@ -3024,8 +2992,15 @@ def _run_discover_finalize(args: argparse.Namespace, config: dict[str, object]) 
     import dataclasses
 
     save_dir = getattr(args, "save_dir", None)
+    host_payload = None
+    bundle_id = getattr(args, "bundle_id", None)
+    if args.angles is not None:
+        host_payload = discovery_handoff.load_host_file(args.angles, "angles")
+        bundle_id = discovery_handoff.validate_bundle_id(host_payload.get("bundle_id"))
+    elif bundle_id is not None:
+        bundle_id = discovery_handoff.validate_bundle_id(bundle_id)
     pending = discovery_handoff.read_pending_report(
-        save_dir=save_dir, config_dir=env.CONFIG_DIR,
+        bundle_id=bundle_id, save_dir=save_dir, config_dir=env.CONFIG_DIR,
     )
     _require_discover_mock_parity(
         pending.mock, args.mock,
@@ -3033,6 +3008,7 @@ def _run_discover_finalize(args: argparse.Namespace, config: dict[str, object]) 
     )
     angles = discovery_handoff.read_angles(
         args.angles, pending, save_dir=save_dir, config_dir=env.CONFIG_DIR,
+        payload=host_payload,
     )
     try:
         report = schema.discovery_report_from_dict(pending.report)
@@ -4315,6 +4291,7 @@ def _has_invalid_cli_combination(args: argparse.Namespace, topic: str) -> bool:
             or (args.nominate_only and (args.judgments is not None or args.finalize))
             or (args.judgments is not None and args.finalize)
             or (args.angles is not None and not args.finalize)
+            or (args.bundle_id is not None and (not args.finalize or args.angles is not None))
         )
     if (
         args.discover_shallow
@@ -4322,6 +4299,7 @@ def _has_invalid_cli_combination(args: argparse.Namespace, topic: str) -> bool:
         or args.judgments is not None
         or args.finalize
         or args.angles is not None
+        or args.bundle_id is not None
     ):
         return True
     if args.drill:
@@ -5542,6 +5520,12 @@ def _main(
                 "runs; add --finalize or drop the flag.\n"
             )
             return 2
+        if args.bundle_id is not None and (not args.finalize or args.angles is not None):
+            sys.stderr.write(
+                "[last30days] --bundle-id only applies to --discover --finalize "
+                "without --angles (which supplies its own bundle_id).\n"
+            )
+            return 2
         protocol_leg = (
             args.nominate_only or args.judgments is not None or args.finalize
         )
@@ -5578,6 +5562,11 @@ def _main(
                     "add --discover [domain] or drop the flag.\n"
                 )
                 return 2
+        if args.bundle_id is not None:
+            sys.stderr.write(
+                "[last30days] --bundle-id only applies to --discover --finalize runs.\n"
+            )
+            return 2
         if args.angles is not None:
             sys.stderr.write(
                 "[last30days] --angles only applies to --discover --finalize runs; "

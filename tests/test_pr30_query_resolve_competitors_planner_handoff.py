@@ -552,8 +552,7 @@ def test_high093_non_utf8_files_raise_handoff_contract_error(tmp_path: Path):
 
 @pytest.mark.parametrize("bad_context", ["bad", ["list"], 123, True])
 def test_high093_bundle_non_dict_context_raises_contract_error(tmp_path: Path, bad_context):
-    _sample_bundle(tmp_path)
-    path = tmp_path / handoff.NOMINATIONS_BUNDLE_FILENAME
+    path = _sample_bundle(tmp_path).path
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["context"] = bad_context
     path.write_text(json.dumps(payload), encoding="utf-8")
@@ -566,8 +565,7 @@ def test_high093_bundle_non_dict_context_raises_contract_error(tmp_path: Path, b
     [0, -5, 1.5, 30.0, 99999, 10**400, True, False, "bad", "30", float("inf"), float("nan")],
 )
 def test_high093_bundle_invalid_lookback_days_raises_contract_error(tmp_path: Path, bad_lookback):
-    _sample_bundle(tmp_path)
-    path = tmp_path / handoff.NOMINATIONS_BUNDLE_FILENAME
+    path = _sample_bundle(tmp_path).path
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["context"]["lookback_days"] = bad_lookback
     path.write_text(json.dumps(payload), encoding="utf-8")
@@ -595,8 +593,7 @@ def test_high093_huge_json_int_literal_raises_contract_error(tmp_path: Path):
 
 @pytest.mark.parametrize("bad_mock", ["false", "true", 1, 0, []])
 def test_high093_non_bool_mock_rejected_in_bundle_and_pending(tmp_path: Path, bad_mock):
-    _sample_bundle(tmp_path)
-    bundle_path = tmp_path / handoff.NOMINATIONS_BUNDLE_FILENAME
+    bundle_path = _sample_bundle(tmp_path).path
     payload = json.loads(bundle_path.read_text(encoding="utf-8"))
     payload["mock"] = bad_mock
     bundle_path.write_text(json.dumps(payload), encoding="utf-8")
@@ -620,8 +617,7 @@ def test_high093_non_bool_mock_rejected_in_bundle_and_pending(tmp_path: Path, ba
 
 
 def test_high093_bundle_duplicate_nomination_ids_rejected(tmp_path: Path):
-    _sample_bundle(tmp_path)
-    path = tmp_path / handoff.NOMINATIONS_BUNDLE_FILENAME
+    path = _sample_bundle(tmp_path).path
     payload = json.loads(path.read_text(encoding="utf-8"))
     first_row = payload["nominations"][0]
     payload["nominations"] = [dict(first_row, id="n1"), dict(first_row, id="n1")]
@@ -631,8 +627,7 @@ def test_high093_bundle_duplicate_nomination_ids_rejected(tmp_path: Path):
 
 
 def test_high093_bundle_malformed_nested_row_fields_degrade_cleanly(tmp_path: Path):
-    _sample_bundle(tmp_path)
-    path = tmp_path / handoff.NOMINATIONS_BUNDLE_FILENAME
+    path = _sample_bundle(tmp_path).path
     payload = json.loads(path.read_text(encoding="utf-8"))
     valid_row = payload["nominations"][0]
 
@@ -683,8 +678,7 @@ def test_high093_bundle_malformed_nested_row_fields_degrade_cleanly(tmp_path: Pa
 @pytest.mark.parametrize("field", ["enrichment_source_boundary", "requested_sources"])
 @pytest.mark.parametrize("bad_val", ["reddit", 42, ["reddit", 7]])
 def test_high093_bundle_malformed_context_source_lists_rejected(tmp_path: Path, field: str, bad_val):
-    _sample_bundle(tmp_path)
-    path = tmp_path / handoff.NOMINATIONS_BUNDLE_FILENAME
+    path = _sample_bundle(tmp_path).path
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["context"][field] = bad_val
     path.write_text(json.dumps(payload), encoding="utf-8")
@@ -756,7 +750,7 @@ def test_greptile_f1_lookback_days_3650_round_trips_and_over_limit_rejected_befo
                 requested_sources=["hackernews"],
                 config_dir=out_dir,
             )
-        assert not (out_dir / handoff.NOMINATIONS_BUNDLE_FILENAME).exists()
+        assert not list(out_dir.glob("discover-nominations*.json"))
 
     # (c) CLI leg-1 entry rejects --days 4000 / 0 / -1 BEFORE running the sweep.
     for bad_days in (4000, 0, -1):
@@ -947,8 +941,7 @@ def test_greptile_f3_competitors_filters_multiword_spaced_self_brand_variants():
 def test_greptile_f4_bad_item_source_null_row_skipped_without_crashing_resume(
     tmp_path: Path,
 ):
-    _sample_bundle(tmp_path)
-    path = tmp_path / handoff.NOMINATIONS_BUNDLE_FILENAME
+    path = _sample_bundle(tmp_path).path
     payload = json.loads(path.read_text(encoding="utf-8"))
     valid_row = payload["nominations"][0]
     valid_item = valid_row["nomination"]["items"][0]

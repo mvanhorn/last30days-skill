@@ -253,6 +253,30 @@ UPDATE findings SET source_url = event_identity, event_identity = NULL;
 CREATE INDEX idx_findings_url ON findings(source_url);
 CREATE UNIQUE INDEX idx_finding_identity ON findings(coalesce(event_identity, source_url));
 """,
+    7: """
+CREATE TABLE IF NOT EXISTS discovery_run_receipts (
+    run_ref TEXT NOT NULL,
+    normalized_name TEXT NOT NULL REFERENCES discovery_topics(normalized_name)
+        ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+    prior_surface_count INTEGER,
+    prior_last_surfaced TEXT,
+    prior_status TEXT,
+    prior_covered_at TEXT,
+    PRIMARY KEY(run_ref, normalized_name)
+);
+
+-- The old queue only retained each row's last run. Preserve that retry
+-- guard using the old prior-state reconstruction; earlier IDs are unknown.
+INSERT OR IGNORE INTO discovery_run_receipts
+    (run_ref, normalized_name, prior_surface_count, prior_last_surfaced,
+     prior_status, prior_covered_at)
+SELECT last_run_ref, normalized_name,
+       CASE WHEN surface_count > 1 OR status = 'covered'
+            THEN MAX(0, surface_count - 1) END,
+       last_surfaced, status, covered_at
+FROM discovery_topics
+WHERE last_run_ref IS NOT NULL AND last_run_ref <> '';
+""",
 }
 
 
@@ -1087,20 +1111,73 @@ def record_discovery_surfacing(
     uncovered row. An existing row's status/covered_at are never modified
     by this function - the ON CONFLICT path deliberately ignores it.
 
-    Idempotency guard: when the existing row's last_run_ref already equals
-    this call's (non-blank) run_ref, the surfacing was ALREADY counted by
-    this run identity - a retry (e.g. a --finalize re-run with a corrected
-    angles file) returns the row unchanged instead of double-counting.
-    Blank run_refs never guard, so callers without a run identity keep the
+    A non-blank run_ref is counted at most once per normalized name, even
+    if other runs surface it before a retry. Blank run_refs retain the old
     every-call-increments behavior.
     """
     init_db()
-    domain = domain or ""
-    normalized = _normalize_discovery_name(name)
-    entity_key = _discovery_entity_key(name)
-    status = "covered" if inherit_covered_at else "surfaced"
     conn = _connect()
     try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            prior = _discovery_prior(conn, name, run_ref)
+            return _record_discovery_surfacing(
+                conn, name, domain, run_ref, as_of, inherit_covered_at, prior,
+            )
+    finally:
+        conn.close()
+
+
+def _discovery_prior(
+    conn: sqlite3.Connection, name: str, run_ref: str,
+) -> Optional[Dict[str, Any]]:
+    """Return the recorded pre-run snapshot on retry, otherwise match live."""
+    if run_ref:
+        receipt = conn.execute(
+            """SELECT prior_surface_count AS surface_count,
+                      prior_last_surfaced AS last_surfaced,
+                      prior_status AS status, prior_covered_at AS covered_at
+               FROM discovery_run_receipts
+               WHERE run_ref = ? AND normalized_name = ?""",
+            (run_ref, _normalize_discovery_name(name)),
+        ).fetchone()
+        if receipt is not None:
+            return None if receipt["surface_count"] is None else dict(receipt)
+    prior = _match_discovery_topic(conn, name)
+    return (
+        {key: prior[key] for key in ("surface_count", "last_surfaced", "status", "covered_at")}
+        if prior is not None else None
+    )
+
+
+def _record_discovery_surfacing(
+    conn: sqlite3.Connection,
+    name: str,
+    domain: str,
+    run_ref: str,
+    as_of: str,
+    inherit_covered_at: Optional[str],
+    prior: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Record a surfacing and its snapshot in the caller's transaction."""
+    normalized = _normalize_discovery_name(name)
+    should_record = True
+    if run_ref:
+        receipt = conn.execute(
+            """INSERT OR IGNORE INTO discovery_run_receipts
+                   (run_ref, normalized_name, prior_surface_count, prior_last_surfaced,
+                    prior_status, prior_covered_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (
+                run_ref, normalized,
+                prior["surface_count"] if prior is not None else None,
+                prior["last_surfaced"] if prior is not None else None,
+                prior["status"] if prior is not None else None,
+                prior["covered_at"] if prior is not None else None,
+            ),
+        )
+        should_record = receipt.rowcount == 1
+    if should_record:
         conn.execute(
             """INSERT INTO discovery_topics
                (name, normalized_name, entity_key, domain, first_surfaced,
@@ -1110,19 +1187,44 @@ def record_discovery_surfacing(
                    surface_count = surface_count + 1,
                    last_surfaced = excluded.last_surfaced,
                    last_run_ref = excluded.last_run_ref,
-                   domain = CASE WHEN excluded.domain <> '' THEN excluded.domain ELSE domain END
-               WHERE excluded.last_run_ref IS NULL
-                  OR excluded.last_run_ref = ''
-                  OR discovery_topics.last_run_ref IS NULL
-                  OR discovery_topics.last_run_ref <> excluded.last_run_ref""",
-            (name, normalized, entity_key, domain, as_of, as_of, run_ref, status, inherit_covered_at),
+                   domain = CASE WHEN excluded.domain <> '' THEN excluded.domain ELSE domain END""",
+            (
+                name, normalized, _discovery_entity_key(name), domain or "",
+                as_of, as_of, run_ref, "covered" if inherit_covered_at else "surfaced",
+                inherit_covered_at,
+            ),
         )
-        conn.commit()
-        row = conn.execute(
-            "SELECT * FROM discovery_topics WHERE normalized_name = ?",
-            (normalized,),
-        ).fetchone()
-        return dict(row)
+    row = conn.execute(
+        "SELECT * FROM discovery_topics WHERE normalized_name = ?", (normalized,),
+    ).fetchone()
+    if row is None:
+        raise sqlite3.IntegrityError("Discovery receipt has no matching queue row")
+    return dict(row)
+
+
+def record_discovery_run(
+    names: List[str], *, domain: str, run_ref: str, as_of: str,
+) -> List[Optional[Dict[str, Any]]]:
+    """Atomically record a whole run and return its original queue priors.
+
+    Compute every prior before recording any sibling, so topics in a single
+    report never cross-annotate. A retry reuses the persisted pre-run
+    snapshots, even if other runs or user actions have since changed the queue.
+    """
+    init_db()
+    conn = _connect()
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            priors = [_discovery_prior(conn, name, run_ref) for name in names]
+            for name, prior in zip(names, priors):
+                inherit_covered_at = None
+                if prior and prior["status"] == "covered":
+                    inherit_covered_at = prior["covered_at"] or prior["last_surfaced"]
+                _record_discovery_surfacing(
+                    conn, name, domain, run_ref, as_of, inherit_covered_at, prior,
+                )
+            return priors
     finally:
         conn.close()
 
@@ -1139,37 +1241,43 @@ def match_discovery_topic(name: str) -> Optional[Dict[str, Any]]:
     annotates the incoming topic with the prior row's context.
     """
     init_db()
-    normalized = _normalize_discovery_name(name)
     conn = _connect()
     try:
-        row = conn.execute(
-            "SELECT * FROM discovery_topics WHERE normalized_name = ?",
-            (normalized,),
-        ).fetchone()
-        if row:
-            return dict(row)
-
-        entities = entity_extract.extract_text_entities(name)
-        anchors = _discovery_anchor_entities(name)
-        if not entities and not anchors:
-            return None
-        best: Optional[sqlite3.Row] = None
-        best_overlap = 0.0
-        for candidate in conn.execute("SELECT * FROM discovery_topics").fetchall():
-            candidate_entities = set((candidate["entity_key"] or "").split())
-            overlap = max(
-                entity_extract.entity_overlap(entities, candidate_entities),
-                entity_extract.entity_overlap(
-                    anchors, _discovery_anchor_entities(candidate["name"])
-                ),
-            )
-            if overlap > best_overlap:
-                best, best_overlap = candidate, overlap
-        if best is not None and best_overlap >= DISCOVERY_QUEUE_OVERLAP_THRESHOLD:
-            return dict(best)
-        return None
+        return _match_discovery_topic(conn, name)
     finally:
         conn.close()
+
+
+def _match_discovery_topic(
+    conn: sqlite3.Connection, name: str,
+) -> Optional[Dict[str, Any]]:
+    normalized = _normalize_discovery_name(name)
+    row = conn.execute(
+        "SELECT * FROM discovery_topics WHERE normalized_name = ?",
+        (normalized,),
+    ).fetchone()
+    if row:
+        return dict(row)
+
+    entities = entity_extract.extract_text_entities(name)
+    anchors = _discovery_anchor_entities(name)
+    if not entities and not anchors:
+        return None
+    best: Optional[sqlite3.Row] = None
+    best_overlap = 0.0
+    for candidate in conn.execute("SELECT * FROM discovery_topics").fetchall():
+        candidate_entities = set((candidate["entity_key"] or "").split())
+        overlap = max(
+            entity_extract.entity_overlap(entities, candidate_entities),
+            entity_extract.entity_overlap(
+                anchors, _discovery_anchor_entities(candidate["name"])
+            ),
+        )
+        if overlap > best_overlap:
+            best, best_overlap = candidate, overlap
+    if best is not None and best_overlap >= DISCOVERY_QUEUE_OVERLAP_THRESHOLD:
+        return dict(best)
+    return None
 
 
 def list_discovery_queue(status: Optional[str] = None) -> List[Dict[str, Any]]:

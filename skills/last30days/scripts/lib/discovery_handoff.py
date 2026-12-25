@@ -19,16 +19,22 @@ than failing the run.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
+import os
+import re
 import secrets
+import stat
 import sys
+import tempfile
+import time
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Iterator, Sequence
+from typing import Any, Iterator, Sequence
 
-from . import env, log, pipeline, rerank, schema
+from . import env, log, pipeline, private_files, rerank, schema
 
 
 DISCOVERY_HANDOFF_TTL_SECONDS = 3600.0
@@ -36,6 +42,7 @@ _HOST_STDIN_MAX_BYTES = 1024 * 1024
 
 NOMINATIONS_BUNDLE_FILENAME = "discover-nominations.json"
 PENDING_REPORT_FILENAME = "discover-pending.json"
+_BUNDLE_ID = re.compile(r"[0-9a-f]{16}")
 
 _VALID_TIERS = ("deep", "shallow")
 MAX_LOOKBACK_DAYS = 3650
@@ -66,6 +73,10 @@ class HandoffContractError(Exception):
     def __init__(self, message: str) -> None:
         super().__init__(message)
         self.message = message
+
+
+class _StaleHandoffError(HandoffContractError):
+    """Expired state may be skipped when selecting an unambiguous run."""
 
 
 @dataclass(frozen=True)
@@ -167,6 +178,9 @@ class PendingReport:
     path: Path | None = None
 
 
+_Envelope = tuple[Path, dict[str, Any], str, Any]
+
+
 def _warn(message: str) -> None:
     log.source_log("Discover", message, tty_only=False)
 
@@ -186,33 +200,216 @@ def handoff_state_dir(
     return None
 
 
-def nominations_bundle_path(state_dir: str | Path) -> Path:
-    """The nominations bundle file inside a handoff state directory."""
-    return Path(state_dir) / NOMINATIONS_BUNDLE_FILENAME
+def validate_bundle_id(value: object) -> str:
+    """Only engine-generated IDs may be interpolated into a handoff path."""
+    if not isinstance(value, str) or _BUNDLE_ID.fullmatch(value) is None:
+        raise HandoffContractError(
+            "Invalid bundle_id (expected the 16 lowercase hexadecimal characters "
+            "printed by leg 1). Check the original handoff and re-run this same leg."
+        )
+    return value
 
 
-def pending_report_path(state_dir: str | Path) -> Path:
-    """The leg-2 pending-report file inside a handoff state directory."""
-    return Path(state_dir) / PENDING_REPORT_FILENAME
+def _handoff_path(state_dir: str | Path, filename: str, bundle_id: str | None) -> Path:
+    if bundle_id is not None:
+        filename = f"{Path(filename).stem}-{validate_bundle_id(bundle_id)}.json"
+    return Path(state_dir) / filename
 
 
-def _search_paths(
-    save_dir: str | Path | None,
-    config_dir: Path | None,
-    path_fn: Callable[[Path], Path],
-) -> list[Path]:
-    """Candidate handoff-file locations: ONLY the save dir when one was
-    supplied, else the config dir. An explicit save dir is the protocol's
-    single handoff store (mirroring ``_scoped_store_db`` and SKILL.md's "a
-    different or missing save dir on a later leg means the leg cannot find
-    them" contract), so a handoff file in the config dir must never silently
-    satisfy a save-dir run. ``path_fn`` picks which handoff file (bundle vs
-    pending)."""
-    if save_dir:
-        return [path_fn(Path(save_dir).expanduser().resolve())]
-    if config_dir is not None:
-        return [path_fn(Path(config_dir))]
-    return []
+def nominations_bundle_path(state_dir: str | Path, bundle_id: str | None = None) -> Path:
+    """A run's nominations file, or the legacy singleton when no ID is given."""
+    return _handoff_path(state_dir, NOMINATIONS_BUNDLE_FILENAME, bundle_id)
+
+
+def pending_report_path(state_dir: str | Path, bundle_id: str | None = None) -> Path:
+    """A run's pending report, or the legacy singleton when no ID is given."""
+    return _handoff_path(state_dir, PENDING_REPORT_FILENAME, bundle_id)
+
+
+def _keyed_paths(state_dir: Path, filename: str) -> Iterator[tuple[Path, str]]:
+    prefix = f"{Path(filename).stem}-"
+    for path in state_dir.glob(f"{prefix}*.json"):
+        bundle_id = path.stem.removeprefix(prefix)
+        if _BUNDLE_ID.fullmatch(bundle_id):
+            yield path, bundle_id
+
+
+def _fresh_handoffs(
+    state_dir: Path, filename: str, *, exclude_keyed_id: str | None = None,
+) -> tuple[dict[str, _Envelope], _StaleHandoffError | None]:
+    """Inspect fresh envelopes only; parse the full report for the chosen run."""
+    results = {}
+    stale = None
+    candidates: list[tuple[Path, str | None]] = list(_keyed_paths(state_dir, filename))
+    legacy = state_dir / filename
+    if legacy.exists() or legacy.is_symlink():
+        candidates.append((legacy, None))
+    for path, expected in candidates:
+        if expected is not None and expected == exclude_keyed_id:
+            continue
+        try:
+            envelope = _parse_handoff_envelope(path, filename, expected_id=expected)
+        except _StaleHandoffError as exc:
+            stale = exc
+            continue
+        except HandoffContractError:
+            # A publisher may have pruned an expired file after enumeration.
+            if not path.exists() and not path.is_symlink():
+                continue
+            raise
+        results.setdefault(envelope[2], envelope)
+        if len(results) > 1:
+            break  # A second live ID is sufficient to reject implicit selection.
+    return results, stale
+
+
+def _read_handoff(
+    state_dir: Path | None, filename: str, bundle_id: str | None,
+) -> _Envelope:
+    searched = []
+    if state_dir is not None:
+        legacy = state_dir / filename
+        if bundle_id is not None:
+            searched = [_handoff_path(state_dir, filename, bundle_id), legacy]
+            for path in searched:
+                if path.exists() or path.is_symlink():
+                    return _parse_handoff_envelope(path, filename, expected_id=bundle_id)
+        else:
+            searched = [legacy]
+            live, stale = _fresh_handoffs(state_dir, filename)
+            if len(live) > 1:
+                raise HandoffContractError(
+                    f"Multiple discovery runs are active in {state_dir}; "
+                    "select the original bundle_id (use --bundle-id on an "
+                    "angle-less --finalize)."
+                )
+            if live:
+                return next(iter(live.values()))
+            if stale is not None:
+                raise stale
+    missing, remedy = (
+        ("No discovery nominations bundle found.", _RESWEEP_REMEDY)
+        if filename == NOMINATIONS_BUNDLE_FILENAME else
+        ("No pending discovery report found.", _RESUME_REMEDY)
+    )
+    raise HandoffContractError(
+        f"{missing} Searched:\n{_searched_lines(searched)}\n"
+        + (
+            f"Check bundle_id {bundle_id!r} against the original handoff. "
+            if bundle_id is not None else ""
+        )
+        + remedy
+    )
+
+
+@contextlib.contextmanager
+def _handoff_write_lock(state_dir: Path) -> Iterator[None]:
+    """Serialize publication and expiry cleanup, not sweep/enrichment work."""
+    lock_path = state_dir / ".discover-handoff.lock"
+    fd = os.open(
+        lock_path,
+        os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0),
+        0o600,
+    )
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode) or lock_path.is_symlink():
+            raise OSError(f"Expected a regular handoff lock: {lock_path}")
+        if os.name == "posix":
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        else:
+            import msvcrt
+            # Like brief_capture's sidecar, lock byte 0 even on an empty file.
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+        try:
+            yield
+        finally:
+            if os.name == "posix":
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            else:
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    finally:
+        os.close(fd)
+
+
+def _prune_expired_handoffs(state_dir: Path) -> None:
+    """Best-effort remove expired *keyed* files under the publication lock."""
+    for filename, kind in (
+        (NOMINATIONS_BUNDLE_FILENAME, schema.DISCOVERY_NOMINATIONS_KIND),
+        (PENDING_REPORT_FILENAME, schema.DISCOVERY_PENDING_KIND),
+    ):
+        for path, bundle_id in _keyed_paths(state_dir, filename):
+            try:
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode):
+                    continue
+                # New files cannot be expired just because a clock skewed.
+                if time.time() - info.st_mtime <= DISCOVERY_HANDOFF_TTL_SECONDS:
+                    continue
+                payload = json.loads(path.read_text(encoding="utf-8"))
+                if (
+                    isinstance(payload, dict)
+                    and payload.get("kind") == kind
+                    and payload.get("bundle_id") == bundle_id
+                    and not env.is_timestamp_fresh(
+                        payload.get("generated_at"), DISCOVERY_HANDOFF_TTL_SECONDS
+                    )
+                ):
+                    path.unlink(missing_ok=True)
+            except (OSError, ValueError, RecursionError):
+                continue
+
+
+def _write_handoff(
+    path: Path, payload: dict[str, Any], label: str, *, prune: bool = False,
+) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Stage outside the short publication lock, in the destination directory.
+        staged = tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent,
+            prefix=f".{path.name}.", delete=False,
+        )
+        try:
+            with staged:
+                json.dump(payload, staged, indent=2)
+            with _handoff_write_lock(path.parent):
+                private_files.replace_staged_file(staged.name, path)
+                if prune:
+                    with contextlib.suppress(OSError):
+                        _prune_expired_handoffs(path.parent)
+        finally:
+            Path(staged.name).unlink(missing_ok=True)
+    except OSError as exc:
+        raise HandoffContractError(f"Could not write {label} {path}: {exc}") from exc
+
+
+def write_pending_report(state_dir: Path, payload: dict[str, Any]) -> Path:
+    path = pending_report_path(state_dir, validate_bundle_id(payload.get("bundle_id")))
+    _write_handoff(path, payload, "pending discovery report")
+    return path
+
+
+def clear_pending_report(state_dir: Path, bundle_id: str) -> None:
+    """A zero-survivor resume invalidates only its own prior pending report."""
+    path = pending_report_path(state_dir, bundle_id)
+    legacy = pending_report_path(state_dir)
+    try:
+        with _handoff_write_lock(state_dir):
+            path.unlink(missing_ok=True)
+            if legacy.is_file() and not legacy.is_symlink():
+                try:
+                    payload = json.loads(legacy.read_text(encoding="utf-8"))
+                except (OSError, ValueError, RecursionError):
+                    return
+                if (
+                    isinstance(payload, dict)
+                    and payload.get("kind") == schema.DISCOVERY_PENDING_KIND
+                    and payload.get("bundle_id") == bundle_id
+                ):
+                    legacy.unlink(missing_ok=True)
+    except OSError as exc:
+        raise HandoffContractError(f"Could not clear pending discovery report {path}: {exc}") from exc
 
 
 def _searched_lines(searched: list[Path]) -> str:
@@ -340,14 +537,8 @@ def write_nominations_bundle(
         },
         "nominations": rows,
     }
-    path = nominations_bundle_path(state_dir)
-    try:
-        state_dir.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    except OSError as exc:
-        raise HandoffContractError(
-            f"Could not write nominations bundle {path}: {exc}"
-        ) from exc
+    path = nominations_bundle_path(state_dir, bundle_id)
+    _write_handoff(path, payload, "nominations bundle", prune=True)
     return NominationsBundle(
         schema_version=schema.DISCOVERY_NOMINATIONS_SCHEMA_VERSION,
         bundle_id=bundle_id,
@@ -375,6 +566,7 @@ def write_nominations_bundle(
 
 def read_nominations_bundle(
     *,
+    bundle_id: str | None = None,
     save_dir: str | Path | None = None,
     config_dir: Path | None = None,
 ) -> NominationsBundle:
@@ -384,32 +576,37 @@ def read_nominations_bundle(
     dir - never both (no cross-store fallback). Raises HandoffContractError
     (naming the searched location and the re-sweep remedy) when no bundle
     exists, and for any top-level contract violation in the file found.
+    Without an explicit ID, a single fresh run is required.
     """
-    searched = _search_paths(save_dir, config_dir, nominations_bundle_path)
-    path = next((candidate for candidate in searched if candidate.exists()), None)
-    if path is None:
-        raise HandoffContractError(
-            "No discovery nominations bundle found. Searched:\n"
-            f"{_searched_lines(searched)}\n{_RESWEEP_REMEDY}"
-        )
-    return _parse_bundle_file(path)
+    return _parse_bundle_file(*_read_handoff(
+        handoff_state_dir(save_dir, config_dir), NOMINATIONS_BUNDLE_FILENAME, bundle_id,
+    ))
 
 
 def _parse_handoff_envelope(
-    path: Path,
-    *,
-    label: str,
-    kind: str,
-    schema_version: str,
-    remedy: str,
-    missing_id_context: str,
-    stale_context: str,
-) -> tuple[dict[str, Any], str, Any]:
+    path: Path, filename: str, *, expected_id: str | None = None,
+) -> _Envelope:
     """Shared strict top-level validation for the two engine-written handoff
     files (nominations bundle, pending report): readable, valid JSON object,
     right kind and schema version, bundle_id present, within TTL. Returns
-    (payload, bundle_id, generated_at)."""
+    (path, payload, bundle_id, generated_at)."""
+    if filename == NOMINATIONS_BUNDLE_FILENAME:
+        label = "Nominations bundle"
+        kind = schema.DISCOVERY_NOMINATIONS_KIND
+        schema_version = schema.DISCOVERY_NOMINATIONS_SCHEMA_VERSION
+        remedy = _RESWEEP_REMEDY
+        missing_id_context = "judgments cannot bind to it"
+        stale_context = "the momentum window it captured has moved on"
+    else:
+        label = "Pending discovery report"
+        kind = schema.DISCOVERY_PENDING_KIND
+        schema_version = schema.DISCOVERY_PENDING_SCHEMA_VERSION
+        remedy = _RESUME_REMEDY
+        missing_id_context = "angles cannot bind to it"
+        stale_context = "the judged window it captured has moved on"
     try:
+        if path.is_symlink():
+            raise OSError(f"Refusing to follow handoff symlink: {path}")
         raw = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise HandoffContractError(
@@ -445,14 +642,19 @@ def _parse_handoff_envelope(
             f"{label} {path} is missing its bundle_id; "
             f"{missing_id_context}. {remedy}"
         )
+    if expected_id is not None and bundle_id != expected_id:
+        raise HandoffContractError(
+            f"Handoff {path} carries bundle_id {bundle_id!r}, not "
+            f"the requested {expected_id!r}. Use the original handoff for this run."
+        )
     generated_at = payload.get("generated_at")
     if not env.is_timestamp_fresh(generated_at, DISCOVERY_HANDOFF_TTL_SECONDS):
-        raise HandoffContractError(
+        raise _StaleHandoffError(
             f"{label} {path} is stale (generated_at="
             f"{generated_at!r}, TTL {int(DISCOVERY_HANDOFF_TTL_SECONDS)}s): "
             f"{stale_context}. {remedy}"
         )
-    return payload, bundle_id, generated_at
+    return path, payload, bundle_id, generated_at
 
 
 def _parse_mock_flag(payload: dict[str, Any], path: Path, *, label: str, remedy: str) -> bool:
@@ -511,16 +713,9 @@ def _validate_nomination(nomination: pipeline.Nomination) -> None:
                         raise TypeError(f"comment.{text_key} must be a string or null")
 
 
-def _parse_bundle_file(path: Path) -> NominationsBundle:
-    payload, bundle_id, generated_at = _parse_handoff_envelope(
-        path,
-        label="Nominations bundle",
-        kind=schema.DISCOVERY_NOMINATIONS_KIND,
-        schema_version=schema.DISCOVERY_NOMINATIONS_SCHEMA_VERSION,
-        remedy=_RESWEEP_REMEDY,
-        missing_id_context="judgments cannot bind to it",
-        stale_context="the momentum window it captured has moved on",
-    )
+def _parse_bundle_file(
+    path: Path, payload: dict[str, Any], bundle_id: str, generated_at: Any,
+) -> NominationsBundle:
     version = payload.get("schema_version")
     mock_flag = _parse_mock_flag(
         payload, path, label="Nominations bundle", remedy=_RESWEEP_REMEDY
@@ -703,6 +898,7 @@ def _parse_bundle_file(path: Path) -> NominationsBundle:
 
 def read_pending_report(
     *,
+    bundle_id: str | None = None,
     save_dir: str | Path | None = None,
     config_dir: Path | None = None,
 ) -> PendingReport:
@@ -716,26 +912,27 @@ def read_pending_report(
     own generated_at - the leg-2 write started a fresh authoring window - and
     the remedy is the resume leg, not a full re-sweep.
     """
-    searched = _search_paths(save_dir, config_dir, pending_report_path)
-    path = next((candidate for candidate in searched if candidate.exists()), None)
-    if path is None:
-        raise HandoffContractError(
-            "No pending discovery report found. Searched:\n"
-            f"{_searched_lines(searched)}\n{_RESUME_REMEDY}"
+    state_dir = handoff_state_dir(save_dir, config_dir)
+    pending = _parse_pending_file(*_read_handoff(
+        state_dir, PENDING_REPORT_FILENAME, bundle_id,
+    ))
+    if bundle_id is None and state_dir is not None:
+        # Even a still-unjudged nomination is another active run. Do not let
+        # an angle-less finalize accidentally consume a previous run's report.
+        live, _ = _fresh_handoffs(
+            state_dir, NOMINATIONS_BUNDLE_FILENAME, exclude_keyed_id=pending.bundle_id,
         )
-    return _parse_pending_file(path)
+        if any(candidate != pending.bundle_id for candidate in live):
+            raise HandoffContractError(
+                f"Multiple discovery runs are active in {state_dir}; "
+                "use --bundle-id to select the pending report."
+            )
+    return pending
 
 
-def _parse_pending_file(path: Path) -> PendingReport:
-    payload, bundle_id, generated_at = _parse_handoff_envelope(
-        path,
-        label="Pending discovery report",
-        kind=schema.DISCOVERY_PENDING_KIND,
-        schema_version=schema.DISCOVERY_PENDING_SCHEMA_VERSION,
-        remedy=_RESUME_REMEDY,
-        missing_id_context="angles cannot bind to it",
-        stale_context="the judged window it captured has moved on",
-    )
+def _parse_pending_file(
+    path: Path, payload: dict[str, Any], bundle_id: str, generated_at: Any,
+) -> PendingReport:
     version = payload.get("schema_version")
     report = payload.get("report")
     if not isinstance(report, dict):
@@ -768,7 +965,7 @@ def _parse_pending_file(path: Path) -> PendingReport:
     )
 
 
-def _load_host_file(path: str | Path, label: str) -> dict[str, Any]:
+def load_host_file(path: str | Path, label: str) -> dict[str, Any]:
     """Load host judgments or angles from a UTF-8 file or standard input."""
     file_path = Path(path).expanduser()
     from_stdin = str(path) == "-"
@@ -822,14 +1019,21 @@ def _require_bundle_binding(
     if file_bundle_id == bundle.bundle_id:
         return
     if isinstance(bundle, PendingReport):
-        searched = _search_paths(save_dir, config_dir, pending_report_path)
+        state_dir = handoff_state_dir(save_dir, config_dir)
+        filename = PENDING_REPORT_FILENAME
         noun = "current pending discovery report"
         location_label = "Pending-report locations searched"
     else:
-        searched = _search_paths(save_dir, config_dir, nominations_bundle_path)
+        state_dir = handoff_state_dir(save_dir, config_dir)
+        filename = NOMINATIONS_BUNDLE_FILENAME
         noun = "current nominations bundle"
         location_label = "Bundle locations searched"
-    if not searched and bundle.path is not None:
+    searched = []
+    if state_dir is not None:
+        if _BUNDLE_ID.fullmatch(bundle.bundle_id):
+            searched.append(_handoff_path(state_dir, filename, bundle.bundle_id))
+        searched.append(state_dir / filename)
+    elif bundle.path is not None:
         searched = [bundle.path]
     raise HandoffContractError(
         f"The {label} file is bound to bundle_id {file_bundle_id!r} but the "
@@ -914,6 +1118,7 @@ def read_judgments(
     *,
     save_dir: str | Path | None = None,
     config_dir: Path | None = None,
+    payload: dict[str, Any] | None = None,
 ) -> dict[str, HostJudgment]:
     """Read the host judgments file for leg 2, keyed by nomination id.
 
@@ -922,9 +1127,11 @@ def read_judgments(
     and ignored, a missing/unusable name or junk field is per-row-absent, and
     worthiness is clamped to 0-100 integers. Nominations with no row at all
     are simply missing from the mapping - use ``judgment_for`` to get the
-    ROW_ABSENT marker for them.
+    ROW_ABSENT marker for them. The CLI may supply the already-loaded payload
+    it used to select the bundle, so stdin (or a changing file) is read once.
     """
-    payload = _load_host_file(path, "judgments")
+    if payload is None:
+        payload = load_host_file(path, "judgments")
     _require_bundle_binding(
         payload, bundle, label="judgments", save_dir=save_dir, config_dir=config_dir,
     )
@@ -962,6 +1169,7 @@ def read_angles(
     *,
     save_dir: str | Path | None = None,
     config_dir: Path | None = None,
+    payload: dict[str, Any] | None = None,
 ) -> dict[str, HostAngles]:
     """Read the host angles file for leg 3, keyed by nomination id.
 
@@ -972,10 +1180,12 @@ def read_angles(
     returns an empty mapping and every topic ships without angles. When a
     path is given the same strict-top-level / lenient-per-row rules as
     judgments apply; angle sentences are word-boundary capped at 200 chars.
+    The optional preloaded payload is the one used to select the report.
     """
     if path is None:
         return {}
-    payload = _load_host_file(path, "angles")
+    if payload is None:
+        payload = load_host_file(path, "angles")
     _require_bundle_binding(
         payload, bundle, label="angles", save_dir=save_dir, config_dir=config_dir,
     )
@@ -1093,7 +1303,7 @@ def build_host_digest(bundle: NominationsBundle) -> str:
     sources, signal, bundle path, judging instructions - stay outside the
     fence."""
     location = str(bundle.path) if bundle.path is not None else (
-        NOMINATIONS_BUNDLE_FILENAME
+        f"discover-nominations-{bundle.bundle_id}.json"
     )
     domain_label = bundle.domain or "global trending (no domain filter)"
     lines = [

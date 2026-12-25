@@ -1,6 +1,7 @@
 import argparse
 import contextlib
 import inspect
+import io
 import json
 import os
 import subprocess
@@ -1319,7 +1320,7 @@ def test_discovery_queue_failure_never_crashes_a_finished_run(tmp_path, monkeypa
     def _locked(*_args, **_kwargs):
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(store, "record_discovery_surfacing", _locked)
+    monkeypatch.setattr(store, "record_discovery_run", _locked)
     save_dir = tmp_path / "client"
     save_dir.mkdir()
 
@@ -1627,7 +1628,7 @@ def test_discovery_cli_nominate_only_writes_bundle_and_digest(tmp_path):
     nomination - no judging, enrichment, floor, or queue on this leg."""
     result = _run_nominate_only(tmp_path)
     assert result.returncode == 0, result.stderr
-    bundle_path = tmp_path / discovery_handoff.NOMINATIONS_BUNDLE_FILENAME
+    bundle_path = discovery_handoff.read_nominations_bundle(save_dir=tmp_path).path
     assert bundle_path.is_file()
     payload = json.loads(bundle_path.read_text(encoding="utf-8"))
     assert payload["kind"] == schema.DISCOVERY_NOMINATIONS_KIND
@@ -1667,7 +1668,7 @@ def test_discovery_cli_nominate_only_source_boundary_rides_into_bundle(tmp_path)
     result = _run_nominate_only(tmp_path, "--search", "reddit")
     assert result.returncode == 0, result.stderr
     payload = json.loads(
-        (tmp_path / discovery_handoff.NOMINATIONS_BUNDLE_FILENAME).read_text(
+        discovery_handoff.read_nominations_bundle(save_dir=tmp_path).path.read_text(
             encoding="utf-8"
         )
     )
@@ -1685,7 +1686,7 @@ def test_discovery_cli_nominate_only_mock_is_deterministic(tmp_path):
         result = _run_nominate_only(save_dir)
         assert result.returncode == 0, result.stderr
         payload = json.loads(
-            (save_dir / discovery_handoff.NOMINATIONS_BUNDLE_FILENAME).read_text(
+            discovery_handoff.read_nominations_bundle(save_dir=save_dir).path.read_text(
                 encoding="utf-8"
             )
         )
@@ -1712,7 +1713,7 @@ def test_discovery_cli_nominate_only_shallow_marks_tier(tmp_path):
     result = _run_nominate_only(tmp_path, "--discover-shallow")
     assert result.returncode == 0, result.stderr
     payload = json.loads(
-        (tmp_path / discovery_handoff.NOMINATIONS_BUNDLE_FILENAME).read_text(
+        discovery_handoff.read_nominations_bundle(save_dir=tmp_path).path.read_text(
             encoding="utf-8"
         )
     )
@@ -1740,7 +1741,7 @@ def test_discovery_cli_nominate_only_zero_nominations_nothing_solid(tmp_path, ca
     enrich.assert_not_called()
     out = capsys.readouterr().out
     assert "Nothing solid this window." in out
-    assert not (tmp_path / discovery_handoff.NOMINATIONS_BUNDLE_FILENAME).exists()
+    assert not list(tmp_path.glob("discover-nominations*.json"))
     assert not (tmp_path / "research.db").exists()
 
 
@@ -1758,7 +1759,7 @@ def test_discovery_cli_nominate_only_skips_enrichment_providers_and_queue(tmp_pa
     enrich.assert_not_called()
     resolve.assert_not_called()
     queue_hook.assert_not_called()
-    assert (tmp_path / discovery_handoff.NOMINATIONS_BUNDLE_FILENAME).is_file()
+    assert discovery_handoff.read_nominations_bundle(save_dir=tmp_path).path.is_file()
     assert not (tmp_path / "research.db").exists()
 
 
@@ -1795,17 +1796,15 @@ def test_discovery_protocol_dispatch_maps_contract_error_to_exit_2(monkeypatch, 
 
 def _leg1_bundle_payload(save_dir) -> dict:
     """Run leg 1 in-process against the save dir and return the bundle JSON."""
+    before = set(Path(save_dir).glob("discover-nominations-*.json"))
     parser = cli.build_parser()
     args, _extra = parser.parse_known_args(
         ["--discover", "AI agents", "--mock", "--save-dir", str(save_dir),
          "--nominate-only"]
     )
     assert cli._run_discover_protocol_leg(args, {}) == 0
-    return json.loads(
-        (Path(save_dir) / discovery_handoff.NOMINATIONS_BUNDLE_FILENAME).read_text(
-            encoding="utf-8"
-        )
-    )
+    new, = set(Path(save_dir).glob("discover-nominations-*.json")) - before
+    return json.loads(new.read_text(encoding="utf-8"))
 
 
 def _run_leg2(save_dir, judgments_payload, config=None) -> int:
@@ -1857,6 +1856,94 @@ def _rich_enrichment_report(topic: str) -> schema.Report:
     )
 
 
+@pytest.mark.parametrize("second_before_resume", [True, False])
+def test_discovery_interleaved_protocols_in_one_save_dir(tmp_path, capsys, second_before_resume):
+    """Independent host sessions may share a save directory for all three legs."""
+    first = _leg1_bundle_payload(tmp_path)
+    second = _leg1_bundle_payload(tmp_path) if second_before_resume else None
+
+    def resume(bundle, name):
+        judgments = {
+            "bundle_id": bundle["bundle_id"],
+            "judgments": [
+                {"id": row["id"], "name": name, "junk": index != 0, "worthiness": 90}
+                for index, row in enumerate(bundle["nominations"])
+            ],
+        }
+        with mock.patch.object(
+            pipeline, "run", side_effect=lambda *, topic, **_: _rich_enrichment_report(topic)
+        ):
+            assert _run_leg2(tmp_path, judgments) == 0
+        capsys.readouterr()
+
+    resume(first, "First Session Topic")
+    if second is None:
+        second = _leg1_bundle_payload(tmp_path)
+    assert first["bundle_id"] != second["bundle_id"]
+    resume(second, "Second Session Topic")
+
+    assert _run_leg3(tmp_path, None, "--mock") == 2
+    assert "Multiple discovery runs" in capsys.readouterr().err
+
+    for bundle, name, other in (
+        (first, "First Session Topic", "Second Session Topic"),
+        (second, "Second Session Topic", "First Session Topic"),
+    ):
+        assert _run_leg3(tmp_path, None, "--mock", "--bundle-id", bundle["bundle_id"]) == 0
+        out = capsys.readouterr().out
+        assert f"## 1. {name}" in out and other not in out
+        assert "**Podcast angle:**" not in out
+        path = _write_angles_file(tmp_path, bundle["bundle_id"], [
+            {"id": bundle["nominations"][0]["id"], "podcast": f"Hook for {name}"},
+        ])
+        assert _run_leg3(tmp_path, None, "--mock", "--angles", str(path)) == 0
+        out = capsys.readouterr().out
+        assert f"## 1. {name}" in out
+        assert f"**Podcast angle:** Hook for {name}" in out
+        assert other not in out
+
+
+def test_discovery_stdin_routes_to_the_original_bundle_once(tmp_path, capsys):
+    first = _leg1_bundle_payload(tmp_path)
+    _leg1_bundle_payload(tmp_path)
+    bundle_id = first["bundle_id"]
+    row_id = first["nominations"][0]["id"]
+    judgments = {
+        "bundle_id": bundle_id,
+        "judgments": [
+            {"id": row["id"], "name": "Stdin Topic", "junk": row["id"] != row_id,
+             "worthiness": 90}
+            for row in first["nominations"]
+        ],
+    }
+    args = cli.build_parser().parse_args([
+        "--discover", "--mock", "--save-dir", str(tmp_path), "--judgments", "-",
+    ])
+    with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(judgments))), \
+         mock.patch.object(pipeline, "run", side_effect=lambda *, topic, **_: _rich_enrichment_report(topic)):
+        assert cli._run_discover_protocol_leg(args, {}) == 0
+    pending = discovery_handoff.read_pending_report(save_dir=tmp_path, bundle_id=bundle_id)
+    assert pending.angle_inputs[row_id]["name"] == "Stdin Topic"
+    capsys.readouterr()
+
+    angles = {"bundle_id": bundle_id, "angles": [{"id": row_id, "podcast": "Stdin hook"}]}
+    with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(angles))):
+        assert _run_leg3(tmp_path, None, "--mock", "--angles", "-") == 0
+    assert "**Podcast angle:** Stdin hook" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("extra", [
+    ["--discover", "--nominate-only"], ["--discover", "--judgments", "host.json"],
+    ["--discover", "--finalize", "--angles", "host.json"], ["unrelated topic"],
+])
+def test_discovery_bundle_id_flag_requires_finalize_without_angles(tmp_path, extra):
+    result = _run_protocol_cli([
+        "--mock", "--save-dir", str(tmp_path), "--bundle-id", "cafe1234cafe1234", *extra,
+    ])
+    assert result.returncode == 2, result.stderr
+    assert "--bundle-id only applies" in result.stderr
+
+
 def test_discovery_cli_resume_pending_report_round_trip(tmp_path, capsys):
     """Scenario 8: leg 2 persists ONE pending report - bundle_id binding, a
     fresh generated_at (the leg-3 TTL clock), the queue's run_ref format, the
@@ -1884,14 +1971,14 @@ def test_discovery_cli_resume_pending_report_round_trip(tmp_path, capsys):
         assert _run_leg2(tmp_path, judgments) == 0
     out = capsys.readouterr().out
 
-    pending_path = tmp_path / discovery_handoff.PENDING_REPORT_FILENAME
+    pending_path = discovery_handoff.pending_report_path(tmp_path, bundle_payload["bundle_id"])
     assert pending_path.is_file()
     payload = json.loads(pending_path.read_text(encoding="utf-8"))
     assert payload["bundle_id"] == bundle_payload["bundle_id"]
     # Fresh TTL clock: generated_at is the resume run's, not the sweep's.
     assert lib_env.is_timestamp_fresh(payload["generated_at"], 3600)
     assert payload["generated_at"] != bundle_payload["generated_at"]
-    assert payload["run_ref"] == f"discover:AI agents:{payload['generated_at']}"
+    assert payload["run_ref"] == f"discover:AI agents:{bundle_payload['bundle_id']}:{payload['generated_at']}"
 
     report_dict = payload["report"]
     topic_names = [topic["name"] for topic in report_dict["topics"]]
@@ -1935,7 +2022,7 @@ def test_discovery_cli_resume_zero_survivors_renders_nothing_solid(tmp_path, cap
     enrich.assert_not_called()
     out = capsys.readouterr().out
     assert "Nothing solid this window." in out
-    assert not (tmp_path / discovery_handoff.PENDING_REPORT_FILENAME).exists()
+    assert not list(tmp_path.glob("discover-pending*.json"))
     assert not (tmp_path / "research.db").exists()
 
 
@@ -1964,7 +2051,7 @@ def test_discovery_cli_resume_without_bundle_exits_2(tmp_path):
     the searched locations and the re-sweep remedy on stderr."""
     judgments_path = tmp_path / "judgments.json"
     judgments_path.write_text(
-        json.dumps({"bundle_id": "deadbeef", "judgments": []}), encoding="utf-8"
+        json.dumps({"bundle_id": "deadbeefdeadbeef", "judgments": []}), encoding="utf-8"
     )
     result = _run_protocol_cli([
         "--discover", "AI agents", "--mock", "--save-dir", str(tmp_path),
@@ -1983,7 +2070,7 @@ def test_discovery_cli_resume_full_mock_offline_is_deterministic(tmp_path):
     leg1 = _run_nominate_only(tmp_path)
     assert leg1.returncode == 0, leg1.stderr
     bundle_payload = json.loads(
-        (tmp_path / discovery_handoff.NOMINATIONS_BUNDLE_FILENAME).read_text(
+        discovery_handoff.read_nominations_bundle(save_dir=tmp_path).path.read_text(
             encoding="utf-8"
         )
     )
@@ -2015,7 +2102,7 @@ def test_discovery_cli_resume_full_mock_offline_is_deterministic(tmp_path):
 
     first = run_leg2()
     assert first.returncode == 0, first.stderr
-    pending_path = tmp_path / discovery_handoff.PENDING_REPORT_FILENAME
+    pending_path = discovery_handoff.pending_report_path(tmp_path, bundle_payload["bundle_id"])
     first_payload = json.loads(pending_path.read_text(encoding="utf-8"))
     second = run_leg2()
     assert second.returncode == 0, second.stderr
@@ -2195,6 +2282,40 @@ def test_discovery_cli_double_finalize_same_run_ref_counts_once(tmp_path, capsys
     assert row == (1, None)
 
 
+def test_discovery_interleaved_finalize_retry_preserves_original_annotation(tmp_path, capsys):
+    """A retained pending report can be retried after a second run surfaced its topic."""
+    import store
+
+    first = _write_pending_report(tmp_path, bundle_id="abcd1234abcd1234")
+    second = _write_pending_report(tmp_path, bundle_id="cafe1234cafe1234")
+    first["run_ref"] = "discover:run-A"
+    second["run_ref"] = "discover:run-B"
+    discovery_handoff.write_pending_report(tmp_path, first)
+    discovery_handoff.write_pending_report(tmp_path, second)
+    discovery_handoff.pending_report_path(tmp_path).unlink()
+
+    assert _run_leg3(tmp_path, None, "--bundle-id", first["bundle_id"]) == 0
+    assert "**Pipeline:**" not in capsys.readouterr().out
+    assert _run_leg3(tmp_path, None, "--bundle-id", second["bundle_id"]) == 0
+    assert "**Pipeline:** surfaced 2nd time" in capsys.readouterr().out
+    with store.scoped_db(tmp_path / "research.db"):
+        store.mark_discovery_covered("Gemma 4 chat templates", as_of="2026-12-25")
+
+    # Retry A with corrected angles after B and after a user changed queue status.
+    path = _write_angles_file(tmp_path, first["bundle_id"], [
+        {"id": "n1", "podcast": "Corrected angle for A"},
+    ])
+    assert _run_leg3(tmp_path, None, "--angles", str(path)) == 0
+    retried = capsys.readouterr().out
+    assert "**Podcast angle:** Corrected angle for A" in retried
+    assert "**Pipeline:**" not in retried
+    with store.scoped_db(tmp_path / "research.db"):
+        row = store.match_discovery_topic("Gemma 4 chat templates")
+    assert row["surface_count"] == 2
+    assert row["last_run_ref"] == second["run_ref"]
+    assert row["status"] == "covered"
+
+
 def test_discovery_cli_finalize_retry_with_prior_history_renders_identically(tmp_path, capsys):
     """F3: a finalize retry over a topic WITH pre-run history reconstructs
     the pre-run queue state (surface_count minus this run's own recording)
@@ -2292,7 +2413,7 @@ def test_discovery_cli_finalize_queue_failure_degrades_to_warning(tmp_path, monk
     def _locked(*_args, **_kwargs):
         raise _sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(store, "record_discovery_surfacing", _locked)
+    monkeypatch.setattr(store, "record_discovery_run", _locked)
     _write_pending_report(tmp_path)
 
     assert _run_leg3(tmp_path) == 0
@@ -2517,34 +2638,32 @@ def test_discovery_cli_resume_unwritable_pending_write_is_contract_error(tmp_pat
     err = capsys.readouterr().err
     assert "Could not write pending discovery report" in err
     assert str(
-        tmp_path.resolve() / discovery_handoff.PENDING_REPORT_FILENAME
+        discovery_handoff.pending_report_path(tmp_path.resolve(), bundle_payload["bundle_id"])
     ) in err
 
 
 # --- F11: cross-round pending invalidation ------------------------------------
 
 
-def test_discovery_cli_nominate_clears_stale_pending_from_prior_round(tmp_path, capsys):
-    """F11: a fresh leg-1 bundle starts a NEW protocol round - any pending
-    report left by a prior round is deleted, so a bare --finalize afterwards
-    is not-found (exit 2) instead of silently consuming stale state."""
-    _write_pending_report(tmp_path)  # prior round's leg-2 output
-    _leg1_bundle_payload(tmp_path)   # fresh round: leg 1 writes a new bundle
+def test_discovery_cli_nominate_preserves_other_pending_without_implicit_finalize(tmp_path, capsys):
+    prior = _write_pending_report(tmp_path)  # legacy pending from another run
+    _leg1_bundle_payload(tmp_path)
     capsys.readouterr()
-    assert not (tmp_path / discovery_handoff.PENDING_REPORT_FILENAME).exists()
-
+    assert (tmp_path / discovery_handoff.PENDING_REPORT_FILENAME).exists()
     assert _run_leg3(tmp_path) == 2
-    assert "No pending discovery report found" in capsys.readouterr().err
+    assert "Multiple discovery runs" in capsys.readouterr().err
+    assert _run_leg3(tmp_path, None, "--bundle-id", prior["bundle_id"]) == 0
 
 
-def test_discovery_cli_resume_nothing_solid_clears_stale_pending(tmp_path, capsys):
-    """F11: a zero-survivor leg 2 wrote no pending file THIS round, so a
-    stale one from an earlier round must not survive it - bare --finalize
-    afterwards exits 2 not-found."""
+def test_discovery_cli_resume_nothing_solid_clears_only_own_pending(tmp_path, capsys):
     bundle_payload = _leg1_bundle_payload(tmp_path)
-    _write_pending_report(tmp_path)  # stale pending from an earlier round
+    bundle_id = bundle_payload["bundle_id"]
+    own = _write_pending_report(tmp_path, bundle_id=bundle_id)
+    discovery_handoff.write_pending_report(tmp_path, own)
+    other = dict(own, bundle_id="deadbeefdeadbeef")
+    other_path = discovery_handoff.write_pending_report(tmp_path, other)
     judgments = {
-        "bundle_id": bundle_payload["bundle_id"],
+        "bundle_id": bundle_id,
         "judgments": [
             {"id": row["id"], "junk": True}
             for row in bundle_payload["nominations"]
@@ -2555,8 +2674,12 @@ def test_discovery_cli_resume_nothing_solid_clears_stale_pending(tmp_path, capsy
     enrich.assert_not_called()
     capsys.readouterr()
     assert not (tmp_path / discovery_handoff.PENDING_REPORT_FILENAME).exists()
+    assert not discovery_handoff.pending_report_path(tmp_path, bundle_id).exists()
+    assert other_path.exists()
 
     assert _run_leg3(tmp_path) == 2
+    assert "Multiple discovery runs" in capsys.readouterr().err
+    assert _run_leg3(tmp_path, None, "--bundle-id", bundle_id) == 2
     assert "No pending discovery report found" in capsys.readouterr().err
 
 
@@ -2574,7 +2697,7 @@ def test_discovery_cli_resume_rejects_mock_state_mismatch(tmp_path, capsys):
         "judgments": [],
     }), encoding="utf-8")
     parser = cli.build_parser()
-    bundle_path = tmp_path / discovery_handoff.NOMINATIONS_BUNDLE_FILENAME
+    bundle_path = discovery_handoff.read_nominations_bundle(save_dir=tmp_path).path
 
     # Real leg 2 over the mock-born bundle: exit 2, the resume never runs.
     args, _extra = parser.parse_known_args([
@@ -2689,7 +2812,7 @@ def test_discovery_protocol_strict_exit_and_degraded_state_survive_all_legs(tmp_
     captured = capsys.readouterr()
     assert "strict-exit: degraded sources: reddit" in captured.err
     bundle_payload = json.loads(
-        (tmp_path / discovery_handoff.NOMINATIONS_BUNDLE_FILENAME).read_text(
+        discovery_handoff.read_nominations_bundle(save_dir=tmp_path).path.read_text(
             encoding="utf-8"
         )
     )
@@ -2710,7 +2833,7 @@ def test_discovery_protocol_strict_exit_and_degraded_state_survive_all_legs(tmp_
     captured = capsys.readouterr()
     assert "strict-exit: degraded sources: reddit" in captured.err
     pending_payload = json.loads(
-        (tmp_path / discovery_handoff.PENDING_REPORT_FILENAME).read_text(
+        discovery_handoff.pending_report_path(tmp_path, bundle_payload["bundle_id"]).read_text(
             encoding="utf-8"
         )
     )
@@ -2753,7 +2876,7 @@ def test_discovery_nominate_nothing_solid_applies_strict_exit(tmp_path, capsys):
     captured = capsys.readouterr()
     assert "Nothing solid this window." in captured.out
     assert "strict-exit: degraded sources: reddit" in captured.err
-    assert not (tmp_path / discovery_handoff.NOMINATIONS_BUNDLE_FILENAME).exists()
+    assert not list(tmp_path.glob("discover-nominations*.json"))
 
 
 def test_discovery_cli_full_mock_protocol_three_legs_end_to_end(tmp_path):
@@ -2763,7 +2886,7 @@ def test_discovery_cli_full_mock_protocol_three_legs_end_to_end(tmp_path):
     leg1 = _run_nominate_only(tmp_path)
     assert leg1.returncode == 0, leg1.stderr
     bundle_payload = json.loads(
-        (tmp_path / discovery_handoff.NOMINATIONS_BUNDLE_FILENAME).read_text(
+        discovery_handoff.read_nominations_bundle(save_dir=tmp_path).path.read_text(
             encoding="utf-8"
         )
     )
@@ -2791,7 +2914,7 @@ def test_discovery_cli_full_mock_protocol_three_legs_end_to_end(tmp_path):
     )
     assert leg2.returncode == 0, leg2.stderr
     pending_payload = json.loads(
-        (tmp_path / discovery_handoff.PENDING_REPORT_FILENAME).read_text(
+        discovery_handoff.pending_report_path(tmp_path, bundle_payload["bundle_id"]).read_text(
             encoding="utf-8"
         )
     )
