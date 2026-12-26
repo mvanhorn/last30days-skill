@@ -23,7 +23,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlencode, urlsplit
 
-from . import auth_safety, http, log, public_host
+from . import auth_safety, dates, http, log, public_host
 
 BSKY_SESSION_URL = "https://bsky.social/xrpc/com.atproto.server.createSession"
 BSKY_REFRESH_URL = "https://bsky.social/xrpc/com.atproto.server.refreshSession"
@@ -489,19 +489,8 @@ def _extract_core_subject(topic: str) -> str:
 
 
 def _parse_date(item: Dict[str, Any]) -> Optional[str]:
-    """Parse date from Bluesky post to YYYY-MM-DD.
-
-    AT Protocol uses ISO 8601 format in indexedAt and createdAt fields.
-    """
-    for key in ("indexedAt", "createdAt"):
-        val = item.get(key)
-        if val and isinstance(val, str):
-            try:
-                dt = datetime.fromisoformat(val.replace("Z", "+00:00"))
-                return dt.strftime("%Y-%m-%d")
-            except (ValueError, TypeError):
-                pass
-    return None
+    """Return the UTC day of the first valid Bluesky timestamp."""
+    return dates.iso_day(item.get("indexedAt")) or dates.iso_day(item.get("createdAt"))
 
 
 def _exclusive_until_date(to_date: str) -> str:
