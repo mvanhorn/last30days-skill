@@ -156,6 +156,35 @@ def test_search_keeps_same_day_briefs_with_the_same_headline(tmp_path):
     assert sorted(match.source_path for match in matches) == sorted(map(str, paths))
 
 
+def test_reindexing_a_tied_brief_preserves_the_top_result(tmp_path):
+    for days in (7, 30):
+        _write_report(
+            tmp_path,
+            name=f"transit-raw-{days}d.md",
+            topic="Transit",
+            date="2026-07-01",
+            headline="Transit service expands",
+            evidence="The city added two new routes.",
+        )
+
+    def top_hit():
+        matches, _ = library_index.sync_and_search(
+            "Transit",
+            memory_dir=tmp_path,
+            briefs_dir=tmp_path / "briefs",
+            db_path=tmp_path / "library.db",
+            store_db_path=tmp_path / "missing-store.db",
+            limit=1,
+        )
+        return Path(matches[0].source_path)
+
+    first = top_hit()
+    hidden = first.rename(first.with_suffix(".bak"))
+    assert top_hit() != first
+    hidden.rename(first)
+    assert top_hit() == first
+
+
 def test_search_merges_dated_store_sightings(tmp_path, monkeypatch):
     store_db = tmp_path / "research.db"
     monkeypatch.setattr(store, "_db_override", store_db)

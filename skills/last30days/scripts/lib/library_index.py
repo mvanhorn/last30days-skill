@@ -226,7 +226,8 @@ def search(
                        FROM library_fts
                        JOIN library_documents d ON d.entry_id = library_fts.entry_id
                        WHERE library_fts MATCH ?
-                       ORDER BY rank, d.published_date DESC
+                       -- Reindexing a brief can change its FTS rowid. Break ties before LIMIT.
+                       ORDER BY rank, d.published_date DESC, d.entry_id
                        LIMIT ?""",
                     (expression, limit),
                 ).fetchall()
