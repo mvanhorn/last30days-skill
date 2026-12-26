@@ -589,7 +589,7 @@ def subquery_from_dict(payload: dict[str, Any]) -> SubQuery:
         search_query=payload["search_query"],
         ranking_query=payload["ranking_query"],
         sources=list(payload.get("sources") or []),
-        weight=float(payload.get("weight") or 1.0),
+        weight=float(_first_non_none(payload.get("weight"), 1.0)),
     )
 
 

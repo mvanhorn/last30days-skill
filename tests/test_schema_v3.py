@@ -80,5 +80,27 @@ class SchemaV3Tests(unittest.TestCase):
         self.assertEqual(0.0, item.source_quality)
         self.assertEqual(0.0, item.local_rank_score)
 
+
+def test_subquery_weight_validation_on_load():
+    fields = {
+        "label": "primary",
+        "search_query": "gardening",
+        "ranking_query": "gardening",
+        "sources": ["reddit"],
+    }
+    assert schema.subquery_from_dict(fields).weight == 1.0
+    assert schema.subquery_from_dict(dict(fields, weight=None)).weight == 1.0
+    assert schema.subquery_from_dict(dict(fields, weight=0.5)).weight == 0.5
+    for weight in (-1.0, 0.0):
+        with unittest.TestCase().assertRaises(ValueError):
+            schema.SubQuery(**fields, weight=weight)
+        rejected = False
+        try:
+            schema.subquery_from_dict(dict(fields, weight=weight))
+        except ValueError:
+            rejected = True
+        assert rejected, f"Loaded non-positive weight {weight}"
+
+
 if __name__ == "__main__":
     unittest.main()
