@@ -54,5 +54,12 @@ class DatesV3Tests(unittest.TestCase):
         self.assertEqual(100, dates.recency_score(future))
         self.assertEqual(0, dates.recency_score(None))
 
+
+def test_confidence_includes_both_utc_window_endpoints():
+    for day in ("2024-02-29", "2024-03-01"):
+        assert dates.get_date_confidence(day, "2024-02-29", "2024-03-01") == "high"
+    assert dates.get_date_confidence("2024-02-28", "2024-02-29", "2024-03-01") == "low"
+
+
 if __name__ == "__main__":
     unittest.main()
