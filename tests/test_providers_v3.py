@@ -55,6 +55,46 @@ class ProvidersV3Tests(unittest.TestCase):
                 self.assertEqual(providers.OPENROUTER_URL, post.call_args.args[0])
                 self.assertEqual(expected, post.call_args.args[1]["model"])
 
+    def test_trustedrouter_is_used_only_when_selected(self):
+        key = {"TRUSTEDROUTER_API_KEY": "trustedrouter-key"}
+        runtime, client = providers.resolve_runtime({**key, "LAST30DAYS_REASONING_PROVIDER": "auto"}, depth="default")
+        self.assertEqual("local", runtime.reasoning_provider)
+        self.assertIsNone(client)
+
+        config = {
+            **key,
+            "GOOGLE_API_KEY": "google-key",
+            "OPENROUTER_API_KEY": "openrouter-key",
+            "LAST30DAYS_REASONING_PROVIDER": "trustedrouter",
+        }
+        runtime, client = providers.resolve_runtime(config, depth="default")
+        self.assertEqual("trustedrouter", runtime.reasoning_provider)
+        self.assertEqual("google/gemini-3.1-flash-lite", runtime.planner_model)
+        self.assertEqual("google/gemini-3.1-flash-lite", runtime.rerank_model)
+
+        # Another provider's gateway override must not redirect this key.
+        with mock.patch.dict(os.environ, {"OPENROUTER_BASE_URL": "https://gateway.test/v1"}), mock.patch.object(
+            client, "_post", return_value={"choices": [{"message": {"content": "ok"}}]}
+        ) as post:
+            self.assertEqual("ok", client.generate_text(runtime.planner_model, "prompt"))
+        self.assertEqual("https://api.trustedrouter.com/v1/chat/completions", post.call_args.args[0])
+        self.assertEqual(
+            {
+                "model": "google/gemini-3.1-flash-lite",
+                "messages": [{"role": "user", "content": "prompt"}],
+                "temperature": 0,
+            },
+            post.call_args.args[1],
+        )
+        self.assertEqual("Bearer trustedrouter-key", post.call_args.kwargs["headers"]["Authorization"])
+
+    def test_trustedrouter_requires_its_own_key(self):
+        with self.assertRaisesRegex(RuntimeError, "TRUSTEDROUTER_API_KEY"):
+            providers.resolve_runtime(
+                {"OPENROUTER_API_KEY": "openrouter-key", "LAST30DAYS_REASONING_PROVIDER": "trustedrouter"},
+                depth="default",
+            )
+
     def test_openrouter_preserves_custom_gateway_defaults_and_explicit_pins(self):
         config = {"OPENROUTER_API_KEY": "test-key", "LAST30DAYS_REASONING_PROVIDER": "openrouter"}
         with mock.patch.dict(os.environ, {"OPENROUTER_BASE_URL": "https://gateway.test/v1"}):
@@ -124,6 +164,17 @@ class ProvidersV3Tests(unittest.TestCase):
             self.assertEqual("local", runtime.reasoning_provider)
             self.assertEqual("deterministic", runtime.planner_model)
             self.assertEqual("local-score", runtime.rerank_model)
+
+    def test_pipeline_diagnose_counts_trustedrouter_only_when_selected(self):
+        from lib import pipeline
+        key = {"TRUSTEDROUTER_API_KEY": "trustedrouter-key"}
+        for config, local_mode in (
+            ({**key, "LAST30DAYS_REASONING_PROVIDER": "trustedrouter"}, False),
+            ({**key, "LAST30DAYS_REASONING_PROVIDER": "auto"}, True),
+            ({"LAST30DAYS_REASONING_PROVIDER": "trustedrouter"}, True),
+        ):
+            with self.subTest(config=config):
+                self.assertIs(pipeline.diagnose(config)["local_mode"], local_mode)
 
     def test_pipeline_diagnose_reports_local_mode_when_forced_local(self):
         from lib import pipeline
@@ -429,6 +480,7 @@ class TestProviderUsage(unittest.TestCase):
             (providers.OpenAIClient("dummy"), {"input_tokens": 11, "output_tokens": 7, "total_tokens": 18}),
             (providers.XAIClient("dummy"), {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}),
             (providers.OpenRouterClient("dummy"), {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}),
+            (providers.TrustedRouterClient("dummy"), {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}),
         ]
         for client, usage in cases:
             with self.subTest(provider=client.name):
@@ -456,6 +508,7 @@ class TestProviderUsage(unittest.TestCase):
             (providers.OpenAIClient("dummy"), {"output_text": "ok"}),
             (providers.XAIClient("dummy"), {"output_text": "ok"}),
             (providers.OpenRouterClient("dummy"), {"output_text": "ok"}),
+            (providers.TrustedRouterClient("dummy"), {"output_text": "ok"}),
         ]
         for client, response in clients_and_responses:
             with self.subTest(provider=client.name):

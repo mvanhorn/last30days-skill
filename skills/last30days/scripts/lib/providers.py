@@ -29,6 +29,8 @@ XAI_RESPONSES_URL = "https://api.x.ai/v1/responses"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 OPENROUTER_DEFAULT = "google/gemini-3.1-flash-lite"
 _OPENROUTER_CUSTOM_ENDPOINT_DEFAULT = "google/gemini-3.1-flash-lite-preview"
+TRUSTEDROUTER_URL = "https://api.trustedrouter.com/v1/chat/completions"
+TRUSTEDROUTER_DEFAULT = "google/gemini-3.1-flash-lite"
 PROVIDER_BASE_URL_KEYS = frozenset({"OPENAI_BASE_URL", "XAI_BASE_URL", "OPENROUTER_BASE_URL", "SCRAPECREATORS_BASE_URL"})
 
 
@@ -459,11 +461,51 @@ class OpenRouterClient(ReasoningClient):
         return extract_openai_text(response)
 
 
+class TrustedRouterClient(ReasoningClient):
+    name = "trustedrouter"
+
+    def __init__(self, api_key: str):
+        super().__init__()
+        self.api_key = api_key
+
+    def generate_text(
+        self,
+        model: str,
+        prompt: str,
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        response_mime_type: str | None = None,
+    ) -> str:
+        del tools, response_mime_type
+        response = self._post(
+            TRUSTEDROUTER_URL,
+            {
+                "model": model,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0,
+            },
+            headers={
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+            },
+            timeout=90,
+        )
+        self._record_response_usage(
+            response,
+            metadata_key="usage",
+            prompt_key="prompt_tokens",
+            completion_key="completion_tokens",
+            total_key="total_tokens",
+        )
+        return extract_openai_text(response)
+
+
 _MODEL_DEFAULTS: dict[str, tuple[str, str]] = {
     "gemini": (GEMINI_FLASH_LITE, GEMINI_FLASH_LITE),
     "openai": (OPENAI_DEFAULT, OPENAI_DEFAULT),
     "xai": (XAI_DEFAULT, XAI_DEFAULT),
     "openrouter": (OPENROUTER_DEFAULT, OPENROUTER_DEFAULT),
+    "trustedrouter": (TRUSTEDROUTER_DEFAULT, TRUSTEDROUTER_DEFAULT),
 }
 
 
@@ -602,6 +644,19 @@ def resolve_runtime(config: dict[str, Any], depth: str) -> tuple[schema.Provider
             x_search_backend=_resolve_x_backend(config),
         )
         return runtime, OpenRouterClient(openrouter_key)
+
+    # Never chosen by "auto": a key set for another tool must not start sending topics here.
+    if provider_name == "trustedrouter":
+        trustedrouter_key = config.get("TRUSTEDROUTER_API_KEY")
+        if not trustedrouter_key:
+            raise RuntimeError("TrustedRouter selected but TRUSTEDROUTER_API_KEY is not configured.")
+        runtime = schema.ProviderRuntime(
+            reasoning_provider="trustedrouter",
+            planner_model=planner_model,
+            rerank_model=rerank_model,
+            x_search_backend=_resolve_x_backend(config),
+        )
+        return runtime, TrustedRouterClient(trustedrouter_key)
 
     raise RuntimeError(f"Unsupported reasoning provider: {provider_name}")
 

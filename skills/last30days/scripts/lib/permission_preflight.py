@@ -34,6 +34,7 @@ PROVIDER_CREDENTIALS = {
     "openai": "OpenAI API key",
     "xai": "xAI API key",
     "openrouter": "OpenRouter API key",
+    "trustedrouter": "TrustedRouter API key",
     "perplexity": "Perplexity API key",
     "scrapecreators": "ScrapeCreators API key",
     "datafortok": "DataForTok API key",
@@ -271,6 +272,10 @@ def build(
             "label": PROVIDER_CREDENTIALS["xai"],
         },
         "openrouter": {"present": bool(providers.get("openrouter")), "label": PROVIDER_CREDENTIALS["openrouter"]},
+        "trustedrouter": {
+            "present": _has_secret(config.get("TRUSTEDROUTER_API_KEY")),
+            "label": PROVIDER_CREDENTIALS["trustedrouter"],
+        },
         "perplexity": {"present": bool(providers.get("perplexity")), "label": PROVIDER_CREDENTIALS["perplexity"]},
         "scrapecreators": {
             "present": (
