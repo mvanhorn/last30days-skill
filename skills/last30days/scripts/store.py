@@ -253,6 +253,9 @@ UPDATE findings SET source_url = event_identity, event_identity = NULL;
 CREATE INDEX idx_findings_url ON findings(source_url);
 CREATE UNIQUE INDEX idx_finding_identity ON findings(coalesce(event_identity, source_url));
 """,
+    7: """
+ALTER TABLE topics ADD COLUMN normalized_name TEXT;
+""",
 }
 
 
@@ -293,6 +296,7 @@ def init_db(db_path: Optional[Path] = None) -> Path:
         _run_migrations(conn)
         conn.commit()
         _backfill_owner_sightings(conn)
+        _backfill_topic_normalized_names(conn)
     finally:
         conn.close()
 
@@ -354,6 +358,47 @@ def _backfill_owner_sightings(conn: sqlite3.Connection) -> None:
         conn.execute("INSERT INTO settings (key, value) VALUES (?, '1')", (marker,))
 
 
+def _backfill_topic_normalized_names(conn: sqlite3.Connection) -> None:
+    """Key existing topics on a normalized name without rewriting legacy rows.
+
+    Legacy case-variant duplicates keep their rows and original name strings:
+    the oldest stays active under the normalized key, later ones are disabled
+    in place with normalized_name left NULL (reversible). The partial unique
+    index is created here, after backfill, so pre-existing duplicates cannot
+    break the migration itself.
+    """
+    if "normalized_name" not in {row[1] for row in conn.execute("PRAGMA table_info(topics)")}:
+        return
+    marker = "_topic_names_normalized_v1"
+    if conn.execute("SELECT 1 FROM settings WHERE key = ?", (marker,)).fetchone():
+        return
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("SELECT 1 FROM settings WHERE key = ?", (marker,)).fetchone():
+            return
+        claimed = set()
+        for row in conn.execute(
+            "SELECT id, name FROM topics WHERE normalized_name IS NULL ORDER BY id"
+        ).fetchall():
+            normalized = _normalize_topic_name(row["name"])
+            if not normalized:
+                # All-punctuation names have no usable key: keep the row as-is.
+                continue
+            if normalized in claimed:
+                conn.execute("UPDATE topics SET enabled = 0 WHERE id = ?", (row["id"],))
+                continue
+            conn.execute(
+                "UPDATE topics SET normalized_name = ? WHERE id = ?",
+                (normalized, row["id"]),
+            )
+            claimed.add(normalized)
+        conn.execute(
+            """CREATE UNIQUE INDEX IF NOT EXISTS idx_topics_normalized_name
+               ON topics(normalized_name) WHERE normalized_name IS NOT NULL"""
+        )
+        conn.execute("INSERT INTO settings (key, value) VALUES (?, '1')", (marker,))
+
+
 _FINDING_TOPICS_SQL = """
 SELECT finding_id, topic_id,
        COALESCE(MIN(sighting_seen), MIN(legacy_first_seen)) AS first_seen
@@ -371,6 +416,26 @@ GROUP BY finding_id, topic_id
 """
 
 
+def _normalize_topic_name(name: str) -> str:
+    """Watchlist identity: lowercased, punctuation-stripped, whitespace-collapsed
+    (same convention as discovery_topics)."""
+    return _normalize_discovery_name(name)
+
+
+def _find_topic_id(conn: sqlite3.Connection, name: str) -> Optional[int]:
+    """Resolve a topic by normalized name, falling back to the exact string of
+    a legacy row left with normalized_name NULL."""
+    normalized = _normalize_topic_name(name)
+    row = conn.execute(
+        "SELECT id FROM topics WHERE normalized_name = ?", (normalized,)
+    ).fetchone()
+    if row is None:
+        row = conn.execute(
+            "SELECT id FROM topics WHERE normalized_name IS NULL AND name = ?", (name,)
+        ).fetchone()
+    return row["id"] if row else None
+
+
 def add_topic(
     name: str,
     search_queries: Optional[List[str]] = None,
@@ -382,20 +447,21 @@ def add_topic(
     init_db()
     conn = _connect()
     try:
+        normalized = _normalize_topic_name(name)
         queries_json = json.dumps(search_queries) if search_queries else None
         conn.execute(
-            """INSERT INTO topics (name, search_queries, schedule)
-               VALUES (?, ?, ?)
-               ON CONFLICT(name) DO UPDATE SET
+            """INSERT INTO topics (name, normalized_name, search_queries, schedule)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(normalized_name) WHERE normalized_name IS NOT NULL DO UPDATE SET
                    search_queries = excluded.search_queries,
                    schedule = excluded.schedule,
                    updated_at = datetime('now')
                WHERE ?""",
-            (name, queries_json, schedule, update_existing),
+            (name, normalized, queries_json, schedule, update_existing),
         )
         conn.commit()
         row = conn.execute(
-            "SELECT * FROM topics WHERE name = ?", (name,)
+            "SELECT * FROM topics WHERE normalized_name = ?", (normalized,)
         ).fetchone()
         return dict(row)
     finally:
@@ -408,12 +474,9 @@ def remove_topic(name: str) -> bool:
     conn = _connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(
-            "SELECT id FROM topics WHERE name = ?", (name,)
-        ).fetchone()
-        if not row:
+        topic_id = _find_topic_id(conn, name)
+        if topic_id is None:
             return False
-        topic_id = row["id"]
         findings = conn.execute(
             f"""WITH memberships AS ({_FINDING_TOPICS_SQL})
                 SELECT f.id, f.topic_id, f.run_id, r.topic_id AS run_topic_id,
@@ -484,8 +547,11 @@ def get_topic(name: str) -> Optional[Dict[str, Any]]:
     init_db()
     conn = _connect()
     try:
+        topic_id = _find_topic_id(conn, name)
+        if topic_id is None:
+            return None
         row = conn.execute(
-            "SELECT * FROM topics WHERE name = ?", (name,)
+            "SELECT * FROM topics WHERE id = ?", (topic_id,)
         ).fetchone()
         return dict(row) if row else None
     finally:

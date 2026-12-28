@@ -22,6 +22,42 @@ def legacy_store(tmp_path, monkeypatch, request):
     return path, version
 
 
+@pytest.mark.parametrize("legacy_store", [6], indirect=True)
+def test_failed_normalized_name_migration_rolls_back_and_retry_succeeds(legacy_store):
+    conn = store._connect()
+
+    def deny_version_write(action, table, *unused):
+        return sqlite3.SQLITE_DENY if action == sqlite3.SQLITE_INSERT and table == "schema_version" else sqlite3.SQLITE_OK
+
+    conn.set_authorizer(deny_version_write)
+    try:
+        with pytest.raises(sqlite3.DatabaseError, match="authorized"):
+            store._run_migrations(conn)
+    finally:
+        conn.close()
+
+    conn = store._connect()
+    try:
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 6
+        assert "normalized_name" not in {row[1] for row in conn.execute("PRAGMA table_info(topics)")}
+        assert conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_topics_normalized_name'"
+        ).fetchone() is None
+    finally:
+        conn.close()
+
+    store.init_db()
+    conn = store._connect()
+    try:
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 7
+        assert "normalized_name" in {row[1] for row in conn.execute("PRAGMA table_info(topics)")}
+        assert conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_topics_normalized_name'"
+        ).fetchone() is not None
+    finally:
+        conn.close()
+
+
 @pytest.mark.parametrize("legacy_store", [3, 4], indirect=True)
 def test_failed_version_write_rolls_back_schema_and_retry_succeeds(legacy_store):
     _, previous_version = legacy_store
@@ -48,7 +84,7 @@ def test_failed_version_write_rolls_back_schema_and_retry_succeeds(legacy_store)
     store.init_db()
     conn = store._connect()
     try:
-        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 6
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 7
         assert "cost_unknown" in {row[1] for row in conn.execute("PRAGMA table_info(research_runs)")}
         assert {row[1] for row in conn.execute("PRAGMA table_info(removed_run_usage)")} == {
             "run_id", "run_day", "token_cost", "cost_unknown",
@@ -104,7 +140,7 @@ def test_concurrent_initialization_applies_each_version_once(legacy_store):
         assert list(executor.map(initialize, range(8))) == [path] * 8
     conn = store._connect()
     try:
-        assert [row[0] for row in conn.execute("SELECT version FROM schema_version ORDER BY version")] == [1, 2, 3, 4, 5, 6]
+        assert [row[0] for row in conn.execute("SELECT version FROM schema_version ORDER BY version")] == [1, 2, 3, 4, 5, 6, 7]
     finally:
         conn.close()
 
@@ -121,7 +157,7 @@ def test_current_schema_check_succeeds_while_another_connection_holds_writer(leg
         store._run_migrations(reader)
 
         assert not reader.in_transaction
-        assert reader.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 6
+        assert reader.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 7
         assert reader.execute("SELECT value FROM settings WHERE key = 'held-writer'").fetchone() is None
     finally:
         writer.rollback()
@@ -138,7 +174,7 @@ def test_pending_migration_after_committed_default_seeding(legacy_store):
 
         store._run_migrations(conn)
 
-        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 6
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 7
         assert conn.execute("SELECT value FROM settings WHERE key = 'daily_budget'").fetchone()[0] == "9.25"
         assert "cost_unknown" in {row[1] for row in conn.execute("PRAGMA table_info(research_runs)")}
     finally:
@@ -148,7 +184,7 @@ def test_pending_migration_after_committed_default_seeding(legacy_store):
 def test_migration_retains_trigger_body_and_quoted_semicolons(legacy_store, monkeypatch):
     monkeypatch.setattr(store, "MIGRATIONS", {
         **store.MIGRATIONS,
-        7: """
+        8: """
 CREATE TABLE migration_probe (value TEXT);
 CREATE TRIGGER migration_probe_insert AFTER INSERT ON migration_probe BEGIN
     INSERT INTO settings(key, value) VALUES ('trigger-one', 'value;one');

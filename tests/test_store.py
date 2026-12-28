@@ -982,6 +982,26 @@ def test_add_topic_still_updates_explicit_watchlist_configuration(temp_db):
     assert updated["schedule"] == "0 9 * * 2"
 
 
+def test_add_topic_normalizes_case_and_whitespace_variants(temp_db):
+    """Case/whitespace variants are one watchlist topic: a duplicate add must
+    not create a second enabled row (the cron would research both daily)."""
+    first = store.add_topic("AI capex", search_queries=["q1"], schedule="0 8 * * 1")
+
+    second = store.add_topic("ai capex ", search_queries=["q2"], schedule="0 9 * * 2")
+
+    conn = sqlite3.connect(str(temp_db))
+    rows = conn.execute("SELECT id, name, enabled FROM topics ORDER BY id").fetchall()
+    conn.close()
+
+    assert rows == [(first["id"], "AI capex", 1)]
+    assert second["id"] == first["id"]
+    assert json.loads(second["search_queries"]) == ["q2"]
+    assert second["schedule"] == "0 9 * * 2"
+    assert store.get_topic("AI CAPEX")["id"] == first["id"]
+    assert store.remove_topic("ai capex ") is True
+    assert store.get_topic("AI capex") is None
+
+
 def test_remove_topic_cascades_findings(temp_db, sample_report):
     """Test that removing a topic deletes its findings and runs."""
     topic = store.add_topic("Test Topic")
@@ -1084,8 +1104,8 @@ def test_get_new_findings_filters_by_date(temp_db, sample_report):
 # === Tests for the discovery topic queue (migration 3, U6) ===
 
 
-def test_init_db_reaches_migration_6_with_discovery_topics_table(temp_db):
-    """A fresh database lands on migration 6 with the queue table present."""
+def test_init_db_reaches_migration_7_with_discovery_topics_table(temp_db):
+    """A fresh database lands on migration 7 with the queue table present."""
     conn = sqlite3.connect(str(temp_db))
     version = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
     table = conn.execute(
@@ -1096,7 +1116,7 @@ def test_init_db_reaches_migration_6_with_discovery_topics_table(temp_db):
     }
     conn.close()
 
-    assert version == 6
+    assert version == 7
     assert table is not None
     assert {
         "id", "name", "normalized_name", "entity_key", "domain",
@@ -1105,7 +1125,7 @@ def test_init_db_reaches_migration_6_with_discovery_topics_table(temp_db):
     } <= columns
 
 
-def test_migration_2_db_upgrades_to_6_without_data_loss(tmp_path, monkeypatch):
+def test_migration_2_db_upgrades_to_7_without_data_loss(tmp_path, monkeypatch):
     """A database built at migration 2 gains the queue table without losing rows."""
     db_path = tmp_path / "research.db"
     monkeypatch.setattr(store, "_db_override", db_path)
@@ -1113,16 +1133,19 @@ def test_migration_2_db_upgrades_to_6_without_data_loss(tmp_path, monkeypatch):
 
     monkeypatch.setattr(store, "MIGRATIONS", {2: full_migrations[2]})
     store.init_db()
-    topic = store.add_topic("Preexisting Topic")
+    # Raw insert: migration 7 (normalized_name) has not run on this schema yet.
     with sqlite3.connect(db_path) as conn:
+        topic_id = conn.execute(
+            "INSERT INTO topics (name) VALUES ('Preexisting Topic')"
+        ).lastrowid
         run_id = conn.execute(
             "INSERT INTO research_runs (topic_id, run_date, source_mode) VALUES (?, datetime('now'), 'v3')",
-            (topic["id"],),
+            (topic_id,),
         ).lastrowid
         finding_id = conn.execute(
             """INSERT INTO findings (run_id, topic_id, source, source_url, source_title, content)
                VALUES (?, ?, 'reddit', 'https://reddit.com/preexisting', 'Preexisting', 'Content')""",
-            (run_id, topic["id"]),
+            (run_id, topic_id),
         ).lastrowid
         conn.execute(
             """INSERT INTO finding_sightings (finding_id, run_id, topic_id, source, source_url)
@@ -1140,7 +1163,7 @@ def test_migration_2_db_upgrades_to_6_without_data_loss(tmp_path, monkeypatch):
     store.init_db()
 
     conn = sqlite3.connect(str(db_path))
-    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 6
+    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 7
     assert conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='discovery_topics'"
     ).fetchone() is not None
@@ -1148,8 +1171,8 @@ def test_migration_2_db_upgrades_to_6_without_data_loss(tmp_path, monkeypatch):
     assert conn.execute("SELECT COUNT(*) FROM findings").fetchone()[0] == 1
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     assert store.search_findings("Preexisting")[0]["source_url"] == "https://reddit.com/preexisting"
-    assert store.get_sightings_for_run(topic["id"], run_id)[0]["finding_id"] == finding_id
-    assert store.store_findings(store.record_run(topic["id"]), topic["id"], [{
+    assert store.get_sightings_for_run(topic_id, run_id)[0]["finding_id"] == finding_id
+    assert store.store_findings(store.record_run(topic_id), topic_id, [{
         "source": "reddit", "source_url": "https://reddit.com/preexisting",
     }]) == {"new": 0, "updated": 1}
     conn.close()
@@ -1161,12 +1184,13 @@ def test_cost_migration_preserves_known_spend_and_marks_legacy_zero_unknown(tmp_
     full_migrations = store.MIGRATIONS
     monkeypatch.setattr(store, "MIGRATIONS", {key: value for key, value in full_migrations.items() if key < 4})
     store.init_db()
-    topic = store.add_topic("Legacy")
+    # Raw insert: migration 7 (normalized_name) has not run on this schema yet.
     conn = sqlite3.connect(db_path)
     try:
+        topic_id = conn.execute("INSERT INTO topics (name) VALUES ('Legacy')").lastrowid
         conn.executemany(
             "INSERT INTO research_runs (topic_id, run_date, token_cost) VALUES (?, datetime('now'), ?)",
-            [(topic["id"], 0), (topic["id"], 1.25)],
+            [(topic_id, 0), (topic_id, 1.25)],
         )
         conn.commit()
     finally:
@@ -1177,9 +1201,41 @@ def test_cost_migration_preserves_known_spend_and_marks_legacy_zero_unknown(tmp_
     assert store.get_daily_cost() == 1.25
     assert store.get_daily_usage()[1] == 1
     assert store.remove_topic("Legacy")
-    assert store.get_latest_completed_runs(topic["id"]) == []
+    assert store.get_latest_completed_runs(topic_id) == []
     assert store.get_daily_cost() == 1.25
     assert store.get_daily_usage()[1] == 1
+
+
+def test_migration_backfills_topic_normalized_name_and_disables_duplicates(tmp_path, monkeypatch):
+    """Upgrading a v6 DB keys topics on the normalized name: the oldest
+    case-variant stays active, later duplicates are disabled in place with
+    rows and original names preserved."""
+    db_path = tmp_path / "research.db"
+    monkeypatch.setattr(store, "_db_override", db_path)
+    full_migrations = store.MIGRATIONS
+
+    monkeypatch.setattr(store, "MIGRATIONS", {
+        key: value for key, value in full_migrations.items() if key <= 6
+    })
+    store.init_db()
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("INSERT INTO topics (id, name) VALUES (1, 'AI capex')")
+        conn.execute("INSERT INTO topics (id, name) VALUES (2, 'ai capex ')")
+
+    monkeypatch.setattr(store, "MIGRATIONS", full_migrations)
+    store.init_db()
+
+    conn = sqlite3.connect(str(db_path))
+    rows = conn.execute(
+        "SELECT id, name, normalized_name, enabled FROM topics ORDER BY id"
+    ).fetchall()
+    conn.close()
+
+    assert rows == [
+        (1, "AI capex", "ai capex", 1),
+        (2, "ai capex ", None, 0),
+    ]
+    assert store.get_topic("AI CAPEX")["id"] == 1
 
 
 def test_record_discovery_surfacing_inserts_fresh_row(temp_db):
