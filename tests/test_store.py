@@ -1238,6 +1238,95 @@ def test_migration_backfills_topic_normalized_name_and_disables_duplicates(tmp_p
     assert store.get_topic("AI CAPEX")["id"] == 1
 
 
+def _seed_v6_duplicate_topics(tmp_path, monkeypatch):
+    """Build a v6-schema DB with two case-variant topic rows, then run the full
+    migration: row 1 stays active under the normalized key, row 2 becomes a
+    disabled husk with normalized_name NULL."""
+    db_path = tmp_path / "research.db"
+    monkeypatch.setattr(store, "_db_override", db_path)
+    full_migrations = store.MIGRATIONS
+    monkeypatch.setattr(store, "MIGRATIONS", {
+        key: value for key, value in full_migrations.items() if key <= 6
+    })
+    store.init_db()
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("INSERT INTO topics (id, name) VALUES (1, 'AI capex')")
+        conn.execute("INSERT INTO topics (id, name) VALUES (2, 'ai capex ')")
+    monkeypatch.setattr(store, "MIGRATIONS", full_migrations)
+    store.init_db()
+    return db_path
+
+
+def test_add_topic_adopts_disabled_husk_left_by_migration(tmp_path, monkeypatch):
+    """Re-adding a topic by the exact raw string of the disabled husk the
+    migration left behind (after removing the active row) must not raise:
+    the husk is adopted in place instead of INSERTing into UNIQUE(name)."""
+    db_path = _seed_v6_duplicate_topics(tmp_path, monkeypatch)
+    assert store.remove_topic("AI capex") is True
+
+    added = store.add_topic("ai capex ", search_queries=["q"], schedule="0 9 * * 2")
+
+    conn = sqlite3.connect(str(db_path))
+    rows = conn.execute(
+        "SELECT id, name, normalized_name, enabled FROM topics ORDER BY id"
+    ).fetchall()
+    conn.close()
+
+    assert rows == [(2, "ai capex ", "ai capex", 1)]
+    assert added["id"] == 2
+    assert json.loads(added["search_queries"]) == ["q"]
+    assert added["schedule"] == "0 9 * * 2"
+    assert store.get_topic("AI CAPEX")["id"] == 2
+
+
+def test_add_topic_exact_husk_string_updates_canonical_row(tmp_path, monkeypatch):
+    """Re-adding the husk's exact string while the canonical row still owns the
+    normalized key must update that canonical row — not crash on UNIQUE(name)
+    and not resurrect the disabled husk as a second row."""
+    db_path = _seed_v6_duplicate_topics(tmp_path, monkeypatch)
+
+    added = store.add_topic("ai capex ", search_queries=["q"], schedule="0 9 * * 2")
+
+    conn = sqlite3.connect(str(db_path))
+    rows = conn.execute(
+        "SELECT id, name, normalized_name, enabled FROM topics ORDER BY id"
+    ).fetchall()
+    conn.close()
+
+    assert rows == [
+        (1, "AI capex", "ai capex", 1),
+        (2, "ai capex ", None, 0),
+    ]
+    assert added["id"] == 1
+    assert json.loads(added["search_queries"]) == ["q"]
+    assert added["schedule"] == "0 9 * * 2"
+
+
+def test_add_topic_all_punctuation_names_stay_distinct(temp_db):
+    """Names that normalize to nothing have no identity key (the same rule the
+    backfill applies): they keep normalized_name NULL and act as exact-string
+    topics instead of colliding on the empty normalized key."""
+    bangs = store.add_topic("!!!", search_queries=["q1"])
+    marks = store.add_topic("???", search_queries=["q2"])
+
+    conn = sqlite3.connect(str(temp_db))
+    rows = conn.execute(
+        "SELECT id, name, normalized_name FROM topics ORDER BY id"
+    ).fetchall()
+    conn.close()
+
+    assert rows == [(bangs["id"], "!!!", None), (marks["id"], "???", None)]
+    assert store.get_topic("!!!")["id"] == bangs["id"]
+    assert store.get_topic("???")["id"] == marks["id"]
+
+    again = store.add_topic("!!!", search_queries=["q3"], schedule="0 9 * * 2")
+    assert again["id"] == bangs["id"]
+    assert json.loads(again["search_queries"]) == ["q3"]
+    assert len(store.list_topics()) == 2
+    assert store.remove_topic("!!!") is True
+    assert store.get_topic("???")["id"] == marks["id"]
+
+
 def test_record_discovery_surfacing_inserts_fresh_row(temp_db):
     row = store.record_discovery_surfacing(
         "Gemma 4 chat templates",

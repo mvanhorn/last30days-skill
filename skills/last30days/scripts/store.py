@@ -449,6 +449,55 @@ def add_topic(
     try:
         normalized = _normalize_topic_name(name)
         queries_json = json.dumps(search_queries) if search_queries else None
+
+        if not normalized:
+            # All-punctuation names have no usable identity key (the backfill
+            # leaves such rows keyed on their exact string): keep normalized_name
+            # NULL and upsert on the raw name, so '!!!' and '???' stay distinct.
+            conn.execute(
+                """INSERT INTO topics (name, normalized_name, search_queries, schedule)
+                   VALUES (?, NULL, ?, ?)
+                   ON CONFLICT(name) DO UPDATE SET
+                       search_queries = excluded.search_queries,
+                       schedule = excluded.schedule,
+                       updated_at = datetime('now')
+                   WHERE ?""",
+                (name, queries_json, schedule, update_existing),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM topics WHERE name = ?", (name,)
+            ).fetchone()
+            return dict(row)
+
+        husk = conn.execute(
+            """SELECT id FROM topics
+               WHERE name = ? AND normalized_name IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM topics WHERE normalized_name = ?)""",
+            (name, normalized),
+        ).fetchone()
+        if husk is not None:
+            # The backfill disables legacy case-variant duplicates in place
+            # (husk row: enabled=0, normalized_name NULL). With no row owning
+            # the normalized key, a husk holding this exact name string makes
+            # the INSERT below die on UNIQUE(name): adopt the husk instead —
+            # claim the key and reactivate it, no second row.
+            conn.execute(
+                "UPDATE topics SET normalized_name = ?, enabled = 1 WHERE id = ?",
+                (normalized, husk["id"]),
+            )
+            if update_existing:
+                conn.execute(
+                    """UPDATE topics SET search_queries = ?, schedule = ?,
+                       updated_at = datetime('now') WHERE id = ?""",
+                    (queries_json, schedule, husk["id"]),
+                )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM topics WHERE id = ?", (husk["id"],)
+            ).fetchone()
+            return dict(row)
+
         conn.execute(
             """INSERT INTO topics (name, normalized_name, search_queries, schedule)
                VALUES (?, ?, ?, ?)
