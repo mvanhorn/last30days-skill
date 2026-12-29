@@ -142,6 +142,7 @@ v5 dibuat untuk dua pekerjaan: memeriksa produk sebelum membelinya, dan mencari 
 - Biaya: panggilan ditagihkan ke saldo tim treg Anda. Dengan harga katalog, kira-kira $0.001-0.004 per pencarian orang di LinkedIn, $0.002-0.004 per pencarian post LinkedIn, $0.0135 per pencarian produk Amazon, dan $0.00015 per pengambilan ulasan. $10 cukup untuk sekitar 2.500 pencarian orang, atau 650-700 pencarian Amazon dengan kedalaman default (satu pencarian plus tiga pengambilan ulasan).
 - Sudah punya key treg: run v5 pertama akan bertanya sekali. Jawabannya disimpan sebagai `TREG_DISCLOSURE` (`accepted` atau `declined`) di `~/.config/last30days/.env`; ubah baris itu untuk menggantinya. Menolak mempertahankan perilaku v4.
 - Sebelum upgrade: `EXCLUDE_SOURCES=linkedin` sekarang menghentikan setiap pembacaan LinkedIn tentang seseorang, termasuk pencarian Deepline.
+- Sebelum upgrade (skrip dalam sesi agen): riset lokal biasa yang dijalankan dari sesi agen tanpa `--plan` kini keluar dengan kode 2 alih-alih merencanakan secara internal; setel `LAST30DAYS_ALLOW_ENGINE_PLAN=1` di environment proses untuk skrip headless atau cron (`--auto-resolve`, perbandingan, riset hosted, watchlist, dan MCP dikecualikan).
 
 v4 membaca apa yang dilakukan sebuah perusahaan sebelum diumumkan, dan membuat setiap laporan lebih mudah dikutip:
 

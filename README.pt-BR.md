@@ -142,6 +142,7 @@ A v5 foi feita para duas tarefas: avaliar um produto antes de comprar e pesquisa
 - Custo: as chamadas são cobradas do saldo da sua equipe no treg. A preços de catálogo, aproximadamente US$ 0,001-0,004 por busca de pessoa no LinkedIn, US$ 0,002-0,004 por busca de publicações no LinkedIn, US$ 0,0135 por busca de produto na Amazon e US$ 0,00015 por leitura de avaliações. US$ 10 cobrem cerca de 2.500 buscas de pessoas, ou 650-700 consultas da Amazon na profundidade padrão (uma busca mais três leituras de avaliações).
 - Já tem uma chave do treg: a primeira execução da v5 pergunta uma vez. A resposta fica salva como `TREG_DISCLOSURE` (`accepted` ou `declined`) em `~/.config/last30days/.env`; edite essa linha para mudar. Recusar mantém o comportamento da v4.
 - Antes de atualizar: `EXCLUDE_SOURCES=linkedin` agora interrompe toda leitura de LinkedIn sobre uma pessoa, inclusive as buscas do Deepline.
+- Antes de atualizar (scripts em sessões de agente): pesquisas locais comuns iniciadas de uma sessão de agente sem `--plan` agora saem com código 2 em vez de planejar internamente; defina `LAST30DAYS_ALLOW_ENGINE_PLAN=1` no ambiente do processo para scripts headless ou cron (`--auto-resolve`, comparações, pesquisa hospedada, watchlist e MCP são isentos).
 
 A v4 lê o que uma empresa está fazendo antes de ela anunciar, e deixa cada relatório mais fácil de citar:
 

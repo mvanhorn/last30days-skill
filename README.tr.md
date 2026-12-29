@@ -142,6 +142,7 @@ v5 iki iş için yapıldı: bir ürünü satın almadan önce kontrol etmek ve b
 - Maliyet: çağrılar treg ekip bakiyenizden düşülür. Katalog fiyatlarıyla yaklaşık olarak LinkedIn kişi araması başına 0,001-0,004 $, LinkedIn gönderi araması başına 0,002-0,004 $, Amazon ürün araması başına 0,0135 $ ve yorum çekme başına 0,00015 $. 10 $ yaklaşık 2.500 kişi aramasına ya da varsayılan derinlikte 650-700 Amazon sorgusuna (bir arama artı üç yorum çekme) yeter.
 - Zaten bir treg anahtarınız varsa: ilk v5 çalıştırması bir kez sorar. Cevap `~/.config/last30days/.env` dosyasına `TREG_DISCLOSURE` (`accepted` veya `declined`) olarak kaydedilir; değiştirmek için o satırı düzenleyin. Reddetmek v4 davranışını korur.
 - Güncellemeden önce: `EXCLUDE_SOURCES=linkedin` artık Deepline aramaları dahil, kişiyle ilgili her LinkedIn okumasını durdurur.
+- Güncellemeden önce (ajan oturumlarındaki betikler): Bir ajan oturumundan `--plan` olmadan başlatılan olağan yerel araştırmalar artık dahili planlama yapmak yerine çıkış kodu 2 ile durur; başsız veya cron betikleri için süreç ortamında `LAST30DAYS_ALLOW_ENGINE_PLAN=1` ayarlayın (`--auto-resolve`, karşılaştırmalar, barındırılan araştırma, watchlist ve MCP muaftır).
 
 v4, şirketin ne yaptığını duyurmadan önce okur ve raporlardan alıntı yapmayı kolaylaştırır:
 

@@ -142,6 +142,7 @@ v5 được làm cho hai việc: kiểm tra một sản phẩm trước khi mua,
 - Chi phí: mỗi lệnh gọi được tính vào số dư của nhóm bạn trên treg. Theo giá danh mục, khoảng $0.001-0.004 cho mỗi lần tra cứu người trên LinkedIn, $0.002-0.004 cho mỗi lần tìm bài đăng LinkedIn, $0.0135 cho mỗi lần tìm sản phẩm trên Amazon và $0.00015 cho mỗi lần lấy đánh giá. $10 đủ cho khoảng 2.500 lần tra cứu người, hoặc 650-700 lần tra Amazon ở độ sâu mặc định (một lần tìm cộng ba lần lấy đánh giá).
 - Nếu đã có khóa treg: lần chạy v5 đầu tiên sẽ hỏi một lần. Câu trả lời được lưu thành `TREG_DISCLOSURE` (`accepted` hoặc `declined`) trong `~/.config/last30days/.env`; sửa dòng đó để thay đổi. Từ chối thì giữ hành vi của v4.
 - Trước khi nâng cấp: `EXCLUDE_SOURCES=linkedin` giờ dừng mọi lần đọc LinkedIn về một người, kể cả tra cứu Deepline.
+- Trước khi nâng cấp (script trong phiên agent): các lượt nghiên cứu cục bộ thông thường chạy từ phiên agent mà không có `--plan` nay sẽ thoát với mã 2 thay vì tự lập kế hoạch; hãy đặt `LAST30DAYS_ALLOW_ENGINE_PLAN=1` trong môi trường tiến trình cho script headless hoặc cron (`--auto-resolve`, so sánh, nghiên cứu hosted, watchlist và MCP được miễn trừ).
 
 v4 đọc được những gì một công ty đang làm trước khi nó công bố, và khiến mọi báo cáo dễ trích dẫn hơn:
 

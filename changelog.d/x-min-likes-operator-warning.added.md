@@ -1,0 +1,2 @@
+- Added `--min-likes <N>` to set a minimum likes floor for X posts (forwarded as `min_faves:<N>` on Bird and Grok searches and enforced across all X backends, handle searches, and host-provided X envelopes before ranking). Bird and Grok X searches now also warn when raw X search operators are stripped from a topic string, and the Grok path strips operator-shaped tokens consistently.
+- Documented `LAST30DAYS_ALLOW_ENGINE_PLAN=1` in the README upgrade notes for headless/cron scripts running ordinary local research under a detected agent host without `--plan`.

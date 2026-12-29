@@ -142,6 +142,7 @@ v5 ist für zwei Aufgaben gebaut: ein Produkt prüfen, bevor du es kaufst, und e
 - Kosten: Aufrufe werden vom Guthaben deines treg-Teams abgerechnet. Zu Katalogpreisen ungefähr 0,001-0,004 $ pro LinkedIn-Personensuche, 0,002-0,004 $ pro LinkedIn-Beitragssuche, 0,0135 $ pro Amazon-Produktsuche und 0,00015 $ pro Abruf von Rezensionen. 10 $ reichen für etwa 2.500 Personensuchen oder 650-700 Amazon-Abfragen in Standardtiefe (eine Suche plus drei Rezensionsabrufe).
 - Du hast schon einen treg-Schlüssel: Dein erster v5-Lauf fragt einmal nach. Die Antwort wird als `TREG_DISCLOSURE` (`accepted` oder `declined`) in `~/.config/last30days/.env` gespeichert; ändere diese Zeile, um sie zu ändern. Ablehnen behält das Verhalten von v4.
 - Vor dem Update: `EXCLUDE_SOURCES=linkedin` stoppt jetzt jeden LinkedIn-Abruf zu einer Person, auch Deepline-Abfragen.
+- Vor dem Update (Skripte in Agent-Sitzungen): normale lokale Recherchen, die ohne `--plan` aus einer Agent-Sitzung gestartet werden, beenden sich jetzt mit Code 2 statt intern zu planen; setze `LAST30DAYS_ALLOW_ENGINE_PLAN=1` in der Prozessumgebung für Headless-/Cron-Skripte (`--auto-resolve`, Vergleiche, gehostete Recherche, Watchlist und MCP sind ausgenommen).
 
 v4 liest, was ein Unternehmen vorhat, bevor es es ankündigt, und macht jeden Bericht leichter zitierbar:
 

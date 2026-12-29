@@ -142,6 +142,7 @@ v5 is built for two jobs: checking a product before you buy it, and looking up a
 - Cost: calls are billed to your treg team balance. At catalog prices, approximately $0.001-0.004 per LinkedIn people lookup, $0.002-0.004 per LinkedIn post search, $0.0135 per Amazon product search, and $0.00015 per review pull. $10 covers about 2,500 people lookups, or 650-700 default Amazon lookups (one search plus three review pulls).
 - Already have a treg key: your first v5 run asks once. The answer is saved as `TREG_DISCLOSURE` (`accepted` or `declined`) in `~/.config/last30days/.env`; edit that line to change it. Declining keeps v4 behavior.
 - Before you upgrade: `EXCLUDE_SOURCES=linkedin` now stops every LinkedIn person read, including Deepline lookups.
+- Before you upgrade (agent-hosted scripts): ordinary local research runs launched from an agent session without `--plan` now exit with code 2 instead of planning internally; set `LAST30DAYS_ALLOW_ENGINE_PLAN=1` in the process environment for headless/cron scripts (`--auto-resolve`, comparisons, hosted research, watchlist, and MCP are exempt).
 
 v4 reads what a company is doing before it announces it, and makes every report easier to quote:
 
