@@ -6712,6 +6712,7 @@ def _run_supplemental_searches(
         _serve_envelope_lanes(
             envelope, bundle=bundle, plan=plan, x_handle=x_handle, x_related=x_related,
             from_date=from_date, to_date=to_date,
+            min_likes=config.get("_x_min_likes"),
         )
         return
 
@@ -7720,6 +7721,7 @@ def _serve_envelope_lanes(
     x_related: list[str] | None,
     from_date: str,
     to_date: str,
+    min_likes: int | None = None,
 ) -> None:
     """Serve the envelope's from/mention/related calls into the lane merge.
 
@@ -7778,7 +7780,7 @@ def _serve_envelope_lanes(
             freshness_mode=plan.freshness_mode,
             ranking_query=ranking_query,
             first_party_handles=primary_handles,
-            min_likes=config.get("_x_min_likes"),
+            min_likes=min_likes,
         )
         normalized = [item for item in normalized if item.url not in existing_urls]
         if normalized:
@@ -7791,7 +7793,7 @@ def _serve_envelope_lanes(
             freshness_mode=plan.freshness_mode,
             ranking_query=ranking_query,
             first_party_handles=related_handles,
-            min_likes=config.get("_x_min_likes"),
+            min_likes=min_likes,
         )
         normalized = [item for item in normalized if item.url not in existing_urls]
         if normalized:
