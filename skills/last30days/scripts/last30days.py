@@ -1092,6 +1092,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--tiktok-creators", help="Comma-separated TikTok creator handles (e.g., TellaHQ,taborplace)")
     parser.add_argument("--ig-creators", help="Comma-separated Instagram creator handles (e.g., tella.tv,laborstories)")
     parser.add_argument("--podcast-channels", help="Comma-separated YouTube podcast @handles or UC channel IDs for targeted episode inspection (max 3, single-topic runs only)")
+    parser.add_argument("--youtube-hashtags", help="Comma-separated YouTube hashtags without # (e.g., AI,LLM)")
+    parser.add_argument("--youtube-creators", help="Comma-separated YouTube creator handles (e.g., Veritasium,MrBeast)")
     parser.add_argument(
         "--ig-creator-feed", action="store_true", default=None,
         help="Research one feed page per named --ig-creators account, including photos, carousels and videos",
@@ -2392,6 +2394,14 @@ def _run_drill(
                 if args.ig_creators else None
             ),
             ig_creator_feed=bool(args.ig_creator_feed),
+            youtube_hashtags=(
+                [value.strip().lstrip("#") for value in args.youtube_hashtags.split(",") if value.strip()]
+                if args.youtube_hashtags else None
+            ),
+            youtube_creators=(
+                [value.strip().lstrip("@") for value in args.youtube_creators.split(",") if value.strip()]
+                if args.youtube_creators else None
+            ),
             lookback_days=lookback_days,
             as_of_date=as_of_date,
             github_user=(
@@ -5018,6 +5028,8 @@ def _unsupported_hosted_options(args: argparse.Namespace) -> list[str]:
         ("--tiktok-creators", args.tiktok_creators is not None),
         ("--ig-creators", args.ig_creators is not None),
         ("--podcast-channels", args.podcast_channels is not None),
+        ("--youtube-hashtags", args.youtube_hashtags is not None),
+        ("--youtube-creators", args.youtube_creators is not None),
         ("--ig-creator-feed", bool(args.ig_creator_feed)),
         ("--github-user", args.github_user is not None),
         ("--github-repo", args.github_repo is not None),
@@ -6121,6 +6133,8 @@ def _main(
         tiktok_hashtags = [h.strip().lstrip("#") for h in args.tiktok_hashtags.split(",") if h.strip()] if args.tiktok_hashtags else None
         tiktok_creators = [c.strip().lstrip("@") for c in args.tiktok_creators.split(",") if c.strip()] if args.tiktok_creators else None
         ig_creators = [c.strip().lstrip("@") for c in args.ig_creators.split(",") if c.strip()] if args.ig_creators else None
+        youtube_hashtags = [h.strip().lstrip("#") for h in args.youtube_hashtags.split(",") if h.strip()] if args.youtube_hashtags else None
+        youtube_creators = [c.strip().lstrip("@") for c in args.youtube_creators.split(",") if c.strip()] if args.youtube_creators else None
         repos_from_auto_resolve = False
         trustpilot_domain_is_hint = False
         x_handle_from_auto = False
@@ -6349,6 +6363,8 @@ def _main(
                 tiktok_creators=tiktok_creators,
                 ig_creators=ig_creators,
                 ig_creator_feed=bool(args.ig_creator_feed),
+                youtube_hashtags=youtube_hashtags,
+                youtube_creators=youtube_creators,
                 lookback_days=args.lookback_days,
                 as_of_date=args.as_of_date,
                 github_user=github_user,
