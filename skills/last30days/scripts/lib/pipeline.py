@@ -2769,9 +2769,15 @@ def run(
     x_posts: x_envelope.Envelope | None = None,
     reddit_threads: reddit_envelope.Envelope | None = None,
     shortform_urls: shortform_envelope.Envelope | None = None,
+    min_likes: int | None = None,
 ) -> schema.Report:
     _check_research(config)
     config = dict(config)
+    if min_likes is not None:
+        if isinstance(min_likes, bool) or not isinstance(min_likes, int) or min_likes < 0:
+            raise ValueError("min_likes must be a non-negative integer")
+        if min_likes > 0:
+            config["_x_min_likes"] = min_likes
     web_backend = env.web_backend(config, web_backend)
     config['_web_backend_override'] = web_backend
     if external_plan is not None:
@@ -3795,6 +3801,23 @@ def run(
                 _log_prune_drop("x", len(stream), len(filtered), scope="per-query stream")
                 bundle.items_by_source_and_query[key] = filtered
 
+    x_min_likes = config.get("_x_min_likes")
+    if isinstance(x_min_likes, int) and not isinstance(x_min_likes, bool) and x_min_likes > 0:
+        x_stream = bundle.items_by_source.get("x")
+        if x_stream:
+            kept_x = _filter_x_min_likes(x_stream, x_min_likes)
+            if len(kept_x) < len(x_stream):
+                log.source_log(
+                    "X",
+                    f"min_likes={x_min_likes}: kept {len(kept_x)}/{len(x_stream)} post(s)",
+                    tty_only=False,
+                )
+            bundle.items_by_source["x"] = kept_x
+        for key, stream in list(bundle.items_by_source_and_query.items()):
+            if key[1] != "x" or not stream:
+                continue
+            bundle.items_by_source_and_query[key] = _filter_x_min_likes(stream, x_min_likes)
+
     _dedupe_youtube_and_podcasts(bundle)
 
     finalization_deadline = _finalization_deadline(config, run_started)
@@ -4733,6 +4756,30 @@ def _merge_youtube_into_podcast_item(
     if pod_item.snippet:
         merged.snippet = pod_item.snippet
     return merged
+
+
+def _filter_x_min_likes(
+    items: list[schema.SourceItem], min_likes: int | None
+) -> list[schema.SourceItem]:
+    """Keep X items whose normalized likes count meets ``min_likes``.
+
+    When ``min_likes`` is positive, items with missing or non-numeric likes are
+    dropped so fallback backends and host envelopes cannot silently bypass the
+    floor.
+    """
+    if min_likes is None or isinstance(min_likes, bool) or min_likes <= 0:
+        return list(items)
+    kept: list[schema.SourceItem] = []
+    for item in items:
+        likes = (item.engagement or {}).get("likes")
+        if (
+            isinstance(likes, (int, float))
+            and not isinstance(likes, bool)
+            and math.isfinite(likes)
+            and likes >= min_likes
+        ):
+            kept.append(item)
+    return kept
 
 
 def _dedupe_youtube_and_podcasts(bundle: schema.RetrievalBundle) -> None:
@@ -7333,13 +7380,18 @@ def _fetch_x_backend(backend, query, from_date, to_date, depth, config, warnings
     if _research_stopped(config) or (deadline is not None and time.monotonic() >= deadline):
         return [], "X research cancelled or timed out"
     cancel = config.get("_enrich_cancel")
+    min_likes = config.get("_x_min_likes")
     if backend == "bird":
-        result = bird_x.search_x(query, from_date, to_date, depth=depth, deadline=deadline, cancel=cancel)
+        result = bird_x.search_x(
+            query, from_date, to_date, depth=depth, deadline=deadline, cancel=cancel,
+            min_likes=min_likes,
+        )
         items = bird_x.parse_bird_response(result, query=query)
     elif backend == "grok":
         result = grok_x.search_x(
             query, from_date, to_date, depth=depth, deadline=deadline,
             cancel=config.get("_enrich_cancel"),
+            min_likes=min_likes,
         )
         items = result.get("items", []) if isinstance(result, dict) else []
         if isinstance(result, dict) and result.get("auth_revoked"):
