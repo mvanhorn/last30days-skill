@@ -46,3 +46,4 @@ uv.lock            export-ignore
 # Without this, contributors on Windows checkouts commit CRLF, which turns
 # routine edits into whole-file diffs and hides the real change in review.
 * text=auto eol=lf
+i18n/              export-ignore

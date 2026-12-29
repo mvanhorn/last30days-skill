@@ -1,3 +1,4 @@
+import os
 import re
 from pathlib import Path
 
@@ -5,26 +6,29 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 READMES = {
     "English": ROOT / "README.md",
-    "Français": ROOT / "README.fr.md",
-    "Deutsch": ROOT / "README.de.md",
-    "Español": ROOT / "README.es.md",
-    "Português (Brasil)": ROOT / "README.pt-BR.md",
-    "日本語": ROOT / "README.ja.md",
-    "简体中文": ROOT / "README.zh-CN.md",
-    "العربية": ROOT / "README.ar.md",
-    "فارسی": ROOT / "README.fa.md",
-    "Türkçe": ROOT / "README.tr.md",
-    "Tiếng Việt": ROOT / "README.vi.md",
-    "Русский": ROOT / "README.ru.md",
-    "Українська": ROOT / "README.uk.md",
-    "Bahasa Indonesia": ROOT / "README.id.md",
-    "한국어": ROOT / "README.ko.md",
+    "Français": ROOT / "i18n" / "README.fr.md",
+    "Deutsch": ROOT / "i18n" / "README.de.md",
+    "Español": ROOT / "i18n" / "README.es.md",
+    "Português (Brasil)": ROOT / "i18n" / "README.pt-BR.md",
+    "日本語": ROOT / "i18n" / "README.ja.md",
+    "简体中文": ROOT / "i18n" / "README.zh-CN.md",
+    "العربية": ROOT / "i18n" / "README.ar.md",
+    "فارسی": ROOT / "i18n" / "README.fa.md",
+    "Türkçe": ROOT / "i18n" / "README.tr.md",
+    "Tiếng Việt": ROOT / "i18n" / "README.vi.md",
+    "Русский": ROOT / "i18n" / "README.ru.md",
+    "Українська": ROOT / "i18n" / "README.uk.md",
+    "Bahasa Indonesia": ROOT / "i18n" / "README.id.md",
+    "한국어": ROOT / "i18n" / "README.ko.md",
 }
 
 
 def _navigation(current: str) -> str:
+    current_dir = READMES[current].parent
     return " | ".join(
-        label if label == current else f"[{label}]({path.name})"
+        label
+        if label == current
+        else f"[{label}]({os.path.relpath(path, current_dir).replace(chr(92), '/')})"
         for label, path in READMES.items()
     )
 
@@ -91,7 +95,9 @@ def test_readme_translations_preserve_structure_and_commands() -> None:
 def test_readme_translation_relative_links_exist() -> None:
     for path in READMES.values():
         for target in _relative_link_targets(path.read_text(encoding="utf-8")):
-            assert (ROOT / target).exists(), f"{path.name}: missing relative link target {target}"
+            assert (path.parent / target).resolve().exists(), (
+                f"{path.name}: missing relative link target {target}"
+            )
 
 
 def test_every_readme_links_the_chatgpt_work_upload_report() -> None:

@@ -1,6 +1,6 @@
 # /last30days
 
-English | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
+English | [Français](i18n/README.fr.md) | [Deutsch](i18n/README.de.md) | [Español](i18n/README.es.md) | [Português (Brasil)](i18n/README.pt-BR.md) | [日本語](i18n/README.ja.md) | [简体中文](i18n/README.zh-CN.md) | [العربية](i18n/README.ar.md) | [فارسی](i18n/README.fa.md) | [Türkçe](i18n/README.tr.md) | [Tiếng Việt](i18n/README.vi.md) | [Русский](i18n/README.ru.md) | [Українська](i18n/README.uk.md) | [Bahasa Indonesia](i18n/README.id.md) | [한국어](i18n/README.ko.md)
 
 <p align="center">
   <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - the #1 agentic social search engine that searches people, not editors" />
