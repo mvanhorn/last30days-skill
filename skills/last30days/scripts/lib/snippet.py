@@ -71,8 +71,13 @@ def extract_best_snippet(
         return _truncate_words(body, max_words)
 
     prepared_query = ranking_query if isinstance(ranking_query, relevance.PreparedQuery) else relevance.PreparedQuery(ranking_query)
-    best = max(
-        candidates,
-        key=lambda candidate: relevance.token_overlap_relevance(prepared_query, candidate),
-    )
+    if separator or prepared_query.q_tokens:
+        best = max(
+            candidates,
+            key=lambda candidate: relevance.token_overlap_relevance(prepared_query, candidate),
+        )
+    else:
+        # A one-character query such as "癌" has no tokens, so every window would score the same.
+        terms = prepared_query.raw.lower().split()
+        best = max(candidates, key=lambda candidate: sum(term in candidate.lower() for term in terms))
     return _truncate_words(best, max_words)

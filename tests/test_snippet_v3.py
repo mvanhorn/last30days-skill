@@ -67,6 +67,12 @@ class SnippetV3Tests(unittest.TestCase):
                 self.assertLess(len(result), 300)
                 self.assertIn(result.removesuffix("..."), body)
 
+    def test_extract_best_snippet_finds_one_character_query_in_unspaced_text(self):
+        body = "食堂从下周起增加素食窗口，停车场需要提前登记。" * 40 + "癌症筛查项目下周启动。"
+        for query in ("癌", "癌 肺"):
+            with self.subTest(query=query):
+                self.assertIn("癌症筛查", snippet.extract_best_snippet(make_item(body=body), query))
+
     def test_truncate_words_limits_unspaced_text(self):
         self.assertEqual("量子芯片", snippet._truncate_words("量子芯片", 2))
         self.assertEqual("量子芯片...", snippet._truncate_words("量子芯片的测试", 2))
