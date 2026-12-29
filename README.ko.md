@@ -21,6 +21,9 @@
   <a href="https://github.com/mvanhorn/last30days-skill/actions/workflows/validate.yml">
     <img src="https://github.com/mvanhorn/last30days-skill/actions/workflows/validate.yml/badge.svg" alt="Validate status" />
   </a>
+  <a href="https://x.com/mvanhorn">
+    <img src="https://img.shields.io/badge/Built%20by-@mvanhorn-000?style=flat&logo=x" alt="Built by @mvanhorn on X" />
+  </a>
 </p>
 
 **1위 에이전트형 소셜 검색 엔진 — 편집자가 아니라 추천 수, 좋아요, 조회수, 그리고 실제로 걸린 돈이 순위를 정합니다.**
@@ -418,4 +421,4 @@ PR을 열려면 [CONTRIBUTING.md](CONTRIBUTING.md)를, 커뮤니티 기여자 �
 
 ---
 
-**@slashlast30days** · [github.com/mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)
+[@slashlast30days](https://x.com/slashlast30days) · Built by [@mvanhorn](https://x.com/mvanhorn) · [github.com/mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)

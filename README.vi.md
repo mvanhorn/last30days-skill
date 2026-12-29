@@ -21,6 +21,9 @@
   <a href="https://github.com/mvanhorn/last30days-skill/actions/workflows/validate.yml">
     <img src="https://github.com/mvanhorn/last30days-skill/actions/workflows/validate.yml/badge.svg" alt="Validate status" />
   </a>
+  <a href="https://x.com/mvanhorn">
+    <img src="https://img.shields.io/badge/Built%20by-@mvanhorn-000?style=flat&logo=x" alt="Built by @mvanhorn on X" />
+  </a>
 </p>
 
 **Công cụ tìm kiếm xã hội dạng agent số 1 — được chấm điểm bằng lượt upvote, lượt thích, lượt xem và tiền thật, không phải bởi biên tập viên.**
@@ -418,4 +421,4 @@ Nếu `/last30days` giúp bạn tiết kiệm thời gian nghiên cứu, hãy <a
 
 ---
 
-**@slashlast30days** · [github.com/mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)
+[@slashlast30days](https://x.com/slashlast30days) · Built by [@mvanhorn](https://x.com/mvanhorn) · [github.com/mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)
