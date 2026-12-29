@@ -129,7 +129,9 @@ def _fanout_queries(
     likes_filter = f" min_faves:{int(min_likes)}" if has_floor else ""
     window = x_date_filters(from_date, to_date)
     variants = [f"{safe_topic} {window}{likes_filter}"]
-    if not has_floor:
+    if has_floor:
+        variants.append(f"{safe_topic} {window} min_faves:{int(min_likes) * 2}")
+    else:
         variants.append(f"{safe_topic} {window} min_faves:5")
     if " " in safe_topic and not any(t.startswith('"') for t in terms) and _is_proper_name(safe_topic):
         variants.append(f'"{safe_topic}" {window}{likes_filter}')

@@ -72,13 +72,14 @@ def test_grok_sanitizes_operators_and_skips_operator_only_topic():
         4,
         min_likes=200,
     )
-    assert len(variants) == 3
+    assert len(variants) == 4
+    assert len(set(variants)) == 4
     for q in variants:
         assert "from:" not in q
         assert "since:2020" not in q
         assert "lang:" not in q
         assert "-spam" not in q
-        assert "min_faves:200" in q
+        assert ("min_faves:200" in q) or ("min_faves:400" in q)
         assert "min_faves:5" not in q
         assert "Claude Code" in q
 
@@ -241,3 +242,57 @@ def test_cache_options_and_hosted_guard_include_min_likes():
     with pytest.raises(SystemExit) as exc:
         parser.parse_args(["Claude Code", "--min-likes", "-1"])
     assert exc.value.code == 2
+
+
+def test_min_likes_filters_before_quick_stream_limit_so_qualifying_post_survives():
+    # Six fresher posts below 200 likes would otherwise fill the quick stream limit (6)
+    # and evict the 7th older qualifying post before a late filter ran.
+    raw_items = [
+        {
+            "id": str(300 + i),
+            "text": f"Claude Code fresh tip {i}",
+            "url": f"https://x.com/u{i}/status/{300 + i}",
+            "author_handle": f"u{i}",
+            "date": "2026-12-28",
+            "engagement": {"likes": 10 + i, "reposts": 0, "replies": 0},
+        }
+        for i in range(6)
+    ] + [
+        {
+            "id": "399",
+            "text": "Claude Code older qualifying tip",
+            "url": "https://x.com/qual/status/399",
+            "author_handle": "qual",
+            "date": "2026-12-05",
+            "engagement": {"likes": 250, "reposts": 20, "replies": 5},
+        }
+    ]
+    with (
+        mock.patch.object(pipeline.env, "x_backend_chain", return_value=["xquik"]),
+        mock.patch.object(
+            pipeline,
+            "_attempt_x_backend_memo",
+            return_value=(raw_items, "", pipeline.health.OK),
+        ),
+    ):
+        report = pipeline.run(
+            topic="Claude Code",
+            config={},
+            depth="quick",
+            requested_sources=["x"],
+            mock=False,
+            min_likes=200,
+        )
+    x_items = report.items_by_source.get("x", [])
+    assert [it.url for it in x_items] == ["https://x.com/qual/status/399"]
+
+
+def test_min_likes_rejected_in_drill_and_discover_modes(capsys):
+    parser = last30days.build_parser()
+    drill_args = parser.parse_args(["--drill", "1", "--min-likes", "200"])
+    assert last30days._run_drill(drill_args, {}) == 2
+    assert "--min-likes cannot be used with --drill" in capsys.readouterr().err
+
+    discover_args = parser.parse_args(["--discover", "AI agents", "--min-likes", "200"])
+    assert last30days._main(parser, discover_args, []) == 2
+    assert "--min-likes cannot be used with --discover" in capsys.readouterr().err

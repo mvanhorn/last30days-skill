@@ -2334,6 +2334,13 @@ def _run_drill(
 ) -> int:
     from lib import planner
 
+    if args.min_likes is not None:
+        sys.stderr.write(
+            "[last30days] --min-likes cannot be used with --drill; re-run the "
+            "topic with --min-likes so cached and fresh X posts share the same threshold.\n"
+        )
+        return 2
+
     cached = _load_followup_report(args, config)
     if cached is None:
         return 2
@@ -5538,6 +5545,12 @@ def _main(
             sys.stderr.write(
                 "[last30days] --as-of cannot be used with --discover because discovery "
                 "sweeps current live listings.\n"
+            )
+            return 2
+        if args.min_likes is not None:
+            sys.stderr.write(
+                "[last30days] --min-likes cannot be used with --discover because discovery "
+                "sweeps trending listings rather than per-topic X searches.\n"
             )
             return 2
         if args.emit == "html" or args.publish_html:

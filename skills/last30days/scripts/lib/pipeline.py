@@ -3612,6 +3612,7 @@ def run(
                     first_party_handles=explicit_first_party,
                     first_party_by_source=creator_first_party,
                     defer_relevance_prune=(source == "x"),
+                    min_likes=config.get("_x_min_likes") if source == "x" else None,
                     before_dedupe=_digg_bar_before_dedupe(
                         settings, topic, subquery.label, bar_notes,
                         judged=subquery.label not in capability_searches,
@@ -4664,6 +4665,7 @@ def _normalize_score_dedupe(
     first_party_by_source: Mapping[str, Iterable[str]] | None = None,
     defer_relevance_prune: bool = False,
     before_dedupe: Callable[[list[schema.SourceItem]], list[schema.SourceItem]] | None = None,
+    min_likes: int | None = None,
 ) -> list[schema.SourceItem]:
     """Normalize, annotate, prune, dedupe, and extract snippets for a batch of raw items.
 
@@ -4686,6 +4688,8 @@ def _normalize_score_dedupe(
         source, raw_items, from_date, to_date,
         freshness_mode=freshness_mode,
     )
+    if source == "x" and isinstance(min_likes, int) and not isinstance(min_likes, bool) and min_likes > 0:
+        normalized = _filter_x_min_likes(normalized, min_likes)
     prepared_query = relevance.PreparedQuery(ranking_query)
     lookback_window_days = (
         datetime.strptime(to_date, "%Y-%m-%d").date()
@@ -7100,6 +7104,7 @@ def _run_supplemental_searches(
                 freshness_mode=plan.freshness_mode,
                 ranking_query=ranking_query,
                 first_party_handles=first_party_for_normalize,
+                min_likes=config.get("_x_min_likes"),
             )
             normalized = [item for item in normalized if item.url not in existing_urls]
             if normalized:
@@ -7137,6 +7142,7 @@ def _run_supplemental_searches(
                 freshness_mode=plan.freshness_mode,
                 ranking_query=ranking_query,
                 first_party_handles=related_handles,
+                min_likes=config.get("_x_min_likes"),
             )
             normalized = [item for item in normalized if item.url not in existing_urls]
             if normalized:
@@ -7263,6 +7269,7 @@ def _retry_thin_sources(
             to_date,
             freshness_mode=plan.freshness_mode,
             ranking_query=retry_subquery.ranking_query,
+            min_likes=config.get("_x_min_likes") if source == "x" else None,
             first_party_handles=first_party_handles,
             first_party_by_source=first_party_by_source,
             defer_relevance_prune=(source == "x"),
@@ -7771,6 +7778,7 @@ def _serve_envelope_lanes(
             freshness_mode=plan.freshness_mode,
             ranking_query=ranking_query,
             first_party_handles=primary_handles,
+            min_likes=config.get("_x_min_likes"),
         )
         normalized = [item for item in normalized if item.url not in existing_urls]
         if normalized:
@@ -7783,6 +7791,7 @@ def _serve_envelope_lanes(
             freshness_mode=plan.freshness_mode,
             ranking_query=ranking_query,
             first_party_handles=related_handles,
+            min_likes=config.get("_x_min_likes"),
         )
         normalized = [item for item in normalized if item.url not in existing_urls]
         if normalized:
