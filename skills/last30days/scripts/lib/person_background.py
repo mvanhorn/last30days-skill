@@ -26,7 +26,7 @@ from datetime import date
 from typing import Any
 from urllib.parse import urlparse
 
-from . import employer_site, env, grounding, http, linkedin, log, person, person_privacy, public_host
+from . import dates, employer_site, env, grounding, http, linkedin, log, person, person_privacy, public_host
 
 BACKGROUND_SECONDS = 15.0
 QUERY_ATTEMPT_SECONDS = 3.0
@@ -270,15 +270,17 @@ def _publication_date(html: str, to_date: str | None) -> str | None:
                 stack.extend(node)
     undated = True
     for value in raw:
-        match = _DATE_PREFIX_RE.match(value)
-        if not match:
-            continue
-        year, month, day = match.group(1), match.group(2), match.group(3)
-        try:
-            date(int(year), int(month), int(day or 1))
-        except ValueError:
-            continue
-        found = f"{year}-{month}" + (f"-{day}" if day else "")
+        found = dates.iso_day(value)
+        if found is None:
+            match = _DATE_PREFIX_RE.match(value)
+            if not match:
+                continue
+            year, month, day = match.group(1), match.group(2), match.group(3)
+            try:
+                date(int(year), int(month), int(day or 1))
+            except ValueError:
+                continue
+            found = f"{year}-{month}" + (f"-{day}" if day else "")
         if to_date and found[:len(to_date)] > to_date[:len(found)]:
             undated = False
             continue
