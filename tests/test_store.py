@@ -6,8 +6,10 @@ import sys
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -1002,6 +1004,23 @@ def test_add_topic_normalizes_case_and_whitespace_variants(temp_db):
     assert store.get_topic("AI capex") is None
 
 
+def test_add_topic_preserves_meaningful_punctuation(temp_db):
+    cpp = store.add_topic("C++", search_queries=["templates"], schedule="0 8 * * 1")
+    csharp = store.add_topic("C#", search_queries=["dotnet"], schedule="0 9 * * 2")
+
+    assert cpp["id"] != csharp["id"]
+    assert store.add_topic(" c++ ", update_existing=False)["id"] == cpp["id"]
+    assert store.add_topic(" c# ", update_existing=False)["id"] == csharp["id"]
+    for alias, topic, queries, schedule in [
+        (" c++ ", cpp, ["templates"], "0 8 * * 1"),
+        (" c# ", csharp, ["dotnet"], "0 9 * * 2"),
+    ]:
+        stored = store.get_topic(alias)
+        assert stored["id"] == topic["id"]
+        assert json.loads(stored["search_queries"]) == queries
+        assert stored["schedule"] == schedule
+
+
 def test_remove_topic_cascades_findings(temp_db, sample_report):
     """Test that removing a topic deletes its findings and runs."""
     topic = store.add_topic("Test Topic")
@@ -1277,6 +1296,57 @@ def test_add_topic_adopts_disabled_husk_left_by_migration(tmp_path, monkeypatch)
     assert json.loads(added["search_queries"]) == ["q"]
     assert added["schedule"] == "0 9 * * 2"
     assert store.get_topic("AI CAPEX")["id"] == 2
+
+
+def test_remove_topic_by_exact_legacy_name_preserves_active_history(tmp_path, monkeypatch):
+    _seed_v6_duplicate_topics(tmp_path, monkeypatch)
+    run_id = store.record_run(1)
+
+    assert store.remove_topic("ai capex ")
+
+    assert [row["id"] for row in store.list_topics()] == [1]
+    assert store.get_latest_completed_runs(1)[0]["id"] == run_id
+    assert store.remove_topic("AI CAPEX")
+    assert store.list_topics() == []
+
+
+def test_add_topic_locks_legacy_adoption_against_concurrent_insert(tmp_path, monkeypatch):
+    db_path = _seed_v6_duplicate_topics(tmp_path, monkeypatch)
+    assert store.remove_topic("AI capex")
+    connect = store._connect
+    competing_errors = []
+
+    class ContestedConnection:
+        def __init__(self, conn):
+            self.conn = conn
+
+        def __getattr__(self, name):
+            return getattr(self.conn, name)
+
+        def execute(self, sql, params=()):
+            cursor = self.conn.execute(sql, params)
+            if "AND NOT EXISTS (SELECT 1 FROM topics WHERE normalized_name" not in sql:
+                return cursor
+            row = cursor.fetchone()
+            # Attempt the competing write as soon as the legacy-row lookup finishes.
+            with closing(sqlite3.connect(db_path, timeout=0)) as other, other:
+                try:
+                    other.execute(
+                        "INSERT INTO topics (name, normalized_name) VALUES (?, ?)",
+                        ("AI CAPEX", "ai capex"),
+                    )
+                except sqlite3.OperationalError as exc:
+                    competing_errors.append(exc.sqlite_errorcode)
+            return SimpleNamespace(fetchone=lambda: row)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_connect", lambda *a, **kw: ContestedConnection(connect(*a, **kw)))
+        adopted = store.add_topic("ai capex ")
+
+    assert competing_errors == [sqlite3.SQLITE_BUSY]
+    assert adopted["id"] == 2
+    assert store.add_topic("AI CAPEX")["id"] == 2
+    assert [row["id"] for row in store.list_topics()] == [2]
 
 
 def test_add_topic_exact_husk_string_updates_canonical_row(tmp_path, monkeypatch):

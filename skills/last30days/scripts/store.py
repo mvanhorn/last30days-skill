@@ -361,11 +361,10 @@ def _backfill_owner_sightings(conn: sqlite3.Connection) -> None:
 def _backfill_topic_normalized_names(conn: sqlite3.Connection) -> None:
     """Key existing topics on a normalized name without rewriting legacy rows.
 
-    Legacy case-variant duplicates keep their rows and original name strings:
-    the oldest stays active under the normalized key, later ones are disabled
-    in place with normalized_name left NULL (reversible). The partial unique
-    index is created here, after backfill, so pre-existing duplicates cannot
-    break the migration itself.
+    Legacy case-variant duplicates keep their rows and original names. The
+    oldest enabled row owns the normalized key, or the oldest row if none
+    is enabled. Other rows are disabled with normalized_name left NULL.
+    The partial unique index is created after backfill.
     """
     if "normalized_name" not in {row[1] for row in conn.execute("PRAGMA table_info(topics)")}:
         return
@@ -378,7 +377,8 @@ def _backfill_topic_normalized_names(conn: sqlite3.Connection) -> None:
             return
         claimed = set()
         for row in conn.execute(
-            "SELECT id, name FROM topics WHERE normalized_name IS NULL ORDER BY id"
+            """SELECT id, name FROM topics WHERE normalized_name IS NULL
+               ORDER BY (enabled IS TRUE) DESC, id"""
         ).fetchall():
             normalized = _normalize_topic_name(row["name"])
             if not normalized:
@@ -417,9 +417,10 @@ GROUP BY finding_id, topic_id
 
 
 def _normalize_topic_name(name: str) -> str:
-    """Watchlist identity: lowercased, punctuation-stripped, whitespace-collapsed
-    (same convention as discovery_topics)."""
-    return _normalize_discovery_name(name)
+    """Fold case and whitespace while keeping names like C++ and C# distinct."""
+    normalized = " ".join(name.lower().split())
+    # Punctuation-only names still use their exact legacy spelling.
+    return normalized if any(char.isalnum() or char == "_" for char in normalized) else ""
 
 
 def _find_topic_id(conn: sqlite3.Connection, name: str) -> Optional[int]:
@@ -470,6 +471,8 @@ def add_topic(
             ).fetchone()
             return dict(row)
 
+        # Keep another writer from claiming the key between lookup and adoption.
+        conn.execute("BEGIN IMMEDIATE")
         husk = conn.execute(
             """SELECT id FROM topics
                WHERE name = ? AND normalized_name IS NULL
@@ -492,10 +495,10 @@ def add_topic(
                        updated_at = datetime('now') WHERE id = ?""",
                     (queries_json, schedule, husk["id"]),
                 )
-            conn.commit()
             row = conn.execute(
                 "SELECT * FROM topics WHERE id = ?", (husk["id"],)
             ).fetchone()
+            conn.commit()
             return dict(row)
 
         conn.execute(
@@ -508,10 +511,10 @@ def add_topic(
                WHERE ?""",
             (name, normalized, queries_json, schedule, update_existing),
         )
-        conn.commit()
         row = conn.execute(
             "SELECT * FROM topics WHERE normalized_name = ?", (normalized,)
         ).fetchone()
+        conn.commit()
         return dict(row)
     finally:
         conn.close()
@@ -523,9 +526,15 @@ def remove_topic(name: str) -> bool:
     conn = _connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
-        topic_id = _find_topic_id(conn, name)
-        if topic_id is None:
+        # List output can still name a disabled legacy row exactly.
+        row = conn.execute(
+            """SELECT id FROM topics WHERE name = ? OR normalized_name = ?
+               ORDER BY (name = ?) DESC LIMIT 1""",
+            (name, _normalize_topic_name(name), name),
+        ).fetchone()
+        if row is None:
             return False
+        topic_id = row["id"]
         findings = conn.execute(
             f"""WITH memberships AS ({_FINDING_TOPICS_SQL})
                 SELECT f.id, f.topic_id, f.run_id, r.topic_id AS run_topic_id,

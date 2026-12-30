@@ -58,6 +58,58 @@ def test_failed_normalized_name_migration_rolls_back_and_retry_succeeds(legacy_s
         conn.close()
 
 
+@pytest.mark.parametrize("legacy_store", [6], indirect=True)
+def test_topic_name_migration_preserves_the_enabled_schedule(legacy_store):
+    conn = store._connect()
+    try:
+        with conn:
+            conn.executemany(
+                "INSERT INTO topics (name, enabled, search_queries, schedule) VALUES (?, ?, ?, ?)",
+                [
+                    ("AI capex", 0, '["old query"]', "0 8 * * *"),
+                    ("ai capex ", 1, '["live query"]', "0 9 * * 1"),
+                ],
+            )
+    finally:
+        conn.close()
+
+    store.init_db()
+
+    live = store.get_topic("AI CAPEX")
+    assert live["name"] == "ai capex "
+    assert live["enabled"] == 1
+    assert live["search_queries"] == '["live query"]'
+    assert live["schedule"] == "0 9 * * 1"
+    assert [(row["name"], row["enabled"]) for row in store.list_topics()] == [
+        ("AI capex", 0),
+        ("ai capex ", 1),
+    ]
+
+
+@pytest.mark.parametrize("legacy_store", [6], indirect=True)
+def test_topic_name_migration_preserves_meaningful_punctuation(legacy_store):
+    conn = store._connect()
+    try:
+        with conn:
+            conn.executemany(
+                "INSERT INTO topics (name, schedule) VALUES (?, ?)",
+                [("C++", "0 8 * * 1"), ("C#", "0 9 * * 2"), (" c++ ", "0 8 * * *")],
+            )
+    finally:
+        conn.close()
+
+    store.init_db()
+
+    assert {
+        (row["name"], row["normalized_name"], row["enabled"], row["schedule"])
+        for row in store.list_topics()
+    } == {
+        ("C++", "c++", 1, "0 8 * * 1"),
+        ("C#", "c#", 1, "0 9 * * 2"),
+        (" c++ ", None, 0, "0 8 * * *"),
+    }
+
+
 @pytest.mark.parametrize("legacy_store", [3, 4], indirect=True)
 def test_failed_version_write_rolls_back_schema_and_retry_succeeds(legacy_store):
     _, previous_version = legacy_store
