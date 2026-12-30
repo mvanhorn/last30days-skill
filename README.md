@@ -342,6 +342,8 @@ Items are stored under service name `last30days-<KEY>` for the current user. On 
 
 Already have keys under different Keychain service names? Set the non-secret `LAST30DAYS_KEYCHAIN_ALIASES` mapping described in [CONFIGURATION.md](CONFIGURATION.md#reusing-existing-macos-keychain-items) instead of copying secrets.
 
+For reasoning, [Atlas Cloud](https://console.atlascloud.ai/api-keys) (`atlascloud`) and [Xindu](https://xindu.xyz) (`xindu`) each require a key and an explicit choice in `LAST30DAYS_REASONING_PROVIDER`.
+
 See [CONFIGURATION.md](CONFIGURATION.md) for the full per-source key matrix, reasoning provider priority, and web-search backend priority.
 
 ## Configuration

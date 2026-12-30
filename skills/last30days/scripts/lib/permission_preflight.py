@@ -21,6 +21,7 @@ ENDPOINT_OVERRIDE_KEYS = {
     "OPENAI_BASE_URL",
     "OPENROUTER_BASE_URL",
     "ATLASCLOUD_BASE_URL",
+    "XINDU_BASE_URL",
     env.REDDIT_CDP_URL_VAR,
     "SCRAPECREATORS_BASE_URL",
     "XAI_BASE_URL",
@@ -36,7 +37,10 @@ PROVIDER_CREDENTIALS = {
     "openai": "OpenAI API key",
     "xai": "xAI API key",
     "openrouter": "OpenRouter API key",
-    "atlascloud": "Atlas Cloud API key",
+    **{
+        name: f"{label} API key"
+        for name, (label, _, _) in provider_endpoints.OPT_IN_GATEWAYS.items()
+    },
     "perplexity": "Perplexity API key",
     "scrapecreators": "ScrapeCreators API key",
     "datafortok": "DataForTok API key",
@@ -189,6 +193,7 @@ def build(
     requested_sources: list[str] | None = None,
     deep_research: bool = False,
     local_only_run: bool = False,
+    mock_run: bool = False,
 ) -> dict[str, Any]:
     """Build a stable, secret-free permission preflight object."""
     browser = dict(diagnose.get("browser_cookies") or {})
@@ -281,9 +286,12 @@ def build(
             "label": PROVIDER_CREDENTIALS["xai"],
         },
         "openrouter": {"present": bool(providers.get("openrouter")), "label": PROVIDER_CREDENTIALS["openrouter"]},
-        "atlascloud": {
-            "present": _has_secret(config.get("ATLASCLOUD_API_KEY")),
-            "label": PROVIDER_CREDENTIALS["atlascloud"],
+        **{
+            name: {
+                "present": bool(provider_endpoints.gateway_key(config, name)),
+                "label": PROVIDER_CREDENTIALS[name],
+            }
+            for name in provider_endpoints.OPT_IN_GATEWAYS
         },
         "perplexity": {"present": bool(providers.get("perplexity")), "label": PROVIDER_CREDENTIALS["perplexity"]},
         "scrapecreators": {
@@ -379,12 +387,17 @@ def build(
     }
 
     action_items: list[str] = []
+    selected = diagnose.get("reasoning_provider")
     if (
         not hosted_mode
-        and diagnose.get("reasoning_provider") == "atlascloud"
-        and not credentials["atlascloud"]["present"]
+        and not mock_run
+        and selected in provider_endpoints.OPT_IN_GATEWAYS
+        and not credentials[selected]["present"]
     ):
-        action_items.append("Atlas Cloud is selected. Set ATLASCLOUD_API_KEY or choose another reasoning provider.")
+        label, key_name, _ = provider_endpoints.OPT_IN_GATEWAYS[selected]
+        action_items.append(
+            f"{label} is selected. Set {key_name} or choose another reasoning provider."
+        )
     if ignored_project_config:
         action_items.append("Project config was ignored; set LAST30DAYS_TRUST_PROJECT_CONFIG=1 to trust it.")
     templated_keys = env.templated_config_keys(config)

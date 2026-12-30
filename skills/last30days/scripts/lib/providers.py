@@ -11,7 +11,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from threading import Event
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote, urlsplit, urlunsplit
 
 from . import env, http, proxy, schema
@@ -31,7 +31,19 @@ OPENROUTER_DEFAULT = "google/gemini-3.1-flash-lite"
 _OPENROUTER_CUSTOM_ENDPOINT_DEFAULT = "google/gemini-3.1-flash-lite-preview"
 ATLASCLOUD_URL = "https://api.atlascloud.ai/v1/chat/completions"
 ATLASCLOUD_DEFAULT = "deepseek-ai/deepseek-v4-flash"
-PROVIDER_BASE_URL_KEYS = frozenset({"OPENAI_BASE_URL", "XAI_BASE_URL", "OPENROUTER_BASE_URL", "ATLASCLOUD_BASE_URL", "SCRAPECREATORS_BASE_URL"})
+XINDU_RESPONSES_URL = "https://xindu.xyz/v1/responses"
+XINDU_CHAT_URL = "https://xindu.xyz/v1/chat/completions"
+XINDU_DEFAULT = "gpt-6.3-astra"
+PROVIDER_BASE_URL_KEYS = frozenset(
+    {
+        "OPENAI_BASE_URL",
+        "XAI_BASE_URL",
+        "OPENROUTER_BASE_URL",
+        "ATLASCLOUD_BASE_URL",
+        "XINDU_BASE_URL",
+        "SCRAPECREATORS_BASE_URL",
+    }
+)
 
 
 def _is_loopback(host: str) -> bool:
@@ -101,6 +113,8 @@ _ENDPOINT_PATHS = {
     XAI_RESPONSES_URL: "/responses",
     OPENROUTER_URL: "/chat/completions",
     ATLASCLOUD_URL: "/chat/completions",
+    XINDU_RESPONSES_URL: "/responses",
+    XINDU_CHAT_URL: "/chat/completions",
 }
 
 
@@ -478,7 +492,7 @@ class OpenRouterClient(ReasoningClient):
 class AtlasCloudClient(ReasoningClient):
     """Atlas Cloud OpenAI-compatible chat completions gateway."""
 
-    name = "atlascloud"
+    name: Literal["atlascloud"] = "atlascloud"
 
     def __init__(self, api_key: str):
         super().__init__()
@@ -520,17 +534,83 @@ class AtlasCloudClient(ReasoningClient):
         return extract_openai_text(response)
 
 
+class XinduClient(ReasoningClient):
+    """Use Responses for Astra and Chat Completions for other model pins."""
+
+    name: Literal["xindu"] = "xindu"
+
+    def __init__(self, api_key: str):
+        super().__init__()
+        self.api_key = api_key
+
+    def generate_text(
+        self,
+        model: str,
+        prompt: str,
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        response_mime_type: str | None = None,
+    ) -> str:
+        del tools, response_mime_type
+        responses = model == XINDU_DEFAULT
+        if responses:
+            payload = {"model": model, "input": prompt, "store": False}
+        else:
+            payload = {
+                "model": model,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0,
+            }
+        endpoint = resolve_endpoint(
+            "XINDU_BASE_URL", XINDU_RESPONSES_URL if responses else XINDU_CHAT_URL
+        )
+        response = self._post(
+            endpoint,
+            payload,
+            headers={
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+            },
+            timeout=90,
+            bypass_proxy=is_loopback_http_endpoint(endpoint),
+            usage_provider=self.name,
+        )
+        self._record_response_usage(
+            response,
+            metadata_key="usage",
+            prompt_key="input_tokens" if responses else "prompt_tokens",
+            completion_key="output_tokens" if responses else "completion_tokens",
+            total_key="total_tokens",
+        )
+        return extract_openai_text(response)
+
+
+# These gateways require an explicit provider choice, even when the shell has a key.
+OPT_IN_GATEWAYS: dict[str, tuple[str, str, type[AtlasCloudClient | XinduClient]]] = {
+    "atlascloud": ("Atlas Cloud", "ATLASCLOUD_API_KEY", AtlasCloudClient),
+    "xindu": ("Xindu", "XINDU_API_KEY", XinduClient),
+}
+
+
+def gateway_key(config: dict[str, Any], provider: str) -> str:
+    _, key_name, _ = OPT_IN_GATEWAYS[provider]
+    return (proxy.real_key(config.get(key_name)) or "").strip()
+
+
 _MODEL_DEFAULTS: dict[str, tuple[str, str]] = {
     "gemini": (GEMINI_FLASH_LITE, GEMINI_FLASH_LITE),
     "openai": (OPENAI_DEFAULT, OPENAI_DEFAULT),
     "xai": (XAI_DEFAULT, XAI_DEFAULT),
     "openrouter": (OPENROUTER_DEFAULT, OPENROUTER_DEFAULT),
     "atlascloud": (ATLASCLOUD_DEFAULT, ATLASCLOUD_DEFAULT),
+    "xindu": (XINDU_DEFAULT, XINDU_DEFAULT),
 }
 
 
-def _resolve_model_pins(config: dict[str, Any], depth: str, provider_name: str) -> tuple[str, str, str]:
-    """Resolve planner, rerank, and grounding model pins for a provider."""
+def _resolve_model_pins(
+    config: dict[str, Any], depth: str, provider_name: str
+) -> tuple[str, str]:
+    """Resolve the planner and reranker model pins for a provider."""
     default_planner, default_rerank = _MODEL_DEFAULTS.get(provider_name, (GEMINI_FLASH_LITE, GEMINI_FLASH_LITE))
     if depth == "deep" and provider_name == "gemini":
         default_rerank = GEMINI_PRO
@@ -665,18 +745,18 @@ def resolve_runtime(config: dict[str, Any], depth: str) -> tuple[schema.Provider
         )
         return runtime, OpenRouterClient(openrouter_key)
 
-    # An inherited Atlas Cloud key alone must not route prompts to the gateway.
-    if provider_name == "atlascloud":
-        atlascloud_key = config.get("ATLASCLOUD_API_KEY")
-        if not atlascloud_key:
-            raise RuntimeError("Atlas Cloud selected but ATLASCLOUD_API_KEY is not configured.")
+    if provider_name in OPT_IN_GATEWAYS:
+        label, key_name, client_type = OPT_IN_GATEWAYS[provider_name]
+        key = gateway_key(config, provider_name)
+        if not key:
+            raise RuntimeError(f"{label} selected but {key_name} is not configured.")
         runtime = schema.ProviderRuntime(
-            reasoning_provider="atlascloud",
+            reasoning_provider=client_type.name,
             planner_model=planner_model,
             rerank_model=rerank_model,
             x_search_backend=_resolve_x_backend(config),
         )
-        return runtime, AtlasCloudClient(atlascloud_key)
+        return runtime, client_type(key)
 
     raise RuntimeError(f"Unsupported reasoning provider: {provider_name}")
 

@@ -342,6 +342,8 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 すでに別のサービス名でキーチェーンにキーを保存している場合は、秘密情報をコピーする代わりに、[CONFIGURATION.md](../CONFIGURATION.md#reusing-existing-macos-keychain-items) で説明している秘密情報ではないマッピング `LAST30DAYS_KEYCHAIN_ALIASES` を設定してください。
 
+推論に [Atlas Cloud](https://console.atlascloud.ai/api-keys) (`atlascloud`) または [Xindu](https://xindu.xyz) (`xindu`) を使うには、各サービスのキーを設定し、`LAST30DAYS_REASONING_PROVIDER` で明示的に選択します。
+
 情報源ごとのキーの一覧、推論プロバイダーの優先順位、ウェブ検索バックエンドの優先順位については [CONFIGURATION.md](../CONFIGURATION.md) を参照してください。
 
 ## 設定

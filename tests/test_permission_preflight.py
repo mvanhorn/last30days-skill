@@ -259,6 +259,29 @@ def test_diagnose_uses_preflight_endpoint_override_key_set():
     )
 
 
+@pytest.mark.parametrize("provider", ["atlascloud", "xindu"])
+def test_mock_preflight_does_not_request_an_unused_reasoning_key(
+    provider, monkeypatch, capsys
+):
+    monkeypatch.setattr(
+        sys, "argv", ["last30days.py", "--preflight", "--mock", "--emit=json"]
+    )
+    config = {"LAST30DAYS_REASONING_PROVIDER": provider}
+    with (
+        mock.patch.object(env, "get_config", return_value=config),
+        mock.patch.object(
+            pipeline, "run", side_effect=AssertionError("unexpected research")
+        ),
+    ):
+        assert cli.main() == 0
+
+    preflight = json.loads(capsys.readouterr().out)
+    assert preflight["credentials"][provider]["present"] is False
+    assert not any(
+        f"{provider.upper()}_API_KEY" in item for item in preflight["action_items"]
+    )
+
+
 def test_cli_preflight_uses_plan_only_policy_and_does_not_run_research(monkeypatch):
     seen: dict[str, object] = {}
 

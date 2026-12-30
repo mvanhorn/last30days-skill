@@ -342,6 +342,8 @@ Các mục được lưu dưới tên dịch vụ `last30days-<KEY>` cho ngườ
 
 Đã có khóa dưới các tên dịch vụ Keychain khác? Hãy đặt ánh xạ `LAST30DAYS_KEYCHAIN_ALIASES` không bí mật được mô tả trong [CONFIGURATION.md](../CONFIGURATION.md#reusing-existing-macos-keychain-items) thay vì sao chép bí mật.
 
+Để dùng [Atlas Cloud](https://console.atlascloud.ai/api-keys) (`atlascloud`) hoặc [Xindu](https://xindu.xyz) (`xindu`) cho tác vụ suy luận, hãy cung cấp khóa của dịch vụ và chọn nhà cung cấp trong `LAST30DAYS_REASONING_PROVIDER`.
+
 Xem [CONFIGURATION.md](../CONFIGURATION.md) để biết ma trận khóa đầy đủ theo nguồn, ưu tiên nhà cung cấp suy luận, và ưu tiên backend tìm kiếm web.
 
 ## Cấu hình

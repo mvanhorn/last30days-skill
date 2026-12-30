@@ -69,6 +69,8 @@ This includes keys you configured for another purpose, such as `XAI_API_KEY` for
 
 Atlas Cloud requires `LAST30DAYS_REASONING_PROVIDER=atlascloud` and `ATLASCLOUD_API_KEY`. Its planner receives the topic. Reranking and fun scoring can also send shortlisted titles, snippets, and comments. The request body and bearer key go to `api.atlascloud.ai` or the gateway you specify with `ATLASCLOUD_BASE_URL`. Atlas Cloud bills by model usage. Its standard service policy allows content retention for up to seven days unless service documentation or your agreement specifies otherwise. Enterprise zero retention requires a separate agreement, and downstream model providers may use different terms. [Atlas Cloud data retention policy](https://www.atlascloud.ai/data-retention)
 
+Xindu only receives requests when you select `LAST30DAYS_REASONING_PROVIDER=xindu` and set `XINDU_API_KEY`. Planning can send the topic and automatically resolved web context to `xindu.xyz` or the gateway you configure with `XINDU_BASE_URL`. Reranking and fun scoring can send the topic, shortlisted titles, snippets and comments even with a host-supplied plan. The override receives the bearer key as well. Review the [data archive notice](https://xindu.xyz/legal/data-archive) before sending sensitive material. A Responses request with `store: false` does not establish the gateway's retention policy.
+
 ### Credentials
 
 - The engine reads keys in this order: the process environment, a trusted project file (`.claude/last30days.env`), the global file (`~/.config/last30days/.env`), the macOS Keychain (`last30days-<KEY>`), and `pass` (`last30days/<KEY>`).
