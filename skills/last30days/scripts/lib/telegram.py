@@ -37,8 +37,13 @@ def _log(msg: str):
     log.source_log("Telegram", msg, tty_only=False)
 
 
+# First path segments of t.me links that do not name a public channel:
+# old invites, message links into private chats, and shared chat folders.
+_PRIVATE_LINK_PATHS = frozenset({"joinchat", "c", "addlist"})
+
+
 class InvalidChannelHandle(ValueError):
-    """Raised when a channel handle is rejected (joinchat, numeric -100 ID)."""
+    """Raised when a channel handle is rejected (private link, numeric -100 ID)."""
 
 
 def parse_channel_handle(raw: str) -> str:
@@ -51,7 +56,8 @@ def parse_channel_handle(raw: str) -> str:
         - t.me/s preview URL: https://t.me/s/aipost
 
     Rejects (raises InvalidChannelHandle):
-        - joinchat links: https://t.me/joinchat/xxxxx
+        - invite links: https://t.me/+xxxxx, https://t.me/joinchat/xxxxx
+        - private chat and folder links: https://t.me/c/123/4, https://t.me/addlist/xxxxx
         - numeric -100 supergroup IDs: -1001234567890
 
     Returns:
@@ -79,15 +85,15 @@ def parse_channel_handle(raw: str) -> str:
     )
     if url_match:
         extracted = url_match.group(1)
-        if extracted.lower() == "joinchat":
+        if extracted.startswith("+") or extracted.lower() in _PRIVATE_LINK_PATHS:
             raise InvalidChannelHandle(
-                f"Private joinchat links are not supported: {raw}"
+                f"Private Telegram links are not supported: {raw}"
             )
         return extracted
 
-    if "joinchat" in handle.lower():
+    if handle.startswith("+") or "joinchat" in handle.lower():
         raise InvalidChannelHandle(
-            f"Private joinchat links are not supported: {raw}"
+            f"Private Telegram links are not supported: {raw}"
         )
 
     return handle
