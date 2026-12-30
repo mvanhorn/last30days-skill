@@ -630,9 +630,13 @@ An explicit `--register` wins over `LAST30DAYS_REGISTER`; the environment/config
 4. **OpenRouter** - `OPENROUTER_API_KEY` (reasoning provider and synchronous Sonar fallback for the Perplexity source)
 5. **Local / deterministic** - always available, lowest quality (set `LAST30DAYS_REASONING_PROVIDER=local` or `off` to force local scoring even when keys are configured)
 
+To use **Atlas Cloud**, set `LAST30DAYS_REASONING_PROVIDER=atlascloud` and `ATLASCLOUD_API_KEY` in the environment or `~/.config/last30days/.env`. A key on its own leaves automatic selection in effect. You can save the key with `setup --store-key ATLASCLOUD_API_KEY` passed to the engine with the key on stdin, then set the provider separately. The default model is `deepseek-ai/deepseek-v4-flash`. Set `LAST30DAYS_PLANNER_MODEL` or `LAST30DAYS_RERANK_MODEL` to use a different model. [Atlas Cloud API keys](https://console.atlascloud.ai/api-keys)
+
+Planning sends the topic to Atlas Cloud. Reranking and fun scoring can send the topic, shortlisted titles, snippets, and comments, including on runs with a host-supplied plan. The default endpoint is `https://api.atlascloud.ai/v1/chat/completions`. `ATLASCLOUD_BASE_URL` directs the API key and request body to the configured gateway. When watchlist records a request attempt, it treats the dollar cost as unknown. Check the model's current rates and the terms for your account and route. [Atlas Cloud model rates](https://www.atlascloud.ai/providers/deepseek-ai) · [Data retention policy](https://www.atlascloud.ai/data-retention)
+
 Entity and competitor auto-resolution requires a configured Brave, Exa, Serper, or Parallel search backend. OpenRouter and Perplexity credentials alone do not enable auto-resolution. Their Perplexity-source search routes retain their explicit opt-in behavior.
 
-When you invoke `/last30days` from Claude Code, Codex, or Gemini, the host model **is** the reasoning provider for plan + synthesis - you don't need any of the keys above unless you also run the script headlessly (cron, CI, watchlist). If one of them is configured anyway, for example `XAI_API_KEY` kept for X search or `OPENROUTER_API_KEY` kept for Perplexity, the engine still sends the topic and the shortlisted titles, snippets, and comments to that provider for reranking and fun scoring, even when you pass `--plan`. To keep that step local without unsetting keys, set `LAST30DAYS_REASONING_PROVIDER=local` (or `off`), or leave all four key families out of every config layer (environment, `.env`, Keychain, `pass`). Local corpus evidence is always scored locally.
+When you invoke `/last30days` from Claude Code, Codex, or Gemini, the host model **is** the reasoning provider for plan and synthesis. A headless engine run (cron, CI, or watchlist) can use a provider key to plan. If the engine selects a provider, even with a key kept for another purpose such as X search or Perplexity, the engine sends the topic and shortlisted titles, snippets, and comments for reranking and fun scoring. This also applies when you pass `--plan`. To keep that step local, set `LAST30DAYS_REASONING_PROVIDER=local` or `off`. Local corpus evidence is always scored locally.
 
 ### Agent-hosted runs must pass `--plan`
 
@@ -698,6 +702,7 @@ Point a provider at a gateway (LiteLLM, an enterprise proxy, a self-hosted OpenA
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1/responses` |
 | `XAI_BASE_URL` | `https://api.x.ai/v1/responses` |
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1/chat/completions` |
+| `ATLASCLOUD_BASE_URL` | `https://api.atlascloud.ai/v1/chat/completions` |
 | `SCRAPECREATORS_BASE_URL` | `https://api.scrapecreators.com` |
 
 These settings redirect the request that carries the provider credential, including Bearer authorization or ScrapeCreators' `X-api-key` header.
