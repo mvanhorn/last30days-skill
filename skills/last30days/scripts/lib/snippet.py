@@ -45,9 +45,11 @@ def _windows(words: list[str], size: int, overlap: int) -> list[str]:
     if len(words) <= size:
         return [" ".join(words)]
     step = max(1, size - overlap)
+    # Stop at the window that reaches the last word. Any later window would be a
+    # fragment of it, and a short fragment scores higher on precision.
     return [
         " ".join(words[start:start + size])
-        for start in range(0, len(words), step)
+        for start in range(0, len(words) - size + step, step)
     ]
 
 

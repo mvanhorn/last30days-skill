@@ -25,9 +25,25 @@ class SnippetV3Tests(unittest.TestCase):
         self.assertEqual([], snippet._windows([], size=5, overlap=2))
         self.assertEqual(["one two"], snippet._windows(["one", "two"], size=5, overlap=2))
         self.assertEqual(
-            ["one two three", "two three four", "three four five", "four five", "five"],
+            ["one two three", "two three four", "three four five"],
             snippet._windows(["one", "two", "three", "four", "five"], size=3, overlap=2),
         )
+
+    def test_windows_cover_every_word_without_a_fragment_of_the_previous_window(self):
+        for count in range(1, 400):
+            words = [str(index) for index in range(count)]
+            windows = [window.split() for window in snippet._windows(words, size=110, overlap=30)]
+            with self.subTest(count=count):
+                self.assertEqual(set(words), {word for window in windows for word in window})
+                for previous, current in zip(windows, windows[1:]):
+                    self.assertFalse(set(current) <= set(previous))
+
+    def test_extract_best_snippet_keeps_context_when_the_body_ends_on_a_query_word(self):
+        words = ("notes from a week of testing the editor on a large repo " * 20).split()[:161]
+        words[40] = words[-1] = "Cursor"
+        result = snippet.extract_best_snippet(make_item(body=" ".join(words)), "Cursor price increase")
+        self.assertIn("Cursor", result)
+        self.assertGreater(len(result.split()), 30)
 
     def test_extract_best_snippet_prefers_existing_snippet(self):
         item = make_item(snippet="existing evidence window " * 20)
