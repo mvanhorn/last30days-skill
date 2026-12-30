@@ -1,0 +1,1 @@
+DuckDuckGo HTML search parsing now unescapes HTML entities in `href` attributes before unwrapping redirects, keeping `&` query parameters intact and preserving `uddg=` redirect links that follow earlier parameters.
