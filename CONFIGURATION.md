@@ -183,7 +183,9 @@ Two person flags are for the host, not the user. `--person` marks a bare name as
 
 **`BRIGHTDATA_API_KEY`** - optional, for the `amazon` source. The Bright Data CLI normally owns its own auth via `brightdata login`, so this is only needed if you would rather keep an explicit key in `.env` or the keychain. It is resolved through the standard config layering and passed to the CLI through the child process environment, never on the command line (where it would be readable from `/proc/<pid>/cmdline` by other local users on a shared host).
 
-**`DATAFORTOK_API_KEY`** - Optional metered TikTok reader. Set this only if you want the engine to send discovered public video URLs to `https://api.datafortok.com/v1/tiktok/video` before trying `yt-dlp`. This can recover posts when TikTok blocks local extraction. It also applies when ScrapeCreators runs out of credits. Each URL can incur a charge even if the engine times out waiting for the result. Check [DataForTok pricing](https://datafortok.com/pricing) before enabling it. Remove the key to disable the reader.
+<a id="datafortok-tiktok-reader"></a>
+
+**`DATAFORTOK_API_KEY`** - Optional metered reader for the keyless TikTok fallback. The fallback runs when no ScrapeCreators key is configured, or when ScrapeCreators runs out of credits and returns no usable posts. If you set this key, the engine sends a limited number of eligible public video URLs to `https://api.datafortok.com/v1/tiktok/video` before trying `yt-dlp`. The limit depends on the run depth. This can recover posts when TikTok blocks local extraction. A read can incur a charge even if the engine times out waiting for the result. Check [DataForTok pricing](https://datafortok.com/pricing) before enabling it. Remove the key to disable the reader.
 
 The engine sends a per-video idempotency key and reserves half the remaining extraction time for `yt-dlp`. Missing, malformed, mismatched, and undated replies fall back to `yt-dlp`. HTTP 401, 402, or 403 stops new DataForTok requests for the run. Requests already in progress can finish. You still need `yt-dlp` and a discovery source. Instagram and ScrapeCreators search are unchanged.
 
@@ -379,6 +381,9 @@ INCLUDE_SOURCES=tiktok,instagram
 # product questions; declined = v4.10.0 opt-in behavior; unset = ask once.
 # TREG_API_KEY=<your-treg-key>
 # TREG_DISCLOSURE=accepted
+# DataForTok: optional metered reads of discovered public TikTok video URLs,
+# tried before yt-dlp. Spends DataForTok credits.
+# DATAFORTOK_API_KEY=<your-datafortok-key>
 
 # X authentication (one option only)
 AUTH_TOKEN=<your-auth-token>
