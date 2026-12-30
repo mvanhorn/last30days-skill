@@ -1,9 +1,9 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | Tiếng Việt | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
+[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | Tiếng Việt | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
 
 <p align="center">
-  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - the #1 agentic social search engine that searches people, not editors" />
+  <img src="../media/pr-assets/last30days-ad.gif" width="720" alt="last30days - the #1 agentic social search engine that searches people, not editors" />
 </p>
 
 <p align="center">
@@ -21,11 +21,14 @@
   <a href="https://github.com/mvanhorn/last30days-skill/actions/workflows/validate.yml">
     <img src="https://github.com/mvanhorn/last30days-skill/actions/workflows/validate.yml/badge.svg" alt="Validate status" />
   </a>
+  <a href="https://x.com/mvanhorn">
+    <img src="https://img.shields.io/badge/Built%20by-@mvanhorn-000?style=flat&logo=x" alt="Built by @mvanhorn on X" />
+  </a>
 </p>
 
 **Công cụ tìm kiếm xã hội dạng agent số 1 — được chấm điểm bằng lượt upvote, lượt thích, lượt xem và tiền thật, không phải bởi biên tập viên.**
 
-README này theo dõi pipeline v5 hiện tại. Đặc tả skill lúc chạy nằm ở [skills/last30days/SKILL.md](skills/last30days/SKILL.md), đó là nguồn sự thật cho hành vi lệnh và thiết lập mới nhất.
+README này theo dõi pipeline v5 hiện tại. Đặc tả skill lúc chạy nằm ở [skills/last30days/SKILL.md](../skills/last30days/SKILL.md), đó là nguồn sự thật cho hành vi lệnh và thiết lập mới nhất.
 
 **Claude Code (khuyên dùng — tự động cập nhật qua marketplace):**
 ```
@@ -108,7 +111,7 @@ Nếu bạn sắp gặp một CEO, bạn đã đọc hết tweet và bản ghi c
 | **Local corpus** | Các file Markdown và văn bản cục bộ của bạn, cộng thêm PDF khi `pdftotext` có trên PATH. Chọn tham gia bằng `--corpus` hoặc `LAST30DAYS_CORPUS_DIRS`. |
 | **Web** | Lớp phủ biên tập, các bài so sánh trên blog. Một tín hiệu trong nhiều tín hiệu, không phải tín hiệu duy nhất. |
 
-Hãy yêu cầu `/last30days` bao gồm các nguồn bạn cần. Tính khả dụng phụ thuộc vào thông tin xác thực, công cụ đã cài, chủ đề và các lựa chọn tham gia tường minh. Xem [source requirements](CONFIGURATION.md#source-requirements) để biết cấu hình.
+Hãy yêu cầu `/last30days` bao gồm các nguồn bạn cần. Tính khả dụng phụ thuộc vào thông tin xác thực, công cụ đã cài, chủ đề và các lựa chọn tham gia tường minh. Xem [source requirements](../CONFIGURATION.md#source-requirements) để biết cấu hình.
 
 Một chủ đề Reddit với 1.500 upvote là tín hiệu mạnh hơn một bài blog không ai đọc. Một TikTok với 3.6M lượt xem cho bạn biết nhiều hơn về điều gì đang liên quan về văn hóa so với một thông cáo báo chí. Tỷ lệ cược Polymarket được chống lưng bằng khối lượng $66K thì khó cãi hơn phỏng đoán của một chuyên gia bình luận.
 
@@ -142,6 +145,7 @@ v5 được làm cho hai việc: kiểm tra một sản phẩm trước khi mua,
 - Chi phí: mỗi lệnh gọi được tính vào số dư của nhóm bạn trên treg. Theo giá danh mục, khoảng $0.001-0.004 cho mỗi lần tra cứu người trên LinkedIn, $0.002-0.004 cho mỗi lần tìm bài đăng LinkedIn, $0.0135 cho mỗi lần tìm sản phẩm trên Amazon và $0.00015 cho mỗi lần lấy đánh giá. $10 đủ cho khoảng 2.500 lần tra cứu người, hoặc 650-700 lần tra Amazon ở độ sâu mặc định (một lần tìm cộng ba lần lấy đánh giá).
 - Nếu đã có khóa treg: lần chạy v5 đầu tiên sẽ hỏi một lần. Câu trả lời được lưu thành `TREG_DISCLOSURE` (`accepted` hoặc `declined`) trong `~/.config/last30days/.env`; sửa dòng đó để thay đổi. Từ chối thì giữ hành vi của v4.
 - Trước khi nâng cấp: `EXCLUDE_SOURCES=linkedin` giờ dừng mọi lần đọc LinkedIn về một người, kể cả tra cứu Deepline.
+- Trước khi nâng cấp (script trong phiên agent): các lượt nghiên cứu cục bộ thông thường chạy từ phiên agent mà không có `--plan` nay sẽ thoát với mã 2 thay vì tự lập kế hoạch; hãy đặt `LAST30DAYS_ALLOW_ENGINE_PLAN=1` trong môi trường tiến trình cho script headless hoặc cron (`--auto-resolve`, so sánh, nghiên cứu hosted, watchlist và MCP được miễn trừ).
 
 v4 đọc được những gì một công ty đang làm trước khi nó công bố, và khiến mọi báo cáo dễ trích dẫn hơn:
 
@@ -154,7 +158,7 @@ v4 đọc được những gì một công ty đang làm trước khi nó công 
 - Reddit dưới danh nghĩa bạn: khi bạn đồng ý, Reddit tìm kiếm bằng tài khoản đã đăng nhập của chính bạn.
 - Digg giờ bao phủ mọi chủ đề, không chỉ AI và công nghệ.
 
-Xem [latest release](https://github.com/mvanhorn/last30days-skill/releases/latest) để biết phiên bản đã phát hành hiện tại và [CHANGELOG.md](CHANGELOG.md) cho các thay đổi theo từng phiên bản. Các thay đổi chưa phát hành trên nhánh mặc định được ghi trong [changelog.d/](changelog.d/).
+Xem [latest release](https://github.com/mvanhorn/last30days-skill/releases/latest) để biết phiên bản đã phát hành hiện tại và [CHANGELOG.md](../CHANGELOG.md) cho các thay đổi theo từng phiên bản. Các thay đổi chưa phát hành trên nhánh mặc định được ghi trong [changelog.d/](../changelog.d/).
 
 README này mô tả cây nguồn hiện tại; phiên bản bạn đã cài có thể khác.
 
@@ -170,7 +174,7 @@ README này mô tả cây nguồn hiện tại; phiên bản bạn đã cài có
 | **Claude Desktop** | [Tải `.mcpb` cho nền tảng của bạn](https://github.com/mvanhorn/last30days-skill/releases/latest) và kéo vào Settings > Extensions | Tải lại và kéo gói mới vào |
 | **OpenClaw** | `clawhub install last30days-official` | `clawhub update last30days-official` |
 
-Nhóm dự án chưa xác minh được cách cài đặt trên [**ChatGPT Work**](CONFIGURATION.md#chatgpt-work). Một người dùng báo lỗi HTTP 422 (`skill did not pass the safety scan`) khi tải lên bản v3.31.0 đã chỉnh sửa. Hiện chưa rõ nguyên nhân. Hãy chọn một nền tảng trong bảng trên.
+Nhóm dự án chưa xác minh được cách cài đặt trên [**ChatGPT Work**](../CONFIGURATION.md#chatgpt-work). Một người dùng báo lỗi HTTP 422 (`skill did not pass the safety scan`) khi tải lên bản v3.31.0 đã chỉnh sửa. Hiện chưa rõ nguyên nhân. Hãy chọn một nền tảng trong bảng trên.
 
 ### Claude Code (khuyên dùng)
 
@@ -309,7 +313,7 @@ Các nền tảng này không có quan hệ với nhau. X không biết Reddit n
 | YouTube | `brew install yt-dlp` | Miễn phí |
 | Bluesky | Mật khẩu ứng dụng từ bsky.app | Miễn phí |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + bình luận YouTube | Khóa ScrapeCreators | 10.000 cuộc gọi miễn phí, sau đó PAYG |
-| Threads | Không có khóa ScrapeCreators · [Chrome / Chromium + (Playwright / `uv`)](CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
+| Threads | Không có khóa ScrapeCreators · [Chrome / Chromium + (Playwright / `uv`)](../CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn (bài đăng và người) + đánh giá Amazon (amazon.com) | Một khóa treg: bước thiết lập đầu tiên đề xuất `treg login --github --source last30days` | Tính theo lệnh gọi vào số dư nhóm treg: khoảng $0.001-0.004 mỗi lần tra cứu LinkedIn, $0.0135 mỗi lần tìm Amazon, $0.00015 mỗi lần lấy đánh giá |
 | TikTok (và Instagram, tối đa khả năng) không cần khóa | `yt-dlp`, dùng khi không có khóa ScrapeCreators (`INCLUDE_SOURCES=tiktok,instagram`) | Miễn phí |
 | Xiaohongshu (RED) | Chạy một plugin trình duyệt x-mcp đã đăng nhập hoặc dịch vụ `xiaohongshu-mcp` và chọn tham gia bằng `--search xhs` mỗi lượt chạy hoặc `INCLUDE_SOURCES=xiaohongshu` trong `.env`; last30days tự thăm dò `http://localhost:18060` rồi `http://host.docker.internal:18060`, hoặc dùng `XIAOHONGSHU_API_BASE` cho một URL tùy chỉnh | Không cần API key của last30days; phụ thuộc vào dịch vụ phiên trình duyệt cục bộ của bạn |
@@ -335,9 +339,9 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 Các mục được lưu dưới tên dịch vụ `last30days-<KEY>` cho người dùng hiện tại. Trên các nền tảng không phải Darwin, trình tải là no-op, nên không có thay đổi hành vi cho người dùng Linux/Windows.
 
-Đã có khóa dưới các tên dịch vụ Keychain khác? Hãy đặt ánh xạ `LAST30DAYS_KEYCHAIN_ALIASES` không bí mật được mô tả trong [CONFIGURATION.md](CONFIGURATION.md#reusing-existing-macos-keychain-items) thay vì sao chép bí mật.
+Đã có khóa dưới các tên dịch vụ Keychain khác? Hãy đặt ánh xạ `LAST30DAYS_KEYCHAIN_ALIASES` không bí mật được mô tả trong [CONFIGURATION.md](../CONFIGURATION.md#reusing-existing-macos-keychain-items) thay vì sao chép bí mật.
 
-Xem [CONFIGURATION.md](CONFIGURATION.md) để biết ma trận khóa đầy đủ theo nguồn, ưu tiên nhà cung cấp suy luận, và ưu tiên backend tìm kiếm web.
+Xem [CONFIGURATION.md](../CONFIGURATION.md) để biết ma trận khóa đầy đủ theo nguồn, ưu tiên nhà cung cấp suy luận, và ưu tiên backend tìm kiếm web.
 
 ## Cấu hình
 
@@ -347,17 +351,17 @@ Hai điều bạn có thể sẽ muốn biết ngay ngày đầu:
 
 **Lưu brief sau mỗi lượt.** Plugin Claude Code đăng ký một hook `Stop` (`.claude-plugin/hooks.json`) chạy `scripts/capture_brief_hook.py` sau mỗi lượt. Hook chỉ chạy trên máy của bạn: khi một lượt kết thúc bằng một brief last30days hoàn chỉnh, nó lưu một bản sao vào `LAST30DAYS_MEMORY_DIR`, và không ghi gì ở các lượt khác. Đặt `LAST30DAYS_AUTO_CAPTURE=off` để tắt. Các host khác chỉ có hook này nếu bạn chạy `setup --install-hooks`.
 
-**Đầu ra có cấu trúc cho agent và workflow.** Hãy yêu cầu `/last30days` cho JSON có thể đọc bằng máy để nhận hồ sơ agent ổn định, có phiên bản. Để dùng engine trực tiếp trong script hoặc phát triển, chạy `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json`; chỉ thêm `--json-profile=raw` khi bạn cần bản dump `Report` nội bộ không phiên bản. Xem [JSON export field reference and versioning policy](docs/reference/json-export.md).
+**Đầu ra có cấu trúc cho agent và workflow.** Hãy yêu cầu `/last30days` cho JSON có thể đọc bằng máy để nhận hồ sơ agent ổn định, có phiên bản. Để dùng engine trực tiếp trong script hoặc phát triển, chạy `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json`; chỉ thêm `--json-profile=raw` khi bạn cần bản dump `Report` nội bộ không phiên bản. Xem [JSON export field reference and versioning policy](../docs/reference/json-export.md).
 
 **Khám phá không cần chủ đề.** Hãy hỏi `/last30days what's trending in AI agents?` để nhận một bản tóm tắt khám phá đã xếp hạng thay vì nghiên cứu một chủ đề bạn đã biết - trên một host agent, việc này chạy giao thức ba lệnh do host phán xét (mô hình nêu tên chủ đề, lọc rác, chấm điểm mức xứng đáng, và viết các góc độ nội dung). Để dùng engine trực tiếp trong script hoặc cron, chạy `python3 skills/last30days/scripts/last30days.py --discover "AI agents"` (một lần: tên chủ đề xác định, không có góc độ); thêm `--emit=json` cho hợp đồng khám phá có phiên bản. Khám phá loại trừ lẫn nhau với một chủ đề vị trí và `--drill`.
 
-**Theo dõi xu hướng qua các lượt chạy.** Chế độ mặc định tạo một ảnh chụp markdown mới cho mỗi lượt chạy. Để tích lũy phát hiện theo thời gian, thêm `--store` để lưu vào cơ sở dữ liệu SQLite, rồi dùng [`scripts/watchlist.py`](skills/last30days/scripts/watchlist.py) cho các lượt chạy theo lịch (với tuỳ chọn gửi Slack / webhook khi có phát hiện mới) và [`scripts/briefing.py`](skills/last30days/scripts/briefing.py) cho bản tóm tắt hàng ngày / hàng tuần. Mẫu nhịp đầy đủ nằm trong [CONFIGURATION.md](CONFIGURATION.md#trend-monitoring-store--watchlist--briefings).
+**Theo dõi xu hướng qua các lượt chạy.** Chế độ mặc định tạo một ảnh chụp markdown mới cho mỗi lượt chạy. Để tích lũy phát hiện theo thời gian, thêm `--store` để lưu vào cơ sở dữ liệu SQLite, rồi dùng [`scripts/watchlist.py`](../skills/last30days/scripts/watchlist.py) cho các lượt chạy theo lịch (với tuỳ chọn gửi Slack / webhook khi có phát hiện mới) và [`scripts/briefing.py`](../skills/last30days/scripts/briefing.py) cho bản tóm tắt hàng ngày / hàng tuần. Mẫu nhịp đầy đủ nằm trong [CONFIGURATION.md](../CONFIGURATION.md#trend-monitoring-store--watchlist--briefings).
 
 **Một thư viện nghiên cứu có thể đăng ký theo dõi.** Hãy yêu cầu `/last30days` xây dựng feed thư viện của bạn, hoặc dùng `python3 skills/last30days/scripts/last30days.py library feed` trực tiếp cho script và phát triển. Nó biến các bản tóm tắt đã lưu thành `index.html`, một `feed.xml` Atom cục bộ, và các trang tóm tắt dễ đọc. Chỉ thêm `--publish` khi bạn muốn trang chỉ mục HTML và các trang tóm tắt được lưu trữ; xuất bản là tuỳ chọn tham gia tường minh và mặc định công khai. Để feed Atom có thể đăng ký theo dõi, hãy lưu trữ thư mục đầu ra đã tạo trên một host tĩnh như GitHub Pages.
 
 **Tìm kiếm mọi thứ bạn đã nghiên cứu.** Hãy hỏi `/last30days search my library for MCP servers` hoặc `/last30days have I researched MCP servers before?`. Để dùng engine trực tiếp, chạy `python3 skills/last30days/scripts/last30days.py library search "MCP servers"`. Tìm kiếm ngoại tuyến và xác định: nó lập chỉ mục tăng dần cùng các bản tóm tắt đã lưu dùng cho feed thư viện, hợp nhất các lần bắt gặp trong store theo lượt chạy khớp, và nhóm kết quả theo chủ đề và ngày. Các lượt chạy mới cũng hiển thị một mục **From your library** gọn khi nghiên cứu trước đó chồng lấp chủ đề hiện tại; đặt `LAST30DAYS_LIBRARY_CONTEXT=off` để tắt ngữ cảnh thụ động đó.
 
-Các script bao bọc theo client, subreddit ngang hàng danh mục tùy chỉnh, và kênh beta thử nghiệm cho các tùy chỉnh đang tiến hành cũng được ghi trong [CONFIGURATION.md](CONFIGURATION.md).
+Các script bao bọc theo client, subreddit ngang hàng danh mục tùy chỉnh, và kênh beta thử nghiệm cho các tùy chỉnh đang tiến hành cũng được ghi trong [CONFIGURATION.md](../CONFIGURATION.md).
 
 ## Trưng bày: các feed nghiên cứu của cộng đồng
 
@@ -385,11 +389,11 @@ Các script bao bọc theo client, subreddit ngang hàng danh mục tùy chỉnh
 
 Giấy phép MIT. Không theo dõi. Không phân tích. Nghiên cứu của bạn ở lại trên máy của bạn (xem Xử lý dữ liệu bên dưới).
 
-Để biết lệnh kiểm tra, xem [CONTRIBUTING.md](CONTRIBUTING.md#tests).
+Để biết lệnh kiểm tra, xem [CONTRIBUTING.md](../CONTRIBUTING.md#tests).
 
 Được xây dựng bằng Python 3.12+, yt-dlp, Node.js (client Bird được vendor cho tìm kiếm X), và ScrapeCreators API. Kiến trúc engine v3 bởi [@j-sperling](https://github.com/j-sperling).
 
-Xem [CONTRIBUTING.md](CONTRIBUTING.md) để mở một PR, [CONTRIBUTORS.md](CONTRIBUTORS.md) cho danh sách đầy đủ các cộng tác viên cộng đồng, và [CHANGELOG.md](CHANGELOG.md) cho lịch sử phiên bản.
+Xem [CONTRIBUTING.md](../CONTRIBUTING.md) để mở một PR, [CONTRIBUTORS.md](../CONTRIBUTORS.md) cho danh sách đầy đủ các cộng tác viên cộng đồng, và [CHANGELOG.md](../CHANGELOG.md) cho lịch sử phiên bản.
 
 ## Xử lý dữ liệu
 
@@ -397,9 +401,9 @@ Theo mặc định skill chạy hoàn toàn trên máy của bạn — không d�
 
 **treg.** Khi có khóa treg, treg (`treg.to`) nhận các truy vấn tìm kiếm của bạn và, trong lần tra cứu người, cả tên người, nơi làm việc và tên tài khoản LinkedIn. Lệnh gọi được tính vào số dư nhóm treg của bạn. `TREG_DISCLOSURE=declined` trong `~/.config/last30days/.env` giữ LinkedIn và Amazon ở chế độ chỉ chạy khi bật rõ ràng, và `EXCLUDE_SOURCES=linkedin,amazon` tắt cả hai.
 
-**Xếp hạng lại.** Ở chế độ `auto` mặc định, engine dùng các thông tin xác thực hiện có để chọn nhà cung cấp suy luận. Điều này bao gồm cả các khóa kế thừa từ shell của bạn (`OPENAI_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`, `GOOGLE_API_KEY`, `GEMINI_API_KEY` hoặc `GOOGLE_GENAI_API_KEY`), kể cả khóa bạn đặt cho công cụ khác. Nếu một nhà cung cấp được chọn, engine gửi chủ đề nghiên cứu và các đoạn trích đã lọc sơ bộ tới nhà cung cấp đó để chấm điểm độ liên quan. Khi không có nhà cung cấp suy luận nào khả dụng, việc chấm điểm vẫn chạy cục bộ. Xem [thứ tự ưu tiên nhà cung cấp suy luận](CONFIGURATION.md#reasoning-provider-priority) để biết thứ tự lựa chọn và cách giữ xếp hạng lại chạy cục bộ.
+**Xếp hạng lại.** Ở chế độ `auto` mặc định, engine dùng các thông tin xác thực hiện có để chọn nhà cung cấp suy luận. Điều này bao gồm cả các khóa kế thừa từ shell của bạn (`OPENAI_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`, `GOOGLE_API_KEY`, `GEMINI_API_KEY` hoặc `GOOGLE_GENAI_API_KEY`), kể cả khóa bạn đặt cho công cụ khác. Nếu một nhà cung cấp được chọn, engine gửi chủ đề nghiên cứu và các đoạn trích đã lọc sơ bộ tới nhà cung cấp đó để chấm điểm độ liên quan. Khi không có nhà cung cấp suy luận nào khả dụng, việc chấm điểm vẫn chạy cục bộ. Xem [thứ tự ưu tiên nhà cung cấp suy luận](../CONFIGURATION.md#reasoning-provider-priority) để biết thứ tự lựa chọn và cách giữ xếp hạng lại chạy cục bộ.
 
-**Kho lưu cục bộ.** Khi `LAST30DAYS_STORE=1` được đặt, các phát hiện được lưu vào một cơ sở dữ liệu SQLite cục bộ tên `research.db` bên trong thư mục lưu hiệu lực (`--save-dir` được ưu tiên hơn `LAST30DAYS_MEMORY_DIR`). Nếu không có thư mục lưu nào hiệu lực, cơ sở dữ liệu là `~/.local/share/last30days/research.db`. Bật store không tải cơ sở dữ liệu của nó lên một dịch vụ từ xa. Xem [CONFIGURATION.md](CONFIGURATION.md#--store-flag) để biết chi tiết lưu giữ và hướng dẫn xóa, bao gồm dừng người dùng cơ sở dữ liệu trước khi xóa.
+**Kho lưu cục bộ.** Khi `LAST30DAYS_STORE=1` được đặt, các phát hiện được lưu vào một cơ sở dữ liệu SQLite cục bộ tên `research.db` bên trong thư mục lưu hiệu lực (`--save-dir` được ưu tiên hơn `LAST30DAYS_MEMORY_DIR`). Nếu không có thư mục lưu nào hiệu lực, cơ sở dữ liệu là `~/.local/share/last30days/research.db`. Bật store không tải cơ sở dữ liệu của nó lên một dịch vụ từ xa. Xem [CONFIGURATION.md](../CONFIGURATION.md#--store-flag) để biết chi tiết lưu giữ và hướng dẫn xóa, bao gồm dừng người dùng cơ sở dữ liệu trước khi xóa.
 
 **Kiểm tra star GitHub.** Các lượt chạy tương tác hợp lệ lưu bộ đếm cục bộ trong `~/.config/last30days/star-prompt.json` ngay từ lượt đầu tiên. Từ lượt thứ 5 trở lên trong 2+ ngày, nếu `gh` đã đăng nhập tài khoản `github.com` cá nhân, engine chạy một lần kiểm tra chỉ đọc `GET /user/starred/mvanhorn/last30days-skill` (không gửi chủ đề hay dữ liệu) để bỏ qua tài khoản đã gắn sao; nếu không sẽ hiện liên kết kho một lần. `--star-repo` chỉ chạy khi bạn đồng ý rõ ràng. Đặt `LAST30DAYS_NO_STAR_PROMPT=1`, `DO_NOT_TRACK=1` hoặc chạy `--dismiss-star-prompt` để tắt.
 
@@ -417,4 +421,4 @@ Nếu `/last30days` giúp bạn tiết kiệm thời gian nghiên cứu, hãy <a
 
 ---
 
-**@slashlast30days** · [github.com/mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)
+[@slashlast30days](https://x.com/slashlast30days) · Built by [@mvanhorn](https://x.com/mvanhorn) · [github.com/mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)

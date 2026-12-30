@@ -76,27 +76,14 @@ guarded writes plus stale-sibling invalidation.
 Every host-authored file must echo the checkpoint's identity. Leg 1 mints a
 random `bundle_id` (`discovery_handoff.py:270`), prints it in the digest, and
 both host files (judgments, angles) must carry it back.
-`_require_bundle_binding` (`discovery_handoff.py:638-673`) enforces the echo
-and its error names BOTH ids and the cheap remedy:
-
-```python
-raise HandoffContractError(
-    f"The {label} file is bound to bundle_id {file_bundle_id!r} but the "
-    f"{noun} is {bundle.bundle_id!r}. {location_label}:\n"
-    f"{_searched_lines(searched)}\n"
-    f"Correct the bundle_id field in your {label} file to "
-    f"{bundle.bundle_id!r} and re-run this same leg."
-)
-```
-
-WHY the remedy split matters: a mismatched echo means the host copied the
-wrong id into an otherwise-current file, so the fix is edit-one-field and
-retry THIS leg - never the expensive re-sweep (`_RESWEEP_REMEDY`,
-`discovery_handoff.py:43`) or resume (`_RESUME_REMEDY`, lines 48-51)
-remedies, which belong to missing/stale state. On the finalize leg the
-message deliberately names the pending report, not the bundle, so the host's
-retry is not misdirected (lines 653-664). `HandoffContractError` maps to
-exit 2 in one place (`last30days.py:1984-1986`).
+The engine validates the ID before using it as a filename component. Each
+run's nominations and pending report are keyed by that ID, and a reader
+checks the file's embedded ID against the requested one. An earlier run may
+still be resumed while its checkpoint is fresh. Legacy singleton files are
+accepted only when their embedded ID matches; there is no fallback to a
+different run. A missing or malformed ID exits 2: check the exact ID from
+the original handoff before deciding whether another sweep or resume is
+needed. Never correct an ID by copying it from a different run.
 
 Time binding is a dedicated module constant with a deliberate non-reuse
 comment (`discovery_handoff.py:32-36`):
@@ -219,15 +206,15 @@ this as a P1: before the fix, protocol legs silently exited 0 on degraded
 sweeps because the status map was dropped between legs.
 
 Store scoping. An explicit `--save-dir` is the SOLE handoff store.
-`_search_paths` (`discovery_handoff.py:211-227`) returns "ONLY the save dir
-when one was supplied, else the config dir", mirroring `_scoped_store_db`
+`handoff_state_dir` returns only the save dir when supplied, else the
+config dir, mirroring `_scoped_store_db`
 (`last30days.py:432-437`): "a handoff file in the config dir must never
 silently satisfy a save-dir run." The second validated P1 of the review:
 with a fallback chain, a missing pending file in the save dir would let a
 bare `--finalize` quietly consume the config-dir store's pending report and
 finalize another store's run.
 
-### 5. Guard the write after the expensive work, and invalidate stale siblings on fresh rounds
+### 5. Guard atomic writes after the expensive work, and isolate concurrent rounds
 
 Both engine checkpoint writes happen after minutes of paid-for work (a sweep;
 a deep enrichment pass), so an OSError there is converted to the typed
@@ -247,17 +234,18 @@ This is the repo's guarded-write convention (same shape as the discovery
 queue's guarded end-of-run write) applied to checkpoints, and it is pinned by
 `tests/test_discover_handoff.py:472`.
 
-Fresh rounds invalidate stale siblings. A new leg-1 bundle starts a NEW
-protocol round, so any pending report left by a prior round is deleted
-alongside it (`last30days.py:1783-1788`); a leg 2 that ends nothing-solid
-wrote no pending file this round, so it also unlinks any stale one
-(`last30days.py:1830-1837`). WHY: without the unlinks, an unbound bare
-`--finalize` inside the TTL could re-serve the PREVIOUS round's report as if
-it belonged to the current sweep. The deliberate exception proves the rule:
-a SUCCESSFUL finalize leaves the pending file in place
-(`last30days.py:1905-1911`) so a retry with a corrected angles file keeps
-working, and idempotency comes from replaying the leg-2 `run_ref` into the
-queue (`last30days.py:1958-1964`) rather than from deleting state.
+Fresh rounds have independent handoff files. The original singleton design
+invalidated other pending reports when a new round started; that discarded
+concurrent work. Instead, publish both checkpoint types atomically by
+bundle ID. A nothing-solid leg 2 clears only its own pending report. A
+bare angle-less `--finalize` is accepted only when no other fresh run can
+be confused with it; otherwise pass `--bundle-id` (angles already carry the
+ID). New nominations clean up expired keyed files under the same short
+publication lock used by writes, so cleanup cannot remove a replacement
+mid-publication. A successful finalize still leaves its pending report in
+place for corrected-angle retries, replaying the leg-2 `run_ref` into the
+queue. Per-topic run receipts commit with the queue update, preserving
+the original annotation and surfacing count even after intervening runs.
 
 ## Why This Matters
 
@@ -339,21 +327,18 @@ python3 scripts/last30days.py --discover --finalize --angles angles.json \
   --emit=compact --save-dir="$HOME/Documents/Last30Days"
 ```
 
-Failure-mode walkthrough (mismatched then stale checkpoint):
+Failure-mode walkthrough (missing or mismatched ID, then stale checkpoint):
 
-1. The host echoes a bundle_id from an earlier round into judgments.json and
-   runs leg 2. `_require_bundle_binding` raises; the CLI prints
-   `[last30days] The judgments file is bound to bundle_id 'aaaa...' but the
-   current nominations bundle is 'bbbb...'` plus the searched location, and
-   exits 2. Remedy as printed: correct the `bundle_id` field and re-run leg 2.
-   The expensive sweep is NOT redone - the bundle on disk is still current.
+1. The host supplies the wrong bundle ID in judgments.json. If no
+   checkpoint matches it, leg 2 exits 2 instead of using the latest
+   nomination. Check the ID against the original leg-1 handoff and re-run
+   leg 2 if that checkpoint is still fresh. A valid, matching earlier
+   checkpoint belongs to its own run, not to the latest sweep.
 2. The host instead waits 90 minutes before judging. The envelope check
-   (`discovery_handoff.py:430-436`) finds `generated_at` outside the 3600s
-   TTL and exits 2: the bundle "is stale ... the momentum window it captured
-   has moved on. Run a fresh `--discover --nominate-only` re-sweep." Here the
-   expensive leg IS the remedy, because the state itself expired - the
-   protocol never asks for the expensive path when a cheap edit fixes the
-   problem, and never accepts cheap edits when the data has aged out.
+   finds `generated_at` outside the 3600s TTL (or a later nomination has
+   already cleaned up that expired file) and exits 2. A fresh
+   `--discover --nominate-only` sweep is required because the state itself
+   expired.
 
 The deterministic end-to-end twin of the whole sequence is pinned in CI:
 `tests/test_discover_mode.py:2439`

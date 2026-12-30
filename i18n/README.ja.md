@@ -1,9 +1,9 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | 日本語 | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
+[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | 日本語 | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
 
 <p align="center">
-  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - the #1 agentic social search engine that searches people, not editors" />
+  <img src="../media/pr-assets/last30days-ad.gif" width="720" alt="last30days - the #1 agentic social search engine that searches people, not editors" />
 </p>
 
 <p align="center">
@@ -21,11 +21,14 @@
   <a href="https://github.com/mvanhorn/last30days-skill/actions/workflows/validate.yml">
     <img src="https://github.com/mvanhorn/last30days-skill/actions/workflows/validate.yml/badge.svg" alt="Validate status" />
   </a>
+  <a href="https://x.com/mvanhorn">
+    <img src="https://img.shields.io/badge/Built%20by-@mvanhorn-000?style=flat&logo=x" alt="Built by @mvanhorn on X" />
+  </a>
 </p>
 
 **No.1のエージェント型ソーシャル検索エンジン — 編集者ではなく、アップボート・いいね・再生数・実際に動いたお金でランク付けします。**
 
-このREADMEは現行のv5パイプラインについて説明しています。実行時のスキル仕様は [skills/last30days/SKILL.md](skills/last30days/SKILL.md) にあり、コマンドとセットアップの挙動についてはそちらが最新かつ正式なものです。
+このREADMEは現行のv5パイプラインについて説明しています。実行時のスキル仕様は [skills/last30days/SKILL.md](../skills/last30days/SKILL.md) にあり、コマンドとセットアップの挙動についてはそちらが最新かつ正式なものです。
 
 **Claude Code(推奨 — マーケットプレイス経由で自動更新):**
 ```
@@ -108,7 +111,7 @@ CEOと会うとして、直近30日間のツイートと YouTube の文字起こ
 | **ローカルコーパス** | ローカルの Markdown・テキストファイル。`pdftotext` が PATH 上にあれば PDF も対象です。`--corpus` または `LAST30DAYS_CORPUS_DIRS` で有効にします。 |
 | **Web** | 編集記事や、ブログの比較記事。数あるシグナルの1つであって、唯一のものではありません。 |
 
-必要な情報源を含めるよう `/last30days` に依頼してください。利用できる情報源は、認証情報、インストール済みのツール、調査対象、明示的な有効化によって異なります。設定方法は[情報源の要件](CONFIGURATION.md#source-requirements)を参照してください。
+必要な情報源を含めるよう `/last30days` に依頼してください。利用できる情報源は、認証情報、インストール済みのツール、調査対象、明示的な有効化によって異なります。設定方法は[情報源の要件](../CONFIGURATION.md#source-requirements)を参照してください。
 
 1,500アップボートの Reddit スレッドは、誰にも読まれなかったブログ記事よりも強いシグナルです。360万回再生の TikTok は、プレスリリースよりも「今、文化的に何が効いているか」を語ります。6.6万ドルの出来高に裏打ちされた Polymarket のオッズは、評論家の当て推量よりも反論しにくいものです。
 
@@ -142,6 +145,7 @@ v5 は 2 つの用途のために作りました。買う前に商品を確か�
 - 費用: 呼び出しは treg のチーム残高から請求されます。カタログ価格でおおよそ、LinkedIn の人物検索 1 回 $0.001-0.004、LinkedIn の投稿検索 1 回 $0.002-0.004、Amazon の商品検索 1 回 $0.0135、レビュー取得 1 回 $0.00015 です。$10 で人物検索なら約 2,500 回、既定の深さの Amazon 調査 (検索 1 回とレビュー取得 3 回) なら 650-700 回ほどです。
 - すでに treg のキーをお持ちの場合: v5 の初回実行で一度だけ確認します。回答は `~/.config/last30days/.env` に `TREG_DISCLOSURE` (`accepted` または `declined`) として保存され、その行を書き換えれば変更できます。断った場合は v4 の挙動のままです。
 - アップグレードの前に: `EXCLUDE_SOURCES=linkedin` は、Deepline での検索も含め、人物に関する LinkedIn の読み取りをすべて止めるようになりました。
+- アップグレードの前に (エージェント経由のスクリプト): エージェントセッション内から `--plan` なしで通常のローカル調査を実行すると、内部プランニングを行わず終了コード 2 で停止するようになりました。ヘッドレスや cron スクリプトではプロセス環境変数に `LAST30DAYS_ALLOW_ENGINE_PLAN=1` を設定してください (`--auto-resolve`、比較、ホスト実行、watchlist、MCP は対象外です)。
 
 v4 は、企業が発表する前にその動きを読み取り、すべてのレポートをより引用しやすくします。
 
@@ -154,7 +158,7 @@ v4 は、企業が発表する前にその動きを読み取り、すべての�
 - あなたとしての Reddit: 許可すると、Reddit をご自身のログイン済みアカウントとして検索します。
 - Digg は AI とテックだけでなく、すべてのトピックをカバーします。
 
-現在公開されているバージョンは[最新リリース](https://github.com/mvanhorn/last30days-skill/releases/latest)、各バージョンの変更内容は [CHANGELOG.md](CHANGELOG.md) を参照してください。デフォルトブランチの未リリースの変更は [changelog.d/](changelog.d/) に記録されています。
+現在公開されているバージョンは[最新リリース](https://github.com/mvanhorn/last30days-skill/releases/latest)、各バージョンの変更内容は [CHANGELOG.md](../CHANGELOG.md) を参照してください。デフォルトブランチの未リリースの変更は [changelog.d/](../changelog.d/) に記録されています。
 
 この README は現在のソースコードを説明しています。インストール済みのバージョンとは異なる場合があります。
 
@@ -170,7 +174,7 @@ v4 は、企業が発表する前にその動きを読み取り、すべての�
 | **Claude Desktop** | [お使いのプラットフォーム向けの `.mcpb` をダウンロード](https://github.com/mvanhorn/last30days-skill/releases/latest)し、Settings > Extensions にドラッグ | ダウンロードし直して新しいバンドルをドラッグ |
 | **OpenClaw** | `clawhub install last30days-official` | `clawhub update last30days-official` |
 
-本プロジェクトでは、[**ChatGPT Work**](CONFIGURATION.md#chatgpt-work) へのインストール方法をまだ確認できていません。v3.31.0 に変更を加えてアップロードした利用者から、HTTP 422（`skill did not pass the safety scan`）が返されたとの報告がありました。原因は不明です。上の表から利用するプラットフォームを選んでください。
+本プロジェクトでは、[**ChatGPT Work**](../CONFIGURATION.md#chatgpt-work) へのインストール方法をまだ確認できていません。v3.31.0 に変更を加えてアップロードした利用者から、HTTP 422（`skill did not pass the safety scan`）が返されたとの報告がありました。原因は不明です。上の表から利用するプラットフォームを選んでください。
 
 ### Claude Code(推奨)
 
@@ -309,7 +313,7 @@ Reddit(コメント込み)、Hacker News、Polymarket、GitHub はすぐに使�
 | YouTube | `brew install yt-dlp` | 無料 |
 | Bluesky | bsky.app のアプリパスワード | 無料 |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + YouTube のコメント | ScrapeCreators のキー | 1万リクエストまで無料、以降は従量課金 |
-| Threads | ScrapeCreators キーなし · [Chrome / Chromium + (Playwright / `uv`)](CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
+| Threads | ScrapeCreators キーなし · [Chrome / Chromium + (Playwright / `uv`)](../CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn (投稿と人物) + Amazon レビュー (amazon.com) | treg のキー: 初回セットアップで `treg login --github --source last30days` を提案 | treg のチーム残高から呼び出しごとに請求: LinkedIn の検索 1 回約 $0.001-0.004、Amazon の検索 1 回 $0.0135、レビュー取得 1 回 $0.00015 |
 | キーなしの TikTok（Instagram は限定的） | `yt-dlp`。ScrapeCreators のキーがないときに使われます。取得件数は少なめで、コメントは取得しません | 無料 |
 | Xiaohongshu(RED) | ログイン済みの x-mcp ブラウザプラグインか `xiaohongshu-mcp` サービスを動かしたうえで、実行ごとに `--search xhs` を付けるか `.env` に `INCLUDE_SOURCES=xiaohongshu` を設定して有効化します。last30days は `http://localhost:18060`、次に `http://host.docker.internal:18060` の順に自動で接続を試し、独自のURLを使う場合は `XIAOHONGSHU_API_BASE` を指定します | last30days 側のAPIキーは不要。ローカルのブラウザセッションのサービス次第です |
@@ -335,9 +339,9 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 項目は現在のユーザー向けに、サービス名 `last30days-<KEY>` で保存されます。Darwin 以外のプラットフォームではローダーは何もしないため、Linux や Windows のユーザーにとって挙動は変わりません。
 
-すでに別のサービス名でキーチェーンにキーを保存している場合は、秘密情報をコピーする代わりに、[CONFIGURATION.md](CONFIGURATION.md#reusing-existing-macos-keychain-items) で説明している秘密情報ではないマッピング `LAST30DAYS_KEYCHAIN_ALIASES` を設定してください。
+すでに別のサービス名でキーチェーンにキーを保存している場合は、秘密情報をコピーする代わりに、[CONFIGURATION.md](../CONFIGURATION.md#reusing-existing-macos-keychain-items) で説明している秘密情報ではないマッピング `LAST30DAYS_KEYCHAIN_ALIASES` を設定してください。
 
-情報源ごとのキーの一覧、推論プロバイダーの優先順位、ウェブ検索バックエンドの優先順位については [CONFIGURATION.md](CONFIGURATION.md) を参照してください。
+情報源ごとのキーの一覧、推論プロバイダーの優先順位、ウェブ検索バックエンドの優先順位については [CONFIGURATION.md](../CONFIGURATION.md) を参照してください。
 
 ## 設定
 
@@ -347,17 +351,17 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 **ターン後のブリーフ保存。** Claude Code プラグインは `Stop` フック(`.claude-plugin/hooks.json`)を登録し、各ターンの後に `scripts/capture_brief_hook.py` を実行します。処理はローカルで完結します。ターンが完成した last30days ブリーフで終わったときだけ、そのコピーを `LAST30DAYS_MEMORY_DIR` に保存し、それ以外のターンでは何も書き込みません。無効にするには `LAST30DAYS_AUTO_CAPTURE=off` を設定してください。他のホストでは `setup --install-hooks` を実行した場合のみフックが入ります。
 
-**エージェントやワークフロー向けの構造化出力。** `/last30days` に機械可読なJSONを求めると、安定したバージョン付きのエージェント向けプロファイルが返ります。スクリプトや開発でエンジンを直接使う場合は `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json` を実行してください。バージョン管理されていない内部の `Report` のダンプが必要なときだけ `--json-profile=raw` を追加します。[JSONエクスポートのフィールド一覧とバージョニング方針](docs/reference/json-export.md)も参照してください。
+**エージェントやワークフロー向けの構造化出力。** `/last30days` に機械可読なJSONを求めると、安定したバージョン付きのエージェント向けプロファイルが返ります。スクリプトや開発でエンジンを直接使う場合は `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json` を実行してください。バージョン管理されていない内部の `Report` のダンプが必要なときだけ `--json-profile=raw` を追加します。[JSONエクスポートのフィールド一覧とバージョニング方針](../docs/reference/json-export.md)も参照してください。
 
 **トピックを決めないディスカバリー。** すでに知っているトピックを調べる代わりに、順位付きのディスカバリーブリーフがほしいときは `/last30days what's trending in AI agents?` と尋ねてください。エージェントを備えたホストでは、ホストが判定する3コマンドのプロトコルが走ります(モデルがトピックを挙げ、ノイズを除き、取り上げる価値を採点し、コンテンツの切り口を書きます)。スクリプトや cron でエンジンを直接使う場合は `python3 skills/last30days/scripts/last30days.py --discover "AI agents"` を実行します(単発実行。トピック名は決定論的で、切り口は付きません)。バージョン付きのディスカバリー契約がほしい場合は `--emit=json` を追加してください。ディスカバリーは、位置引数のトピックや `--drill` とは併用できません。
 
-**実行をまたいだトレンド監視。** 既定のモードでは、実行のたびに新しい Markdown のスナップショットが作られます。時間をかけて結果を蓄積したい場合は `--store` を付けて SQLite データベースに保存し、定期実行には [`scripts/watchlist.py`](skills/last30days/scripts/watchlist.py)(新しい結果が出たときの Slack や Webhook への通知も任意で設定できます)、日次・週次のまとめには [`scripts/briefing.py`](skills/last30days/scripts/briefing.py) を使ってください。運用サイクルの全体像は [CONFIGURATION.md](CONFIGURATION.md#trend-monitoring-store--watchlist--briefings) にあります。
+**実行をまたいだトレンド監視。** 既定のモードでは、実行のたびに新しい Markdown のスナップショットが作られます。時間をかけて結果を蓄積したい場合は `--store` を付けて SQLite データベースに保存し、定期実行には [`scripts/watchlist.py`](../skills/last30days/scripts/watchlist.py)(新しい結果が出たときの Slack や Webhook への通知も任意で設定できます)、日次・週次のまとめには [`scripts/briefing.py`](../skills/last30days/scripts/briefing.py) を使ってください。運用サイクルの全体像は [CONFIGURATION.md](../CONFIGURATION.md#trend-monitoring-store--watchlist--briefings) にあります。
 
 **購読できる調査ライブラリ。** `/last30days` にライブラリのフィードを作らせるか、スクリプトや開発用には `python3 skills/last30days/scripts/last30days.py library feed` を直接使ってください。保存済みのブリーフが `index.html`、ローカルの Atom 形式の `feed.xml`、読みやすいブリーフのページに変換されます。HTML のインデックスとブリーフのページをホスティングしたいときだけ `--publish` を付けてください。公開は明示的に選ぶ形で、既定では誰でも見られる状態になります。Atom フィードを実際に購読できるようにするには、生成された出力ディレクトリを GitHub Pages のような静的ホスティングに置いてください。
 
 **これまで調べたものをすべて検索する。** `/last30days search my library for MCP servers` や `/last30days have I researched MCP servers before?` と尋ねてください。エンジンを直接使う場合は `python3 skills/last30days/scripts/last30days.py library search "MCP servers"` を実行します。この検索はオフラインかつ決定論的です。ライブラリのフィードが使うのと同じ保存済みブリーフを少しずつインデックス化し、実行ごとにストアへ記録された該当分をまとめ、トピックと日付で結果をグループ化します。新しく実行したときも、過去の調査が今回のトピックと重なっていれば、**From your library**(あなたのライブラリから)というコンパクトなセクションが表示されます。この受動的な文脈表示をやめたい場合は `LAST30DAYS_LIBRARY_CONTEXT=off` を設定してください。
 
-クライアントごとのラッパースクリプト、カテゴリー用のサブレディットのカスタマイズ、作業中のカスタマイズを試す実験的なベータチャンネルについても [CONFIGURATION.md](CONFIGURATION.md) に記載しています。
+クライアントごとのラッパースクリプト、カテゴリー用のサブレディットのカスタマイズ、作業中のカスタマイズを試す実験的なベータチャンネルについても [CONFIGURATION.md](../CONFIGURATION.md) に記載しています。
 
 ## ショーケース: コミュニティの調査フィード
 
@@ -385,11 +389,11 @@ last30days で、定期的なAIのまとめ、市場ウォッチ、あるいは�
 
 MIT ライセンス。トラッキングなし。アナリティクスなし。調査結果はあなたのマシンに残ります（下記「データの取り扱い」を参照）。
 
-テストコマンドは [CONTRIBUTING.md](CONTRIBUTING.md#tests) を参照してください。
+テストコマンドは [CONTRIBUTING.md](../CONTRIBUTING.md#tests) を参照してください。
 
 Python 3.12以上、yt-dlp、Node.js(X 検索用に同梱した Bird クライアント)、ScrapeCreators API で構築しています。v3 のエンジンアーキテクチャは [@j-sperling](https://github.com/j-sperling) によるものです。
 
-PRの出し方は [CONTRIBUTING.md](CONTRIBUTING.md)、コミュニティの貢献者の一覧は [CONTRIBUTORS.md](CONTRIBUTORS.md)、バージョン履歴は [CHANGELOG.md](CHANGELOG.md) を参照してください。
+PRの出し方は [CONTRIBUTING.md](../CONTRIBUTING.md)、コミュニティの貢献者の一覧は [CONTRIBUTORS.md](../CONTRIBUTORS.md)、バージョン履歴は [CHANGELOG.md](../CHANGELOG.md) を参照してください。
 
 ## データの取り扱い
 
@@ -397,9 +401,9 @@ PRの出し方は [CONTRIBUTING.md](CONTRIBUTING.md)、コミュニティの貢�
 
 **treg。** treg のキーがあると、treg (`treg.to`) は検索クエリを受け取り、人物の調査では名前、勤務先、LinkedIn のハンドルも受け取ります。呼び出しは treg のチーム残高から請求されます。`~/.config/last30days/.env` で `TREG_DISCLOSURE=declined` にすると LinkedIn と Amazon は明示的に有効にしたときだけ動き、`EXCLUDE_SOURCES=linkedin,amazon` で両方を止められます。
 
-**リランキング。** デフォルトの `auto` モードでは、エンジンは利用可能な認証情報を使って推論プロバイダーを選択します。これには、別のツール用に設定されたものを含め、シェルから引き継がれたキー（`OPENAI_API_KEY`、`XAI_API_KEY`、`OPENROUTER_API_KEY`、`GOOGLE_API_KEY`、`GEMINI_API_KEY`、または `GOOGLE_GENAI_API_KEY`）が含まれます。プロバイダーが選択された場合、エンジンは関連性スコア付けのために研究テーマと絞り込んだスニペットをそのプロバイダーへ送信します。利用可能な推論プロバイダーがない場合、スコア付けはローカルに留まります。選択順とリランキングをローカルに保つ方法については、[推論プロバイダーの優先順位](CONFIGURATION.md#reasoning-provider-priority) を参照してください。
+**リランキング。** デフォルトの `auto` モードでは、エンジンは利用可能な認証情報を使って推論プロバイダーを選択します。これには、別のツール用に設定されたものを含め、シェルから引き継がれたキー（`OPENAI_API_KEY`、`XAI_API_KEY`、`OPENROUTER_API_KEY`、`GOOGLE_API_KEY`、`GEMINI_API_KEY`、または `GOOGLE_GENAI_API_KEY`）が含まれます。プロバイダーが選択された場合、エンジンは関連性スコア付けのために研究テーマと絞り込んだスニペットをそのプロバイダーへ送信します。利用可能な推論プロバイダーがない場合、スコア付けはローカルに留まります。選択順とリランキングをローカルに保つ方法については、[推論プロバイダーの優先順位](../CONFIGURATION.md#reasoning-provider-priority) を参照してください。
 
-**ローカルストレージ。** `LAST30DAYS_STORE=1` を設定すると、結果は使用する保存先ディレクトリ内の `research.db` というローカル SQLite データベースに保存されます（`--save-dir` は `LAST30DAYS_MEMORY_DIR` より優先されます）。保存先ディレクトリを使用しない場合、データベースは `~/.local/share/last30days/research.db` に保存されます。ストレージを有効にしても、そのデータベースがリモートサービスにアップロードされることはありません。保存期間と削除方法、および削除前にデータベースを使用するプロセスを停止する手順は [CONFIGURATION.md](CONFIGURATION.md#--store-flag) を参照してください。
+**ローカルストレージ。** `LAST30DAYS_STORE=1` を設定すると、結果は使用する保存先ディレクトリ内の `research.db` というローカル SQLite データベースに保存されます（`--save-dir` は `LAST30DAYS_MEMORY_DIR` より優先されます）。保存先ディレクトリを使用しない場合、データベースは `~/.local/share/last30days/research.db` に保存されます。ストレージを有効にしても、そのデータベースがリモートサービスにアップロードされることはありません。保存期間と削除方法、および削除前にデータベースを使用するプロセスを停止する手順は [CONFIGURATION.md](../CONFIGURATION.md#--store-flag) を参照してください。
 
 **GitHub スター確認。** 対象の対話実行は初回から `~/.config/last30days/star-prompt.json` にローカルカウンターを記録します。2日以上にわたり5回目以降の実行時、`gh` が個人の `github.com` アカウントにサインイン済みであれば、読み取り専用の `GET /user/starred/mvanhorn/last30days-skill` を1回確認し（トピックや調査データは送信しません）、スター済みアカウントをスキップします。未認証の場合はリンクを1回表示します。`--star-repo` は明示的な同意後にのみ実行されます。`LAST30DAYS_NO_STAR_PROMPT=1`、`DO_NOT_TRACK=1`、または `--dismiss-star-prompt` で無効化できます。
 
@@ -417,4 +421,4 @@ PRの出し方は [CONTRIBUTING.md](CONTRIBUTING.md)、コミュニティの貢�
 
 ---
 
-**@slashlast30days** · [github.com/mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)
+[@slashlast30days](https://x.com/slashlast30days) · Built by [@mvanhorn](https://x.com/mvanhorn) · [github.com/mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)

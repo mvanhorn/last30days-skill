@@ -1,9 +1,9 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | العربية | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
+[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | العربية | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
 
 <p align="center">
-  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days: محرك البحث الاجتماعي الوكيل رقم 1 الذي يبحث في أحاديث الناس وتفاعلهم" />
+  <img src="../media/pr-assets/last30days-ad.gif" width="720" alt="last30days: محرك البحث الاجتماعي الوكيل رقم 1 الذي يبحث في أحاديث الناس وتفاعلهم" />
 </p>
 
 <p align="center">
@@ -21,11 +21,14 @@
   <a href="https://github.com/mvanhorn/last30days-skill/actions/workflows/validate.yml">
     <img src="https://github.com/mvanhorn/last30days-skill/actions/workflows/validate.yml/badge.svg" alt="حالة التحقق من المشروع" />
   </a>
+  <a href="https://x.com/mvanhorn">
+    <img src="https://img.shields.io/badge/Built%20by-@mvanhorn-000?style=flat&logo=x" alt="Built by @mvanhorn on X" />
+  </a>
 </p>
 
 **محرك البحث الاجتماعي الوكيل رقم 1 — يرتّب النتائج حسب تصويت الناس، الإعجابات، المشاهدات، والأموال الحقيقية، لا المحررين.**
 
-تشرح هذه النسخة مسار العمل الحالي في الإصدار الخامس `v5`، أما المرجع المعتمد للأوامر وطريقة الإعداد الأحدث فهو [ملف المهارة](skills/last30days/SKILL.md)
+تشرح هذه النسخة مسار العمل الحالي في الإصدار الخامس `v5`، أما المرجع المعتمد للأوامر وطريقة الإعداد الأحدث فهو [ملف المهارة](../skills/last30days/SKILL.md)
 
 **التثبيت على Claude Code (الخيار الموصى به، مع تحديثات عبر Marketplace):**
 
@@ -117,7 +120,7 @@ npx skills add mvanhorn/last30days-skill -g
 | **الملفات المحلية** | ملفات Markdown والنصوص على جهازك، وملفات PDF عند توفر `pdftotext`، بعد تحديد `--corpus` أو `LAST30DAYS_CORPUS_DIRS` |
 | **الويب** | المقالات والتغطيات التحريرية والمقارنات، بوصفها مصدرا إضافيا ضمن البحث |
 
-يمكنك أن تطلب من `/last30days` تضمين المصادر المناسبة لسؤالك، لكن إتاحتها تتوقف على مفاتيح الوصول والأدوات المثبتة ونوع الموضوع وخيارات التفعيل، والتفاصيل في [متطلبات المصادر](CONFIGURATION.md#source-requirements)
+يمكنك أن تطلب من `/last30days` تضمين المصادر المناسبة لسؤالك، لكن إتاحتها تتوقف على مفاتيح الوصول والأدوات المثبتة ونوع الموضوع وخيارات التفعيل، والتفاصيل في [متطلبات المصادر](../CONFIGURATION.md#source-requirements)
 
 قد يحظى نقاش على Reddit بـ1,500 صوت تأييد بينما تمر مقالة دون اهتمام يذكر، وقد يحقق فيديو على TikTok نحو 3.6 مليون مشاهدة، أو يجذب سوق توقعات تداولات بقيمة 66 ألف دولار، وكلها إشارات مفيدة عند قراءة ما يهتم به الناس، مع مراعاة طبيعة كل منصة وما تقيسه أرقامها
 
@@ -151,6 +154,7 @@ npx skills add mvanhorn/last30days-skill -g
 - التكلفة: تُحتسب الاستدعاءات من رصيد فريقك في treg. بأسعار الكتالوج تقريبا: من 0.001 إلى 0.004 دولار لكل بحث عن شخص في LinkedIn، ومن 0.002 إلى 0.004 دولار لكل بحث في منشورات LinkedIn، و0.0135 دولار لكل بحث عن منتج في Amazon، و0.00015 دولار لكل سحب مراجعات. تكفي 10 دولارات لنحو 2,500 بحث عن أشخاص، أو 650 إلى 700 استعلام Amazon بالعمق الافتراضي (بحث واحد وثلاث عمليات سحب مراجعات).
 - إذا كان لديك مفتاح treg بالفعل: يسألك أول تشغيل للإصدار v5 مرة واحدة. تُحفظ الإجابة في `TREG_DISCLOSURE` (`accepted` أو `declined`) داخل `~/.config/last30days/.env`، وعدّل هذا السطر لتغييرها. الرفض يُبقي سلوك الإصدار v4.
 - قبل الترقية: أصبح `EXCLUDE_SOURCES=linkedin` يوقف كل قراءة من LinkedIn عن الأشخاص، بما في ذلك عمليات البحث في Deepline.
+- قبل الترقية (السكربتات داخل جلسات الوكلاء): عمليات البحث المحلية العادية التي تُشغَّل من جلسة وكيل من دون `--plan` تنتهي الآن برمز خروج 2 بدلا من التخطيط الداخلي؛ عيّن `LAST30DAYS_ALLOW_ENGINE_PLAN=1` في بيئة العملية لسكربتات cron أو التشغيل غير التفاعلي (تُستثنى `--auto-resolve` والمقارنات والبحث المستضاف وwatchlist وMCP).
 
 يقرأ الإصدار الرابع v4 ما تفعله الشركة قبل أن تعلنه، ويجعل كل تقرير أسهل في الاقتباس:
 
@@ -163,7 +167,7 @@ npx skills add mvanhorn/last30days-skill -g
 - Reddit بحسابك: بموافقتك يبحث Reddit بحسابك الشخصي المسجل الدخول.
 - يغطي Digg الآن كل الموضوعات، لا الذكاء الاصطناعي والتقنية فقط.
 
-راجع [أحدث إصدار منشور](https://github.com/mvanhorn/last30days-skill/releases/latest) لمعرفة النسخة الحالية، أو [سجل التغييرات](CHANGELOG.md) للتفاصيل حسب الإصدار، أما التغييرات التي لم تصدر بعد فتسجل في [changelog.d/](changelog.d/)
+راجع [أحدث إصدار منشور](https://github.com/mvanhorn/last30days-skill/releases/latest) لمعرفة النسخة الحالية، أو [سجل التغييرات](../CHANGELOG.md) للتفاصيل حسب الإصدار، أما التغييرات التي لم تصدر بعد فتسجل في [changelog.d/](../changelog.d/)
 
 تصف هذه الصفحة الكود الموجود حاليا في الفرع الأساسي، وقد تختلف بعض التفاصيل عن النسخة المثبتة لديك
 
@@ -179,7 +183,7 @@ npx skills add mvanhorn/last30days-skill -g
 | **Claude Desktop** | [تحميل `.mcpb` المناسب لجهازك](https://github.com/mvanhorn/last30days-skill/releases/latest) وإضافته من Settings > Extensions | تحميل الحزمة الجديدة وإضافتها |
 | **OpenClaw** | `clawhub install last30days-official` | `clawhub update last30days-official` |
 
-لم يتحقق فريق المشروع بعد من طريقة لتثبيت المهارة في [**ChatGPT Work**](CONFIGURATION.md#chatgpt-work). أبلغ أحد المستخدمين عن خطأ HTTP 422 (`skill did not pass the safety scan`) عند رفع نسخة معدّلة من الإصدار v3.31.0. لا يزال السبب مجهولًا. اختر إحدى المنصات الواردة في الجدول أعلاه.
+لم يتحقق فريق المشروع بعد من طريقة لتثبيت المهارة في [**ChatGPT Work**](../CONFIGURATION.md#chatgpt-work). أبلغ أحد المستخدمين عن خطأ HTTP 422 (`skill did not pass the safety scan`) عند رفع نسخة معدّلة من الإصدار v3.31.0. لا يزال السبب مجهولًا. اختر إحدى المنصات الواردة في الجدول أعلاه.
 
 ### Claude Code (موصى به)
 
@@ -318,7 +322,7 @@ ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 | YouTube | `brew install yt-dlp` | مجاني |
 | Bluesky | كلمة مرور التطبيق من bsky.app | مجاني |
 | TikTok وInstagram وThreads وPinterest وLinkedIn وتعليقات YouTube | مفتاح ScrapeCreators | 10,000 استدعاء مجاني، ثم الدفع حسب الاستخدام |
-| Threads | بدون مفتاح ScrapeCreators · [Chrome / Chromium + (Playwright / `uv`)](CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
+| Threads | بدون مفتاح ScrapeCreators · [Chrome / Chromium + (Playwright / `uv`)](../CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn (المنشورات والأشخاص) + مراجعات Amazon (amazon.com) | مفتاح treg: يعرض الإعداد الأول `treg login --github --source last30days` | يُحتسب لكل استدعاء من رصيد فريقك في treg: نحو 0.001 إلى 0.004 دولار لكل بحث في LinkedIn، و0.0135 دولار لكل بحث في Amazon، و0.00015 دولار لكل سحب مراجعات |
 | TikTok (وInstagram بتغطية محدودة) دون مفتاح | `yt-dlp`، ويُستخدم عند عدم ضبط مفتاح ScrapeCreators؛ نتائج أقل ودون تعليقات | مجاني |
 | Xiaohongshu (RED) | تشغيل `x-mcp` أو `xiaohongshu-mcp` محليا مع جلسة دخول، ثم اختيار `--search xhs` أو `INCLUDE_SOURCES=xiaohongshu` في `.env`، وتفحص last30days العنوانين `http://localhost:18060` و`http://host.docker.internal:18060` تلقائيا، أو تستخدم `XIAOHONGSHU_API_BASE` لعنوان آخر | لا تحتاج إلى مفتاح API خاص بـlast30days، وتتوقف التكلفة على خدمة جلسة المتصفح المحلية |
@@ -344,9 +348,9 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 تخزن العناصر باسم خدمة `last30days-<KEY>` للمستخدم الحالي، ولا يجري تحميلها على Linux أو Windows
 
-إذا كانت مفاتيحك محفوظة بأسماء خدمات أخرى في Keychain، فيمكن تعريف خريطة `LAST30DAYS_KEYCHAIN_ALIASES` كما هو موضح في [دليل الإعدادات](CONFIGURATION.md#reusing-existing-macos-keychain-items) دون نسخ القيم السرية
+إذا كانت مفاتيحك محفوظة بأسماء خدمات أخرى في Keychain، فيمكن تعريف خريطة `LAST30DAYS_KEYCHAIN_ALIASES` كما هو موضح في [دليل الإعدادات](../CONFIGURATION.md#reusing-existing-macos-keychain-items) دون نسخ القيم السرية
 
-راجع [CONFIGURATION.md](CONFIGURATION.md) للمتطلبات الخاصة بكل مصدر وأولوية مزودي الاستدلال والبحث في الويب
+راجع [CONFIGURATION.md](../CONFIGURATION.md) للمتطلبات الخاصة بكل مصدر وأولوية مزودي الاستدلال والبحث في الويب
 
 ## الإعدادات
 
@@ -354,17 +358,17 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 **حفظ الملخص بعد كل دور.** تسجّل إضافة Claude Code خطاف `Stop` (`.claude-plugin/hooks.json`) يشغّل `scripts/capture_brief_hook.py` بعد كل دور. يعمل محليا فقط: عندما ينتهي الدور بملخص last30days مكتمل، يحفظ نسخة منه في `LAST30DAYS_MEMORY_DIR`، ولا يكتب شيئا في الأدوار الأخرى. اضبط `LAST30DAYS_AUTO_CAPTURE=off` لإيقافه. لا تحصل المضيفات الأخرى على هذا الخطاف إلا إذا شغّلت `setup --install-hooks`.
 
-**مخرجات منظمة للوكلاء والأتمتة:** اطلب من `/last30days` إخراج JSON للحصول على ملف تعريف الوكيل المستقر ذي الإصدار المحدد، وإذا كنت تستخدم السكربت مباشرة لأغراض التطوير أو الأتمتة فنفذ `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json`، وأضف `--json-profile=raw` فقط عندما تحتاج إلى بيانات `Report` الداخلية دون ترقيم إصدار، وتفاصيل الحقول في [مرجع تصدير JSON](docs/reference/json-export.md)
+**مخرجات منظمة للوكلاء والأتمتة:** اطلب من `/last30days` إخراج JSON للحصول على ملف تعريف الوكيل المستقر ذي الإصدار المحدد، وإذا كنت تستخدم السكربت مباشرة لأغراض التطوير أو الأتمتة فنفذ `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json`، وأضف `--json-profile=raw` فقط عندما تحتاج إلى بيانات `Report` الداخلية دون ترقيم إصدار، وتفاصيل الحقول في [مرجع تصدير JSON](../docs/reference/json-export.md)
 
 **اكتشاف موضوعات دون تحديد موضوع مسبقا:** اسأل `/last30days what's trending in AI agents?` لتحصل على قائمة بحث مرتبة، وفي بيئات الوكلاء يحدد النموذج الموضوعات ويستبعد النتائج غير المفيدة ويقيم صلاحيتها ويقترح زوايا محتوى، أما عند تشغيل السكربت مباشرة أو ضمن Cron فاستخدم `python3 skills/last30days/scripts/last30days.py --discover "AI agents"` للحصول على أسماء موضوعات محددة بقواعد ثابتة دون اقتراح الزوايا، ويمكن إضافة `--emit=json` لإخراج منظم بإصدار محدد، ولا يمكن جمع وضع الاكتشاف مع موضوع موضعي أو `--drill` في الأمر نفسه
 
-**مراقبة الاتجاهات عبر مرات التشغيل:** تحصل افتراضيا على ملف Markdown جديد لكل بحث، ولتجميع النتائج بمرور الوقت استخدم `--store` لتخزينها في SQLite، ثم [`scripts/watchlist.py`](skills/last30days/scripts/watchlist.py) للمتابعة المجدولة مع خيار إشعار Slack أو Webhook عند العثور على نتائج جديدة، و[`scripts/briefing.py`](skills/last30days/scripts/briefing.py) لتقارير يومية أو أسبوعية، والتفاصيل في [دليل المراقبة](CONFIGURATION.md#trend-monitoring-store--watchlist--briefings)
+**مراقبة الاتجاهات عبر مرات التشغيل:** تحصل افتراضيا على ملف Markdown جديد لكل بحث، ولتجميع النتائج بمرور الوقت استخدم `--store` لتخزينها في SQLite، ثم [`scripts/watchlist.py`](../skills/last30days/scripts/watchlist.py) للمتابعة المجدولة مع خيار إشعار Slack أو Webhook عند العثور على نتائج جديدة، و[`scripts/briefing.py`](../skills/last30days/scripts/briefing.py) لتقارير يومية أو أسبوعية، والتفاصيل في [دليل المراقبة](../CONFIGURATION.md#trend-monitoring-store--watchlist--briefings)
 
 **مكتبة أبحاث قابلة للاشتراك:** يمكنك أن تطلب من `/last30days` إنشاء مكتبة أبحاثك، أو تنفيذ `python3 skills/last30days/scripts/last30days.py library feed` مباشرة أثناء التطوير أو الأتمتة، لتحويل التقارير المحفوظة إلى `index.html` وخلاصة Atom باسم `feed.xml` وصفحات للقراءة، ويبقى النشر اختياريا عبر `--publish`، وعند تفعيله تصبح الصفحات عامة افتراضيا، ولجعل خلاصة Atom قابلة للاشتراك استضف المجلد الناتج على خدمة صفحات ثابتة مثل GitHub Pages
 
 **البحث في الأبحاث السابقة:** اطلب `/last30days search my library for MCP servers` أو `/last30days have I researched MCP servers before?`، وللاستخدام المباشر نفذ `python3 skills/last30days/scripts/last30days.py library search "MCP servers"`، ويعمل هذا البحث محليا دون اتصال، مع فهرسة تدريجية للتقارير المحفوظة ودمج النتائج المسجلة وتجميعها حسب الموضوع والتاريخ، كما قد تظهر فقرة **From your library** في الأبحاث الجديدة حين توجد أبحاث سابقة ذات صلة، ويمكن إيقافها عبر `LAST30DAYS_LIBRARY_CONTEXT=off`
 
-تجد أيضا في [CONFIGURATION.md](CONFIGURATION.md) أمثلة للتهيئة بحسب العميل، وقوائم Subreddits المتخصصة، والتجربة الاختبارية `beta` للتعديلات قيد التطوير
+تجد أيضا في [CONFIGURATION.md](../CONFIGURATION.md) أمثلة للتهيئة بحسب العميل، وقوائم Subreddits المتخصصة، والتجربة الاختبارية `beta` للتعديلات قيد التطوير
 
 ## معرض أبحاث المجتمع
 
@@ -398,11 +402,11 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 المشروع مرخص وفق MIT، دون تتبع أو تحليلات استخدام، وتبقى أبحاثك على جهازك وفق التفاصيل المذكورة في [التعامل مع البيانات](#التعامل-مع-البيانات)
 
-لأوامر الاختبار راجع [CONTRIBUTING.md](CONTRIBUTING.md#tests)
+لأوامر الاختبار راجع [CONTRIBUTING.md](../CONTRIBUTING.md#tests)
 
 بني باستخدام Python 3.12+ و`yt-dlp` وNode.js وعميل Bird المضمن للبحث في X وScrapeCreators API، وساهم [@j-sperling](https://github.com/j-sperling) في بنية المحرك للإصدار الثالث
 
-يمكنك مراجعة [دليل المساهمة](CONTRIBUTING.md) لتقديم PR، و[قائمة المساهمين](CONTRIBUTORS.md)، و[سجل الإصدارات](CHANGELOG.md)
+يمكنك مراجعة [دليل المساهمة](../CONTRIBUTING.md) لتقديم PR، و[قائمة المساهمين](../CONTRIBUTORS.md)، و[سجل الإصدارات](../CHANGELOG.md)
 
 ## التعامل مع البيانات
 
@@ -410,9 +414,9 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 **treg:** مع مفتاح treg يستقبل treg (`treg.to`) استعلامات البحث، وفي البحث عن الأشخاص يستقبل الأسماء وجهات العمل ومعرّفات LinkedIn. تُحتسب الاستدعاءات من رصيد فريقك في treg. يجعل `TREG_DISCLOSURE=declined` في `~/.config/last30days/.env` تشغيل LinkedIn وAmazon بالتفعيل الصريح فقط، ويوقف `EXCLUDE_SOURCES=linkedin,amazon` الاثنين معا.
 
-**إعادة ترتيب النتائج:** في الوضع الافتراضي `auto`، يستخدم المحرك بيانات الاعتماد المتاحة لاختيار مزود استدلال، بما في ذلك المفاتيح الموروثة من الصدفة (`OPENAI_API_KEY` أو `XAI_API_KEY` أو `OPENROUTER_API_KEY` أو `GOOGLE_API_KEY` أو `GEMINI_API_KEY` أو `GOOGLE_GENAI_API_KEY`) حتى لو كانت مضبوطة لأداة أخرى. عند اختيار مزود، يرسل المحرك موضوع البحث والمقتطفات المختارة إليه لتقييم الصلة، وعند عدم توفر أي مزود استدلال يبقى التقييم محليًا. راجع [أولوية مزودي الاستدلال](CONFIGURATION.md#reasoning-provider-priority) لمعرفة ترتيب الاختيار وكيفية إبقاء إعادة الترتيب محلية.
+**إعادة ترتيب النتائج:** في الوضع الافتراضي `auto`، يستخدم المحرك بيانات الاعتماد المتاحة لاختيار مزود استدلال، بما في ذلك المفاتيح الموروثة من الصدفة (`OPENAI_API_KEY` أو `XAI_API_KEY` أو `OPENROUTER_API_KEY` أو `GOOGLE_API_KEY` أو `GEMINI_API_KEY` أو `GOOGLE_GENAI_API_KEY`) حتى لو كانت مضبوطة لأداة أخرى. عند اختيار مزود، يرسل المحرك موضوع البحث والمقتطفات المختارة إليه لتقييم الصلة، وعند عدم توفر أي مزود استدلال يبقى التقييم محليًا. راجع [أولوية مزودي الاستدلال](../CONFIGURATION.md#reasoning-provider-priority) لمعرفة ترتيب الاختيار وكيفية إبقاء إعادة الترتيب محلية.
 
-**التخزين المحلي:** إذا ضبطت `LAST30DAYS_STORE=1`، تحفظ النتائج في قاعدة SQLite باسم `research.db` داخل مجلد الحفظ الفعلي، مع أولوية `--save-dir` على `LAST30DAYS_MEMORY_DIR`، وإن لم يحدد مجلد للحفظ فالموقع هو `~/.local/share/last30days/research.db`، وتفعيل التخزين لا يرفع قاعدة البيانات إلى خدمة بعيدة، وتشرح [CONFIGURATION.md](CONFIGURATION.md#--store-flag) كيفية الاحتفاظ بالبيانات وحذفها بعد إيقاف العمليات التي تستخدم القاعدة
+**التخزين المحلي:** إذا ضبطت `LAST30DAYS_STORE=1`، تحفظ النتائج في قاعدة SQLite باسم `research.db` داخل مجلد الحفظ الفعلي، مع أولوية `--save-dir` على `LAST30DAYS_MEMORY_DIR`، وإن لم يحدد مجلد للحفظ فالموقع هو `~/.local/share/last30days/research.db`، وتفعيل التخزين لا يرفع قاعدة البيانات إلى خدمة بعيدة، وتشرح [CONFIGURATION.md](../CONFIGURATION.md#--store-flag) كيفية الاحتفاظ بالبيانات وحذفها بعد إيقاف العمليات التي تستخدم القاعدة
 
 **فحص نجمة GitHub.** تحسب التشغيلات التفاعلية المؤهلة عداداً محلياً في `~/.config/last30days/star-prompt.json` منذ التشغيل الأول. في التشغيل الخامس أو أكثر خلال يومين أو أكثر، إذا كان `gh` مسجلاً بحساب `github.com` شخصي، يُجري المحرك فحصاً واحداً للقراءة فقط `GET /user/starred/mvanhorn/last30days-skill` (دون إرسال أي مواضيع أو بيانات بحث) لتخطي الحسابات التي منحت نجمة بالفعل؛ وإلا يعرض رابط المستودع مرة واحدة. لا يعمل `--star-repo` إلا بعد موافقة صريحة. عيّن `LAST30DAYS_NO_STAR_PROMPT=1` أو `DO_NOT_TRACK=1` أو شغّل `--dismiss-star-prompt` للتعطيل.
 
@@ -430,4 +434,4 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 ---
 
-**@slashlast30days** · [github.com/mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)
+[@slashlast30days](https://x.com/slashlast30days) · Built by [@mvanhorn](https://x.com/mvanhorn) · [github.com/mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)
