@@ -1748,7 +1748,7 @@ def apply_vs_competitor_routing(
         return topic, True, comp_count, []
 
     vs_entities = truncate_comparison_entities(
-        _planner._comparison_entities(topic, uncapped=True),
+        _planner._comparison_entities(topic, uncapped=True, plan_names=comp_plan or ()),
         warn=True,
     )
     if len(vs_entities) >= 2:
@@ -6153,7 +6153,9 @@ def _main(
         auto_resolve_topic = topic
         if args.competitors_list is None and (args.competitors is None or comp_plan):
             from lib import planner as _planner
-            vs_entities = _planner._comparison_entities(topic, uncapped=True)
+            vs_entities = _planner._comparison_entities(
+                topic, uncapped=True, plan_names=comp_plan,
+            )
             if len(vs_entities) >= 2:
                 auto_resolve_topic = vs_entities[0]
         if (
