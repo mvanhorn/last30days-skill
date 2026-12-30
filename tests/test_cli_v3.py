@@ -187,16 +187,21 @@ class CliV3Tests(unittest.TestCase):
             cli.parse_search_flag("threads, pinterest"),
         )
 
+    def test_parse_search_flag_accepts_trendshift(self):
+        self.assertEqual(["trendshift"], cli.parse_search_flag("trendshift"))
+
     def test_unavailable_requested_sources_exit_cleanly(self):
         stderr = io.StringIO()
         with (
             mock.patch.object(sys, "argv", [
                 "last30days.py", "best rust async tools",
-                # local fork: tiktok runs keyless (shortform_oss), so use two
-                # SC-keyed sources to exercise the none-available exit path.
+                # local fork: tiktok runs keyless (shortform_oss), so use
+                # telegram (SC-keyed) and threads with its browser switched
+                # off to exercise the none-available exit path.
                 "--search", "telegram,threads", "--quick", "--web-backend", "none",
             ]),
-            mock.patch.object(cli.env, "get_config", return_value={}),
+            mock.patch.object(cli.env, "get_config",
+                              return_value={"LAST30DAYS_THREADS_BROWSER": "off"}),
             mock.patch.object(cli.pipeline, "diagnose", return_value={}),
             mock.patch.dict(os.environ, {"LAST30DAYS_SKIP_PREFLIGHT": "1"}),
             redirect_stderr(stderr),
@@ -211,9 +216,10 @@ class CliV3Tests(unittest.TestCase):
         self.assertIn("last30days.py doctor", stderr.getvalue())
         self.assertNotIn("Traceback", stderr.getvalue())
 
-    def test_explicit_threads_search_uses_scrapecreators_key_without_include_sources(self):
+    @mock.patch("lib.threads.browser_installed", new=lambda: True)
+    def test_explicit_threads_search_runs_keyless_without_include_sources(self):
         available = cli.pipeline.available_sources(
-            {"SCRAPECREATORS_API_KEY": "test-key", "INCLUDE_SOURCES": ""},
+            {"LAST30DAYS_THREADS_PYTHON": sys.executable, "INCLUDE_SOURCES": ""},
             requested_sources=["threads"],
         )
         self.assertIn("threads", available)
@@ -719,6 +725,9 @@ class CliV3Tests(unittest.TestCase):
     def test_ensure_supported_python_allows_supported_interpreter(self):
         cli.ensure_supported_python((3, 12, 0))
 
+    def test_import_disables_bytecode_writing(self):
+        self.assertIs(True, cli.sys.dont_write_bytecode)
+
     def test_missing_sources_for_promo_treats_x_as_optional(self):
         self.assertEqual(
             "reddit",
@@ -1023,7 +1032,6 @@ class CliV3Tests(unittest.TestCase):
         with mock.patch.object(cli.env, "get_config", return_value={}), \
              mock.patch.object(cli.pipeline, "diagnose", return_value=diag), \
              mock.patch.object(cli.pipeline, "run", return_value=report), \
-             mock.patch.object(cli.ui, "show_diagnostic_banner") as banner, \
              mock.patch.object(cli.ui, "ProgressDisplay", return_value=fake_progress) as progress_cls, \
              mock.patch.object(cli, "emit_output", return_value="# rendered"), \
              mock.patch.object(sys, "argv", ["last30days.py", "test", "topic"]):
@@ -1032,7 +1040,6 @@ class CliV3Tests(unittest.TestCase):
             with redirect_stdout(stdout), redirect_stderr(stderr):
                 rc = cli.main()
         self.assertEqual(0, rc)
-        banner.assert_not_called()  # Banner moved to post-research
         progress_cls.assert_called_once_with("test topic", show_banner=True)
         fake_progress.start_processing.assert_called_once()
         fake_progress.end_processing.assert_called_once()

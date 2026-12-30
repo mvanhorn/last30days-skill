@@ -18,17 +18,11 @@ from . import patents
 from .company_names import CONFIRMED, NAME_MATCHED
 
 HEADING = "## Patent Digest"
-# Ceiling for the whole block. Entries are added before titles, so when the
-# block is cut it is the title list that is shortened.
 DIGEST_MAX_CHARS = 36_000
-# Room kept for the note line, written after it is known what was cut.
 _NOTE_RESERVE = 400
 _NAME_CHARS = 120
 _TITLE_CHARS = 300
 _FIELD_CHARS = 60
-# What the reader sees for filers whose names extend the company's name and
-# could not be attributed to it: the line that lists them, and the marker on
-# each of their entries.
 OTHER_FILERS_LABEL = "- Other filers with the company's name, not verified:"
 NOT_VERIFIED = "not verified"
 

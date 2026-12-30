@@ -64,20 +64,16 @@ from .relevance import token_overlap_relevance
 
 CLI_BIN = "trustpilot-pp-cli"
 
-SEARCH_TIMEOUT = 75  # generous: a cold run may harvest a WAF cookie (~10s).
+SEARCH_TIMEOUT = 75
 
-AUTH_STATUS_TIMEOUT = 20  # auth status is a local SQLite read; fast.
+AUTH_STATUS_TIMEOUT = 20
 
-# `info <domain> --local` and `doctor-tp` read the CLI's local store only.
 LOCAL_READ_TIMEOUT = 10
 
-# A cached company record older than the research window is not evidence
-# about the last 30 days, so it is not used.
 CACHE_MAX_AGE_DAYS = 30
 
 NO_BROWSER_ENV = "LAST30DAYS_TRUSTPILOT_NO_BROWSER"
 
-# The source outcome when the saved session cannot be replayed.
 SESSION_NEEDED = (
     "Trustpilot needs a browser session, and a research run never opens a browser: "
     "run `trustpilot-pp-cli auth login`, then run again within 3 minutes"
@@ -87,21 +83,14 @@ SESSION_NEEDED = (
 CLI_SESSION_SECONDS = 240
 SESSION_MARGIN_SECONDS = 45
 
-# Among name-matching search hits, the top hit must have this many times the
-# runner-up's review volume to win automatically. Lookalike/squatter pages have
-# tiny volume (ThriftBooks: 2.8M vs 130); comparable volume means genuine
-# ambiguity, where falling back beats silently picking the wrong company.
 DOMAIN_DOMINANCE_FACTOR = 50
 
-# Domain-like token, e.g. "chownow.com", "nothing.tech".
 _DOMAIN_RE = re.compile(
     r"(?<![\w.-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+"
     r"(?:com|io|co|net|org|app|ai|dev|gg|tech|shop|store)"
     r"(?:\.[a-z]{2,63})*(?![\w-]|\.[\w-])"
 )
 
-# Strict hostname allowlist for explicit / resolved domains passed to the CLI.
-# Uses \Z (not $) so trailing newlines cannot sneak past validation.
 _STRICT_DOMAIN_RE = re.compile(
     r"\A(?=.{1,253}\Z)"
     r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
@@ -116,8 +105,6 @@ _INVALID_DOMAIN_ERROR = "Invalid Trustpilot domain: use a bare hostname without 
 def _scrub_url_userinfo(text: str) -> str:
     return _URL_USERINFO_RE.sub(r"\1", text) if text else text
 
-# Keep only OS, cache/config-dir, locale, TLS, and proxy settings.
-# Never inherit unrelated provider secrets or runtime-injection vars like NODE_OPTIONS.
 _CHILD_ENV_ALLOWLIST = frozenset({
     "PATH", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA",
     "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
@@ -127,18 +114,11 @@ _CHILD_ENV_ALLOWLIST = frozenset({
     "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
 })
 
-# Generic tokens that disqualify a short capitalized phrase from being a brand.
 _GENERIC_TOKENS = {
     "ai", "best", "top", "vs", "review", "reviews", "guide", "tutorial",
     "how", "what", "why", "agents", "agent", "memory", "tips", "news",
 }
 
-# Single-word programming languages, frameworks, runtimes, OSes, and dev tools.
-# A bare capitalized "Python"/"React"/"Docker" query is overwhelmingly about the
-# technology, not a company's customer reviews -- letting it through would both
-# trigger the Chrome harvest and risk surfacing an unrelated company that shares
-# the name. A user who genuinely wants the company can use its domain
-# (e.g. "docker.com"), which still passes via the domain branch.
 _TECH_TOKENS = {
     "python", "javascript", "typescript", "java", "rust", "ruby", "php",
     "kotlin", "scala", "golang", "swift", "elixir", "erlang", "haskell",
@@ -227,7 +207,6 @@ def is_brand_shaped(topic: str) -> bool:
         return False
     if any(w.lower() in _GENERIC_TOKENS or w.lower() in _TECH_TOKENS for w in words):
         return False
-    # At least one token must look like a proper noun (leading capital).
     return any(w[:1].isupper() for w in words)
 
 
@@ -249,8 +228,6 @@ def _build_info_args(identifier: str) -> List[str]:
 
 def _normalize_name(text: str) -> str:
     """Case/whitespace/punctuation-insensitive brand-name key."""
-    # NFC unifies canonical spellings without folding full-width forms or
-    # ligatures. Keep marks and non-ASCII symbols that can distinguish brands.
     name = unicodedata.normalize("NFC", text or "")
     return "".join(
         ch for ch in name.lower()
@@ -260,9 +237,6 @@ def _normalize_name(text: str) -> str:
     )
 
 
-# name->domain results, keyed by normalized topic. Per-topic (NOT a single
-# process-wide slot): vs-mode resolves several entities in one process, and a
-# single slot would serve entity A's domain to entity B.
 _domain_cache: Dict[str, Optional[str]] = {}
 _domain_cache_lock = threading.Lock()
 
@@ -357,11 +331,9 @@ def _search_domain(
         timeout=SEARCH_TIMEOUT,
     )
     if not isinstance(data, dict) or "error" in data:
-        return None  # transient failure: retry on the next lookup
+        return None
     hits = data.get("hits")
     if not isinstance(hits, list):
-        # Degenerate payload (e.g. empty stdout parses to {}): not a
-        # definitive no-match -- do not cache, retry on the next lookup.
         return None
     domain = _select_search_hit(topic, hits)
     if domain:
@@ -510,11 +482,6 @@ def search_trustpilot(
         return {"results": [], "error": _INVALID_DOMAIN_ERROR}
     explicit_domain = raw_explicit or None
     user_domain = bool(explicit_domain) and not domain_is_hint
-    # Only a USER-set domain proves brand intent and bypasses the brand-shape
-    # gate. An auto-resolved hint must not widen activation beyond
-    # brand-shaped topics, or a generic topic that happens to yield a hint
-    # would trigger a Chrome harvest -- violating the module's documented
-    # "never harvests on non-company topics" contract.
     if not user_domain and not is_brand_shaped(topic):
         return {"results": []}
     if not _is_available():
@@ -522,8 +489,6 @@ def search_trustpilot(
     if not _harvest_allowed(config):
         _log("skipped: browser opt-out set")
         return {"results": []}
-    # Asked before every fetch command (all gates above have passed, so this
-    # never fires for topics the source would not fetch).
     def session_ready() -> bool:
         return ensure_session_ready(topic, config=config, has_domain=bool(explicit_domain))
 
@@ -533,26 +498,19 @@ def search_trustpilot(
         if cached:
             return {"results": [cached]}
         _log(f"skipped: {SESSION_NEEDED}")
-        # No "error" key: a skipped lane is not a failed source.
         return {"results": [], "needs_session": True, "skipped": SESSION_NEEDED}
 
-    # Cached records are keyed by domain; a bare name cannot be looked up
-    # without the session its name -> domain search needs.
     known_domain = explicit_domain or (
         _company_identifier(topic) if _DOMAIN_RE.search(topic.lower()) else None
     )
     if not session_ready():
         return without_session(known_domain)
-    # Retry-budget timer starts AFTER the session check, so it measures the
-    # info call itself.
     started = time.monotonic()
     if explicit_domain:
         identifier = explicit_domain
     else:
         identifier = _company_identifier(topic)
         if not _DOMAIN_RE.search(topic.lower()):
-            # No domain token in the topic: Trustpilot pages are keyed by
-            # domain, so resolve name -> domain before the info lookup.
             resolved_domain = _search_domain(topic, session_ready)
             identifier = resolved_domain or identifier
             if not session_ready():
@@ -563,11 +521,6 @@ def search_trustpilot(
     _log(f"info '{identifier}'")
     data = _run_cli(_build_info_args(identifier), timeout=SEARCH_TIMEOUT)
     if ("error" in data or not data) and explicit_domain and domain_is_hint:
-        # The auto-resolved hint missed. Only user-set flags are
-        # verbatim-final; a hint falls through to the search resolution.
-        # Skip the retry chain when the first lookup already consumed a full
-        # single-call budget (hung CLI) -- one stream must not chain three
-        # sequential SEARCH_TIMEOUT-bound subprocesses.
         if time.monotonic() - started < SEARCH_TIMEOUT:
             resolved = _search_domain(topic, session_ready)
             if resolved and _is_valid_domain(resolved) and resolved != identifier and session_ready():
@@ -686,8 +639,6 @@ def parse_trustpilot_response(
     if not url and domain:
         url = f"https://www.trustpilot.com/review/{domain}"
 
-    # Require substantive content from the company record itself; do not
-    # fabricate an item from the query alone when the CLI returned nothing.
     if not resolved_name and not ai_summary and trust_score is None and review_count is None:
         return []
 
@@ -710,7 +661,6 @@ def parse_trustpilot_response(
         why = f"Trustpilot: TrustScore {trust_score} across {review_count} reviews"
     elif trust_score is not None:
         why = f"Trustpilot: TrustScore {trust_score}"
-    # A cached record (no fresh session this run) says so wherever it is read.
     cache_label = str(info.get("_cache_label") or "").strip()
     if cache_label:
         title = f"{title} ({cache_label})"
@@ -725,8 +675,6 @@ def parse_trustpilot_response(
             "name": name,
             "trustScore": trust_score,
             "reviewCount": review_count,
-            # A live TrustScore is a fact about now. A cached record is dated
-            # by its fetch, and undated when the fetch time is unreadable.
             "date": info.get("_cache_date") if cache_label else dates.get_date_range(1)[1],
             "engagement": engagement,
             "relevance": round(min(1.0, max(0.4, relevance)), 2),

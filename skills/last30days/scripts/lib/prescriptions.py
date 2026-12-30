@@ -34,13 +34,20 @@ from typing import Dict, Optional, Tuple
 from . import env, health
 from .x_api import BEARER_COVERAGE_NOTE
 
-# Direct engine invocation prefix (scripting fallback; the slash-command UX
-# is "ask the agent to run setup ...", which is the natural-language form).
 ENGINE_CLI = "python3 skills/last30days/scripts/last30days.py"
 SETUP_BROWSER_COOKIES_CLI = f"{ENGINE_CLI} setup --allow-browser-cookies"
 SETUP_GITHUB_CLI = f"{ENGINE_CLI} setup --github"
+TREG_SETUP_URL = "https://github.com/mvanhorn/last30days-skill/blob/main/CONFIGURATION.md#api-keys-env"
+TREG_LOGIN_CLI = "treg login --github --source last30days"
+# `treg login` saves the key in treg's own file, which the engine does not
+# read: the user connects it by storing it in the engine's .env.
+TREG_STORE_KEY_CLI = (
+    "python3 -c \"import json,pathlib;"
+    "print(json.loads((pathlib.Path.home()/'.treg/config.json').read_text())['token'])\" | "
+    f"{ENGINE_CLI} setup --store-key TREG_API_KEY"
+)
+TREG_ACCEPT_CLI = f"{ENGINE_CLI} setup --treg-disclosure accepted"
 
-# U1 owns these remediation strings; reference them instead of restating.
 _YTDLP_BREW_INSTALL, _YTDLP_BREW_REINSTALL = health.static_prescription("yt-dlp", "brew")
 _YTDLP_PIPX_REINSTALL = health.static_prescription("yt-dlp", "pipx")[1]
 _DIGG_PP_INSTALL_CLI = health.pp_install_cmd("digg")
@@ -73,6 +80,16 @@ def _entry(source: str, failure: str, **kwargs) -> Tuple[Tuple[str, str], Prescr
 
 
 REGISTRY: Dict[Tuple[str, str], Prescription] = dict((
+    _entry(
+        "treg", "key_missing",
+        cause="TREG_API_KEY is not set",
+        fix_nl=(
+            f"get a treg key (paid per call): install the treg CLI if it is missing ({TREG_SETUP_URL}), "
+            f"run `{TREG_LOGIN_CLI}`, store the key for last30days, then run `{TREG_ACCEPT_CLI}`"
+        ),
+        fix_cli=TREG_STORE_KEY_CLI,
+        anchor="api-keys-env",
+    ),
     _entry(
         "x", "cookies_missing",
         cause="X browser cookies (AUTH_TOKEN/CT0) are not configured",
@@ -147,12 +164,6 @@ REGISTRY: Dict[Tuple[str, str], Prescription] = dict((
         fix_cli="grok login",
         anchor="api-keys-env",
     ),
-    # Official X path (an official-only host per env.x_policy, or an explicit
-    # xapi pin). Copy is limited to the host X lanes (Grok Bot's built-in X
-    # tools, then the X for Grok Bot connector), X_BEARER_TOKEN, XAI_API_KEY,
-    # and X API credits; the bearer path is described as about a week, never
-    # as parity with the host lanes. Anchors point at
-    # the CONFIGURATION.md Grok Bot subsection (slug grok-bot).
     _entry(
         "x", "bearer_missing",
         cause=(
@@ -368,10 +379,6 @@ def lookup(source: str, failure: str) -> Optional[Prescription]:
     return REGISTRY.get((source, failure))
 
 
-# Failure names remapped on an official-only host (env.x_policy): every
-# cookie or Grok CLI failure has an official-path counterpart, so no fix
-# line there names cookies, the scraper, or the CLI. Official names
-# pass through unchanged on every host.
 _OFFICIAL_X_FAILURES: Dict[str, str] = {
     "cookies_missing": "bearer_missing",
     "cookies_expired": "bearer_invalid",
@@ -412,25 +419,18 @@ def get(source: str, failure: str) -> Prescription:
     )
 
 
-# ---------------------------------------------------------------------------
-# Composition with U1 dependency probes
-# ---------------------------------------------------------------------------
-
 def _dependency_failure(probe: health.DependencyProbe) -> Optional[Tuple[str, str]]:
     """Map a failed dependency probe onto a registered (source, failure)."""
     if probe.name == "yt-dlp":
         if probe.status == health.MISSING:
             return ("youtube", "ytdlp_missing")
-        return ("youtube", "ytdlp_broken")  # BROKEN and TIMEOUT: reinstall class
+        return ("youtube", "ytdlp_broken")
     if probe.name == "digg-pp-cli":
-        # health reports off-PATH binaries as MISSING with ``off_path=True``;
-        # the distinction only picks cause/NL wording — the probe's own
-        # prescription wins the CLI form either way.
         if probe.status == health.MISSING:
             if probe.off_path:
                 return ("digg", "pp_cli_off_path")
             return ("digg", "pp_cli_missing")
-        return ("digg", "pp_cli_broken")  # BROKEN and TIMEOUT: reinstall class
+        return ("digg", "pp_cli_broken")
     return None
 
 

@@ -43,13 +43,8 @@ from . import log, subproc, usage
 
 CLI_BIN = "brightdata"
 
-# Env var carrying an explicit API key. Registered in env.py so `.env` file
-# and keychain users pass the gate the same way process-env users do; when
-# it resolves from a non-process-env layer we pass it in the child environment.
 API_KEY_ENV = "BRIGHTDATA_API_KEY"
 
-# Keep only runtime, credential-file location and network configuration.
-# In particular, do not inherit other providers' secrets or NODE_OPTIONS.
 _CHILD_ENV_ALLOWLIST = frozenset({
     "PATH", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA",
     "LOCALAPPDATA", "XDG_CONFIG_HOME", "SYSTEMROOT", "WINDIR", "SYSTEMDRIVE",
@@ -58,8 +53,6 @@ _CHILD_ENV_ALLOWLIST = frozenset({
     "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
 })
 
-# Credentials filename written by `brightdata login`. Probed for existence
-# only -- never opened, parsed, or logged.
 _CREDENTIALS_FILENAME = "credentials.json"
 _CONFIG_DIRNAME = "brightdata-cli"
 
@@ -443,10 +436,6 @@ def run_pipeline(
     return {"records": _extract_records(payload)}
 
 
-# Substrings that mark a stderr line worth surfacing even on a successful
-# run -- credit exhaustion and auth trouble are the two the user must see.
-# Matched case-insensitively against the CLI's own wording, and echoed
-# verbatim rather than reworded (R13: no pricing logic, no interpretation).
 _WARNING_MARKERS = ("credit", "quota", "balance", "unauthor", "401", "expired", "login")
 
 

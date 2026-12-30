@@ -211,7 +211,7 @@ def test_one_long_spoken_sentence_stays_whole():
         "tiktok", "https://www.tiktok.com/@x/video/1", author="x", likes=900,
         snippet=sentence + ".", spoken=True,
     )
-    assert render._content_quotes(reel, "Sequoia Capital") == [sentence + "."]
+    assert [t for t, _ in render._content_quote_entries(reel, "Sequoia Capital")] == [sentence + "."]
 
 
 def test_unspaced_spoken_sentences_keep_their_words_in_each_video_quote():

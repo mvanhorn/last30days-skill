@@ -64,6 +64,7 @@ from . import (
     env,
     health,
     http,
+    linkedin,
     prescriptions,
     private_files,
     proxy,
@@ -75,11 +76,8 @@ from . import (
 )
 from .backends import TIER_ERROR, TIER_OK, TIER_WARN
 
-# Rollup tiers (R1). ok/warn/error are U2's; only "off" is doctor's own.
 TIER_OFF = "off"
 
-# Specific statuses and the rollup row each maps to. The doctor-local
-# statuses "opt-in" and "unconfigured" have no health constant.
 TIER_BY_STATUS: Dict[str, str] = {
     health.OK: TIER_OK,
     health.DEGRADED: TIER_WARN,
@@ -92,23 +90,18 @@ TIER_BY_STATUS: Dict[str, str] = {
     health.ERROR: TIER_ERROR,
 }
 
-# Tier -> glyph, still used by the cached-report shape validator to confirm a
-# record carries a known tier. The user-facing render uses AUDIT_GLYPHS below.
-GLYPHS = {TIER_OK: "✓", TIER_WARN: "!", TIER_OFF: "○", TIER_ERROR: "✗"}
+_VALID_TIERS = frozenset({TIER_OK, TIER_WARN, TIER_OFF, TIER_ERROR})
 
-# Four-state audit (R1). A presentation layer derived from the tier rollup +
-# last-run evidence + optional live probe - it augments the per-source records,
-# it does not replace them (the tier/status fields stay in the record and JSON).
 AUDIT_WORKING = "working"
 AUDIT_UNVERIFIED = "unverified"
 AUDIT_NOT_WORKING = "not-working"
 AUDIT_COULD_BE_ON = "could-be-on"
 
 AUDIT_GLYPHS = {
-    AUDIT_WORKING: "●",       # ●
-    AUDIT_UNVERIFIED: "◐",    # ◐
-    AUDIT_NOT_WORKING: "✕",   # ✕
-    AUDIT_COULD_BE_ON: "○",   # ○
+    AUDIT_WORKING: "●",
+    AUDIT_UNVERIFIED: "◐",
+    AUDIT_NOT_WORKING: "✕",
+    AUDIT_COULD_BE_ON: "○",
 }
 
 AUDIT_GROUPS = (
@@ -127,9 +120,6 @@ KEYLESS_ALWAYS_ON = frozenset(
     {"hackernews", "polymarket", "github", "library"}
 )
 
-# Fresh-run outcome states -> audit bucket for a tier-ok source. Anything not
-# listed here (error / timeout / rate-limited / auth-failed / unreachable /
-# schema-drift) means the source ran and failed -> NOT WORKING.
 _RUN_WORKING_STATES = frozenset({health.OK, health.NO_RESULTS})
 _RUN_UNVERIFIED_STATES = frozenset({health.PARTIAL, health.SKIPPED_UNCONFIGURED})
 
@@ -153,7 +143,6 @@ def audit_state(
         return AUDIT_NOT_WORKING
     if tier == TIER_OFF:
         return AUDIT_COULD_BE_ON
-    # tier ok
     if run_outcome:
         state = run_outcome.get("state")
         if state in _RUN_WORKING_STATES:
@@ -166,9 +155,6 @@ def audit_state(
             return AUDIT_UNVERIFIED
         if probe_result.get("ok"):
             return AUDIT_WORKING
-        # A transient refusal (host rate-limited THIS probe) is not evidence the
-        # source is broken: the lane retries with backoff and serves fine. Report
-        # it as unverified instead of claiming a working source is down.
         if probe_result.get("transient"):
             return AUDIT_UNVERIFIED
         return AUDIT_NOT_WORKING
@@ -176,7 +162,6 @@ def audit_state(
         return AUDIT_WORKING
     return AUDIT_UNVERIFIED
 
-# Report order: chained sources first, then free, then key-gated/opt-in.
 SOURCE_ORDER = (
     "reddit",
     "x",
@@ -186,9 +171,15 @@ SOURCE_ORDER = (
     "hackernews",
     "polymarket",
     "github",
+    "trendshift",
     "devto",
+    "fxmacrodata",
     "v2ex",
     "juejin",
+    "bilibili",
+    "douyin",
+    "weibo",
+    "zhihu",
     "digg",
     "techmeme",
     "news_rss",
@@ -213,11 +204,6 @@ SOURCE_ORDER = (
     "library",
 )
 
-# Sources whose availability depends on a downloaded CLI binary. doctor probes
-# each (installed AND functional, via health.probe_dependency) and surfaces a
-# per-source marker plus a dedicated CLI-health block (R2). Everything not
-# listed is keyless - it needs no CLI. gh is OPTIONAL for GitHub (the REST tier
-# works without it), so its absence is a note, never a failure.
 CLI_DEPENDENCIES = {
     "youtube": "yt-dlp",
     "podcasts": "yt-dlp",
@@ -227,16 +213,14 @@ CLI_DEPENDENCIES = {
     "arxiv": "arxiv-pp-cli",
     "yahoo_finance": "yahoo-finance-pp-cli",
     "trustpilot": "trustpilot-pp-cli",
-    # The only entry that also needs auth; _amazon_record reports the
-    # installed-but-unauthenticated state the shared CLI helper cannot.
     "amazon": "brightdata",
     "github": "gh",
 }
 _OPTIONAL_CLI_SOURCES = frozenset({"github"})
 
-# Key-presence booleans for the setup block. NEVER values.
 KEY_PRESENCE_VARS = (
     "SCRAPECREATORS_API_KEY",
+    "DATAFORTOK_API_KEY",
     "XAI_API_KEY",
     "XQUIK_API_KEY",
     "X_BEARER_TOKEN",
@@ -257,11 +241,10 @@ KEY_PRESENCE_VARS = (
     "GITHUB_TOKEN",
     "TRUTHSOCIAL_TOKEN",
     "BSKY_APP_PASSWORD",
+    "THREADS_ACCESS_TOKEN",
+    "THREADS_APP_TOKEN",
 )
 
-# Failing statuses ranked most-specific-first for chained rollups: a broken
-# shim outranks a timeout outranks a generic error when naming the source's
-# status (all three roll up to tier error regardless).
 _SPECIFIC_FAILURES = (health.BROKEN, health.TIMEOUT, health.ERROR)
 
 
@@ -301,10 +284,6 @@ def _record(
         "pinned": pinned,
     }
 
-
-# ---------------------------------------------------------------------------
-# Chained sources (via U2 descriptors)
-# ---------------------------------------------------------------------------
 
 def _finding_json(finding: backends.BackendFinding) -> Dict[str, Any]:
     return {
@@ -357,7 +336,6 @@ def _chained_record(source: str, config: Dict[str, Any]) -> Dict[str, Any]:
     )
 
     if res.mode == backends.MODE_CONDITIONAL:
-        # Reddit: honest conditional wording (U2, verbatim), never a winner.
         return _record(status=health.OK, note=res.conditional,
                        requires=res.findings[0].requires if res.findings else "",
                        **common)
@@ -368,8 +346,6 @@ def _chained_record(source: str, config: Dict[str, Any]) -> Dict[str, Any]:
         return _record(status=health.OK, note=res.summary,
                        requires=active.requires if active else "", **common)
 
-    # On a native-search host, only unpinned engine web lanes are dormant.
-    # Check before WARN so the unpinned keyless floor gets the host note.
     if source == "web" and not res.pinned:
         host_note = _host_native_web_note(config)
         if host_note:
@@ -387,8 +363,6 @@ def _chained_record(source: str, config: Dict[str, Any]) -> Dict[str, Any]:
                        fix=res.prescription,
                        requires=active.requires if active else "", **common)
 
-    # res.tier == error: when explicitly pinned, attribute status/detail/requires/fix
-    # strictly to the pinned backend rather than unrelated chain entries.
     if res.pinned and res.pin in by_name:
         pinned_finding = by_name[res.pin]
         pin_status = (
@@ -404,8 +378,6 @@ def _chained_record(source: str, config: Dict[str, Any]) -> Dict[str, Any]:
             **common,
         )
 
-    # Unpinned error: separate "nothing configured" (tier off) from
-    # "configured but broken" (tier error).
     if res.findings and all(f.status == health.MISSING for f in res.findings):
         return _record(
             status="unconfigured",
@@ -414,8 +386,6 @@ def _chained_record(source: str, config: Dict[str, Any]) -> Dict[str, Any]:
             note=f"no backend configured (chain: {' -> '.join(res.chain)})",
             **common,
         )
-    # Something IS configured/installed but won't serve: name the most
-    # specific failure in chain order.
     status = health.ERROR
     fix = res.prescription
     detail = ""
@@ -427,21 +397,18 @@ def _chained_record(source: str, config: Dict[str, Any]) -> Dict[str, Any]:
             fix = failed.prescription or res.prescription
             detail = failed.detail
             break
-    # Mirror the OK/WARN branches: the requirement named is the FAILED
-    # backend's, not chain[0]'s (which may be a different, merely-missing
-    # backend when the failure came from later in the chain).
     return _record(status=status, fix=fix, detail=detail,
                    requires=failed.requires if failed
                    else (res.findings[0].requires if res.findings else ""),
                    **common)
 
 
-# ---------------------------------------------------------------------------
-# Single-backend sources
-# ---------------------------------------------------------------------------
-
 def _sc_fix() -> str:
     return _fix_text(prescriptions.get("scrapecreators", "key_missing"))
+
+
+def _treg_fix() -> str:
+    return _fix_text(prescriptions.get("treg", "key_missing"))
 
 
 def _sc_key_detail(config: Dict[str, Any]) -> str:
@@ -508,8 +475,6 @@ def _reddit_record(config):
     return _chained_record("reddit", config)
 
 
-# Official-path wording. The bearer path is never described as
-# parity with the connector lane.
 X_BEARER_CAVEAT = x_api.BEARER_COVERAGE_NOTE
 X_CONNECTOR_NOTE = "will use: built-in X tools or X connector (host-fetched at run time)"
 X_CONNECTOR_ARMED = "host X lane armed (built-in X tools or X connector)"
@@ -543,15 +508,10 @@ def _x_record(config):
     record = _chained_record("x", config)
     policy = env.x_policy(config)
     if policy.official_only and not record.get("pinned"):
-        # The pin is documented in CONFIGURATION.md only; doctor never
-        # advertises the knob on an official-only host.
         record["pin_var"] = None
     if record.get("active_backend"):
         record["note"] = _x_will_use_note(record, policy)
         return record
-    # The declared X connector lane serves X when no engine backend is
-    # predicted (the same precedence as diagnose.x_backend). Host-independent:
-    # the envelope is accepted anywhere.
     if env.x_host_lane_declared(config):
         record["status"] = health.OK
         record["tier"] = TIER_BY_STATUS[health.OK]
@@ -622,9 +582,6 @@ def _x_record(config):
     if (pending_bird or denied_browsers) and record["status"] in (
         "unconfigured", health.ERROR, health.MISSING,
     ):
-        # Apply pending-bird / browser-cookie denial only when unpinned with all
-        # auto-chain backends missing, or when pinned specifically to bird and
-        # bird's only gap is missing static cookies.
         if can_apply_browser_auth:
             if denied_browsers:
                 record["status"] = health.ERROR
@@ -672,8 +629,6 @@ def _x_record(config):
                 )
             record["fix"] = ""
             return record
-    # PATH presence explains an unconfigured sidecar; it does not authorize it.
-    # Refusals, backend pins and configured failures retain their own diagnosis.
     if (
         not policy.official_only
         and not record.get("pinned")
@@ -722,17 +677,12 @@ def _x_record(config):
         and not pending_bird
     ):
         backends_list = record.get("backends", [])
-        # Only normalize if ALL auto-chain backends are MISSING (not configured).
-        # If any auto backend is ERROR/DEGRADED/BROKEN/TIMEOUT, keep that error.
         if not all_auto_missing:
-            # An auto-chain backend is configured but broken — do NOT normalize.
-            # Keep the original error and its repair guidance.
             return record
         grok_finding = next(
             (b for b in backends_list if b.get("name") == "grok"),
             None,
         )
-        # A probe that raised is an unavailable check, not a broken credential store.
         if (
             grok_finding
             and grok_finding.get("status") == health.ERROR
@@ -774,8 +724,6 @@ def _x_record(config):
             None,
         )
         if xapi_finding and xapi_finding.get("status") in (health.OK, health.DEGRADED):
-            # Same shape as the grok note: a configured opt-in backend is not
-            # a broken X, it is an unconfigured X with a one-line enable.
             record["status"] = "unconfigured"
             record["tier"] = TIER_OFF
             record["note"] = (
@@ -794,26 +742,26 @@ def _x_record(config):
     return record
 
 
+def _youtube_comments_available(config):
+    installed = True if env.youtube_ssh_host(config) else None
+    return env.is_youtube_comments_available(config, ytdlp_installed=installed)
+
+
 def _youtube_record(config):
     record = _chained_record("youtube", config)
     if record["status"] != health.OK:
         return record
     notes: List[str] = []
-    # No transcription-key advice here: the caption-free transcription module
-    # (lib/transcribe.py) is not called by any source yet, so a GROQ_API_KEY or
-    # OPENAI_API_KEY would change nothing.
-    # Comment *text* is free via yt-dlp, so this caveat only fires when yt-dlp
-    # is absent and the legacy ScrapeCreators path is the only one left. Never
-    # prescribe a paid key for something the installed toolchain already does.
-    # An explicit EXCLUDE_SOURCES=youtube_comments opt-out needs no setup.
-    if not env.is_youtube_comments_available(config) and not _is_excluded(
+    ssh_host = env.youtube_ssh_host(config)
+    if ssh_host:
+        notes.append(f"via SSH host {ssh_host} (remote availability unverified)")
+    if not _youtube_comments_available(config) and not _is_excluded(
         "youtube_comments", env.exclude_sources(config)
     ):
         notes.append(
             "comment text needs yt-dlp (free) or a ScrapeCreators key "
             "+ youtube_comments opt-in"
         )
-        # Actionable fix for the comment-text caveat.
         if not record["fix"]:
             if not config.get("SCRAPECREATORS_API_KEY"):
                 record["fix"] = _sc_fix()
@@ -830,18 +778,14 @@ def _youtube_record(config):
 
 def _podcasts_record(config):
     """Long-form YouTube podcast search (strictly yt-dlp, no ScrapeCreators fallback)."""
-    from . import youtube_yt
-
     requires = "yt-dlp on the agent-subprocess PATH (or LAST30DAYS_YOUTUBE_SSH_HOST)"
-    raw_ssh = (config or {}).get("LAST30DAYS_YOUTUBE_SSH_HOST")
-    with youtube_yt.ssh_host_scope(raw_ssh):
-        ssh_host = youtube_yt._ytdlp_ssh_host()
+    ssh_host = env.youtube_ssh_host(config)
     if ssh_host:
         return _record(
             status=health.OK,
             detail=f"via SSH host {ssh_host}",
             requires=requires,
-            note="long-form YouTube podcast search via remote yt-dlp",
+            note="long-form YouTube podcast search via remote yt-dlp (remote availability unverified)",
         )
     probe = health.probe_dependency("yt-dlp")
     if probe.ok:
@@ -891,6 +835,17 @@ def _devto_record(config):
     )
 
 
+def _fxmacrodata_record(config):
+    requires = "none for USD (public API); FXMACRODATA_API_KEY for other currencies"
+    if "fxmacrodata" in env.include_sources(config):
+        return _record(status=health.OK, requires=requires)
+    return _record(
+        status="opt-in", requires=requires,
+        fix="add fxmacrodata to INCLUDE_SOURCES (or request it via --search fxmacrodata)",
+        note="off by default; quiet for topics without a currency, central bank or economy",
+    )
+
+
 def _v2ex_record(config):
     requires = "none (public SOV2EX search and V2EX API)"
     if "v2ex" in env.include_sources(config):
@@ -913,6 +868,50 @@ def _juejin_record(config):
     )
 
 
+def _bilibili_record(config):
+    requires = "none (public Bilibili web API)"
+    if "bilibili" in env.include_sources(config):
+        return _record(status=health.OK, requires=requires)
+    return _record(
+        status="opt-in", requires=requires,
+        fix="add bilibili to INCLUDE_SOURCES (or request it via --search bilibili)",
+        note="off by default",
+    )
+
+
+def _douyin_record(config):
+    requires = "none (keyless web search, site:douyin.com)"
+    if "douyin" in env.include_sources(config):
+        return _record(status=health.OK, requires=requires)
+    return _record(
+        status="opt-in", requires=requires,
+        fix="add douyin to INCLUDE_SOURCES (or request it via --search douyin)",
+        note="off by default",
+    )
+
+
+def _weibo_record(config):
+    requires = "none (m.weibo.cn)"
+    if "weibo" in env.include_sources(config):
+        return _record(status=health.OK, requires=requires)
+    return _record(
+        status="opt-in", requires=requires,
+        fix="add weibo to INCLUDE_SOURCES (or request it via --search weibo)",
+        note="off by default",
+    )
+
+
+def _zhihu_record(config):
+    requires = "none (www.zhihu.com)"
+    if "zhihu" in env.include_sources(config):
+        return _record(status=health.OK, requires=requires)
+    return _record(
+        status="opt-in", requires=requires,
+        fix="add zhihu to INCLUDE_SOURCES (or request it via --search zhihu)",
+        note="off by default",
+    )
+
+
 def _polymarket_record(config):
     return _record(status=health.OK, requires="none (public API)")
 
@@ -928,24 +927,30 @@ def _github_record(config):
                    requires="none (GITHUB_TOKEN or gh CLI optional)")
 
 
+def _trendshift_record(config):
+    include = env.include_sources(config)
+    if "trendshift" not in include:
+        return _record(
+            status="opt-in",
+            requires="none (public Trendshift HTML)",
+            fix="add trendshift to INCLUDE_SOURCES or request it via --search trendshift",
+            note="third-party repository momentum signal; off by default",
+        )
+    return _record(status=health.OK, requires="none (public Trendshift HTML)")
+
+
 def _digg_record(config):
     probe = health.probe_dependency("digg-pp-cli")
     requires = "digg-pp-cli on the agent-subprocess PATH"
     if probe.ok:
         if probe.outdated:
-            # Below the oldest release the engine can call, so its searches
-            # fail: degraded, with the pinned upgrade as the fix. The detail
-            # names both versions.
             return _record(
                 status=health.DEGRADED, fix=probe.prescription,
                 note="digg-pp-cli is older than the engine can call; upgrade it",
                 detail=probe.detail, requires=requires,
             )
         if digg.cli_searches_all_topics() is not False:
-            # Current, or its help could not be read: nothing known to fix.
             return _record(status=health.OK, detail=probe.detail, requires=requires)
-        # An older CLI still answers, on AI and tech only, so the source
-        # stays ok and carries the upgrade as its fix.
         outdated = prescriptions.get("digg", "pp_cli_outdated")
         return _record(
             status=health.OK, fix=_fix_text(outdated), note=outdated.cause,
@@ -954,9 +959,7 @@ def _digg_record(config):
     entry = prescriptions.for_dependency_probe(probe)
     fix = _fix_text(entry) if entry else probe.prescription
     if probe.status == health.MISSING and not probe.off_path:
-        # Never installed: an optional source that simply isn't enabled.
         return _record(status="opt-in", fix=fix, detail=probe.detail, requires=requires)
-    # Installed but off-PATH, broken, or timing out: configured-but-broken.
     return _record(status=probe.status, fix=fix, detail=probe.detail, requires=requires)
 
 
@@ -1066,13 +1069,60 @@ def _amazon_on_treg(config) -> bool:
         return False
 
 
+def _amazon_on_bright_data(config) -> bool:
+    try:
+        return amazon.backend(config) == amazon.BRIGHTDATA
+    except Exception:
+        return False
+
+
 def _cli_not_needed(source: str, config) -> bool:
     """A CLI dependency a source does not use with its active backend.
 
     Amazon on treg needs no brightdata binary, so its missing CLI is neither
     a required-CLI record nor a probe that would read the source as broken.
+    That holds too while treg waits only on consent.
     """
-    return source == "amazon" and _amazon_on_treg(config)
+    if source in {"youtube", "podcasts"}:
+        return bool(env.youtube_ssh_host(config))
+    if source != "amazon":
+        return False
+    if _amazon_on_treg(config):
+        return True
+    return amazon.treg_capable(config) and not _amazon_on_bright_data(config)
+
+
+def _treg_gate_reason(config) -> str:
+    """Why a present treg key keeps v4.10.0 opt-in behavior, or "" when the
+    disclosure is accepted (or there is no treg key)."""
+    if not treg.is_available(config) or treg.is_accepted(config):
+        return ""
+    if treg.disclosure(config) == treg.DISCLOSURE_DECLINED:
+        return f"treg disclosure declined, so treg defaults stay off (`{prescriptions.TREG_ACCEPT_CLI}` turns them on)"
+    return f"treg disclosure not yet answered, so treg defaults stay off until it is accepted (`{prescriptions.TREG_ACCEPT_CLI}`)"
+
+
+def _with_treg_reason(note: str, config) -> str:
+    reason = _treg_gate_reason(config)
+    return f"{note}; {reason}" if reason else note
+
+
+def _treg_out_of_balance(record: Dict[str, Any], *, degrade: bool = True) -> Dict[str, Any]:
+    """Mark a treg-served lane off when the last treg answer was a 402.
+
+    The marker is written by the treg client on a 402 and removed after the
+    next call treg answers, so this reflects the last run, not a guess.
+    """
+    at = treg.out_of_balance()
+    if not at:
+        return record
+    reason = f"out of treg balance (last treg call answered 402 payment required, {at})"
+    record["note"] = f"{record['note']}; {reason}" if record.get("note") else reason
+    if degrade and record.get("status") == health.OK:
+        record["status"] = health.DEGRADED
+        record["tier"] = TIER_BY_STATUS[health.DEGRADED]
+        record["fix"] = "add treg balance; this clears after the next treg call succeeds"
+    return record
 
 
 def _amazon_record(config):
@@ -1084,25 +1134,41 @@ def _amazon_record(config):
     TREG_API_KEY serves the amazon.com storefront. Report those states
     separately so doctor and the pipeline agree.
     """
+    if amazon.treg_capable(config) and not amazon.treg_consented(config) and not _amazon_on_bright_data(config):
+        return _record(
+            status="opt-in",
+            fix=f"`{prescriptions.TREG_ACCEPT_CLI}` (or add amazon to INCLUDE_SOURCES)",
+            note=_with_treg_reason(
+                "treg key set; Amazon on treg runs only with the treg disclosure "
+                "accepted or INCLUDE_SOURCES=amazon", config,
+            ),
+            detail="treg would serve Amazon (amazon.com); the brightdata CLI is not needed",
+            requires="TREG_API_KEY (amazon.com storefront) + TREG_DISCLOSURE=accepted or INCLUDE_SOURCES=amazon",
+        )
     if _amazon_on_treg(config):
         requires = "TREG_API_KEY (amazon.com storefront) + INCLUDE_SOURCES=amazon"
         detail = "treg serves Amazon (TREG_API_KEY set); the brightdata CLI is not needed"
-        if "amazon" in env.include_sources(config):
-            return _record(
-                status=health.OK, active_backend=amazon.TREG, detail=detail, requires=requires,
-            )
-        return _record(
-            status="opt-in",
-            active_backend=amazon.TREG,
-            fix="add amazon to INCLUDE_SOURCES (or request it via --search amazon)",
-            note="treg key set; opt-in, never auto-activates",
-            detail=detail,
-            requires=requires,
-        )
+        if treg.is_accepted(config):
+            return _treg_out_of_balance(_record(
+                status=health.OK, active_backend=amazon.TREG, detail=detail,
+                requires="TREG_API_KEY (amazon.com storefront) + TREG_DISCLOSURE=accepted",
+                note=(
+                    "will use: treg; the host passes --search amazon for product "
+                    "topics, and on a person run only for a product the person "
+                    "makes or sells"
+                ),
+            ))
+        return _treg_out_of_balance(_record(
+            status=health.OK, active_backend=amazon.TREG, detail=detail, requires=requires,
+        ))
     record = _amazon_brightdata_record(config)
+    if amazon.treg_capable(config) and not amazon.treg_consented(config):
+        record["note"] = _with_treg_reason(record.get("note") or "", config).lstrip("; ")
     reason = amazon.treg_unavailable_reason(config)
     if reason:
         record["note"] = f"{record['note']}; {reason}" if record.get("note") else reason
+    elif not amazon.backend(config) and amazon.treg_supports_domain(amazon.configured_domain(config)):
+        record["fix"] = f"{record['fix']}; or {_treg_fix()}"
     return record
 
 
@@ -1147,15 +1213,32 @@ def _instagram_record(config):
 
 
 def _threads_record(config):
-    # Threads needs the key AND an INCLUDE_SOURCES=threads opt-in to run, so it
-    # is opt-in-gated (not on-by-default like TikTok/Instagram).
-    return _sc_optin_record(config, "threads", "threads")
+    if config.get("SCRAPECREATORS_API_KEY"):
+        return _sc_optin_record(config, "threads", "threads")
+    # Threads is keyless (Playwright browser search, lib/threads.py) but still
+    # needs an INCLUDE_SOURCES=threads opt-in to run, since each run starts a
+    # headless browser; it never auto-activates.
+    from . import threads
+    requires = ("Chromium/Chrome + Playwright or uv, or THREADS_ACCESS_TOKEN "
+                "+ INCLUDE_SOURCES=threads")
+    if not env.is_threads_available(config):
+        if not threads.browser_enabled(config):
+            fix = f"unset {threads.BROWSER_ENV} (the Threads browser is switched off)"
+        else:
+            fix = ("install uv with Chrome, or `pip install playwright && "
+                   "python -m playwright install chromium`")
+        return _record(status="unconfigured", requires=requires, fix=fix)
+    detail = threads.describe_backend(config)
+    if "threads" in env.include_sources(config):
+        return _record(status=health.OK, requires=requires, detail=detail)
+    return _record(
+        status="opt-in", requires=requires, detail=detail,
+        fix="add threads to INCLUDE_SOURCES (or request it via --search threads)",
+        note="never auto-activates",
+    )
 
 
 def _telegram_record(config):
-    # Telegram needs the key AND an INCLUDE_SOURCES=telegram opt-in AND a
-    # channel list (TELEGRAM_SOURCES). Without named channels there is no
-    # discovery endpoint to call.
     requires = "SCRAPECREATORS_API_KEY + INCLUDE_SOURCES=telegram + TELEGRAM_SOURCES"
     if not config.get("SCRAPECREATORS_API_KEY"):
         return _record(status="unconfigured", requires=requires, fix=_sc_fix())
@@ -1242,27 +1325,43 @@ def _meta_ads_record(config):
 
 def _linkedin_record(config):
     requires = "SCRAPECREATORS_API_KEY + INCLUDE_SOURCES=linkedin"
+    if treg.is_accepted(config):
+        if linkedin.search_backend(config) == linkedin.SCRAPECREATORS:
+            return _record(
+                status=health.OK, active_backend=linkedin.SCRAPECREATORS,
+                requires="SCRAPECREATORS_API_KEY or TREG_API_KEY + TREG_DISCLOSURE=accepted",
+                note=(
+                    "will use: ScrapeCreators (runs by default: treg disclosure accepted; "
+                    "LinkedIn search uses ScrapeCreators when you have that key)"
+                ),
+            )
+        return _treg_out_of_balance(_record(
+            status=health.OK, active_backend=linkedin.TREG,
+            requires="TREG_API_KEY + TREG_DISCLOSURE=accepted",
+            note="will use: treg (runs by default: treg disclosure accepted)",
+        ))
     if not config.get("SCRAPECREATORS_API_KEY"):
         if not treg.is_available(config):
-            return _record(status="unconfigured", requires=requires, fix=_sc_fix())
-        # The pipeline runs LinkedIn on treg when only TREG_API_KEY is set.
+            return _record(
+                status="unconfigured", requires=requires, fix=f"{_sc_fix()}; or {_treg_fix()}",
+            )
         requires = "TREG_API_KEY + INCLUDE_SOURCES=linkedin"
         if "linkedin" in env.include_sources(config):
-            return _record(
+            return _treg_out_of_balance(_record(
                 status=health.OK, requires=requires, active_backend=amazon.TREG,
                 note="will use: treg (no ScrapeCreators key set)",
-            )
+            ))
         return _record(
             status="opt-in", requires=requires, active_backend=amazon.TREG,
             fix="add linkedin to INCLUDE_SOURCES (or request it via --search linkedin)",
-            note="treg key present; power-user opt-in, never auto-activates",
+            note=_with_treg_reason("treg key present; power-user opt-in, never auto-activates", config),
         )
     if "linkedin" in env.include_sources(config):
         return _record(status=health.OK, requires=requires)
     return _record(
         status="opt-in", requires=requires,
         fix="add linkedin to INCLUDE_SOURCES (or request it via --search linkedin)",
-        note="key present; power-user opt-in, never auto-activates",
+        note=_with_treg_reason("key present; power-user opt-in, never auto-activates", config),
     )
 
 
@@ -1275,25 +1374,55 @@ def _deepline_record(config):
     requires = "DEEPLINE_API_KEY or TREG_API_KEY; used by person runs only"
     has_deepline = deepline.is_available(config)
     has_treg = treg.is_available(config)
+    if "linkedin" in env.exclude_sources(config):
+        tokens = ", ".join(env.excluded_source_tokens("linkedin", config) or ["linkedin"])
+        return _record(
+            status="excluded", requires=requires,
+            fix="remove linkedin from EXCLUDE_SOURCES to re-enable",
+            note=(
+                f"excluded via EXCLUDE_SOURCES ({tokens}); no LinkedIn person read "
+                "runs on any backend (treg, Deepline, ScrapeCreators)"
+            ),
+        )
     if not has_deepline and not has_treg:
         return _record(
             status="unconfigured", requires=requires,
-            fix="set DEEPLINE_API_KEY or TREG_API_KEY to read LinkedIn profiles and posts in person runs",
+            fix=(
+                "to read LinkedIn profiles and posts in person runs, set DEEPLINE_API_KEY; "
+                f"or {_treg_fix()}"
+            ),
         )
+    accepted = treg.is_accepted(config)
     if has_deepline and has_treg:
+        backend = "deepline"
         note = (
             "deepline and treg keys present; treg reads the person's posts first, "
             "Deepline keeps the name lookup; paid calls run only for a person run"
         )
     elif has_treg:
-        note = (
-            "treg key present; reads profiles and posts when LinkedIn is opted in "
-            "or a URL is supplied, and looks a profile up only with an employer "
-            "or work email; paid calls run only for a person run"
-        )
+        backend = amazon.TREG
+        if accepted:
+            note = (
+                "will use: treg (treg disclosure accepted); reads profiles and posts "
+                "with no LinkedIn opt-in, and looks a profile up only with an "
+                "employer or work email; paid calls run only for a person run"
+            )
+        else:
+            note = (
+                "treg key present; reads profiles and posts when LinkedIn is opted in "
+                "or a URL is supplied, and looks a profile up only with an employer "
+                "or work email; paid calls run only for a person run"
+            )
     else:
+        backend = "deepline"
         note = "deepline key present; paid calls run only for a person run"
-    return _record(status=health.OK, requires=requires, note=note)
+    record = _record(
+        status=health.OK, requires=requires, active_backend=backend,
+        note=_with_treg_reason(note, config),
+    )
+    if has_treg:
+        _treg_out_of_balance(record, degrade=not has_deepline)
+    return record
 
 
 def _pinterest_record(config):
@@ -1416,9 +1545,15 @@ _SOURCE_BUILDERS: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
     "hackernews": _hackernews_record,
     "polymarket": _polymarket_record,
     "github": _github_record,
+    "trendshift": _trendshift_record,
     "devto": _devto_record,
+    "fxmacrodata": _fxmacrodata_record,
     "v2ex": _v2ex_record,
     "juejin": _juejin_record,
+    "bilibili": _bilibili_record,
+    "douyin": _douyin_record,
+    "weibo": _weibo_record,
+    "zhihu": _zhihu_record,
     "digg": _digg_record,
     "techmeme": _techmeme_record,
     "news_rss": _news_rss_record,
@@ -1444,21 +1579,6 @@ _SOURCE_BUILDERS: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
 }
 
 
-# ---------------------------------------------------------------------------
-# Run-evidence overlay (U1): read the engine's last-report.json
-#
-# doctor predicts config health; a research run records what ACTUALLY happened
-# per source in Report.source_status. Reading the last run lets doctor tell
-# "configured" from "working" (the four-state audit) and powers --postmortem.
-# This is a read-only reuse of the engine's existing report cache - no new
-# writer. The schema stamp + filename mirror REPORT_CACHE_VERSION /
-# _last_report_cache_path() in last30days.py (the same mirror pattern the
-# doctor-cache block below already uses for its own schema stamp).
-# ---------------------------------------------------------------------------
-
-# Must equal last30days.REPORT_CACHE_VERSION: a stamp the engine no longer
-# writes makes every run read as "No saved run found"
-# (tests/test_doctor_postmortem_after_run.py holds the two together).
 REPORT_CACHE_SCHEMA_VERSION = "last30days-report-cache/v2"
 REPORT_CACHE_FILENAME = "last-report.json"
 DEFAULT_REPORT_CACHE_TTL_SECONDS = 3600
@@ -1530,16 +1650,6 @@ def load_run_evidence(
     }
 
 
-# ---------------------------------------------------------------------------
-# Backup + comment sub-lanes (U7 / R8, R9)
-#
-# Backups (Reddit's SC backfill, YouTube's SC transcript/search backstop, X's
-# cookie-vs-key dual path) and comment lanes (youtube/tiktok/instagram) are not
-# independent sources - they are capabilities of their parent. doctor surfaces
-# them as indented sub-lines so "is a backup armed when yt-dlp is rate-limited?"
-# is answerable at a glance without inventing fake sources.
-# ---------------------------------------------------------------------------
-
 def _x_auth_path(config: Dict[str, Any]) -> Dict[str, Any]:
     """The "X auth path" sub-lane, routed through the X policy.
 
@@ -1589,9 +1699,6 @@ def _x_auth_path(config: Dict[str, Any]) -> Dict[str, Any]:
     return {"name": "X auth path", "armed": bool(source), "note": note}
 
 
-# One row per keyless Reddit path (site search, each keyless web rung, the
-# Arctic Shift archive), with the last run's outcome read back from
-# last-report.json, any persisted skip, and what to do about it.
 _REDDIT_PATH_LABELS = (
     ("search", "Reddit site search"),
     ("brave", "Brave web search"),
@@ -1637,7 +1744,7 @@ def _reddit_session_row(config: Dict[str, Any], outcomes: Dict[str, str]) -> Dic
     consent = env.reddit_consent_state(config)
     browser = str(config.get(env.REDDIT_FROM_BROWSER_VAR) or "")
     probe = dict(config)
-    probe["_BROWSER_COOKIE_MODE"] = "read"  # doctor itself is plan-only
+    probe["_BROWSER_COOKIE_MODE"] = "read"
     allowed, why = env.reddit_session_gate(probe)
     entry = reddit_health.entries().get("session") or {}
     until = None
@@ -1735,7 +1842,7 @@ def _sub_lanes_for(source: str, config: Dict[str, Any]):
             "armed": env.is_youtube_sc_available(config),
             "note": "used when yt-dlp is rate-limited or bot-gated",
         })
-        comments = {"enabled": bool(env.is_youtube_comments_available(config))}
+        comments = {"enabled": bool(_youtube_comments_available(config))}
     elif source == "x":
         backups.append(_x_auth_path(config))
     elif source == "tiktok":
@@ -1761,10 +1868,6 @@ def _sub_lanes_for(source: str, config: Dict[str, Any]):
     return backups, comments
 
 
-# ---------------------------------------------------------------------------
-# Aggregation
-# ---------------------------------------------------------------------------
-
 def _engine_version() -> str:
     try:
         from . import render
@@ -1772,14 +1875,12 @@ def _engine_version() -> str:
         version = render._skill_version()
     except Exception:
         version = None
-    # render's parent-walking helper falls back to "?"; doctor says "unknown".
     if not version or version == "?":
         return "unknown"
     return version
 
 
 def _setup_block(config: Dict[str, Any]) -> Dict[str, Any]:
-    # A lane served by the API-key proxy is not a key the user holds.
     keys_present = {
         var: bool(config.get(var)) and not proxy.is_sentinel(config.get(var))
         for var in KEY_PRESENCE_VARS
@@ -1793,14 +1894,7 @@ def _setup_block(config: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "setup_complete": env.is_setup_complete(config),
         "keys_present": keys_present,
-        # Paid lanes served through LAST30DAYS_API_MODE=proxy (names only).
         "via_api_key": proxy.via_api_key(config),
-        # get_config() rejected these before any presence check ran, so
-        # keys_present already reads them as absent. Carrying the names here is
-        # what lets the text renderer say *why* they are absent instead of
-        # leaving the user to read "credentials present: none". Only keys left
-        # unset are listed: one whose placeholder fell through to a real
-        # lower-priority credential is configured and does not appear.
         "unsubstituted_templates": env.templated_config_keys(config),
     }
 
@@ -1890,16 +1984,13 @@ def build_report(config: Dict[str, Any]) -> Dict[str, Any]:
             return _excluded_record(name, config)
         try:
             return _SOURCE_BUILDERS[name](config)
-        except Exception as exc:  # one bad probe must not blank the report
+        except Exception as exc:
             return _record(
                 status=health.ERROR,
                 detail=f"probe failed: {type(exc).__name__}: {exc}",
                 fix=_fix_text(prescriptions.get(name, "probe_error")),
             )
 
-    # Builders are independent probes (subprocess/filesystem bound), so run
-    # them concurrently. ``pool.map`` preserves SOURCE_ORDER, keeping the
-    # sources dict insertion order — and render grouping — deterministic.
     with concurrent.futures.ThreadPoolExecutor(
         max_workers=min(8, len(SOURCE_ORDER))
     ) as pool:
@@ -1907,10 +1998,6 @@ def build_report(config: Dict[str, Any]) -> Dict[str, Any]:
             zip(SOURCE_ORDER, pool.map(_build_one, SOURCE_ORDER))
         )
 
-    # U1: overlay the last research run's per-source outcome onto each record
-    # so the audit layer can tell "configured" from "actually working".
-    # U2: derive each record's four-state audit bucket (probe evidence, when a
-    # live probe runs, is layered on in run() before render).
     evidence = load_run_evidence(config)
     for source, record in sources.items():
         if _is_excluded(source, excluded):
@@ -1920,10 +2007,6 @@ def build_report(config: Dict[str, Any]) -> Dict[str, Any]:
         record["run_outcome"] = evidence["outcomes"].get(source) if evidence["fresh"] else None
         record["audit_state"] = audit_state(source, record, record["run_outcome"])
 
-    # U3: annotate each CLI-dependent source with its binary's health so the
-    # per-source marker and the dedicated CLI-health block can render (R2).
-    # Cache per binary name so sources sharing one CLI (e.g. youtube + podcasts
-    # sharing yt-dlp) do not spawn duplicate probes.
     cli_probes: Dict[str, Any] = {}
     for source, cli_name in CLI_DEPENDENCIES.items():
         if _is_excluded(source, excluded) or _cli_not_needed(source, config):
@@ -1947,7 +2030,6 @@ def build_report(config: Dict[str, Any]) -> Dict[str, Any]:
             "optional": source in _OPTIONAL_CLI_SOURCES,
         }
 
-    # U7: attach backup + comment sub-lanes to their parent source.
     for source, record in sources.items():
         if _is_excluded(source, excluded):
             continue
@@ -1957,8 +2039,6 @@ def build_report(config: Dict[str, Any]) -> Dict[str, Any]:
         if comments is not None:
             record["comments"] = comments
 
-    # Reddit: one row per path, from the health cache and the saved run (any
-    # age: the row says what the last run saw, the skip says what is in force).
     reddit_record = sources.get("reddit")
     if reddit_record is not None and not _is_excluded("reddit", excluded):
         reddit_outcome = evidence["outcomes"].get("reddit")
@@ -1970,8 +2050,6 @@ def build_report(config: Dict[str, Any]) -> Dict[str, Any]:
             if backup.get("name") == "ScrapeCreators backfill":
                 backup["note"] = f"{backup.get('note') or ''}{_reddit_sc_last_run(reddit_outcome)}"
 
-    # Sequential on purpose: the permission preflight composes pipeline
-    # diagnostics and must not race the source builders.
     try:
         permissions = _permissions_block(config)
     except Exception as exc:
@@ -1987,9 +2065,7 @@ def build_report(config: Dict[str, Any]) -> Dict[str, Any]:
         "config": {
             "global_env": str(env.CONFIG_FILE) if env.CONFIG_FILE else None,
             "config_source": config.get("_CONFIG_SOURCE"),
-            # The resolved host value, so a missing export is visible.
             "host": env.x_policy(config).host or None,
-            # A .env line cannot declare the X connector lane.
             "host_lane_file_ignored": bool(config.get("_X_HOST_LANE_FILE_IGNORED")),
         },
         "setup": _setup_block(config),
@@ -2006,10 +2082,6 @@ def build_report(config: Dict[str, Any]) -> Dict[str, Any]:
         },
     }
 
-
-# ---------------------------------------------------------------------------
-# Renderers
-# ---------------------------------------------------------------------------
 
 def render_json(report: Dict[str, Any]) -> str:
     return json.dumps(report, indent=2, sort_keys=True)
@@ -2066,13 +2138,8 @@ def _audit_source_line(name: str, record: Dict[str, Any], state: str) -> str:
     evidence = _run_evidence_suffix(record, state)
     if evidence:
         parts.append(evidence)
-    # fix is only ever populated when there is something actionable, so
-    # render it whenever present — an ok-tier record can carry one (the
-    # youtube transcription-key note) and must not lose it in text mode.
     if record.get("fix"):
         parts.append(f"; fix: {record['fix']}")
-    # Backup / comment sub-lanes render on their own indented lines (U7),
-    # after the primary line (with its fix) is complete.
     for sub in _sub_lane_lines(record):
         parts.append("\n" + sub)
     return "".join(parts)
@@ -2278,14 +2345,6 @@ def render_text(report: Dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-# ---------------------------------------------------------------------------
-# Post-mortem (U4 / R5): what actually happened on the last run
-#
-# Unlike plain doctor (config prediction), --postmortem reads the last run's
-# per-source SourceOutcome and reports what broke, at any age (labeled). It is
-# a reader of the same last-report.json the overlay uses - no new persistence.
-# ---------------------------------------------------------------------------
-
 def _age_label(iso: Any) -> str:
     if not iso:
         return ""
@@ -2399,39 +2458,12 @@ def render_postmortem_text(pm: Dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-# ---------------------------------------------------------------------------
-# Cross-invocation cache (U5 / R5, KTD 8)
-#
-# Doctor writes its JSON result beside the existing ``last-run.json``
-# convention (env.CONFIG_DIR) so the SKILL.md standing rule's pre-research
-# check costs one file read on the healthy path instead of a dozen probe
-# subprocesses. ``--cached`` serves the stored report within the TTL and
-# falls through to a live run (rewriting the cache) when the file is stale,
-# absent, or corrupt — corruption is treated as absence, never a crash.
-# An explicit ``doctor`` (no ``--cached``) always runs live and refreshes.
-#
-# The payload carries a schema stamp (mirrors REPORT_CACHE_VERSION in
-# last30days.py) and a config fingerprint — a sha256 over the same
-# non-secret signals doctor already reports (key-presence booleans, backend
-# pin values, INCLUDE_SOURCES). A schema or fingerprint mismatch is treated
-# as stale, so a credential or pin change can never serve yesterday's
-# conclusions. Served reports carry ``from_cache`` + ``generated_at`` so
-# consumers can see staleness instead of inferring it.
-# ---------------------------------------------------------------------------
-
 CACHE_FILENAME = "doctor-cache.json"
 
-# Bump when the cached payload/report shape changes incompatibly; a
-# mismatched (or absent) stamp is treated as an absent cache.
 DOCTOR_CACHE_SCHEMA_VERSION = "last30days-doctor-cache/v1"
 
-# TTL in SECONDS (env-tunable via LAST30DAYS_DOCTOR_TTL; registered in
-# lib/env.py's get_config key list so a .env-set value is not swallowed).
 DEFAULT_CACHE_TTL_SECONDS = 900
 
-# Config vars whose values must never land in the cache file. Doctor output
-# carries no secrets by design (key presence is booleans only); this belt-and-
-# suspenders check refuses to persist the cache if a seeded value ever leaks.
 _SECRET_CONFIG_VARS = KEY_PRESENCE_VARS + (
     "AUTH_TOKEN",
     "CT0",
@@ -2441,10 +2473,6 @@ _SECRET_CONFIG_VARS = KEY_PRESENCE_VARS + (
     env.REDDIT_SESSION_COOKIE_VAR,
 )
 
-# Backend pin vars folded into the config fingerprint. Pin values are
-# backend names (e.g. "bird"), never secrets. The host key and the X
-# connector lane signal join them: both are non-secret switches that
-# change every X conclusion, so a cached report must not outlive them.
 _FINGERPRINT_PIN_VARS = (
     env.WEB_BACKEND_PIN_VAR,
     env.X_BACKEND_PIN_VAR,
@@ -2452,13 +2480,11 @@ _FINGERPRINT_PIN_VARS = (
     env.YOUTUBE_BACKEND_PIN_VAR,
     env.X_HOST_VAR,
     env.X_HOST_LANE_VAR,
-    # The Reddit session's consent and browser change the session row.
     env.REDDIT_CONSENT_VAR,
     env.REDDIT_FROM_BROWSER_VAR,
+    treg.DISCLOSURE_VAR,
 )
 
-# Top-level report keys the renderers read unguarded; a cached report
-# missing any of them is treated as corrupt (absent), never rendered.
 _REQUIRED_REPORT_KEYS = ("engine_version", "config", "setup", "permissions", "sources")
 
 
@@ -2532,8 +2558,12 @@ def _config_fingerprint(config: Dict[str, Any]) -> str:
         "include_sources": str(config.get("INCLUDE_SOURCES") or ""),
         "amazon_domain": str(config.get("LAST30DAYS_AMAZON_DOMAIN") or ""),
         "exclude_sources": str(config.get("EXCLUDE_SOURCES") or ""),
+        "threads_browser": _cfg_or_env("LAST30DAYS_THREADS_BROWSER"),
+        "threads_python": _cfg_or_env("LAST30DAYS_THREADS_PYTHON"),
+        "threads_country": _cfg_or_env("LAST30DAYS_THREADS_TRENDS_COUNTRY"),
         "trustpilot_no_browser": _cfg_or_env(trustpilot.NO_BROWSER_ENV),
         "telegram_sources": _cfg_or_env("TELEGRAM_SOURCES"),
+        "youtube_ssh_host": env.youtube_ssh_host(config),
         "xiaohongshu_api_base": str(config.get("XIAOHONGSHU_API_BASE") or ""),
         "native_search": _cfg_or_env("LAST30DAYS_NATIVE_SEARCH"),
         "claudecode": _cfg_or_env("CLAUDECODE"),
@@ -2546,6 +2576,7 @@ def _config_fingerprint(config: Dict[str, Any]) -> str:
         "from_browser": str(config.get("FROM_BROWSER") or ""),
         "agentcookie": str(config.get("AGENTCOOKIE") or env.read_secret_env("AGENTCOOKIE") or ""),
         "x_api_opt_in": env.x_api_opt_in(),
+        "treg_balance": treg.balance_marker_state(),
     }
     canonical = json.dumps(signals, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -2574,7 +2605,7 @@ def _report_shape_ok(report: Any) -> bool:
     for record in sources.values():
         if not isinstance(record, dict):
             return False
-        if record.get("tier") not in GLYPHS:
+        if record.get("tier") not in _VALID_TIERS:
             return False
         if not isinstance(record.get("status"), str):
             return False
@@ -2638,9 +2669,9 @@ def read_cached_report(config: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if not isinstance(payload, dict):
         return None
     if payload.get("schema") != DOCTOR_CACHE_SCHEMA_VERSION:
-        return None  # absent or mismatched schema stamp: treat as absent
+        return None
     if payload.get("fingerprint") != _config_fingerprint(config):
-        return None  # credentials/pins/opt-ins changed: cache is stale
+        return None
     report = payload.get("report")
     if not _report_shape_ok(report):
         return None
@@ -2687,7 +2718,7 @@ def _write_cache(report: Dict[str, Any], config: Dict[str, Any]) -> bool:
         raw = json.dumps(payload, indent=2, sort_keys=True)
         for value in _cache_secret_values(config):
             if value in raw:
-                return False  # never write a cache containing a secret
+                return False
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         private_files.replace_private_text(path, raw)
         return True
@@ -2700,49 +2731,19 @@ def _write_cache(report: Dict[str, Any], config: Dict[str, Any]) -> bool:
         return False
 
 
-# ---------------------------------------------------------------------------
-# Live probe (U5 / R6)
-#
-# When there is no fresh run to learn from (or on explicit --probe), doctor
-# runs a BOUNDED live test so WORKING is verified, not guessed. Scope is
-# deliberate: free HTTP endpoints + keyless CLIs only. Credit-gated /
-# session-gated sources (x, tiktok, instagram, threads, ...) are NOT
-# live-probed - a health check must never spend ScrapeCreators credits or trip
-# auth rate limits; they stay UNVERIFIED with that noted. Every probe is capped
-# by a per-source deadline so a single slow source (YouTube's 120s search) can
-# never hang doctor.
-# ---------------------------------------------------------------------------
-
-# Free, keyless liveness endpoints (reachability check, tiny payload).
 _HTTP_PROBE_URLS = {
-    # Reddit's keyless floor as the lane asks it, built by the lane's own
-    # module so the probe cannot drift from what the engine requests
-    # (hand-copied URLs kept certifying endpoints the engine had abandoned,
-    # last of them the anonymous site search). Brave discovery first; the
-    # Arctic Shift /posts/ids hydration step follows in _PROBE_FOLLOW_UPS.
     "reddit": reddit_health.brave_probe_url(),
     "hackernews": "https://hn.algolia.com/api/v1/search?query=test&hitsPerPage=1",
     "polymarket": "https://gamma-api.polymarket.com/events?limit=1",
     "github": "https://api.github.com/rate_limit",
 }
 
-# Per-source exception to "a 4xx still means the endpoint responded". The
-# keyless Reddit floor sends no credentials, so a 403/429 there is the host
-# refusing this client (the exact failure the engine hits), not reachability.
 _PROBE_BLOCKED_STATUSES = {"reddit": frozenset({403, 429})}
 
-# Blocked statuses that mean "refused this probe right now", not "the source is
-# down". A single unretried 429 reported a healthy source as NOT WORKING, so
-# these get one retry and, if still refused, downgrade to unverified rather
-# than a false outage. 403 stays hard: that is a real keyless block.
 _PROBE_TRANSIENT_STATUSES = {"reddit": frozenset({429})}
 
-# One retry only: the probe budget is the per-source deadline, and a source that
-# rate-limits twice in a row is worth surfacing as unverified.
 _PROBE_RETRY_DELAY_SECONDS = 2.0
 
-# Probe with the identity the lane sends, or the probe measures the User-Agent
-# rather than the endpoint (get_text sends http.BROWSER_USER_AGENT).
 _PROBE_HEADERS = {
     "reddit": {
         "User-Agent": http.BROWSER_USER_AGENT,
@@ -2757,8 +2758,6 @@ _PROBE_BODY_CHECKS: Dict[str, Callable[[str], Optional[str]]] = {
     "reddit": reddit_health.brave_probe_body,
 }
 
-# Steps probed after the first URL passes: (health path, label, url, headers,
-# body check). Reddit's floor needs both discovery and hydration to serve.
 _PROBE_FOLLOW_UPS: Dict[str, tuple] = {
     "reddit": (
         (
@@ -2768,7 +2767,6 @@ _PROBE_FOLLOW_UPS: Dict[str, tuple] = {
         ),
     ),
 }
-# The health path the first probe URL answers for.
 _PROBE_HEALTH_PATH = {"reddit": ("brave", "Brave")}
 
 DEFAULT_PROBE_TIMEOUT_SECONDS = 10
@@ -3081,13 +3079,8 @@ def run(
 
     def _emit(report: Dict[str, Any]) -> None:
         if emit_json:
-            # generated_at/from_cache ride the report dict, so they appear
-            # at the JSON top level for free.
             print(render_json(report))
         else:
-            # The cache-status line is printed here (run() owns this print)
-            # because render_text's header belongs to the render layer, not
-            # the cache layer.
             origin = "cached" if report.get("from_cache") else "live"
             print(render_text(report), end="")
             print(f"generated: {report.get('generated_at')} ({origin})")
@@ -3099,22 +3092,15 @@ def run(
                 _emit(cached_report)
                 return 0
         except Exception:
-            # Belt-and-suspenders for shapes the validator misses: any
-            # failure serving the cache falls through to a live run.
             pass
     report = build_report(config)
     if not cached:
-        # An explicit doctor is how a user asks for a fresh look: the report
-        # above still shows a cached grok audit failure, and dropping it here
-        # makes the next run re-audit the build.
         try:
             from . import grok_audit
 
             grok_audit.clear_failed()
         except Exception:
             pass
-        # Same for Reddit's path skips: a doctor run is how a user says "try
-        # that path again". The rows above keep showing what was skipped.
         try:
             _mark_reddit_skips_cleared(report, reddit_health.clear())
         except Exception:
@@ -3122,9 +3108,6 @@ def run(
     report["generated_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
     report["from_cache"] = False
 
-    # U5: verify WORKING with a bounded live probe when asked (--probe) or when
-    # there is no fresh run to learn from ("if no recent runs, run a live
-    # test"). Scoped to free/CLI sources; credit-gated sources stay UNVERIFIED.
     fresh_run = bool((report.get("run_evidence") or {}).get("fresh"))
     if probe or not fresh_run:
         timeout = probe_timeout_seconds(config)

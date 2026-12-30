@@ -822,5 +822,24 @@ def test_firebase_kids_timeouts_are_bounded(mock_urlopen, _mock_sleep):
     assert [c["author"] for c in result["comments"]] == ["bob", "alice"]
 
 
+def test_enrich_top_stories_propagates_capture_failures_to_workers(monkeypatch):
+    """Worker threads inherit capture_failures() so swallowed fetch errors surface."""
+    from lib import http as lib_http
+
+    err = lib_http.HTTPError("HTTP 429: Too Many Requests", status_code=429)
+
+    def fake_fetch(object_id, max_comments=5, *, as_of=None):
+        lib_http._record_failure(err)
+        return {"comments": [], "comment_insights": []}
+
+    monkeypatch.setattr(hackernews, "_fetch_item_comments", fake_fetch)
+    items = [{"id": "1", "engagement": {"points": 100}}]
+
+    with lib_http.capture_failures() as failures:
+        hackernews.enrich_top_stories(items, depth="quick")
+
+    assert failures == [err]
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

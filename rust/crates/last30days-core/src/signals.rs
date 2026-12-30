@@ -120,18 +120,18 @@ const VIEW_ENGAGEMENT_LOG_REFERENCE: f64 = 11.5;
 /// Returns the editorial signal-to-noise quality score for `source`.
 pub fn source_quality(source: &str) -> f64 {
     match source {
-        "arxiv" => 0.9,
+        "arxiv" | "fxmacrodata" => 0.9,
         "podcasts" => 0.88,
         "youtube" | "digg" | "techmeme" => 0.85,
         "hackernews" | "amazon" => 0.8,
         "devto" | "trustpilot" => 0.78,
         "corpus" | "juejin" => 0.75,
         "meta_ads" | "jobs" | "v2ex" => 0.72,
-        "xiaohongshu" => 0.7,
-        "x" => 0.68,
+        "xiaohongshu" | "bilibili" | "trendshift" => 0.7,
+        "x" | "zhihu" => 0.68,
         "bluesky" => 0.66,
-        "instagram" | "tiktok" => 0.58,
-        "news_rss" => 0.55,
+        "instagram" | "tiktok" | "douyin" => 0.58,
+        "news_rss" | "weibo" => 0.55,
         "polymarket" => 0.5,
         _ => 0.6,
     }
@@ -156,9 +156,11 @@ fn is_no_engagement_score_source(source: &str) -> bool {
             | "stocktwits"
             | "telegram"
             | "arxiv"
+            | "fxmacrodata"
             | "techmeme"
             | "news_rss"
             | "dripstack"
+            | "trendshift"
             | "corpus"
     )
 }
@@ -179,6 +181,8 @@ fn engagement_log_reference(source: &str) -> Option<f64> {
         "digg" => Some(4.5),
         "v2ex" => Some(5.0),
         "juejin" => Some(3.3),
+        "bilibili" | "zhihu" => Some(12.0),
+        "douyin" | "weibo" => Some(13.0),
         "trustpilot" | "amazon" => Some(11.5),
         _ => None,
     }
@@ -214,6 +218,14 @@ fn source_engagement_weights(source: &str) -> Option<&'static [(&'static str, f6
             ("saves", 0.15),
             ("views", 0.20),
         ]),
+        "bilibili" | "zhihu" => Some(&[
+            ("likes", 0.40),
+            ("comments", 0.30),
+            ("views", 0.20),
+            ("favorites", 0.10),
+        ]),
+        "douyin" => Some(&[("likes", 0.45), ("comments", 0.25), ("views", 0.30)]),
+        "weibo" => Some(&[("likes", 0.40), ("comments", 0.30), ("views", 0.30)]),
         "bluesky" => Some(&[
             ("likes", 0.40),
             ("reposts", 0.30),
@@ -257,6 +269,7 @@ fn generic_engagement(engagement: &BTreeMap<String, f64>) -> Option<f64> {
 pub fn engagement_raw(item: &SignalItem) -> Option<f64> {
     let top_comment = log1p_safe(item.top_comment_score);
     match item.source.as_str() {
+        "trendshift" => None,
         "reddit" => {
             let score = log1p_safe(item.engagement.get("score").copied());
             let comments = log1p_safe(item.engagement.get("num_comments").copied());

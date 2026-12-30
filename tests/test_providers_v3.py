@@ -38,6 +38,42 @@ class ProvidersV3Tests(unittest.TestCase):
         )
         self.assertEqual("xai", runtime.reasoning_provider)
 
+    def test_openrouter_default_reaches_chat_completions(self):
+        config = {"OPENROUTER_API_KEY": "test-key", "LAST30DAYS_REASONING_PROVIDER": "openrouter"}
+        expected = "google/gemini-3.1-flash-lite"
+        for override in ("", "https://openrouter.ai/api/v1"):
+            with self.subTest(override=override), mock.patch.dict(
+                os.environ, {"OPENROUTER_BASE_URL": override}
+            ):
+                runtime, client = providers.resolve_runtime(config, depth="default")
+                self.assertEqual(expected, runtime.planner_model)
+                self.assertEqual(expected, runtime.rerank_model)
+                with mock.patch.object(
+                    client, "_post", return_value={"choices": [{"message": {"content": "ok"}}]}
+                ) as post:
+                    self.assertEqual("ok", client.generate_text(runtime.planner_model, "prompt"))
+                self.assertEqual(providers.OPENROUTER_URL, post.call_args.args[0])
+                self.assertEqual(expected, post.call_args.args[1]["model"])
+
+    def test_openrouter_preserves_custom_gateway_defaults_and_explicit_pins(self):
+        config = {"OPENROUTER_API_KEY": "test-key", "LAST30DAYS_REASONING_PROVIDER": "openrouter"}
+        with mock.patch.dict(os.environ, {"OPENROUTER_BASE_URL": "https://gateway.test/v1"}):
+            runtime, _ = providers.resolve_runtime(config, depth="default")
+        self.assertEqual("google/gemini-3.1-flash-lite-preview", runtime.planner_model)
+        self.assertEqual(runtime.planner_model, runtime.rerank_model)
+
+        with mock.patch.dict(os.environ, {"OPENROUTER_BASE_URL": ""}):
+            runtime, _ = providers.resolve_runtime(
+                {
+                    **config,
+                    "LAST30DAYS_PLANNER_MODEL": "user/planner",
+                    "LAST30DAYS_RERANK_MODEL": "user/reranker",
+                },
+                depth="default",
+            )
+        self.assertEqual("user/planner", runtime.planner_model)
+        self.assertEqual("user/reranker", runtime.rerank_model)
+
     def test_auto_returns_local_runtime_when_no_keys(self):
         runtime, client = providers.resolve_runtime(
             {"LAST30DAYS_REASONING_PROVIDER": "auto"},

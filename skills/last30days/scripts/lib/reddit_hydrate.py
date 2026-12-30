@@ -52,7 +52,6 @@ from .reddit_refs import (
 SessionHydrator = Callable[[list[ThreadRef]], Mapping[str, dict]]
 
 COMMENTS_PER_THREAD = 10
-# Order the served-path detail names its paths in.
 _PATH_ORDER = ("session", "host", "web", "listing", "arctic", "sc")
 
 
@@ -68,11 +67,9 @@ class Hydration:
     items: list[dict]
     detail: str
     arctic_state: str
-    # Archive comment-tree requests this call: trees attached, and requests
-    # that failed (an empty tree is neither).
     comment_fills: int = 0
     comment_failures: int = 0
-    comment_throttles: int = 0  # failures that were a 422/429 slow-down
+    comment_throttles: int = 0
 
 
 def _log(msg: str) -> None:
@@ -188,8 +185,6 @@ def _stamp_uploader(post: dict) -> None:
 
 def _finish(post: dict, ref: ThreadRef, topic: str) -> dict:
     """Canonical URL, subreddit, provenance and topic relevance on one item."""
-    # The subreddit Reddit or the archive reported is authoritative; a ref's
-    # URL (a host-supplied one included) can name the wrong community.
     subreddit = str(post.get("subreddit") or "") or ref.subreddit
     canon = canonical_thread(
         f"https://www.reddit.com/r/{subreddit}/comments/{ref.post_id}/" if subreddit else ref.post_id
@@ -372,6 +367,7 @@ def merge_post(existing: dict, incoming: dict) -> None:
         if not existing.get(key) and incoming.get(key):
             existing[key] = incoming[key]
     existing["provenance"] = sorted(set(existing.get("provenance") or []) | set(incoming.get("provenance") or []))
+    _stamp_uploader(existing)
 
 
 def _merge_sc(
@@ -445,13 +441,11 @@ def hydrate(
     if session_hydrator is not None and by_id:
         try:
             got = session_hydrator(list(by_id.values())) or {}
-        except Exception as exc:  # a session failure must not stop the free chain
+        except Exception as exc:
             _log(f"session hydration failed: {type(exc).__name__}: {exc}")
             got = {}
         for pid, post in got.items():
             if pid in by_id and isinstance(post, dict) and post.get("_drop"):
-                # The session's privacy rules or a thread 403 exclude it:
-                # no other hydrator may bring it back.
                 del by_id[pid]
                 dropped += 1
                 continue
@@ -466,7 +460,6 @@ def hydrate(
 
     missing = [pid for pid in by_id if pid not in posts]
     arctic_state = "unused"
-    # An archive already throttled or down this run is not asked again.
     from . import reddit_health
 
     skipped = reddit_health.skip_reason("arctic") if missing else None
@@ -491,9 +484,6 @@ def hydrate(
         if unfilled:
             _log(f"{unfilled} of {len(missing)} threads kept search-result data only (arctic {arctic_state})")
 
-    # A thread only the logged-in session found, that neither the session's
-    # thread JSON nor the public archive filled, may be from a community a
-    # logged-out reader cannot see: it is not shown on search-result data.
     session_only = [
         pid for pid, ref in by_id.items() if pid not in posts and ref.provenance == {"session"}
     ]
@@ -520,7 +510,7 @@ def hydrate(
         if on_topic < max(sc_min_items, 1):
             try:
                 sc_items = list(sc_fetch() or [])
-            except Exception as exc:  # the backup must never break the free result
+            except Exception as exc:
                 _log(f"ScrapeCreators backup failed: {type(exc).__name__}: {exc}")
                 sc_items = []
             if _merge_sc(items, sc_items, topic, from_date, to_date):

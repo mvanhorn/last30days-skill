@@ -33,8 +33,6 @@ _API_BASE = "https://api.x.com/2"
 _SEARCH_ALL_URL = f"{_API_BASE}/tweets/search/all"
 _SEARCH_RECENT_URL = f"{_API_BASE}/tweets/search/recent"
 
-# Depth configurations: number of posts to collect per query (shared with
-# xurl_x, which re-imports this table). The API minimum per page is 10.
 DEPTH_CONFIG = {
     "quick": 10,
     "default": 30,
@@ -51,31 +49,17 @@ RECENT_WINDOW_DAYS = 7
 END_TIME_SAFETY_SECONDS = 30
 TIMEOUT_SECONDS = 30
 RETRIES = 2
-# Wall-clock budget for one search (all pages, including the recent-search
-# fallback). A throttled or slow walk returns what it has instead of holding
-# the whole run; the source's per-request timeout still bounds each page.
 DEADLINE_SECONDS = 90
-# One budget shared by every supplemental handle lane of a run (explicit
-# from, extracted from, about, related), started once by the caller: the
-# point is to bound the total, not each part.
 LANE_BUDGET_SECONDS = 150.0
 
 TRUNCATION_DETAIL = "window truncated to 7 days"
-# Receipt when the lane budget stopped a search before ``count`` posts were
-# collected: the posts kept are real, the coverage is not complete.
 DEADLINE_DETAIL = "search stopped at the lane deadline; results may be incomplete"
 
-# The one description of what an app-only bearer can reach. Doctor and the
-# prescriptions quote it; the bearer path is never described as parity with
-# the connector lane.
 BEARER_COVERAGE_NOTE = (
     "recent posts, about the last week, unless your X developer project has "
     "full-archive access"
 )
 
-# Engine-authored fixed error strings. Each carries a marker that
-# http.classify_failure recognizes, because the X retrieval branch classifies
-# by message text only.
 ERR_PAYMENT_REQUIRED = "xapi: payment required (X API credits exhausted)"
 ERR_UNAUTHORIZED = "xapi: unauthorized (bearer token rejected)"
 ERR_FORBIDDEN = "xapi: forbidden (bearer token lacks access)"
@@ -85,12 +69,8 @@ ERR_UNREACHABLE = "xapi: connection error (X API unreachable)"
 ERR_NO_TOKEN = "No X_BEARER_TOKEN configured"
 ERR_EMPTY_QUERY = "xapi: empty query after sanitizing"
 
-# Failures that end every remaining lane for the run (the key itself is the
-# problem, not this request).
 _FATAL_ERRORS = frozenset({ERR_PAYMENT_REQUIRED, ERR_UNAUTHORIZED, ERR_FORBIDDEN})
 
-# A 403 whose body carries one of these is "this project is not enrolled for
-# full-archive search", which recent search can still serve.
 _ENROLLMENT_MARKERS = (
     "client-not-enrolled",
     "not enrolled",
@@ -112,10 +92,6 @@ _SNOWFLAKE_EPOCH_MS = 1288834974657
 # @mentions.
 _HANDLE_RE = re.compile(r"[A-Za-z0-9_]{1,15}")
 
-# Grouping syntax that carries no lexical meaning in a topic, mirroring
-# bird_x. Double quotes are handled separately: xapi strips them all and
-# wraps the core in exactly one phrase pair, so a planner quote can never
-# close the phrase early.
 _GROUPING_CHARS = "“”()[]{}"
 _QUOTE_CHARS = "\"„‟"
 _APOSTROPHES = "'‘’"
@@ -128,11 +104,6 @@ def _log(msg: str) -> None:
 def _utcnow() -> datetime:
     """Current UTC time; a seam tests patch to pin the window arithmetic."""
     return datetime.now(timezone.utc)
-
-
-# ---------------------------------------------------------------------------
-# Shared helpers (moved here from grok_x; grok_x imports them back)
-# ---------------------------------------------------------------------------
 
 
 def _decode_snowflake(post_id: str) -> Optional[datetime]:
@@ -174,7 +145,6 @@ def _looks_generated(ids: List[str]) -> bool:
     mean = sum(gaps) / len(gaps)
     if mean <= 0:
         return False
-    # Every gap within 5% of the mean is not something real timelines do.
     return all(abs(g - mean) / mean < 0.05 for g in gaps)
 
 
@@ -182,11 +152,6 @@ def _clean_handle(value: str) -> str:
     """Return a grammar-valid handle, or '' when the value is not one."""
     candidate = str(value or "").strip().lstrip("@")
     return candidate if _HANDLE_RE.fullmatch(candidate) else ""
-
-
-# ---------------------------------------------------------------------------
-# Parser
-# ---------------------------------------------------------------------------
 
 
 def _safe_int(value: Any) -> Optional[int]:
@@ -309,11 +274,6 @@ def parse_v2_response(
     return items
 
 
-# ---------------------------------------------------------------------------
-# Query compilation
-# ---------------------------------------------------------------------------
-
-
 def _topic_tokens(topic: str, *, preserve_trailing_colon: bool = False) -> List[str]:
     """Sanitized topic tokens: no quotes, grouping, operators, or negation."""
     separators = str.maketrans({char: " " for char in _GROUPING_CHARS + _QUOTE_CHARS})
@@ -351,7 +311,6 @@ def _fit(tokens: List[str], compile_tokens: Callable[[List[str]], str]) -> str:
         tokens.pop()
         compiled = compile_tokens(tokens)
     if len(compiled) > MAX_QUERY_CHARS:
-        # One token longer than the whole budget: keep as much of it as fits.
         overhead = len(compile_tokens([""]))
         tokens = [tokens[0][: MAX_QUERY_CHARS - overhead]]
         compiled = compile_tokens(tokens)
@@ -409,11 +368,6 @@ def build_keyword_query(topic: str) -> str:
     return _fit(_topic_tokens(topic, preserve_trailing_colon=True), _compile_keywords)
 
 
-# ---------------------------------------------------------------------------
-# Window
-# ---------------------------------------------------------------------------
-
-
 def _parse_day(value: str) -> Optional[datetime]:
     try:
         return datetime.strptime(str(value)[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
@@ -450,11 +404,6 @@ def _recent_floor() -> str:
     return _iso(
         _utcnow() - timedelta(days=RECENT_WINDOW_DAYS) + timedelta(seconds=END_TIME_SAFETY_SECONDS)
     )
-
-
-# ---------------------------------------------------------------------------
-# Transport
-# ---------------------------------------------------------------------------
 
 
 class _XApiFailure(Exception):
@@ -548,9 +497,9 @@ def _search_pages(
     data: List[Dict[str, Any]] = []
     users: Dict[str, Dict[str, Any]] = {}
     truncated = False
+    page_error = None
     page_params = dict(params)
     page_params["max_results"] = _page_size(count)
-    # Bound the walk even when every page carries a next_token.
     max_pages = max(1, -(-count // MIN_PAGE_RESULTS))
     for page_index in range(max_pages):
         if cancel is not None and cancel.is_set():
@@ -562,18 +511,18 @@ def _search_pages(
             _log(f"search deadline ({DEADLINE_SECONDS}s) reached; keeping {len(data)} posts")
             truncated = True
             break
-        # A fresh dict per page: the transport must never see a later
-        # page's next_token on an earlier request.
         try:
             response = _get(token, url, dict(page_params), deadline, **({"cancel": cancel} if cancel is not None else {}))
         except _XApiFailure as exc:
-            if data and str(exc) == ERR_TIMED_OUT:
-                # The budget ran out mid-walk: the pages already collected
-                # are the result, reported as truncated, not a failure.
+            if not data:
+                raise
+            if str(exc) == ERR_TIMED_OUT:
                 _log(f"search deadline reached mid-walk; keeping {len(data)} posts")
                 truncated = True
-                break
-            raise
+            else:
+                page_error = str(exc)
+                _log(f"pagination stopped; keeping {len(data)} posts: {page_error}")
+            break
         page = response.get("data") or []
         if isinstance(page, list):
             data.extend(t for t in page if isinstance(t, dict))
@@ -588,6 +537,7 @@ def _search_pages(
         "data": data[:count],
         "includes": {"users": list(users.values())},
         "truncated": truncated,
+        "page_error": page_error,
     }
 
 
@@ -665,10 +615,6 @@ def _run_search_with_status(
     if deadline is None:
         deadline = time.monotonic() + DEADLINE_SECONDS
     try:
-        # Full-archive search returns HTTP 403 on Basic/Pro projects that are
-        # not enrolled; exclude that probe 403 from http._failure_sink so a
-        # clean recent-search fallback is never misreported as AUTH_FAILED.
-        # Non-enrollment 403s still surface via ERR_FORBIDDEN below.
         with http.expected_misses(403):
             response = _search_pages(token, _SEARCH_ALL_URL, params, count, deadline, **({"cancel": cancel} if cancel is not None else {}))
     except _XApiFailure as exc:
@@ -682,8 +628,6 @@ def _run_search_with_status(
         else:
             _log(f"{label}: full-archive search not enrolled; retrying recent search")
         if floor >= end:
-            # The whole window predates what recent search can reach: an
-            # empty, truncated result, never a start_time after end_time.
             _log(f"{label}: window ends before the recent-search floor; nothing to fetch")
             return {"items": [], "warning": TRUNCATION_DETAIL}, True
         params["start_time"] = max(start, floor)
@@ -698,14 +642,11 @@ def _run_search_with_status(
         warnings.append(DEADLINE_DETAIL)
     items = parse_v2_response(response, topic, (from_date, to_date), id_prefix=id_prefix)
     result: Dict[str, Any] = {"items": items}
+    if response.get("page_error"):
+        result["error"] = response["page_error"]
     if warnings:
         result["warning"] = "; ".join(warnings)
-    return result, bool(items or warnings)
-
-
-# ---------------------------------------------------------------------------
-# Public search entry points
-# ---------------------------------------------------------------------------
+    return result, bool(items or warnings or result.get("error"))
 
 
 def search_x(
@@ -733,8 +674,6 @@ def search_x(
     if not initial:
         _log("topic compiled to an empty query after sanitizing")
         return {"items": [], "error": ERR_EMPTY_QUERY}
-    # Build relaxations from tokens that actually fit within MAX_QUERY_CHARS
-    # so long topics do not repeat identical char-truncated queries.
     candidates = _relaxations(initial.split())
     result: Dict[str, Any] = {"items": []}
     seen: set[str] = set()
@@ -820,7 +759,7 @@ def _run_handle_lanes(
                     result = future.result()
                     results[index] = result
                     if result.get("error") in _FATAL_ERRORS:
-                        fatal = True  # the key itself failed; keep what we have
+                        fatal = True
 
     items: List[Dict[str, Any]] = []
     seen_ids: set[str] = set()

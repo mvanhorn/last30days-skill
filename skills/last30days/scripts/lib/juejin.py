@@ -1,4 +1,4 @@
-"""Juejin (掘金) source for last30days.
+"""Juejin (掘金) and other opt-in Chinese sources for last30days.
 
 Juejin (juejin.cn) is a large Chinese-language developer article platform.
 Its web client calls two keyless JSON endpoints, both POST:
@@ -23,13 +23,16 @@ The source is off by default: ``INCLUDE_SOURCES=juejin`` or
 from __future__ import annotations
 
 import datetime
+import email.utils
 import html
+import re
 import time
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeout
 from typing import Any
 
-from . import dates, http, log, signals
+from . import dates, health, http, log, signals
 from .relevance import token_overlap_relevance
 
 # aid=2608 is the Juejin web client's app id; the API rejects calls without it.
@@ -164,7 +167,6 @@ def search_juejin(
         try:
             data = _post(SEARCH_URL, body, deadline=deadline if page > 1 else None)
             if not isinstance(data.get("data"), list):
-                # A changed reply shape is a failure, not "no matches".
                 raise ValueError(f"unexpected Juejin search data: {type(data.get('data')).__name__}")
         except Exception as exc:
             if page == 1:
@@ -219,9 +221,6 @@ def parse_juejin_response(response: dict[str, Any], query: str = "") -> list[dic
         engagement = _engagement(row)
         likes, comments = engagement["likes"], engagement["comments"]
         content_score = token_overlap_relevance(query, _article_text(row)) if query else 0.5
-        # Cap each counter before adding: an extreme upstream int would overflow
-        # the division's float conversion, and the sum was capped at 0.3 anyway.
-        # A negative counter is no signal, not a reason to lower the score.
         engagement_bonus = min(0.3, (min(likes, 100) + min(comments, 100)) / 100)
         relevance = min(1.0, 0.7 * content_score + engagement_bonus)
         created_at = dates.parse_date(_int(info.get("ctime")))
@@ -289,10 +288,263 @@ def _fetch_comments(article_id: str, author_id: str, deadline: float | None = No
     return comments[:MAX_COMMENTS]
 
 
+def _get(url: str, params: dict, deadline: float | None, cancel=None) -> dict:
+    response = http.request(
+        "GET", url + "?" + urllib.parse.urlencode(params), timeout=15, retries=2,
+        deadline_monotonic=min(time.monotonic() + REQUEST_DEADLINE_SECONDS, deadline if deadline is not None else float("inf")),
+        cancel=cancel, owned_get=True,
+    )
+    if not isinstance(response, dict):
+        raise ValueError("expected a JSON object")
+    return response
+
+
+def _obj(value: Any) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _rows(value: Any) -> list[dict]:
+    if not isinstance(value, list):
+        raise ValueError("missing search results")
+    return [row for row in value if isinstance(row, dict)]
+
+
+def _weibo_page(query, page, deadline, cancel):
+    data = _get("https://m.weibo.cn/api/container/getIndex", {
+        "containerid": "100103type=2&q=" + query, "page": page,
+    }, deadline, cancel)
+    cards = _rows(_obj(data.get("data", data)).get("cards"))
+    rows = []
+    for card in cards:
+        group = card.get("card_group")
+        for entry in [card, *(_rows(group) if isinstance(group, list) else [])]:
+            if isinstance(entry.get("mblog"), dict):
+                rows.append(entry["mblog"])
+    return rows, bool(cards and data.get("ok"))
+
+
+def _zhihu_page(query, page, deadline, cancel):
+    data = _get("https://www.zhihu.com/api/v4/search_v3", {
+        "q": query, "limit": 20, "offset": (page - 1) * 20, "t": "general",
+    }, deadline, cancel)
+    rows = [_obj(entry.get("object", entry)) for entry in _rows(data.get("data"))]
+    return rows, bool(rows and _obj(data.get("paging")).get("is_end") is False)
+
+
+def _bilibili_page(query, page, deadline, start, end, cancel):
+    data = _get("https://api.bilibili.com/x/web-interface/search/type", {
+        "keyword": query, "page": page, "page_size": 20, "search_type": "video",
+        "order": "totalrank", "pubdate_begin": _epoch(start), "pubdate_end": _epoch(end, end_of_day=True),
+    }, deadline, cancel)
+    if data.get("code") != 0:
+        raise ValueError(f"Bilibili search failed ({data.get('code')})")
+    payload = _obj(data.get("data"))
+    rows = _rows(payload.get("result"))
+    return rows, bool(rows and (payload.get("has_more") or page < _int(payload.get("numPages"))))
+
+
+def _douyin_eligible(row: dict, start: str, end: str) -> bool:
+    if not isinstance(row, dict) or not isinstance(row.get("url"), str):
+        return False
+    try:
+        url = urllib.parse.urlsplit(row["url"])
+        if url.scheme not in ("http", "https") or url.hostname not in {"douyin.com", "www.douyin.com"}:
+            return False
+        if not re.fullmatch(r"/video/[0-9]+/?", url.path):
+            return False
+    except ValueError:
+        return False
+    if row.get("date"):
+        day = dates.iso_day(row["date"])
+        return day is not None and start <= day <= end
+    return start <= datetime.datetime.now(datetime.timezone.utc).date().isoformat() <= end
+
+
+def _douyin_page(query, start, end, deadline, cancel):
+    from .web_search_keyless import EMPTY, OK, SKIPPED, THROTTLED, keyless_search
+
+    rows, artifact = keyless_search(
+        f"site:douyin.com {query}", (start, end), {}, 20, deadline_monotonic=deadline,
+        cancel=cancel, accept_result=lambda row: _douyin_eligible(row, start, end),
+    )
+    if not rows:
+        if outcome := artifact.get("_source_outcome"):
+            return [], outcome
+        rungs = artifact.get("keyless_rungs", {})
+        tried = set(rungs.values()) - {SKIPPED}
+        if not tried or not tried <= {EMPTY, OK}:
+            return [], {
+                "state": health.RATE_LIMITED if THROTTLED in tried else health.UNREACHABLE,
+                "detail": f"Douyin web search unavailable ({rungs})",
+                "attempted": bool(tried),
+            }
+    return [row for row in rows if _douyin_eligible(row, start, end)], None
+
+
+def _weibo_day(value):
+    parsed = dates.parse_date(value)
+    if parsed:
+        return parsed.date().isoformat()
+    try:
+        parsed = email.utils.parsedate_to_datetime(str(value))
+        if parsed.tzinfo:
+            return parsed.astimezone(datetime.timezone.utc).date().isoformat()
+    except (ValueError, TypeError, OverflowError, IndexError):
+        pass
+    return None
+
+
+def _regional_item(source, row, topic, start, end):
+    metadata = {}
+    title = row.get("title")
+    text = row.get("description")
+    author = row.get("author")
+    if source == "douyin":
+        url = row["url"]
+        item_id = urllib.parse.urlsplit(url).path.strip("/").split("/")[-1]
+        day = dates.iso_day(row.get("date"))
+        text = row.get("snippet")
+        likes, comments, views = row.get("likes"), row.get("comments"), row.get("views")
+        metadata = {"source_url": url, **_obj(row.get("metadata"))}
+    elif source == "bilibili":
+        item_id = str(row.get("bvid") or "")
+        if not re.fullmatch(r"BV[a-zA-Z0-9]+", item_id):
+            return None
+        url = f"https://www.bilibili.com/video/{item_id}"
+        day = dates.timestamp_to_date(_int(row.get("pubdate")))
+        likes, comments, views = row.get("like"), row.get("reply") or row.get("comment"), row.get("play")
+        metadata = {"aid": _int(row.get("aid")), "author_id": str(row.get("mid") or ""),
+                    "tid": str(row.get("tid") or ""), "duration": str(row.get("duration") or "")}
+    elif source == "weibo":
+        item_id = str(row.get("mid") or "")
+        if not item_id.isdecimal():
+            return None
+        url = f"https://m.weibo.cn/status/{item_id}"
+        day = _weibo_day(row.get("created_at") or row.get("created"))
+        text = row.get("text") or row.get("status_text")
+        title = title if isinstance(title, str) else ""
+        author = _obj(row.get("user")).get("screen_name")
+        likes = row.get("attitudes_count") or row.get("like_count")
+        comments = row.get("comments_count") or row.get("comment_count")
+        views = row.get("views") or row.get("reading_count")
+    else:
+        item_id = str(row.get("id") or "")
+        if not item_id.isdecimal():
+            return None
+        kind = row.get("type")
+        question = _obj(row.get("question"))
+        if kind == "article":
+            url = f"https://zhuanlan.zhihu.com/p/{item_id}"
+        elif kind == "answer" and str(question.get("id")).isdecimal():
+            url = f"https://www.zhihu.com/question/{question['id']}/answer/{item_id}"
+        elif kind == "question":
+            url = f"https://www.zhihu.com/question/{item_id}"
+        elif kind in ("video", "zvideo"):
+            url = f"https://www.zhihu.com/zvideo/{item_id}"
+        else:
+            return None
+        day = dates.timestamp_to_date(_int(row.get("created_time") or row.get("created") or row.get("updated_time")))
+        title = title or question.get("title")
+        text = row.get("excerpt") or row.get("content") or text
+        metadata = {"type": kind, "author_id": str(_obj(author).get("id") or "")}
+        author = _obj(author).get("name")
+        likes = row.get("voteup_count") or row.get("like_count")
+        comments, views = row.get("comment_count"), row.get("view_count") or row.get("views")
+    if (not day and source != "douyin") or (day and not start <= day <= end):
+        return None
+    title = _clean(re.sub(r"<[^>]*>", "", str(title or "")))
+    text = _clean(re.sub(r"<[^>]*>", "", str(text or "")))
+    if not title and not text:
+        return None
+    relevance = token_overlap_relevance(topic, title + " " + text)
+    if relevance < SEARCH_RELEVANCE_FLOOR:
+        return None
+    engagement = {"likes": _int(likes), "comments": _int(comments), "views": _int(views)}
+    if source in ("zhihu", "bilibili"):
+        engagement["favorites"] = _int(row.get("favorite") or row.get("favorite_count") or row.get("collect_count"))
+    return {
+        "id": item_id, "url": url, "title": title or text[:100], "text": text[:TEXT_LIMIT],
+        "date": day or "", "author": _clean(author), "metadata": metadata,
+        "engagement": engagement, "relevance": relevance, "why_relevant": f"{source} search",
+    }
+
+
+def search_regional(
+    source: str, topic: str, start: str, end: str, *, depth: str, search_query: str,
+    deadline: float | None = None, cancel=None,
+) -> dict:
+    query = " ".join((search_query or topic).replace('"', " ").split())
+    if not query:
+        return {"items": []}
+    source_deadline = time.monotonic() + SEARCH_BUDGET_SECONDS
+    deadline = min(deadline, source_deadline) if deadline is not None else source_deadline
+    items = {}
+    result = {}
+    for page in range(1, SEARCH_PAGES.get(depth, SEARCH_PAGES["default"]) + 1):
+        try:
+            if time.monotonic() >= deadline or (cancel is not None and cancel.is_set()):
+                raise TimeoutError("search cancelled or timed out")
+            if source == "douyin":
+                rows, outcome = _douyin_page(query, start, end, deadline, cancel)
+                if outcome:
+                    return {"items": [], "_source_outcome": outcome}
+                more = False
+            elif source == "bilibili":
+                rows, more = _bilibili_page(query, page, deadline, start, end, cancel)
+            elif source == "weibo":
+                rows, more = _weibo_page(query, page, deadline, cancel)
+            elif source == "zhihu":
+                rows, more = _zhihu_page(query, page, deadline, cancel)
+            else:
+                raise ValueError(f"unknown source {source}")
+        except Exception as exc:
+            result["partial_error" if items else "error"] = f"{source} page {page}: {exc}"
+            break
+        for row in rows:
+            item = _regional_item(source, row, topic, start, end)
+            if item:
+                items.setdefault(item["url"], item)
+        if not more:
+            break
+
+    def rank(item):
+        score = sum(weight * signals.log1p_safe(item["engagement"].get(field, 0))
+                    for field, weight in signals.ENGAGEMENT_WEIGHTS[source])
+        return score, item["relevance"]
+
+    result["items"] = sorted(items.values(), key=rank, reverse=True)[:KEEP_LIMIT.get(depth, KEEP_LIMIT["default"])]
+    return result
+
+
+def _bilibili_comments(aid, author_id, deadline=None):
+    if not aid or (deadline is not None and time.monotonic() >= deadline):
+        return []
+    try:
+        data = _get("https://api.bilibili.com/x/v2/reply/main",
+                    {"type": 1, "oid": aid, "mode": 3, "plat": 1}, deadline)
+        if data.get("code") != 0:
+            return []
+        replies = _rows(_obj(data.get("data")).get("replies"))
+    except Exception as exc:
+        log.source_log("Bilibili", f"comments failed: {exc}", tty_only=False)
+        return []
+    comments = []
+    for reply in replies:
+        member = _obj(reply.get("member"))
+        text = _clean(_obj(reply.get("content")).get("message"))
+        if not text or (author_id and str(member.get("mid")) == author_id):
+            continue
+        comments.append({"author": _clean(member.get("uname")), "text": text[:300],
+                         "likes": _int(reply.get("like")), "date": _comment_date(reply.get("ctime"))})
+    return sorted(comments, key=lambda c: c["likes"], reverse=True)[:MAX_COMMENTS]
+
+
 def enrich_source_items(
     items: list[Any],
     top_k: int = ENRICH_LIMIT,
     deadline: float | None = None,
+    *,
+    source: str = "juejin",
 ) -> list[Any]:
     """Attach top comments to the first ``top_k`` ranked SourceItems with comments.
 
@@ -303,7 +555,7 @@ def enrich_source_items(
 
     targets = [
         item for item in items
-        if getattr(item, "source", None) == "juejin"
+        if getattr(item, "source", None) == source
         and not (item.metadata or {}).get("top_comments")
         and (item.engagement or {}).get("comments")
     ][:top_k]
@@ -313,22 +565,19 @@ def enrich_source_items(
     if deadline is not None:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            _log("comment enrichment skipped: no time left")
+            log.source_log(source.capitalize(), "comment enrichment skipped: no time left", tty_only=False)
             return items
         wait_budget = min(wait_budget, remaining)
     executor = ThreadPoolExecutor(max_workers=len(targets))
-    futures = {
-        (
-            http.submit_with_context(
-                executor, _fetch_comments, item.item_id, (item.metadata or {}).get("author_id", ""), deadline,
-            )
-            if deadline is not None
-            else http.submit_with_context(
-                executor, _fetch_comments, item.item_id, (item.metadata or {}).get("author_id", ""),
-            )
-        ): item
-        for item in targets
-    }
+    futures = {}
+    for item in targets:
+        metadata = item.metadata or {}
+        fetch = _bilibili_comments if source == "bilibili" else _fetch_comments
+        key = metadata.get("aid") if source == "bilibili" else item.item_id
+        args = (key, metadata.get("author_id", ""))
+        if deadline is not None:
+            args += (deadline,)
+        futures[http.submit_with_context(executor, fetch, *args)] = item
     try:
         for future in as_completed(futures, timeout=wait_budget):
             item = futures[future]
@@ -338,10 +587,12 @@ def enrich_source_items(
                 excerpt_keys=("text", "excerpt"),
             )
     except FuturesTimeout:
-        _log("comment enrichment hit its time limit; keeping the comments that arrived")
+        log.source_log(source.capitalize(), "comment enrichment hit its time limit; keeping the comments that arrived", tty_only=False)
     finally:
-        # Never block report finalization on a straggling comment fetch.
         executor.shutdown(wait=False, cancel_futures=True)
     attached = sum(1 for item in targets if item.metadata.get("top_comments"))
-    _log(f"attached comments to {attached} of {len(targets)} top articles")
+    if source == "bilibili":
+        log.source_log("Bilibili", f"attached comments to {attached} of {len(targets)} videos", tty_only=False)
+    else:
+        _log(f"attached comments to {attached} of {len(targets)} top articles")
     return items

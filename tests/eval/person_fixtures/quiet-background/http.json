@@ -1,0 +1,78 @@
+{
+  "format": "person-fixture/v1",
+  "treg": {
+    "people_company": [
+      {
+        "profile_url": "https://www.linkedin.com/in/bastian-oyelaran-qf",
+        "name": "Bastian Oyelaran",
+        "headline": "Managing Editor at Quillfeather Press"
+      }
+    ],
+    "profiles": {
+      "bastian-oyelaran-qf": {
+        "publicIdentifier": "bastian-oyelaran-qf",
+        "linkedinUrl": "https://www.linkedin.com/in/bastian-oyelaran-qf",
+        "firstName": "Bastian",
+        "lastName": "Oyelaran",
+        "headline": "Managing Editor at Quillfeather Press",
+        "currentPosition": [
+          {
+            "position": "Managing Editor",
+            "companyName": "Quillfeather Press",
+            "startDate": {
+              "text": "Sep 2020"
+            },
+            "endDate": {
+              "text": "Present"
+            }
+          }
+        ],
+        "experience": [
+          {
+            "position": "Managing Editor",
+            "companyName": "Quillfeather Press",
+            "startDate": {
+              "text": "Sep 2020"
+            },
+            "endDate": {
+              "text": "Present"
+            }
+          }
+        ],
+        "education": [],
+        "websites": []
+      }
+    },
+    "posts": {
+      "bastian-oyelaran-qf": []
+    }
+  },
+  "brave": {
+    "\"Bastian Oyelaran\" talk OR interview OR podcast OR keynote": [
+      {
+        "title": "Small presses and translation: a talk by Bastian Oyelaran",
+        "url": "https://talks.example.org/small-presses-translation",
+        "description": "Bastian Oyelaran of Quillfeather Press on publishing translated fiction. Hand-written fixture content.",
+        "page_age": "2025-03-14T00:00:00Z"
+      },
+      {
+        "title": "Bastian Oyelaran, dentist, on smile makeovers",
+        "url": "https://news.example.net/smile-row-dentist",
+        "description": "Dr. Bastian Oyelaran of Smile Row Clinic explains cosmetic dentistry. Hand-written fixture content.",
+        "page_age": "2025-05-02T00:00:00Z"
+      }
+    ],
+    "\"Bastian Oyelaran\" appointed OR joins OR named OR career": [
+      {
+        "title": "Bastian Oyelaran - phone, address, relatives",
+        "url": "https://www.spokeo.com/Bastian-Oyelaran",
+        "description": "Bastian Oyelaran, Quillfeather Press. Phone, address and relatives. Hand-written fixture content.",
+        "page_age": "2025-01-01T00:00:00Z"
+      }
+    ]
+  },
+  "pages": {
+    "https://talks.example.org/small-presses-translation": "<html><head><title>Small presses and translation</title><meta property=\"article:published_time\" content=\"2025-03-14T10:00:00Z\"></head><body><article><h1>Small presses and translation</h1><p>Bastian Oyelaran, managing editor at Quillfeather Press, spoke about building a list of translated fiction on a small budget. Hand-written fixture content.</p></article></body></html>",
+    "https://news.example.net/smile-row-dentist": "<html><head><title>Smile makeovers</title></head><body><article><p>Dr. Bastian Oyelaran of Smile Row Clinic explains cosmetic dentistry. Hand-written fixture content.</p></article></body></html>"
+  }
+}

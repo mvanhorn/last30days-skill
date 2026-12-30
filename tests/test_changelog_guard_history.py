@@ -50,6 +50,9 @@ def history(tmp_path, workflow_bash):
     def commit(changes, *parents):
         git("read-tree", parents[0] if parents else "--empty")
         for path, content in changes.items():
+            if content is None:
+                git("update-index", "--force-remove", "--", path)
+                continue
             blob = git("hash-object", "-w", "--stdin", input=content)
             git("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}")
         tree = git("write-tree")
@@ -60,12 +63,12 @@ def history(tmp_path, workflow_bash):
         )
 
     old = commit({
-        "pyproject.toml": 'version = "1.0.0"\n',
+        "pyproject.toml": '[project]\nversion = "1.0.0"\n',
         "CHANGELOG.md": "# Release 1.0.0\n",
         "skills/last30days/scripts/engine.py": "old\n",
     })
     release_changes = {
-        "pyproject.toml": 'version = "2.0.0"\n',
+        "pyproject.toml": '[project]\nversion = "2.0.0"\n',
         "CHANGELOG.md": "# Release 2.0.0\n",
         "changelog.d/base-only.fixed.md": "An unrelated base change.\n",
     }
@@ -73,6 +76,8 @@ def history(tmp_path, workflow_bash):
     parser = tmp_path / ".github/scripts/read_manifest_version.py"
     parser.parent.mkdir(parents=True)
     shutil.copyfile(ROOT / ".github/scripts/read_manifest_version.py", parser)
+    for name in ("check_fragments.py", "prepare_release.py"):
+        shutil.copyfile(ROOT / ".github/scripts" / name, parser.parent / name)
     workflow = yaml.safe_load((ROOT / ".github/workflows/changelog-guard.yml").read_text())
     step = next(step for step in workflow["jobs"]["guard"]["steps"] if "run" in step)
     script = step["run"].replace("${{ github.repository }}", "example/repository")
@@ -116,7 +121,7 @@ def test_base_release_is_not_attributed_to_feature(history, shape, base_ref):
 @pytest.mark.parametrize("labels", ["", "skip-changelog"])
 def test_contributor_version_bump_is_rejected(history, labels):
     _, release, _, commit, run = history
-    head = commit({"pyproject.toml": 'version = "3.0.0"\n'}, release)
+    head = commit({"pyproject.toml": '[project]\nversion = "3.0.0"\n'}, release)
     result = run(head, labels=labels)
     assert result.returncode != 0
     assert "Non-release PRs must not bump lockstep version strings." in result.stdout
@@ -139,6 +144,21 @@ def test_contributor_changelog_edit_is_rejected(history):
     assert "Do not edit CHANGELOG.md in feature PRs." in result.stdout
 
 
+@pytest.mark.parametrize("changes", [
+    {"changelog.d/base-only.fixed.md": None},
+    {"changelog.d/123.fix.md": "Typo"},
+    {"changelog.d/nested/123.fixed.md": "Nested"},
+    {"changelog.d/.hidden.fixed.md": "Hidden"},
+    {"changelog.d/123.fix.md": "Typo", "changelog.d/123.fixed.md": "Valid"},
+])
+def test_fragment_must_survive_and_be_releasable(history, changes):
+    _, release, _, commit, run = history
+    head = commit({"skills/last30days/scripts/engine.py": "feature\n", **changes}, release)
+    result = run(head)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "changelog.d" in result.stdout + result.stderr
+
+
 @pytest.mark.parametrize(
     ("labels", "author"), [("skip-changelog", "contributor"), ("", "dependabot[bot]")]
 )
@@ -152,9 +172,26 @@ def test_fragment_exemptions_still_allow_engine_changes(history, labels, author)
 def test_release_label_still_allows_version_and_changelog_changes(history):
     _, release, _, commit, run = history
     head = commit({
-        "pyproject.toml": 'version = "3.0.0"\n',
+        "pyproject.toml": '[project]\nversion = "3.0.0"\n',
         "CHANGELOG.md": "# Release 3.0.0\n",
     }, release)
     result = run(head, labels="release")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "version/CHANGELOG edits allowed." in result.stdout
+
+
+@pytest.mark.parametrize("version", ['"3.0.0"', "'3.0.0'"])
+def test_guard_rejects_commented_project_bump(history, version):
+    _, release, _, commit, run = history
+    head = commit({"pyproject.toml": f'[project]\nversion = {version} # package\n'}, release)
+    result = run(head)
+    assert result.returncode == 1
+    assert "Non-release PRs must not bump lockstep version strings." in result.stdout
+
+
+def test_guard_rejects_missing_project_version(history):
+    _, release, _, commit, run = history
+    head = commit({"pyproject.toml": '[project]\nname = "test"\n[tool.example]\nversion = "2.0.0"\n'}, release)
+    result = run(head)
+    assert result.returncode != 0
+    assert "project" in result.stderr

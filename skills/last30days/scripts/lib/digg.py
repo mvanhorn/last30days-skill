@@ -64,81 +64,53 @@ CLI_BIN = "digg-pp-cli"
 # alone. Newer CLIs search every topic when no section is named.
 SECTIONS = "ai,tech"
 
-# Outcome note for a search answered by digg-pp-cli 2026.10.x. Kept under
-# the 140-character outcome note limit in render.
 UPGRADE_NOTE = (
     f"this {CLI_BIN} searches only Digg's AI and tech sections; "
     "upgrade it to search every Digg topic with engagement scores"
 )
 
-# Key set on a search answer that came from the ai,tech call.
 _LEGACY_ANSWER_KEY = "legacy_cli"
 
-# Per-depth knobs.
 DEPTH_CONFIG = {
     "quick": 8,
     "default": 20,
     "deep": 50,
 }
 
-# Stories asked for by each of a research search's two calls, the most
-# relevant and the highest-scored. Quick depth is absent: it keeps the one
-# DEPTH_CONFIG-sized call.
 RESEARCH_SEARCH_SIZES = {
     "default": 50,
     "deep": 100,
 }
 
-# Longest lookback a search asks Digg for, in days.
 SEARCH_WINDOW_DAYS = 30
 
-# Key set on a search answer whose highest-scored call failed, holding why.
 _SCORE_PASS_ERROR_KEY = "score_pass_error"
 
-# Room left for the failure reason in the outcome note, which render cuts at
-# 140 characters.
 _SCORE_PASS_REASON_MAX = 60
 
-# How many stories, highest Digg Score first, get their sources fetched, per
-# depth. Quick mode fetches none to keep latency low (stories already carry
-# a TLDR).
 ENRICH_CONFIG = {
     "quick": 0,
     "default": 8,
     "deep": 12,
 }
 
-# How many of those ``posts`` calls run at once.
 SOURCES_CONCURRENCY = 4
 
-# X posts pulled per enriched cluster. Matches the 5-comment cap used by
-# Reddit/HN/YouTube/TikTok/GitHub enrichment.
 POSTS_PER_CLUSTER = 5
 
-# Sources asked for per story. All of them can confirm another item; the
-# first POSTS_PER_CLUSTER quotable ones are shown under the story.
 SOURCES_PER_STORY = 40
 
-# Candidate.metadata key naming the Digg story an item is a source of.
 CONFIRMED_BY_KEY = "digg_story"
 
 # Item metadata key holding a story's UUID. Only stories from the all-topic
 # search carry it, so its presence is what tells them from older-CLI clusters.
 STORY_ID_KEY = "clusterId"
 
-# A story is prominent when its title names the run topic and it is at least
-# this big: Digg Score and number of sources.
 PROMINENT_MIN_SCORE = 40
 PROMINENT_MIN_SOURCES = 5
 
-# A topic subject of up to this many words is treated as a name, which a
-# story must carry in full; a longer one is a description.
 SUBJECT_NAME_MAX_WORDS = 2
 
-# Words dropped from the front of a topic to reach its subject. The first set
-# goes wherever it leads; the second only once a word before it was dropped,
-# so "what happened to Twitter" loses three words while "Will Smith" and
-# "New York" lose none.
 _TOPIC_LEAD_WORDS = frozenset({
     "what", "what's", "whats", "who", "who's", "whos", "why", "when", "where",
     "how", "which", "the", "a", "an", "latest", "recent",
@@ -149,7 +121,6 @@ _TOPIC_FOLLOW_WORDS = frozenset({
     "to", "of", "in", "on", "for", "with", "about", "at", "from", "by", "up",
     "happened", "happening", "going", "new", "news",
 })
-# Words dropped from the end of a topic ("OpenAI news").
 _TOPIC_TAIL_WORDS = frozenset({
     "news", "latest", "update", "updates", "today", "lately", "recently", "now",
 })
@@ -161,35 +132,21 @@ _TOPIC_WORD_EDGE = "?!.,:;\"'()"
 # inside this budget.
 SEARCH_TIMEOUT = 30
 
-# The highest-scored call adds to a search that already has its most
-# relevant stories, so it gets less time before the run moves on without it.
 SCORE_SEARCH_TIMEOUT = 15
-# Seconds before the run's deadline by which the highest-scored call must be
-# over, leaving time to hand back the stories the first call found.
 SCORE_SEARCH_MARGIN = 5
-# How long a score call that overran gets to exit, once after the request to
-# stop and once more after the kill. Twice this must fit inside the margin,
-# or stopping a stuck call would itself run past the run's deadline.
 SCORE_SEARCH_CLEANUP_GRACE = 1.0
 POSTS_TIMEOUT = 10
 HELP_TIMEOUT = 10
 
-# Longest the story-sources fetch may take in total when the run itself has
-# no deadline.
 SOURCES_TOTAL_SECONDS = 40
 
 # Query length the all-topic search accepts, in characters.
 QUERY_MIN_CHARS = 3
 QUERY_MAX_CHARS = 120
 
-# Whether the installed CLI searches every topic. None until first checked;
-# the answer holds for the rest of the process.
 _all_topic_search: Optional[bool] = None
 _all_topic_search_lock = threading.Lock()
 
-# Strict allowlist for upstream Digg cluster IDs (short slugs and UUIDs).
-# Must start with an alphanumeric character so IDs can never be option-shaped
-# or inject path segments / query strings into https://digg.com/ai/{id}.
 _CLUSTER_ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
 _KNOWN_SEARCH_FLAGS = frozenset({"--topic", "--since", "--agent", "--limit", "--sort"})
 _UNKNOWN_FLAG_RE = re.compile(r"unknown flag:\s*(--[a-z0-9-]+)", re.IGNORECASE)
@@ -199,8 +156,6 @@ _URL_USERINFO_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]{0,15}://)[^\s/?#]+@")
 def _scrub_url_userinfo(text: str) -> str:
     return _URL_USERINFO_RE.sub(r"\1", text) if text else text
 
-# Keep only OS, cache/config-dir, locale, TLS, and proxy settings.
-# Never inherit unrelated provider secrets or runtime-injection vars like NODE_OPTIONS.
 _CHILD_ENV_ALLOWLIST = frozenset({
     "PATH", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA",
     "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
@@ -275,7 +230,7 @@ def _parse_first_post_age(age: Optional[str], today: Optional[datetime] = None) 
         delta = timedelta(days=amount)
     elif unit == "w":
         delta = timedelta(weeks=amount)
-    else:  # unit == "m"
+    else:
         delta = timedelta(days=amount * 30)
 
     point = base - delta
@@ -340,8 +295,6 @@ def _fit_query(query: str) -> str:
     if len(query) > QUERY_MAX_CHARS:
         cut = query[: QUERY_MAX_CHARS + 1]
         query = (cut.rsplit(" ", 1)[0] if " " in cut else cut)[:QUERY_MAX_CHARS].rstrip()
-    # After the cut, so a short word left in front of one long token
-    # ("AI <long URL>" cut to "AI") is still made long enough.
     while len(query) < QUERY_MIN_CHARS:
         query = f"{query} {query}"
     return query
@@ -678,9 +631,6 @@ def _add_top_scored(
         return
     timeout: float = SCORE_SEARCH_TIMEOUT
     if deadline is not None:
-        # This call ends early enough for the stories already in hand to be
-        # returned before the run's deadline. A call that ran up to the
-        # deadline would have the whole search abandoned as timed out.
         deadline = deadline - SCORE_SEARCH_MARGIN
         timeout = min(timeout, deadline - time.monotonic())
         if timeout <= 0:
@@ -821,8 +771,6 @@ def _parse_story(
         cluster_id = raw_cluster_id
     url = str(story.get("url") or "").strip()
     if not _is_safe_http_url(url):
-        # The URL is rendered into a link in the report, so a non-web
-        # scheme from upstream is dropped the same way an unsafe xUrl is.
         _log(f"dropped story with unsafe url scheme: {url!r}")
         return None
     date_str = _published_date(story.get("publishedAt"))
@@ -914,7 +862,6 @@ def parse_digg_response(
         first_post_age = cluster.get("firstPostAge")
         date_str = _parse_first_post_age(first_post_age)
         if date_str is None and first_post_age:
-            # firstPostAge present but outside 30d -> drop; last30days contract.
             continue
 
         rank_boost = min(0.2, _rank_score(rank) / 250.0)
@@ -1005,10 +952,6 @@ def _parse_post(raw_post: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if not x_url:
         return None
     if not _is_safe_http_url(x_url):
-        # Security-class drop: an upstream-supplied URL with a dangerous
-        # scheme. Force tty_only=False so the rejection is visible in
-        # non-interactive runs (Claude Code), which is the actual attack
-        # surface — the default tty_only=True would suppress it there.
         log.source_log(
             "Digg",
             f"dropped post with unsafe xUrl scheme: {x_url!r}",
@@ -1064,38 +1007,6 @@ def fetch_top_posts(
     return out
 
 
-def enrich_with_top_posts(
-    items: List[Dict[str, Any]],
-    top_k: int = 3,
-    posts_per: int = POSTS_PER_CLUSTER,
-) -> List[Dict[str, Any]]:
-    """Attach top X posts to the first ``top_k`` clusters by Digg rank order.
-
-    Mutates and returns the same list. Items that already have posts, or
-    whose ``postCount`` is 0, are skipped.
-    """
-    if top_k <= 0 or posts_per <= 0:
-        return items
-    enriched = 0
-    for item in items:
-        if enriched >= top_k:
-            break
-        if item.get("posts"):
-            continue
-        engagement = item.get("engagement") or {}
-        if not engagement.get("postCount"):
-            continue
-        cluster_url_id = item.get("id")
-        if not cluster_url_id:
-            continue
-        posts = fetch_top_posts(str(cluster_url_id), posts_per=posts_per)
-        item["posts"] = posts
-        enriched += 1
-    if enriched:
-        _log(f"enriched {enriched} clusters with X posts")
-    return items
-
-
 def enrich_source_items(
     items: list,
     top_k: int = 3,
@@ -1127,8 +1038,6 @@ def enrich_source_items(
             continue
         metadata = getattr(item, "metadata", None) or {}
         if metadata.get(STORY_ID_KEY):
-            # A story from the all-topic search: fetch_story_sources owns its
-            # sources, under that fetch's own per-run budget.
             continue
         if metadata.get("posts"):
             continue
@@ -1298,9 +1207,6 @@ def fetch_story_sources(
             return None
         return {"posts": posts, "source_urls": source_urls}
 
-    # Leaving the block waits for the workers. That wait is bounded: a call
-    # under way ends at its timeout, the deadline or the cancel signal, and
-    # a call not yet started checks all three first.
     with ThreadPoolExecutor(
         max_workers=min(SOURCES_CONCURRENCY, len(chosen)),
         thread_name_prefix="digg-sources",
@@ -1417,7 +1323,6 @@ def tag_confirmed_candidates(
             if item.source == "digg":
                 continue
             key = match_key(item.url)
-            # Each list is ordered highest Digg Score first.
             story = next(iter(stories.get(key) or []), None) if key else None
             if story and (best is None or _story_order(story) < _story_order(best)):
                 best = story

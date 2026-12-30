@@ -273,6 +273,32 @@ class TestIngestion:
         assert envelope.counters["handle-mismatch"] == 2
         assert all(item["author_handle"] == "" for item in envelope.topic_items)
 
+    @pytest.mark.parametrize("prefix", ["i", "i/web"])
+    def test_handleless_status_url_keeps_row_author(self, tmp_path, prefix):
+        """X's /i/status/<id> and "Show more" /i/web/status/<id> links name no
+        author, so they neither confirm nor contradict the row's handle."""
+        row = _row(0, "alice")
+        row["url"] = f"https://x.com/{prefix}/status/{row['id']}"
+        envelope = _read(_write(tmp_path, _envelope([_call("topic", posts=[row])])))
+        assert envelope.counters["handle-mismatch"] == 0
+        item = envelope.topic_items[0]
+        assert item["author_handle"] == "alice"
+        assert item["url"] == f"https://x.com/alice/status/{row['id']}"
+
+    def test_handleless_status_url_with_wrong_id_is_handle_mismatch(self, tmp_path):
+        row = _row(0, "alice")
+        row["url"] = "https://x.com/i/web/status/1234567890"
+        envelope = _read(_write(tmp_path, _envelope([_call("topic", posts=[row])])))
+        assert envelope.counters["handle-mismatch"] == 1
+        assert envelope.topic_items[0]["author_handle"] == ""
+
+    def test_handleless_status_url_with_partial_id_is_handle_mismatch(self, tmp_path):
+        row = _row(0, "alice")
+        row["url"] = f"https://x.com/i/web/status/{row['id']}abc"
+        envelope = _read(_write(tmp_path, _envelope([_call("topic", posts=[row])])))
+        assert envelope.counters["handle-mismatch"] == 1
+        assert envelope.topic_items[0]["author_handle"] == ""
+
     def test_future_snowflake_is_dropped(self, tmp_path):
         future = (date.today() + timedelta(days=40)).isoformat()
         row = _row(0, "alice", created_at=None)
@@ -444,9 +470,7 @@ class TestRendering:
         assert "onerror" in md, "the text itself is preserved as evidence"
         assert "](javascript:" not in md
         assert "<!-- META:" not in md
-        html = html_render._promote_meta_marker(
-            html_render._wrap_engine_footer(html_render._markdown_to_html(md))
-        )
+        html = html_render._promote_meta_marker(html_render._markdown_to_html(md))
         assert "<img" not in html
         assert 'href="javascript:' not in html
         assert "&lt;img src=x onerror=alert(1)&gt;" in html

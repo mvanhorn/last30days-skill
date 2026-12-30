@@ -256,6 +256,7 @@ class TestConfigPolicyNoUnexpectedCookieReads:
             (["setup", "--reddit-session", "--allow-browser-cookies"], "off"),
             (["setup", "--no-reddit-session", "--allow-browser-cookies"], "off"),
             (["setup", "--store-key", "XAI_API_KEY", "--allow-browser-cookies"], "off"),
+            (["setup", "--treg-disclosure", "accepted", "--allow-browser-cookies"], "off"),
             (["setup", "--install-hooks", "--allow-browser-cookies"], "off"),
             # Positive controls: legitimate live flows still allow reads.
             (["some topic"], "read"),
@@ -618,7 +619,7 @@ class TestConfigPolicyNoUnexpectedCookieReads:
         monkeypatch.delenv("LAST30DAYS_SKIP_KEYCHAIN", raising=False)
         monkeypatch.setenv("LAST30DAYS_ALLOW_ENGINE_PLAN", "1")
         if "--verify-freshness" in argv:
-            assert cli._write_last_run("OpenClaw", _sample_report("OpenClaw"))
+            assert cli._write_last_run("OpenClaw", _sample_report("OpenClaw"), research_options={"mock": True})
 
         with mock.patch.object(
             env, "_load_keychain", side_effect=AssertionError("Keychain must not be queried"),
@@ -747,6 +748,7 @@ class TestConfigPolicyNoUnexpectedCookieReads:
             (["setup", "--openclaw", "--reddit-session"], True),
             (["setup", "--github-start"], False),
             (["setup", "--store-key", "XAI_API_KEY", "--openclaw"], False),
+            (["setup", "--treg-disclosure", "declined", "--openclaw"], False),
             (["setup", "--install-hooks", "--openclaw"], False),
         ],
     )
@@ -896,6 +898,7 @@ class TestComparisonFanoutConfigIsolation:
                 "--polymarket-keywords", "nvidia",
                 "--dedicated-subreddits", "r/nvidia",
                 "--jobs-board", "https://jobs.example.test/nvidia",
+                "--meta-ads-page", "123456789012345",
                 "--company", "Nvidia",
             ])
 
@@ -906,6 +909,7 @@ class TestComparisonFanoutConfigIsolation:
         assert id(outer_config) not in seen_ids.values()
 
         # All 6 entity reports survived without RuntimeError during iteration.
+        assert seen_configs["$NVDA stock"]["_meta_ads_page"] == "123456789012345"
         entity_reports = render_mock.call_args.args[2]
         assert [label for label, _ in entity_reports] == ["$NVDA stock", *peers]
 
@@ -959,6 +963,19 @@ class TestReadOnlyPreflightAndDiagnoseGuard:
         assert f"{flag} cannot be combined with the 'setup' command" in err
         assert not env_path.exists()
         stdin_read.assert_not_called()
+
+    @pytest.mark.parametrize("flag", ["--preflight", "--diagnose"])
+    def test_treg_disclosure_rejected_before_writing_env(self, tmp_path: Path, flag: str):
+        env_path = tmp_path / ".env"
+        with mock.patch.object(cli.env, "CONFIG_FILE", env_path), \
+             mock.patch.object(cli.env, "get_config", side_effect=AssertionError("must not load config")), \
+             mock.patch("lib.setup_wizard.write_api_key", side_effect=AssertionError("must not write")):
+            rc, out, err = _run_cli(["setup", "--treg-disclosure", "accepted", flag])
+
+        assert rc == 2
+        assert out == ""
+        assert f"{flag} cannot be combined with the 'setup' command" in err
+        assert not env_path.exists()
 
     @pytest.mark.parametrize("flag", ["--preflight", "--diagnose"])
     @pytest.mark.parametrize(
@@ -1127,7 +1144,7 @@ class TestCachedFreshnessPublishAndSynthesisContract:
         self, tmp_path: Path, monkeypatch,
     ):
         monkeypatch.setattr(cli.env, "CONFIG_DIR", tmp_path)
-        assert cli._write_last_run("OpenClaw", _sample_report("OpenClaw"))
+        assert cli._write_last_run("OpenClaw", _sample_report("OpenClaw"), research_options={"mock": True})
         synthesis_path = tmp_path / "synthesis.md"
         synthesis_path.write_text(
             "# Verified Briefing\n\nCustom synthesis paragraph for freshness HTML export.\n",
@@ -1156,14 +1173,14 @@ class TestCachedFreshnessPublishAndSynthesisContract:
         assert "<html" in published_docs[0].lower()
         assert "Custom synthesis paragraph for freshness HTML export." in published_docs[0]
         assert "Published HTML to https://verified.ht-ml.app" in err
-        payload = json.loads((tmp_path / "last-report.json").read_text(encoding="utf-8"))
+        payload = json.loads((tmp_path / "mock-last-report.json").read_text(encoding="utf-8"))
         assert payload["reports"][0]["report"]["freshness_verdicts"][0]["verdict"] == "unsupported"
 
     def test_cached_freshness_warns_and_ignores_synthesis_file_when_emit_not_html(
         self, tmp_path: Path, monkeypatch,
     ):
         monkeypatch.setattr(cli.env, "CONFIG_DIR", tmp_path)
-        assert cli._write_last_run("OpenClaw", _sample_report("OpenClaw"))
+        assert cli._write_last_run("OpenClaw", _sample_report("OpenClaw"), research_options={"mock": True})
         synthesis_path = tmp_path / "synthesis.md"
         synthesis_path.write_text("# Ignored synthesis", encoding="utf-8")
 
@@ -1183,8 +1200,8 @@ class TestCachedFreshnessPublishAndSynthesisContract:
         self, tmp_path: Path, monkeypatch,
     ):
         monkeypatch.setattr(cli.env, "CONFIG_DIR", tmp_path)
-        assert cli._write_last_run("OpenClaw", _sample_report("OpenClaw"))
-        cache_path = tmp_path / "last-report.json"
+        assert cli._write_last_run("OpenClaw", _sample_report("OpenClaw"), research_options={"mock": True})
+        cache_path = tmp_path / "mock-last-report.json"
         before = cache_path.read_bytes()
 
         with mock.patch.object(cli.env, "get_config", return_value={}):

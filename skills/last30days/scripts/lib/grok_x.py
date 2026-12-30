@@ -53,11 +53,6 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from . import auth_safety, grok_audit, health, http, log, subproc, usage
 from .dates import x_date_filters
 from .relevance import token_overlap_relevance as _compute_relevance
-# One copy of the snowflake, handle-grammar, and generated-sequence helpers
-# lives in x_api; grok_x keeps its private names for its callers and
-# tests. Model-reported handles are interpolated into post URLs and into the
-# NEXT child prompt, so anything outside the X handle charset is rejected
-# rather than passed through (entity_extract applies the same rule).
 from .x_api import (  # noqa: F401 - re-exported under the same names
     _HANDLE_RE,
     _SNOWFLAKE_EPOCH_MS,
@@ -75,20 +70,10 @@ def _log(msg: str) -> None:
 # by fanning out across queries rather than by raising a single call's limit.
 _MAX_LIMIT_PER_CALL = 10
 
-# Upper bound on calls per topic search. Each call is an LLM subprocess of
-# roughly 15-45s, so depth must not translate into unbounded wall time.
 _MAX_FANOUT_CALLS = 4
 
-# Wall-clock ceiling for ALL grok Phase 2 lanes combined. Without it, three
-# lanes over three handles is up to 14 sequential LLM subprocess calls bounded
-# only by per-call timeouts -- tens of minutes of foreground time for a source
-# that now runs by default. Lanes stop issuing queries once this passes and
-# return whatever they have.
 LANE_BUDGET_SECONDS = 150.0
 
-# Below this, a call cannot plausibly complete (measured calls run 15-45s), so
-# the budget is spent rather than overrun. Skipping is strictly better than
-# starting a call guaranteed to be killed mid-flight.
 _MIN_USEFUL_CALL_SECONDS = 15
 
 
@@ -101,10 +86,6 @@ def _is_proper_name(topic: str) -> bool:
     words = topic.split()
     if len(words) < 2:
         return False
-    # Title-cased: each word starts uppercase, rest lowercase
-    # Place names like "Rome Italy" are title-cased but are NOT proper names
-    # for phrase-quoting purposes. Heuristic: if ALL words are common place/
-    # disambiguation words OR all-caps acronyms, don't phrase-quote.
     place_words = {
         "italy", "rome", "paris", "london", "berlin", "tokyo", "new", "york",
         "los", "angeles", "san", "francisco", "city", "country", "state",
@@ -113,7 +94,6 @@ def _is_proper_name(topic: str) -> bool:
     lower_words = [w.lower() for w in words]
     if all(w in place_words or w.isupper() for w in lower_words):
         return False
-    # Check for title case pattern (First Last, First Middle Last)
     return all(
         w[0].isupper() and (len(w) == 1 or w[1:].islower())
         for w in words
@@ -121,7 +101,14 @@ def _is_proper_name(topic: str) -> bool:
     )
 
 
-def _fanout_queries(topic: str, from_date: str, to_date: str, calls: int) -> List[str]:
+def _fanout_queries(
+    topic: str,
+    from_date: str,
+    to_date: str,
+    calls: int,
+    *,
+    min_likes: Optional[int] = None,
+) -> List[str]:
     """Distinct query formulations for one topic, widest signal first.
 
     Each returns at most 10 posts, and the formulations surface different
@@ -132,18 +119,25 @@ def _fanout_queries(topic: str, from_date: str, to_date: str, calls: int) -> Lis
     (person/product). "Rome Italy" → no phrase-quote (place/disambiguation).
     "Peter Steinberger" → phrase-quote in one variant (proper name).
     """
+    from . import bird_x
+
+    terms = bird_x._topic_query_terms(topic)
+    if not terms:
+        return []
+    safe_topic = " ".join(terms)
+    has_floor = min_likes is not None and not isinstance(min_likes, bool) and int(min_likes) > 0
+    likes_filter = f" min_faves:{int(min_likes)}" if has_floor else ""
     window = x_date_filters(from_date, to_date)
-    # First variant: unquoted AND (multi-word topics naturally AND their terms)
-    variants = [
-        f"{topic} {window}",
-        f"{topic} {window} min_faves:5",
-    ]
-    # Third variant: phrase-quote only for proper names, else filter:links
-    if " " in topic and _is_proper_name(topic):
-        variants.append(f'"{topic}" {window}')
+    variants = [f"{safe_topic} {window}{likes_filter}"]
+    if has_floor:
+        variants.append(f"{safe_topic} {window} min_faves:{int(min_likes) * 2}")
     else:
-        variants.append(f"{topic} {window} filter:links")
-    variants.append(f"{topic} {window} -filter:replies")
+        variants.append(f"{safe_topic} {window} min_faves:5")
+    if " " in safe_topic and not any(t.startswith('"') for t in terms) and _is_proper_name(safe_topic):
+        variants.append(f'"{safe_topic}" {window}{likes_filter}')
+    else:
+        variants.append(f"{safe_topic} {window} filter:links{likes_filter}")
+    variants.append(f"{safe_topic} {window} -filter:replies{likes_filter}")
     return variants[:calls]
 
 DEPTH_CONFIG = {
@@ -152,9 +146,6 @@ DEPTH_CONFIG = {
     "deep": 60,
 }
 
-# Wall-clock ceiling for one `grok` invocation. A run that blocks on an
-# unexpected interactive prompt would otherwise hang indefinitely, and a
-# non-daemon worker can outlive a wall-clock budget.
 _TIMEOUT_SECONDS = {"quick": 120, "default": 240, "deep": 360}
 
 _AUTH_STORE = Path.home() / ".grok" / "auth.json"
@@ -164,15 +155,11 @@ _AUTH_STORE = Path.home() / ".grok" / "auth.json"
 # shape is the vendor's to change. Mirrors xurl_x's marker scan.
 _TOKEN_STORE_MARKERS = ("refresh_token", "access_token", "auth_mode", '"key"')
 
-AUTH_OK = "ok"            # token store present with non-expired credentials
-AUTH_EXPIRED = "expired"  # credentials present but access_token expires_at is past
-AUTH_MISSING = "missing"  # no token store, or no credentials stored in it
-AUTH_ERROR = "error"      # token store exists but could not be read
+AUTH_OK = "ok"
+AUTH_EXPIRED = "expired"
+AUTH_MISSING = "missing"
+AUTH_ERROR = "error"
 
-# Markers that indicate the Grok session was revoked mid-run (refresh failed).
-# When these appear in grok CLI stderr/stdout, the run should fall back once
-# and not retry grok in that run. Distinct from "never signed in" since a prior
-# run may have succeeded with the same auth.json.
 _AUTH_REVOKED_MARKERS = (
     "not signed in",
     "not logged in",
@@ -371,14 +358,11 @@ def _stage_child_home(workdir: str) -> str:
     return home
 
 
-# Errors that mean grok never ran a search, as opposed to a clean empty window.
 _INVOCATION_FAILURE_MARKERS = (
     "grok CLI", "not found", "timed out", "exited", "cancelled", "budget exhausted",
     "tool-boundary audit", "native grok binary",
 )
 
-# Validation rejection reasons worth a second LLM call (fabricated ids,
-# generated sequence, or invalid date window), as opposed to a clean empty window.
 _RETRYABLE_REJECTIONS = (
     "failed provenance validation",
     "near-uniform sequence",
@@ -414,8 +398,6 @@ def _validate_items(
         lo = datetime.strptime(from_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
         hi = datetime.strptime(to_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
     except (TypeError, ValueError):
-        # Fail closed. Skipping the window check would silently disable the
-        # module's central provenance guarantee for the whole response.
         return [], "unparsable date window"
 
     kept: List[Dict[str, Any]] = []
@@ -439,8 +421,6 @@ def _validate_items(
         return [], "post ids form a near-uniform sequence (generated, not retrieved)"
     return kept, ""
 
-
-# --- prose parsing ---------------------------------------------------------
 
 _FIELD_ALIASES = {
     "id": "post_id",
@@ -531,7 +511,9 @@ def _fields_from_json_obj(obj: Any) -> Optional[Dict[str, Any]]:
         )
     match = _STATUS_URL_RE.search(url)
     if match:
-        handle = handle or match.group(1)
+        # An /i/status/ URL supplies only the post ID.
+        if not handle and match.group(1).lower() != "i":
+            handle = match.group(1)
         post_id = post_id or match.group(2)
     post_id_s = str(post_id or "").strip()
     if not post_id_s.isdigit():
@@ -673,8 +655,6 @@ def _fields_from_blocks(text: str) -> List[Dict[str, Any]]:
             key = _FIELD_ALIASES.get(match.group(1).strip().lower())
             if key and key not in fields:
                 value = match.group(2).strip()
-                # Field values arrive with varying markdown decoration
-                # (`- **id:** 123`), so strip emphasis and code marks.
                 value = value.strip("*").strip().strip("`").strip()
                 fields[key] = value
         if fields.get("post_id"):
@@ -804,8 +784,6 @@ def parse_x_response(
     )
     return items
 
-
-# --- invocation ------------------------------------------------------------
 
 _ALLOWED_TOOLS = frozenset({
     "x_keyword_search",
@@ -1133,9 +1111,6 @@ def _invoke(prompt: str, timeout: int) -> Dict[str, Any]:
             if remaining <= 0:
                 return {"error": f"grok CLI timed out after {timeout}s"}
             usage.begin("grok")
-            # subproc.run_with_timeout decodes UTF-8 (errors="replace") and
-            # registers the child in subproc's cleanup set so engine SIGTERM
-            # terminates the grok CLI even under direct-child signaling.
             result = subproc.run_with_timeout(
                 _research_argv(binary, prompt, agent_file),
                 timeout=remaining,
@@ -1241,6 +1216,8 @@ def search_x(
     depth: str = "default",
     deadline: Optional[float] = None,
     cancel: Optional[Any] = None,
+    *,
+    min_likes: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Search X for a topic, fanning out to reach the depth's target count.
 
@@ -1266,14 +1243,31 @@ def search_x(
     'auth_revoked': True is set so the pipeline can fall back without retrying
     grok and can surface the correct fix to the user.
     """
+    from . import bird_x
+
+    dropped = bird_x.dropped_topic_operators(topic)
+    operator_warning = bird_x._dropped_operators_warning(dropped)
+    if operator_warning:
+        _log(f"Warning: {operator_warning}")
+
+    def _with_warning(payload: Dict[str, Any]) -> Dict[str, Any]:
+        if not operator_warning or payload.get("warning"):
+            return payload
+        return {**payload, "warning": operator_warning}
+
     target = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["default"])
     calls = max(1, min(_MAX_FANOUT_CALLS, -(-target // _MAX_LIMIT_PER_CALL)))
+    queries = _fanout_queries(topic, from_date, to_date, calls, min_likes=min_likes)
+    if not queries:
+        return _with_warning(
+            {"error": "grok: no searchable keywords fit the topic query", "items": []}
+        )
     collected: List[Dict[str, Any]] = []
     seen: set = set()
     last_error = ""
     invocation_failed = False
     auth_revoked = False
-    for mode_query in _fanout_queries(topic, from_date, to_date, calls):
+    for mode_query in queries:
         if deadline is not None and time.monotonic() >= deadline:
             if not last_error:
                 last_error = "X lane budget exhausted"
@@ -1315,14 +1309,14 @@ def search_x(
             result["error"] = "X research cancelled or timed out"
         if auth_revoked:
             result["auth_revoked"] = True
-        return result
+        return _with_warning(result)
     if auth_revoked:
-        return {"items": [], "error": last_error, "auth_revoked": True}
+        return _with_warning({"items": [], "error": last_error, "auth_revoked": True})
     if (cancel is not None and cancel.is_set()) or (deadline is not None and time.monotonic() >= deadline):
-        return {"items": [], "error": "X research cancelled or timed out"}
+        return _with_warning({"items": [], "error": "X research cancelled or timed out"})
     if invocation_failed:
-        return {"items": [], "error": last_error}
-    return {"items": []}
+        return _with_warning({"items": [], "error": last_error})
+    return _with_warning({"items": []})
 
 
 def search_handles(
@@ -1357,7 +1351,6 @@ def search_handles(
         clean = _clean_handle(handle)
         if not clean:
             continue
-        # AND topic only when explicitly requested (extracted handles)
         if and_topic and topic:
             query = f"from:{clean} {topic} {x_date_filters(from_date, to_date)}"
         else:

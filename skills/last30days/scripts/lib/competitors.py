@@ -21,50 +21,36 @@ from . import company_resolve, dates, env, grounding, log, relevance
 from .company_names import name_key
 from .resolve import _has_backend
 
-# Peer cap vs total vs-entity cap (main + peers).
 COMPETITORS_MIN = 1
 COMPETITORS_MAX = 6
 COMPETITORS_DEFAULT = 2
 COMPARISON_ENTITY_MAX = COMPETITORS_MAX + 1
-# Discovery SERP fan-out is small (3 queries today) but still needs a ceiling
-# so a future query expansion cannot open one worker per query unbounded.
 MAX_DISCOVERY_WORKERS = 3
 
-# A "brand-shaped" token starts with uppercase OR is camelCase with an
-# uppercase letter later. Catches "Anthropic", "OpenAI", "xAI", "iPhone",
-# "eBay", "Hugging", "Face".
 _BRAND_TOKEN = (
     r"(?:[A-Z][A-Za-z0-9&.\-]*"
     r"|[a-z][A-Za-z0-9&.\-]*[A-Z][A-Za-z0-9&.\-]*)"
 )
 
-# A capitalized phrase of 1-4 brand tokens separated by whitespace.
 _CAPITALIZED_PHRASE = re.compile(
     rf"\b{_BRAND_TOKEN}(?:\s+{_BRAND_TOKEN}){{0,3}}\b"
 )
 
-# Title-case fillers common in listicle SERPs. Kept flat — extraction
-# rejects a candidate whose entire tokens are stopwords, not candidates
-# that merely contain one.
 _STOPWORD_TOKENS: frozenset[str] = frozenset(
     token.lower()
     for token in (
-        # Listicle fillers
         "Top", "Best", "Worst", "Popular", "Leading", "Similar",
         "Alternatives", "Alternative", "Competitor", "Competitors",
         "vs", "Vs", "Versus", "Review", "Reviews", "Comparison",
         "Guide", "List", "Lists", "Full", "Complete", "Free", "Paid",
         "Tools", "Tool", "Options", "Rivals", "Rival", "Similar",
         "Pick", "Picks", "Ranking", "Ranked", "Recommended",
-        # Grammar / time
         "The", "A", "An", "Of", "In", "For", "To", "With", "On", "At",
         "By", "From", "Is", "Are", "And", "Or", "But", "Than", "As",
         "This", "That", "These", "Those", "Our", "Your", "Their",
         "January", "February", "March", "April", "May", "June", "July",
         "August", "September", "October", "November", "December",
-        # Years likely to appear as standalone tokens
         *(str(year) for year in range(2018, 2031)),
-        # Miscellaneous SERP noise
         "AI", "Apps", "App", "Software", "Platform", "Service", "Startups",
         "Companies", "Company", "Products", "Product", "Brands", "Brand",
     )
@@ -134,15 +120,10 @@ def _candidate_ok(candidate: str, topic_tokens: set[str]) -> bool:
     tokens = _brand_tokens(candidate)
     if not tokens:
         return False
-    # Reject candidates made entirely of stopwords (e.g., "Top Alternatives").
     if all(tok in _STOPWORD_TOKENS for tok in tokens):
         return False
-    # Reject candidates that overlap with the topic (e.g., topic="OpenAI"
-    # should not return "OpenAI Alternatives" or "OpenAI", and punctuated
-    # brands like "AT&T", "Node.js", or "Coca-Cola" must not match themselves).
     if _identity_token_set(tokens) & topic_tokens:
         return False
-    # Reject too-short one-letter tokens like "I" or single digits.
     if len(tokens) == 1 and len(tokens[0]) < 2:
         return False
     return True
@@ -171,7 +152,6 @@ _PEER_DESCRIPTION = re.compile(
 
 def _comparison_snippet_peers(snippet: str, participants: set[str]) -> list[str]:
     """Read additional choices in an excerpt whose title already identifies the comparison."""
-    # A sentence boundary ends a name, while the period in "U.S. Bank" does not.
     snippet = re.sub(r"(?<!\b[A-Z])\.(?=\s)|[\r\n]+", "|", snippet)
     names = []
     for intro in _PEER_INTRO.finditer(snippet):
@@ -185,15 +165,12 @@ def _comparison_snippet_peers(snippet: str, participants: set[str]) -> list[str]
             if not separator:
                 break
             pos = separator.end()
-        # "Try A or B." offers choices. "Try A for exports" can describe a feature.
         if intro["explicit"] or _PEER_LIST_END.match(snippet, end):
             names.extend(choices)
     names.extend(
         match.group() for match in _CAPITALIZED_PHRASE.finditer(snippet)
         if _PEER_DESCRIPTION.match(snippet, match.end())
     )
-    # Compare quoted choices to a known participant. A separate comparison of
-    # file formats or features in the same excerpt cannot nominate a product.
     for clause in re.split(r"[|;!?]", snippet):
         comparison = re.sub(r"\s+compared\s+(?:with|to)\s+", " vs ", clause, flags=re.IGNORECASE)
         intro = re.search(r"\b(?:between|compare|compares|compared|comparing)\s+", comparison, re.IGNORECASE)
@@ -208,7 +185,7 @@ def _comparison_snippet_peers(snippet: str, participants: set[str]) -> list[str]
 
 def _search_result_phrases(
     item: dict, topic_tokens: set[str], participants: set[str], *,
-    title_names: list[str] | None = None,
+    title_names: list[str] | None, related: bool,
 ) -> list[str]:
     """Mine each search field independently, preserving the only usable brand spelling."""
     title = item.get("title")
@@ -216,17 +193,19 @@ def _search_result_phrases(
     title = title if isinstance(title, str) else ""
     snippet = snippet if isinstance(snippet, str) else ""
     if participants:
-        # "Alternatives for UI design" names a use case. Peers may follow a colon.
         title = _ALTERNATIVE_USE_CASE.sub(r"\1", title)
-        # Keep the row label. A blank corner cell starts a column-header row.
         snippet = _TABLE_FEATURE_CELLS.sub(r"\1", snippet)
+    if related and title_names is None:
+        # Only the first valid comparison supplies names. A subtitle may say "Support VS Code".
+        for clause in _TITLE_BREAK.split(title):
+            if _comparison_title_names(clause):
+                title = title.replace(clause, _VERSUS.sub(" vs ", clause.strip()), 1)
+                break
     if title_names is None:
         snippet_phrases = _CAPITALIZED_PHRASE.findall(snippet)
     else:
         snippet_phrases = _comparison_snippet_peers(snippet, participants)
 
-    # "Gamma vs Canva | Gamma.app" on gamma.app credits the publisher.
-    # Keep a domain-only brand or a domain explicitly named by another site.
     headline, separator, credit = title.rpartition("|")
     credit = credit.strip().lower().removeprefix("www.")
     if separator and "." in credit and credit == company_resolve._site_host(item.get("url")):
@@ -238,7 +217,6 @@ def _search_result_phrases(
             _normalize_candidate(phrase).lower() == brand_label for phrase in phrases
         )
         if publisher_is_topic or brand_is_named:
-            # The same domain can also appear in the headline or the snippet.
             spellings = {credit, f"www.{credit}"}
             return [phrase for phrase in phrases if spellings.isdisjoint(_brand_tokens(phrase))]
 
@@ -260,8 +238,6 @@ def _comparison_title_names(title: str) -> list[str]:
         sides = _VERSUS.split(clause.strip())
         if len(sides) < 2:
             continue
-        # A trailing edition year often qualifies the article. Keep a comparison
-        # between separately dated editions on the ordinary keyword path.
         if any(_BARE_YEAR.search(side) for side in sides[:-1]):
             continue
         sides[-1] = _BARE_YEAR.sub("", sides[-1])
@@ -294,7 +270,6 @@ def _expand_headline_shorthand(item: dict) -> dict:
     short = [i for i, key in enumerate(keys) if key and full_key.startswith(key + " ")]
     if len(short) != 1 or full_key in keys:
         return item
-    # Only qualify this occurrence. Another article may compare the company itself.
     side = short[0]
     pivot = len(clause) - len(clause.lstrip()) + separators[0].end() if side else 0
     start = len(heading) + 1 + clause.index(names[side], pivot)
@@ -339,8 +314,6 @@ def _peer_renames(
     if not targets:
         return {}
 
-    # Both ends must already be plausible research labels. The announcement
-    # itself must not introduce a target such as "Meet New Product".
     known = {name.lower(): name for name in (topic, *company_names)}
     for item in items:
         title = item.get("title")
@@ -402,8 +375,8 @@ def _connected_comparisons(comparisons: dict[int, list[str]], topic_identity: st
 
 def _corroborated_titles(
     items: list[dict], hosts: list[str], topic: str, topic_tokens: set[str], aliases: dict[str, str],
-) -> dict[int, list[str]]:
-    """Confirm a comparison with another host's comparison or a field naming the pair."""
+) -> tuple[dict[int, list[str]], set[int], set[int]]:
+    """Return corroborated peers, topic-linked comparisons and unrelated comparisons."""
     comparisons: dict[int, list[str]] = {}
     fields: list[tuple[str, set[str]]] = []
     publishers: dict[str, set[str]] = defaultdict(set)
@@ -433,12 +406,12 @@ def _corroborated_titles(
         topic_words and topic_words[-1] in _CATEGORY_ENDINGS
         and " ".join(topic_words) not in publishers and " ".join(topic_words[:-1]) not in publishers
     )
-    # A single direct comparison can identify the subject before a second site confirms it.
     related = _connected_comparisons(comparisons, "".join(topic_words))
-    confirmed = {}
+    confirmed: dict[int, list[str]] = {}
+    unrelated_indices: set[int] = set()
     for index, names in comparisons.items():
         if related and index not in related:
-            confirmed[index] = []
+            unrelated_indices.add(index)
             continue
         if not hosts[index]:
             continue
@@ -456,7 +429,7 @@ def _corroborated_titles(
         ]
         if peers:
             confirmed[index] = peers
-    return confirmed
+    return confirmed, related, unrelated_indices
 
 
 def _extract_peer_entities(
@@ -469,7 +442,7 @@ def _extract_peer_entities(
     topic = _peer_spelling(topic, aliases)
     topic_tokens = _topic_tokens(topic)
     hosts = [company_resolve._site_host(item.get("url")) for item in items]
-    comparisons = _corroborated_titles(items, hosts, topic, topic_tokens, aliases)
+    comparisons, related, unrelated_indices = _corroborated_titles(items, hosts, topic, topic_tokens, aliases)
     participants = {name_key(name) for names in comparisons.values() for name in names}
     if participants:
         participants.add(name_key(topic))
@@ -479,18 +452,16 @@ def _extract_peer_entities(
     counts: Counter[str] = Counter()
     canonical: dict[str, str] = {}
     for index, item in enumerate(items):
+        if index in unrelated_indices:
+            continue
         names = comparisons.get(index)
-        if names == []:
-            continue  # This comparison belongs to a different topic.
         excerpt = item.get("snippet")
         if names and isinstance(excerpt, str):
-            # A bare name can corroborate another site's nomination. It cannot
-            # nominate a product on its own, even when two sites repeat it.
             standalone = excerpt.strip(" \t\r\n.!?")
             if _CAPITALIZED_PHRASE.fullmatch(standalone):
                 mentions[_peer_spelling(standalone, aliases).lower()].add(hosts[index])
         names_in_title = set(names or ())
-        phrases = _search_result_phrases(item, topic_tokens, participants, title_names=names)
+        phrases = _search_result_phrases(item, topic_tokens, participants, title_names=names, related=index in related)
         for raw in phrases:
             candidate = _peer_spelling(_normalize_candidate(raw), aliases)
             in_title = raw in names_in_title
@@ -504,8 +475,6 @@ def _extract_peer_entities(
             if comparisons and hosts[index]:
                 mentions[key].add(hosts[index])
 
-    # A second result from the same host cannot vouch for an incidental phrase.
-    # With sparse results, preserve the original frequency and first-seen order.
     if compared:
         eligible = (key for key in counts if key in compared or (
             len(mentions[key]) > 1 and key not in relevance.STOPWORDS
@@ -685,7 +654,6 @@ def discover_competitors(
             try:
                 items, artifact = future.result()
                 if historical_window and artifact.get("label") == "keyless":
-                    # A configured provider may fall back to HTML without either date bound.
                     items = [item for item in items if grounding._in_date_range(
                         grounding._normalize_date(item.get("date")), historical_window,
                     )]
@@ -693,8 +661,6 @@ def discover_competitors(
             except Exception as exc:
                 _log(f"Search failed for {label}: {exc}")
 
-    # First-seen breaks frequency ties. Keep declared query order and each
-    # provider's result order, regardless of when the workers finish.
     collected = [item for label in queries for item in results_by_query.get(label, [])]
     if historical_window:
         collected = [

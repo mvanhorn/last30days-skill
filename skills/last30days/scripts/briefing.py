@@ -56,7 +56,6 @@ def generate_daily(since: str = None) -> dict:
             "message": "All topics are paused. Enable a topic to generate briefings.",
         }
 
-    # Default: findings since yesterday
     if not since:
         since = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
 
@@ -68,14 +67,13 @@ def generate_daily(since: str = None) -> dict:
         last_run = topic.get("last_run")
         last_status = topic.get("last_status", "unknown")
 
-        # Calculate staleness
         stale = False
         hours_ago = None
         if last_run:
             try:
                 run_dt = _parse_sqlite_utc_timestamp(last_run)
                 hours_ago = (datetime.now(timezone.utc) - run_dt).total_seconds() / 3600
-                stale = hours_ago > 36  # Stale if > 36 hours
+                stale = hours_ago > 36
             except (ValueError, TypeError):
                 stale = True
 
@@ -89,7 +87,6 @@ def generate_daily(since: str = None) -> dict:
             "hours_ago": round(hours_ago, 1) if hours_ago else None,
         }
 
-        # Extract top finding by engagement
         if findings:
             top = max(findings, key=lambda f: f.get("engagement_score") or 0)
             topic_data["top_finding"] = {
@@ -103,7 +100,6 @@ def generate_daily(since: str = None) -> dict:
         briefing_topics.append(topic_data)
         total_new += len(findings)
 
-    # Cost info
     daily_cost = store.get_daily_cost()
     raw_budget = store.get_setting("daily_budget", "5.00")
     try:
@@ -113,7 +109,6 @@ def generate_daily(since: str = None) -> dict:
         budget = None
         budget_error = str(exc)
 
-    # Find the single top finding across all topics (for TL;DR)
     all_findings = []
     for t in briefing_topics:
         for f in t["findings"]:
@@ -151,7 +146,6 @@ def generate_daily(since: str = None) -> dict:
         ],
     }
 
-    # Save briefing data
     _save_briefing(result)
 
     return result
@@ -174,16 +168,13 @@ def generate_weekly() -> dict:
         if not topic["enabled"]:
             continue
 
-        # This week's findings
         this_week = store.get_new_findings(topic["id"], week_ago)
 
-        # Last week's findings (for comparison)
         last_week = store.get_new_findings(topic["id"], two_weeks_ago, before=week_ago)
 
         this_engagement = sum(f.get("engagement_score") or 0 for f in this_week)
         last_engagement = sum(f.get("engagement_score") or 0 for f in last_week)
 
-        # Trend calculation
         if last_engagement > 0:
             engagement_change = ((this_engagement - last_engagement) / last_engagement) * 100
         else:
@@ -196,10 +187,6 @@ def generate_weekly() -> dict:
             "this_week_engagement": this_engagement,
             "last_week_engagement": last_engagement,
             "engagement_change_pct": round(engagement_change, 1),
-            # get_new_findings returns first_seen DESC, so sort by engagement
-            # before slicing — otherwise the digest headlines the most recent
-            # items, not the highest-engagement ones (the daily path keys on
-            # engagement too).
             "top_findings": sorted(
                 this_week,
                 key=lambda f: f.get("engagement_score") or 0,
@@ -312,18 +299,14 @@ def _save_briefing(data: dict, suffix: str = ""):
 
 
 def main():
-    # Briefings run on a schedule: any engine run started from here is a
-    # scheduled run, which keeps the logged-in Reddit session off.
     os.environ.setdefault("LAST30DAYS_SCHEDULED_RUN", "1")
     parser = argparse.ArgumentParser(description="Generate last30days briefings")
     sub = parser.add_subparsers(dest="command")
 
-    # generate
     g = sub.add_parser("generate", help="Generate a briefing")
     g.add_argument("--weekly", action="store_true", help="Weekly digest")
     g.add_argument("--since", help="Findings since date (YYYY-MM-DD)")
 
-    # show
     s = sub.add_parser("show", help="Show a saved briefing")
     s.add_argument("--date", help="Date (YYYY-MM-DD, default: today)")
 

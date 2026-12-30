@@ -184,6 +184,39 @@ def sample_report():
 # === Tests for findings_from_report() ===
 
 
+@pytest.mark.parametrize("returning", [False, True])
+@pytest.mark.parametrize("ranked", [False, True])
+def test_fx_release_identity_preserves_shared_citations(temp_db, sample_report, monkeypatch, ranked, returning):
+    monkeypatch.setattr(store, "_SUPPORTS_RETURNING", returning)
+    topic = store.add_topic("calendar")["id"]
+    url = "https://example.test/calendar"
+
+    def save(events):
+        items = [
+            schema.SourceItem(key, "fxmacrodata", key, key, url, metadata={"event_key": key})
+            for key in events
+        ]
+        sample_report.items_by_source = {"fxmacrodata": items}
+        sample_report.ranked_candidates = [
+            schema.Candidate(item.item_id, item.item_id, item.source, item.title, url, "", [], {},
+                             1, 100, 0, 1, 1, source_items=[item])
+            for item in items
+        ] if ranked else []
+        findings = store.findings_from_report(sample_report)
+        assert len(findings) == len(set(events))
+        assert all(f["source_url"] == url for f in findings)
+        run = store.record_run(topic)
+        return store.store_findings(run, topic, findings, count_by_topic=True)
+
+    assert save(["inflation", "employment", "employment"]) == {"new": 2, "updated": 0}
+    assert save(["inflation", "rates"]) == {"new": 1, "updated": 1}
+    delta = store.compute_topic_delta(topic)
+    assert {key: [row["source_title"] for row in entries] for key, entries in delta["findings"].items()} == {
+        "continued": ["inflation"], "new": ["rates"], "dropped": ["employment"],
+    }
+    assert [f["source_url"] for f in store.get_new_findings(topic)] == [url] * 3
+
+
 def test_findings_from_report_processes_all_sources(sample_report):
     """Test that findings_from_report extracts items from all sources in items_by_source."""
     findings = store.findings_from_report(sample_report)
@@ -1051,8 +1084,8 @@ def test_get_new_findings_filters_by_date(temp_db, sample_report):
 # === Tests for the discovery topic queue (migration 3, U6) ===
 
 
-def test_init_db_reaches_migration_5_with_discovery_topics_table(temp_db):
-    """A fresh database lands on migration 5 with the queue table present."""
+def test_init_db_reaches_migration_6_with_discovery_topics_table(temp_db):
+    """A fresh database lands on migration 6 with the queue table present."""
     conn = sqlite3.connect(str(temp_db))
     version = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
     table = conn.execute(
@@ -1063,7 +1096,7 @@ def test_init_db_reaches_migration_5_with_discovery_topics_table(temp_db):
     }
     conn.close()
 
-    assert version == 5
+    assert version == 6
     assert table is not None
     assert {
         "id", "name", "normalized_name", "entity_key", "domain",
@@ -1072,7 +1105,7 @@ def test_init_db_reaches_migration_5_with_discovery_topics_table(temp_db):
     } <= columns
 
 
-def test_migration_2_db_upgrades_to_5_without_data_loss(tmp_path, monkeypatch):
+def test_migration_2_db_upgrades_to_6_without_data_loss(tmp_path, monkeypatch):
     """A database built at migration 2 gains the queue table without losing rows."""
     db_path = tmp_path / "research.db"
     monkeypatch.setattr(store, "_db_override", db_path)
@@ -1086,12 +1119,15 @@ def test_migration_2_db_upgrades_to_5_without_data_loss(tmp_path, monkeypatch):
             "INSERT INTO research_runs (topic_id, run_date, source_mode) VALUES (?, datetime('now'), 'v3')",
             (topic["id"],),
         ).lastrowid
-    store.store_findings(run_id, topic["id"], [{
-        "source": "reddit",
-        "source_url": "https://reddit.com/preexisting",
-        "source_title": "Preexisting",
-        "content": "Content",
-    }])
+        finding_id = conn.execute(
+            """INSERT INTO findings (run_id, topic_id, source, source_url, source_title, content)
+               VALUES (?, ?, 'reddit', 'https://reddit.com/preexisting', 'Preexisting', 'Content')""",
+            (run_id, topic["id"]),
+        ).lastrowid
+        conn.execute(
+            """INSERT INTO finding_sightings (finding_id, run_id, topic_id, source, source_url)
+               SELECT id, run_id, topic_id, source, source_url FROM findings"""
+        )
 
     conn = sqlite3.connect(str(db_path))
     assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 2
@@ -1104,12 +1140,18 @@ def test_migration_2_db_upgrades_to_5_without_data_loss(tmp_path, monkeypatch):
     store.init_db()
 
     conn = sqlite3.connect(str(db_path))
-    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 5
+    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 6
     assert conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='discovery_topics'"
     ).fetchone() is not None
     assert conn.execute("SELECT COUNT(*) FROM topics").fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM findings").fetchone()[0] == 1
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert store.search_findings("Preexisting")[0]["source_url"] == "https://reddit.com/preexisting"
+    assert store.get_sightings_for_run(topic["id"], run_id)[0]["finding_id"] == finding_id
+    assert store.store_findings(store.record_run(topic["id"]), topic["id"], [{
+        "source": "reddit", "source_url": "https://reddit.com/preexisting",
+    }]) == {"new": 0, "updated": 1}
     conn.close()
 
 
@@ -1133,11 +1175,11 @@ def test_cost_migration_preserves_known_spend_and_marks_legacy_zero_unknown(tmp_
     store.init_db()
     store.init_db()
     assert store.get_daily_cost() == 1.25
-    assert store.get_daily_unknown_cost_runs() == 1
+    assert store.get_daily_usage()[1] == 1
     assert store.remove_topic("Legacy")
     assert store.get_latest_completed_runs(topic["id"]) == []
     assert store.get_daily_cost() == 1.25
-    assert store.get_daily_unknown_cost_runs() == 1
+    assert store.get_daily_usage()[1] == 1
 
 
 def test_record_discovery_surfacing_inserts_fresh_row(temp_db):

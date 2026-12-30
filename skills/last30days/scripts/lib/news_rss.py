@@ -44,8 +44,6 @@ _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _URL_USERINFO_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]{0,15}://)[^\s/?#]+@")
 _ALLOWED_SOURCES = frozenset({"google", "bing", "local"})
 
-# Keep only OS, cache/config-dir, locale, TLS, and proxy settings.
-# Never inherit unrelated provider secrets or runtime-injection vars like NODE_OPTIONS.
 _CHILD_ENV_ALLOWLIST = frozenset({
     "PATH", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA",
     "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
@@ -300,8 +298,6 @@ def search_news_rss(
         or ""
     ).strip()
 
-    # Request a modest buffer when filtering a historical window so client-side
-    # trimming after to_date still leaves enough in-window articles.
     fetch_limit = min(40, limit + 8)
     cmd = _build_search_args(
         topic.strip(),
@@ -429,7 +425,6 @@ def parse_news_rss_response(
         else:
             rel = 0.7
 
-        # An off-topic entry must not hide a relevant copy of the same link.
         seen_urls.add(url_key)
         rank_decay = max(0.0, 0.10 - idx * 0.005)
         cluster_bonus = min(0.10, max(0, cluster_count - 1) * 0.03)

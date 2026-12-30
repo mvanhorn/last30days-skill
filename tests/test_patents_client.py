@@ -10,8 +10,12 @@ built here from a recorded one.
 from __future__ import annotations
 
 import copy
+import io
 import json
 import re
+import urllib.error
+from datetime import date
+from email.message import Message
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -561,5 +565,80 @@ def test_without_a_test_transport_the_lane_sends_nothing_and_finds_nothing():
     assert run() == {"state": "none", "other_names": []}
 
 
-def test_source_name():
-    assert patents.SOURCE == "patents"
+def test_max_429_attempts_honours_one_retry_after_and_stops_on_second_429(monkeypatch):
+    def make_429() -> urllib.error.HTTPError:
+        headers = Message()
+        headers["Retry-After"] = "3"
+        return urllib.error.HTTPError(
+            "https://ppubs.uspto.gov/api/patents/highlight/test",
+            429,
+            "Too Many Requests",
+            headers,
+            io.BytesIO(b"rate limited"),
+        )
+
+    class _OkResponse:
+        status = 200
+        headers = Message()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self, _n=-1):
+            return b'{"ok": true}'
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(http.time, "sleep", lambda seconds: sleeps.append(seconds))
+
+    # First 429 honours Retry-After once and succeeds on the retry.
+    attempts = {"n": 0}
+
+    def open_once_then_ok(_req, _timeout):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise make_429()
+        return _OkResponse()
+
+    monkeypatch.setattr(http, "_open_request", open_once_then_ok)
+    assert http.get(
+        "https://ppubs.uspto.gov/api/patents/highlight/test",
+        **patents._Budget(30.0).bounds(),
+    ) == {"ok": True}
+    assert attempts["n"] == 2
+    assert sleeps == [3.0]
+
+    # Second 429 stops immediately without a second Retry-After sleep.
+    sleeps.clear()
+    attempts["n"] = 0
+
+    def open_always_429(_req, _timeout):
+        attempts["n"] += 1
+        raise make_429()
+
+    monkeypatch.setattr(http, "_open_request", open_always_429)
+    with pytest.raises(http.HTTPError) as exc_info:
+        http.get(
+            "https://ppubs.uspto.gov/api/patents/highlight/test",
+            **patents._Budget(30.0).bounds(),
+        )
+    assert exc_info.value.status_code == 429
+    assert attempts["n"] == patents.MAX_429_ATTEMPTS == 2
+    assert sleeps == [3.0]
+
+
+def test_baseline_on_leap_day_starts_on_february_28_prior_year(monkeypatch):
+    fake = FakeUSPTO().install(monkeypatch)
+
+    patents._baseline(
+        {"token": "REDACTED-TOKEN", "case_id": 1},
+        ["apple"],
+        date(2024, 2, 29),
+        lambda _name: None,
+        patents._Budget(30.0),
+    )
+
+    [baseline] = fake.of("baseline")
+    assert baseline["query"] == '("apple").aanm. AND @pd>="20230228"<="20240228"'

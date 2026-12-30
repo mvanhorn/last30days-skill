@@ -28,11 +28,8 @@ from .. import http, jobs, jobs_digest
 from . import detect, robots
 
 PROVIDER_SITEMAP = "sitemap"
-# Sitemap files asked for in all, across indexes, for one site.
 SITEMAP_FILE_LIMIT = 6
-# Role pages asked for their title when the URLs carry none.
 TITLE_PAGE_LIMIT = jobs_digest.DIGEST_MAX_ROLES
-# Role pages asked first; the rest only when one of these gave a title.
 TITLE_FIRST_WAVE = 8
 TIMEOUT_SECONDS = 8
 MAX_SITEMAP_BYTES = 10 * 1024 * 1024
@@ -40,7 +37,6 @@ MAX_SITEMAP_CHARS = 10 * 1024 * 1024
 MAX_PAGE_BYTES = detect.MAX_HTML_BYTES
 MAX_PAGE_CHARS = detect.MAX_HTML_CHARS
 _XML_UNSAFE_DECL = re.compile(r"<!(?:DOCTYPE|ENTITY)\b", re.I)
-# A role's own page: a jobs segment followed by the role's id or slug.
 _JOB_PATH = re.compile(
     r"/(?:jobs?|job-detail|positions?|vacanc(?:y|ies)|openings?|requisitions?)/([^?#]+?)/?$", re.I,
 )
@@ -49,7 +45,6 @@ _LOCALE = re.compile(r"^/[a-z]{2}(?:[-_][A-Za-z]{2})?/")
 _ID_PART = re.compile(r"^(?:[A-Za-z]{0,4}[-_]?\d[\w-]*|\d+)$")
 
 
-# A page title a challenge, block or error page gives in place of the role's.
 _BLOCK_TITLE = re.compile(
     r"just a moment|attention required|access denied|forbidden|captcha|are you (?:a )?(?:human|robot)"
     r"|security check|verify(?:ing)? you are|request (?:rejected|blocked)|unusual traffic"
@@ -70,8 +65,6 @@ def _public_url(url: str, host: str) -> bool:
     return detect.public_site_url(url, host, resolves=_resolves_public)
 
 
-# The bounded-TTL resolver, kept under this module's name so the check above
-# looks it up here at call time.
 _resolves_public = detect.resolves_public
 
 
@@ -204,8 +197,6 @@ def job_urls(hosts: list[str], *, deadline: float) -> tuple[str, list[tuple[str,
         jobs_host = bool(re.match(r"(?:jobs|careers?)\.", host)) or bool(_JOBS_WORD.search(host.split(".")[0] or ""))
         queue = [
             url for url in rules.sitemaps
-            # robots.txt is remote content too: its sitemaps pass the same
-            # check as the role URLs they list.
             if _public_url(url, host) and _is_jobs_sitemap_url(url, jobs_host)
         ]
         found: dict[str, tuple[str, str]] = {}
@@ -216,8 +207,6 @@ def job_urls(hosts: list[str], *, deadline: float) -> tuple[str, list[tuple[str,
             asked += 1
             text = _fetch(url, deadline)
             if not text:
-                # On a jobs host any sitemap file may hold roles
-                # (``sitemap-2.xml``); elsewhere only one that names jobs.
                 missed = missed or _is_jobs_sitemap_url(url, jobs_host)
                 continue
             xml_kind, entries = _parse_sitemap_xml(text)
@@ -225,7 +214,6 @@ def job_urls(hosts: list[str], *, deadline: float) -> tuple[str, list[tuple[str,
                 missed = missed or _is_jobs_sitemap_url(url, jobs_host)
                 continue
             if xml_kind == "sitemapindex":
-                # Screen malformed URLs before urlparse() and sort jobs sitemaps first.
                 children = sorted(
                     (loc for loc, _lastmod in entries if detect.is_safe_public_url(loc)),
                     key=lambda child: (
@@ -368,9 +356,6 @@ def _titles_from_pages(urls: list[str], company: str, deadline: float) -> list[t
             redirect_guard=_guard(url), max_bytes=MAX_PAGE_BYTES,
         ))
 
-    # The first wave tells whether the role pages can be read at all: a site
-    # that walls them answers every one of those with a block, and the rest
-    # are not asked.
     wave = TITLE_FIRST_WAVE
     titled: list[tuple[str, str]] = []
     with http.capture_failures():

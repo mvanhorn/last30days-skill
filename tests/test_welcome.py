@@ -37,6 +37,13 @@ class TestWelcome(unittest.TestCase):
         self.assertIn("ScrapeCreators", text)
         self.assertIn("10,000 free calls", text)
 
+    def test_render_welcome_offers_treg_without_free_wording(self):
+        text = setup_wizard.render_welcome()
+        self.assertIn("treg sign-in with GitHub", text)
+        self.assertIn("LinkedIn posts and people", text)
+        self.assertIn("billed to your treg team's balance", text)
+        self.assertLess(text.index("ScrapeCreators"), text.index("treg"))
+
     def test_welcome_command_prints_and_exits_zero(self):
         proc = subprocess.run(
             [sys.executable, str(ENGINE), "--welcome"],

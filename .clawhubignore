@@ -43,7 +43,7 @@ hooks/
 mcp/
 changelog.d/
 gemini-extension.json
-greptile.json
+.greptile/
 pyproject.toml
 uv.lock
 
@@ -58,6 +58,7 @@ variants/
 media/
 README.md
 README.*.md
+i18n/
 CHANGELOG.md
 AGENTS.md
 CLAUDE.md

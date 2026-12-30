@@ -301,6 +301,41 @@ def test_cli_preflight_keeps_diagnosed_sources_with_research_write_plan(monkeypa
     ]
 
 
+@pytest.mark.parametrize("args, writes_output", [
+    (["Acme"], True),
+    (["--discover", "Acme"], True),
+    (["--discover", "Acme", "--finalize"], True),
+    (["--discover", "Acme", "--nominate-only"], False),
+    (["--discover", "Acme", "--judgments", "judgments.json"], False),
+])
+def test_preflight_reports_output_destination_without_writing_it(monkeypatch, tmp_path, args, writes_output, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli.env, "get_config", lambda **kwargs: {})
+    monkeypatch.setattr(cli.pipeline, "diagnose", lambda *a, **kw: _diag_with_preflight())
+    target = tmp_path / "reports" / "brief.md"
+    argv = ["last30days.py", *args, "--preflight", "--output=reports/brief.md", "--save-dir="]
+    monkeypatch.setattr(sys, "argv", [*argv, "--emit=json"])
+    assert cli.main() == 0
+    writes = json.loads(capsys.readouterr().out)["local_writes"]
+    assert ({"kind": "output", "path": str(target)} in writes) is writes_output
+    monkeypatch.setattr(sys, "argv", argv)
+    assert cli.main() == 0
+    assert (str(target) in capsys.readouterr().out) is writes_output
+    assert not target.parent.exists()
+
+
+def test_preflight_omits_unsupported_hosted_output(monkeypatch, capsys):
+    monkeypatch.setenv("LAST30DAYS_API_BASE", "https://api.example.org")
+    monkeypatch.setenv("LAST30DAYS_API_KEY", "dummy-key")
+    monkeypatch.setattr(cli.env, "get_config", lambda **kwargs: {})
+    monkeypatch.setattr(cli.pipeline, "diagnose", lambda *a, **kw: _diag_with_preflight())
+    monkeypatch.setattr(sys, "argv", ["last30days.py", "Acme", "--preflight", "--emit=json", "--output=result.json"])
+    assert cli.main() == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["network"]["hosted_mode"]
+    assert all(write["kind"] != "output" for write in payload["local_writes"])
+
+
 def test_cli_preflight_reports_explicit_save_dir(monkeypatch, tmp_path):
     save_dir = tmp_path / "reports"
     with mock.patch.object(cli.env, "get_config", return_value={}), \
@@ -647,3 +682,20 @@ def test_preflight_without_templates_keeps_the_ready_shape():
     assert preflight["status"] == "ready"
     assert preflight["action_items"] == []
     assert "Unsubstituted config template" not in permission_preflight.render_text(preflight)
+
+
+def test_preflight_reports_action_needed_for_unsubstituted_placeholder_from_get_config(
+    monkeypatch, tmp_path,
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(env, "CONFIG_FILE", None)
+    monkeypatch.setenv("GEMINI_API_KEY", "${user_config.gemini_api_key}")
+
+    with mock.patch.object(env, "_load_keychain", return_value={}), \
+         mock.patch.object(env, "_load_pass", return_value={}):
+        config = env.get_config(policy=env.ConfigLoadPolicy(browser_cookies="plan_only"))
+
+    assert not config.get("GEMINI_API_KEY")
+    preflight = permission_preflight.build(config, _diag())
+    assert preflight["status"] == "action_needed"
+    assert any("GEMINI_API_KEY" in item for item in preflight["action_items"])

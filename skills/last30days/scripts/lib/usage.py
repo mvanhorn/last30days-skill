@@ -33,6 +33,7 @@ _PAID_HOSTS = {
     "api.x.ai": "xai",
     "generativelanguage.googleapis.com": "gemini",
     "api.scrapecreators.com": "scrapecreators",
+    "api.datafortok.com": "datafortok",
     "api.search.brave.com": "brave",
     "api.tavily.com": "tavily",
     "api.exa.ai": "exa",

@@ -20,6 +20,7 @@ SUPPORTED_HARNESSES: tuple[str, ...] = (
     "grok",
 )
 HOOK_MARKER = "capture_brief_hook.py"
+LAUNCHER_NAME = "run-python.sh"
 ANTIGRAVITY_HOOK_NAME = "last30days-brief-capture"
 GEMINI_HOOK_NAME = "last30days-brief-capture"
 GROK_HOOK_FILENAME = "last30days-brief-capture.json"
@@ -70,14 +71,22 @@ def detect_local_harnesses(*, home: Path | str | None = None) -> list[str]:
     return [name for name in SUPPORTED_HARNESSES if (base / _HOST_DIRS[name]).is_dir()]
 
 
-def _command_string(script: Path) -> str:
+def _command_string(script: Path, harness: str = "") -> str:
+    # Claude Code runs hook commands through a POSIX shell on every platform
+    # (Git Bash on Windows), so it can use the launcher that skips the Microsoft
+    # Store `python3` placeholder. Other hosts keep the plain command.
+    if harness == "claude":
+        launcher = script.parent / LAUNCHER_NAME
+        return f'sh "{launcher}" "{script}"'
     return f'python3 "{script}"'
 
 
 def _read_json_object(path: Path) -> dict[str, Any]:
-    if not path.is_file():
-        return {}
-    raw = path.read_text(encoding="utf-8").strip()
+    return _parse_json_object(path, path.read_bytes()) if path.is_file() else {}
+
+
+def _parse_json_object(path: Path, content: bytes) -> dict[str, Any]:
+    raw = content.decode("utf-8").strip()
     if not raw:
         return {}
     data = json.loads(raw)
@@ -87,11 +96,13 @@ def _read_json_object(path: Path) -> dict[str, Any]:
 
 
 def _write_json_atomic(path: Path, data: dict[str, Any]) -> None:
+    _write_bytes_atomic(path, (json.dumps(data, indent=2) + "\n").encode("utf-8"))
+
+
+def _write_bytes_atomic(path: Path, rendered: bytes) -> os.stat_result:
     path.parent.mkdir(parents=True, exist_ok=True)
-    rendered = json.dumps(data, indent=2) + "\n"
     staged = tempfile.NamedTemporaryFile(
-        mode="w",
-        encoding="utf-8",
+        mode="wb",
         dir=path.parent,
         prefix=f".{path.name}.",
         delete=False,
@@ -99,23 +110,52 @@ def _write_json_atomic(path: Path, data: dict[str, Any]) -> None:
     try:
         with staged:
             staged.write(rendered)
+        written = Path(staged.name).stat()
         os.replace(staged.name, path)
+        return written
     finally:
         Path(staged.name).unlink(missing_ok=True)
 
 
-def _handler_has_marker(handler: object) -> bool:
-    return isinstance(handler, dict) and HOOK_MARKER in str(handler.get("command") or "")
+def _custom_hook_path(path: Path) -> Path:
+    # Keep injected script paths outside the host's settings schema.
+    return path.parent.parent / ".config" / "last30days" / f"{path.parent.name}-brief-hook.json"
 
 
-def _group_has_marker(group: object) -> bool:
-    if _handler_has_marker(group):
+def _handler_has_marker(handler: object, path: Path) -> bool:
+    if not isinstance(handler, dict):
+        return False
+    if path.parent.name == ".gemini" and handler.get("name") == GEMINI_HOOK_NAME:
+        return True
+    command = handler.get("command")
+    if not isinstance(command, str) or not command:
+        return False
+    try:
+        custom = _read_json_object(_custom_hook_path(path)).get("script")
+    except (OSError, ValueError):
+        custom = None
+    if isinstance(custom, str) and Path(custom).is_absolute():
+        harness = path.parent.name.removeprefix(".")
+        if command == _command_string(Path(custom), harness):
+            return True
+    if not command.endswith(f'{HOOK_MARKER}"'):
+        return False
+    script = Path(command.rsplit('"', 2)[-2])
+    if script != hook_script_path() and not (
+        script.is_absolute() and script.parts[-3:] == ("last30days", "scripts", HOOK_MARKER)
+    ):
+        return False
+    return command in (_command_string(script), _command_string(script, "claude"))
+
+
+def _group_has_marker(group: object, path: Path) -> bool:
+    if _handler_has_marker(group, path):
         return True
     if not isinstance(group, dict):
         return False
     handlers = group.get("hooks")
     if isinstance(handlers, list):
-        return any(_handler_has_marker(handler) for handler in handlers)
+        return any(_handler_has_marker(handler, path) for handler in handlers)
     return False
 
 
@@ -126,9 +166,36 @@ def _install_grouped_event(
     new_handler: dict[str, Any],
     new_group: dict[str, Any] | None = None,
     extra_top: dict[str, Any] | None = None,
+    script: Path | None = None,
 ) -> str:
     """Install or update ONLY the matching handler while preserving sibling handlers and group settings."""
-    data = _read_json_object(path)
+    previous = path.read_bytes() if path.is_file() else None
+    data = _parse_json_object(path, previous or b"")
+
+    def save(status: str) -> str:
+        written = None
+        if status != "already-installed":
+            rendered = (json.dumps(data, indent=2) + "\n").encode("utf-8")
+            written = _write_bytes_atomic(path, rendered)
+        if script is None:
+            return status
+        marker = _custom_hook_path(path)
+        try:
+            if script != hook_script_path():
+                _write_json_atomic(marker, {"script": str(script)})
+            else:
+                marker.unlink(missing_ok=True)
+        except OSError:
+            # Restore only the exact file we staged, never a later host edit.
+            if (written is not None and path.is_file()
+                    and path.read_bytes() == rendered and os.path.samestat(path.stat(), written)):
+                if previous is None:
+                    path.unlink()
+                else:
+                    _write_bytes_atomic(path, previous)
+            raise
+        return status
+
     if extra_top:
         for key, value in extra_top.items():
             data.setdefault(key, value)
@@ -142,25 +209,22 @@ def _install_grouped_event(
         hooks[event] = groups
 
     for idx, existing in enumerate(groups):
-        if _handler_has_marker(existing):
+        if existing == new_handler or _handler_has_marker(existing, path):
             if existing == new_handler:
-                return "already-installed"
+                return save("already-installed")
             groups[idx] = new_handler
-            _write_json_atomic(path, data)
-            return "updated"
+            return save("updated")
         if isinstance(existing, dict) and isinstance(existing.get("hooks"), list):
             child_hooks = existing["hooks"]
             for h_idx, handler in enumerate(child_hooks):
-                if _handler_has_marker(handler):
+                if handler == new_handler or _handler_has_marker(handler, path):
                     if handler == new_handler:
-                        return "already-installed"
+                        return save("already-installed")
                     child_hooks[h_idx] = new_handler
-                    _write_json_atomic(path, data)
-                    return "updated"
+                    return save("updated")
 
     groups.append(new_group if new_group is not None else new_handler)
-    _write_json_atomic(path, data)
-    return "installed"
+    return save("installed")
 
 
 def _uninstall_grouped_event(path: Path, *, event: str) -> str:
@@ -178,12 +242,12 @@ def _uninstall_grouped_event(path: Path, *, event: str) -> str:
     changed = False
     kept_groups: list[Any] = []
     for entry in groups:
-        if _handler_has_marker(entry):
+        if _handler_has_marker(entry, path):
             changed = True
             continue
         if isinstance(entry, dict) and isinstance(entry.get("hooks"), list):
             orig_handlers = entry["hooks"]
-            kept_handlers = [h for h in orig_handlers if not _handler_has_marker(h)]
+            kept_handlers = [h for h in orig_handlers if not _handler_has_marker(h, path)]
             if len(kept_handlers) != len(orig_handlers):
                 changed = True
                 if kept_handlers:
@@ -202,13 +266,13 @@ def _uninstall_grouped_event(path: Path, *, event: str) -> str:
 
 def _install_one(harness: str, home: Path, script: Path) -> dict[str, Any]:
     path = _config_path(harness, home)
-    command = _command_string(script)
+    command = _command_string(script, harness)
     note = ""
 
     if harness in {"claude", "codex"}:
         handler = {"type": "command", "command": command, "timeout": 5}
         group = {"hooks": [handler]}
-        status = _install_grouped_event(path, event="Stop", new_handler=handler, new_group=group)
+        status = _install_grouped_event(path, event="Stop", new_handler=handler, new_group=group, script=script)
         if harness == "codex":
             note = "Run /hooks inside Codex CLI to trust the newly installed hook."
     elif harness == "gemini":
@@ -225,6 +289,7 @@ def _install_one(harness: str, home: Path, script: Path) -> dict[str, Any]:
         status = _install_grouped_event(
             path,
             event="afterAgentResponse",
+            script=script,
             new_handler=handler,
             new_group=None,
             extra_top={"version": 1},
@@ -351,7 +416,11 @@ def uninstall_hooks(
 
     base = _home_dir(home)
     targets = _resolve_targets(target, base)
-    results = {name: _uninstall_one(name, base) for name in targets}
+    results = {}
+    for name in targets:
+        results[name] = _uninstall_one(name, base)
+        if name in {"claude", "codex", "cursor"}:
+            _custom_hook_path(_config_path(name, base)).unlink(missing_ok=True)
     return {"ok": True, "results": results}
 
 
@@ -378,7 +447,7 @@ def _is_installed(harness: str, home: Path) -> bool:
         "cursor": "afterAgentResponse",
     }[harness]
     groups = hooks.get(event)
-    return isinstance(groups, list) and any(_group_has_marker(g) for g in groups)
+    return isinstance(groups, list) and any(_group_has_marker(g, path) for g in groups)
 
 
 def hook_status(*, home: Path | str | None = None) -> dict[str, dict[str, Any]]:
@@ -390,9 +459,8 @@ def hook_status(*, home: Path | str | None = None) -> dict[str, dict[str, Any]]:
         plugin_root_env
         and (Path(plugin_root_env).expanduser() / ".claude-plugin" / "hooks.json").is_file()
     )
-    repo_bundled = (
-        Path(__file__).resolve().parents[4] / ".claude-plugin" / "hooks.json"
-    ).is_file()
+    parents = Path(__file__).resolve().parents
+    repo_bundled = len(parents) > 4 and (parents[4] / ".claude-plugin" / "hooks.json").is_file()
 
     for harness in SUPPORTED_HARNESSES:
         path = _config_path(harness, home=base)

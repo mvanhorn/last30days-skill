@@ -8,17 +8,23 @@ vocabulary shared with the doctor command, KTD 7); only the trigger
 logic and the message framing live here.
 """
 
-from typing import List, Optional
+from contextlib import contextmanager
+from datetime import date
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import sys
+import time
+from typing import Iterator, List, Mapping, Optional
 
-from . import env, health, http, prescriptions, x_envelope
+from . import env, health, http, prescriptions, private_files, subproc, x_envelope
 
 
-# Sources whose absence can justify a post-run quality repair. X remains a
-# supported source, but it is optional: declining cookie access must not turn a
-# successful multi-source run into a setup prompt or a lower quality grade.
 CORE_SOURCES = ["hn", "polymarket", "x", "youtube", "reddit"]
 
-# Labels for display
 SOURCE_LABELS = {
     "hn": "Hacker News",
     "polymarket": "Polymarket",
@@ -35,7 +41,6 @@ def _is_x_active(config: dict, research_results: dict) -> bool:
     has_creds = _has_x_credentials(config)
     if not has_creds:
         return False
-    # If X errored this run, it's configured but broken
     if research_results.get("x_error"):
         return False
     return True
@@ -69,8 +74,6 @@ def _x_error_prescription(config: dict, research_results: dict) -> prescriptions
     """
     message = str(research_results.get("x_error") or research_results.get("x_degraded_error") or "")
     if message.startswith(x_envelope.DETAIL_NOT_PASSED):
-        # The model declared the X connector lane and passed no envelope:
-        # the fix is the connector, on any host.
         return prescriptions.for_x(config, "connector_missing")
     backend_error = message.removeprefix("Simplified-query retry failed: ")
     backend_error = backend_error.removeprefix("All X backends failed — ")
@@ -123,11 +126,6 @@ def _is_youtube_active(config: dict, research_results: dict, *, has_ytdlp: bool)
     return True
 
 
-# Below this transcript-fetch ratio, YouTube is considered "degraded" rather
-# than active. Picked at 50% so a single legitimate caption-disabled video in a
-# multi-video result does not trip the nudge, but a stale-yt-dlp run that fails
-# every transcript does. Tunable via DEGRADED_TRANSCRIPT_THRESHOLD env var if
-# operators need to adjust without code changes.
 DEFAULT_DEGRADED_TRANSCRIPT_THRESHOLD = 0.5
 
 
@@ -160,12 +158,7 @@ def _is_youtube_degraded(research_results: dict, threshold: float) -> bool:
         return False
     eligible = videos - captions_disabled
     if eligible <= 0:
-        # Every returned video had captions disabled - upstream content fact,
-        # not a yt-dlp problem. Don't flag.
         return False
-    # The engine only tries for a few transcripts per search (the depth's
-    # transcript target), so judge against that, not every surviving video:
-    # 4 transcripts from 15 videos with a target of 2 is a healthy run.
     target = int(research_results.get("youtube_transcript_target") or 0)
     expected = min(target, eligible) if target > 0 else eligible
     return (transcripts / expected) < threshold
@@ -226,7 +219,7 @@ def _instagram_bonus_outcome(config: dict, research_results: dict) -> str | None
         return None
     count = research_results.get("instagram_items_count")
     if count is None:
-        return None  # source not run this invocation
+        return None
     if int(count) == 0:
         if research_results.get("instagram_error"):
             return "errored"
@@ -266,14 +259,10 @@ def compute_quality_score(config: dict, research_results: dict) -> dict:
     core_degraded: List[str] = []
     bonus_errored: List[str] = []
 
-    # HN, Polymarket, and Reddit are always active
     core_active.append("hn")
     core_active.append("polymarket")
     core_active.append("reddit")
 
-    # X splits three ways. Active counts normally. Configured-but-errored is a
-    # real outage: it still docks the score and surfaces a repair, never an
-    # "optional omission". Only unconfigured/declined X leaves the denominator.
     optional_omitted: List[str] = []
     x_configured = _has_x_credentials(config) or (
         "x" in (research_results.get("active_sources") or [])
@@ -288,37 +277,22 @@ def compute_quality_score(config: dict, research_results: dict) -> dict:
     else:
         optional_omitted.append("x")
 
-    # YouTube
     has_ytdlp = _has_ytdlp()
     yt_active = _is_youtube_active(config, research_results, has_ytdlp=has_ytdlp)
     youtube_returned_data = _youtube_returned_data(research_results)
     if yt_active:
         core_active.append("youtube")
-        # Active means yt-dlp is installed and search did not error at the top
-        # level. But search-success + transcript-failure is the canonical
-        # stale-binary failure mode that the footer used to hide. Flag as
-        # degraded so the user gets an actionable nudge to update the binary.
         threshold = float(config.get("DEGRADED_TRANSCRIPT_THRESHOLD") or DEFAULT_DEGRADED_TRANSCRIPT_THRESHOLD)
         if _is_youtube_degraded(research_results, threshold):
             core_degraded.append("youtube")
     elif youtube_returned_data and not research_results.get("youtube_error"):
-        # YouTube produced data through a fallback/provider lane even though the
-        # local free yt-dlp lane is unavailable. Count the source as present,
-        # but surface it as degraded so users do not see the contradictory
-        # "Missing: YouTube" ending after a report with YouTube evidence.
-        # has_ytdlp is provably False here: yt_active is False and youtube_error
-        # is excluded by this guard, leaving unavailable yt-dlp as the cause.
         core_active.append("youtube")
         core_degraded.append("youtube")
     else:
         core_missing.append("youtube")
-        # Check if configured but errored (yt-dlp installed but failed this run)
         if has_ytdlp and research_results.get("youtube_error"):
             core_errored.append("youtube")
 
-    # Bonus sources (Instagram, etc.): SC-key holders expect content but the
-    # source can fail (HTTP 404) or return zero items without surfacing a
-    # clear signal in the brief. Track both outcomes separately.
     _ig_outcome = _instagram_bonus_outcome(config, research_results)
     if _ig_outcome == "errored":
         bonus_errored.append("instagram:failed")
@@ -342,6 +316,10 @@ def compute_quality_score(config: dict, research_results: dict) -> dict:
         has_ytdlp=has_ytdlp,
         core_total=scored_source_count,
         x_fix=x_fix,
+        suggest_threads=(
+            not has_sc and "threads" not in env.exclude_sources(config)
+            and env.is_threads_available(config)
+        ),
         suggest_youtube_comments=(
             not env.is_youtube_comments_available(
                 config, ytdlp_installed=has_ytdlp
@@ -373,6 +351,7 @@ def _build_nudge_text(
     core_total: int | None = None,
     x_fix: Optional[prescriptions.Prescription] = None,
     suggest_youtube_comments: bool = False,
+    suggest_threads: bool = False,
 ) -> str:
     """Build human-readable nudge text describing what was missed or degraded.
 
@@ -387,7 +366,6 @@ def _build_nudge_text(
     bonus_errored = bonus_errored or []
     research_results = research_results or {}
 
-    # Describe what was missed
     missed_parts: List[str] = []
     for src in core_missing:
         label = SOURCE_LABELS[src]
@@ -423,12 +401,8 @@ def _build_nudge_text(
             lines.append(f"Bonus source silent: {', '.join(silent_sources)}.")
     lines.append("")
 
-    # Free suggestions
     free_suggestions: List[str] = []
 
-    # A configured X that errored is the only X entry that can reach
-    # core_missing: unconfigured/declined X is an optional omission and never
-    # lands here. Surface the repair instead of hiding the outage.
     if "x" in core_missing and "x" in core_errored:
         if x_fix is None:
             x_fix = prescriptions.get("x", "cookies_expired")
@@ -442,8 +416,6 @@ def _build_nudge_text(
     if "youtube" in core_missing:
         if "youtube" in core_errored:
             yt_error = str(research_results.get("youtube_error") or "").strip()
-            # The engine's own stream timeout says nothing about the binary's
-            # age, so it must not prescribe an upgrade.
             if http.classify_failure(message=yt_error) == health.TIMEOUT:
                 free_suggestions.append(
                     f"YouTube timed out ({yt_error}) - this is a timeout, "
@@ -467,9 +439,6 @@ def _build_nudge_text(
         captions_disabled = int(research_results.get("youtube_captions_disabled_count") or 0)
         if not has_ytdlp and _youtube_returned_data(research_results):
             install = prescriptions.get("youtube", "ytdlp_missing")
-            # Tolerant lookup: alt_cli makes no arity promise, so an entry
-            # gaining/losing a platform alternate must degrade the wording,
-            # never crash the nudge path.
             scoop_install = install.alt_cli[0] if len(install.alt_cli) > 0 else install.fix_cli
             pip_install = install.alt_cli[1] if len(install.alt_cli) > 1 else scoop_install
             free_suggestions.append(
@@ -491,7 +460,6 @@ def _build_nudge_text(
                     "uploader, which is a separate cause and not fixable on your end)"
                 )
             update = prescriptions.get("youtube", "ytdlp_stale")
-            # Same tolerant lookup as the install branch above.
             scoop_update = update.alt_cli[0] if len(update.alt_cli) > 0 else update.fix_cli
             pip_update = update.alt_cli[1] if len(update.alt_cli) > 1 else scoop_update
             free_suggestions.append(
@@ -513,7 +481,8 @@ def _build_nudge_text(
             "the most distinctive noun in your query."
         )
 
-    # Mention bonus opt-in sources when SC key is present
+    if suggest_threads and "threads" not in (active_sources or []):
+        free_suggestions.append("Add threads to INCLUDE_SOURCES to enable Threads search.")
     if has_sc:
         bonus_hints = []
         if "threads" not in (active_sources or []):
@@ -534,7 +503,6 @@ def _build_nudge_text(
             lines.append(f"  - {s}")
         lines.append("")
 
-    # Bonus sources mention (non-blocking)
     if not has_sc:
         lines.append(
             "Bonus: TikTok and Instagram are available with a free "
@@ -544,3 +512,638 @@ def _build_nudge_text(
         lines.append("last30days has no affiliation with any API provider.")
 
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# One-time post-value GitHub star prompt (T3 Code / Orca pattern)
+# ---------------------------------------------------------------------------
+
+STAR_PROMPT_REPO = "mvanhorn/last30days-skill"
+STAR_PROMPT_URL = f"https://github.com/{STAR_PROMPT_REPO}"
+STAR_PROMPT_FILENAME = "star-prompt.json"
+STAR_PROMPT_LOCK_FILENAME = ".star-prompt.lock"
+STAR_PROMPT_SCHEMA_VERSION = 1
+STAR_PROMPT_MIN_RUNS = 5
+STAR_PROMPT_MIN_ACTIVE_SOURCES = 3
+STAR_PROMPT_MIN_ITEMS = 10
+STAR_PROMPT_MAX_STATE_BYTES = 4096
+STAR_PROMPT_LOCK_ATTEMPTS = 5
+STAR_PROMPT_LOCK_SLEEP_S = 0.05
+
+_GITHUB_LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+_HTTP_STATUS_RE = re.compile(r"^HTTP/[0-9.]+\s+(\d{3})\b")
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+class _StarPromptLockBusy(OSError):
+    """Raised when the star-prompt lock cannot be acquired within its bound."""
+
+
+def _star_prompt_state_path(config_dir: Path | None) -> Path | None:
+    if config_dir is None:
+        return None
+    return config_dir / STAR_PROMPT_FILENAME
+
+
+def _validate_dir_chain_before_create(target_dir: Path) -> Path:
+    """Validate existing ancestors before creating any directory or lock file."""
+    is_junction = getattr(os.path, "isjunction", None)
+    probe = target_dir if target_dir.is_absolute() else (Path.cwd() / target_dir)
+    # Check target_dir and every existing ancestor for symlinks/junctions.
+    existing_ancestor: Path | None = None
+    for candidate in (probe, *probe.parents):
+        if is_junction is not None and is_junction(candidate):
+            raise OSError(f"Refusing to traverse junction directory: {candidate}")
+        try:
+            st = os.lstat(candidate)
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(st.st_mode):
+            if os.name != "posix":
+                raise OSError(f"Refusing to traverse symlink directory: {candidate}")
+        elif not stat.S_ISDIR(st.st_mode):
+            raise OSError(f"Expected a directory ancestor: {candidate}")
+        if existing_ancestor is None:
+            existing_ancestor = candidate
+    if os.name == "posix" and existing_ancestor is not None:
+        private_files._resolve_trusted_parent_dir(existing_ancestor)
+    return probe
+
+
+@contextmanager
+def _star_prompt_lock(config_dir: Path) -> Iterator[None]:
+    """Bounded cross-process lock for star-prompt state updates."""
+    validated_dir = _validate_dir_chain_before_create(config_dir)
+    validated_dir.mkdir(parents=True, exist_ok=True)
+    if os.name == "posix":
+        trusted_parent = private_files._resolve_trusted_parent_dir(validated_dir)
+        lock_path = trusted_parent / STAR_PROMPT_LOCK_FILENAME
+    else:
+        lock_path = validated_dir / STAR_PROMPT_LOCK_FILENAME
+    private_files._reject_symlink_or_nonregular(lock_path)
+
+    flags = (
+        os.O_CREAT
+        | os.O_RDWR
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+    fd = os.open(lock_path, flags, 0o600)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(f"Expected a regular lock file: {lock_path}")
+        if os.name == "posix":
+            import fcntl
+
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)
+            acquired = False
+            for attempt in range(STAR_PROMPT_LOCK_ATTEMPTS):
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    acquired = True
+                    break
+                except BlockingIOError:
+                    if attempt + 1 < STAR_PROMPT_LOCK_ATTEMPTS:
+                        time.sleep(STAR_PROMPT_LOCK_SLEEP_S)
+            if not acquired:
+                raise _StarPromptLockBusy(f"Star prompt lock busy: {lock_path}")
+            try:
+                yield
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        else:
+            import msvcrt
+
+            acquired = False
+            for attempt in range(STAR_PROMPT_LOCK_ATTEMPTS):
+                try:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                    acquired = True
+                    break
+                except OSError:
+                    if attempt + 1 < STAR_PROMPT_LOCK_ATTEMPTS:
+                        time.sleep(STAR_PROMPT_LOCK_SLEEP_S)
+            if not acquired:
+                raise _StarPromptLockBusy(f"Star prompt lock busy: {lock_path}")
+            try:
+                yield
+            finally:
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    finally:
+        os.close(fd)
+
+
+def _validate_iso_date(value: object) -> bool:
+    if not isinstance(value, str) or not _ISO_DATE_RE.fullmatch(value):
+        return False
+    try:
+        date.fromisoformat(value)
+        return True
+    except ValueError:
+        return False
+
+
+def _read_star_prompt_state(path: Path) -> tuple[dict | None, bool]:
+    """Read and validate star-prompt state. Returns (state_or_none, ok).
+
+    Missing file returns (None, True). Symlinks, junctions, oversized files,
+    malformed JSON, or invalid schema return (None, False) so callers fail
+    closed rather than resetting damaged state into a fresh offer.
+    """
+    try:
+        _validate_dir_chain_before_create(path.parent)
+        private_files._reject_symlink_or_nonregular(path)
+    except OSError:
+        return None, False
+
+    if not path.exists():
+        return None, True
+
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        return None, True
+    except OSError:
+        return None, False
+
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > STAR_PROMPT_MAX_STATE_BYTES:
+            return None, False
+        raw_bytes = os.read(fd, STAR_PROMPT_MAX_STATE_BYTES + 1)
+    except OSError:
+        return None, False
+    finally:
+        os.close(fd)
+
+    if len(raw_bytes) > STAR_PROMPT_MAX_STATE_BYTES:
+        return None, False
+
+    try:
+        payload = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None, False
+
+    if not isinstance(payload, dict):
+        return None, False
+    version = payload.get("version")
+    if type(version) is not int or version != STAR_PROMPT_SCHEMA_VERSION:
+        return None, False
+    runs = payload.get("runs")
+    if type(runs) is not int or runs < 0:
+        return None, False
+    dismissed = payload.get("dismissed")
+    if type(dismissed) is not bool:
+        return None, False
+    first_run_date = payload.get("first_run_date")
+    if first_run_date is not None and not _validate_iso_date(first_run_date):
+        return None, False
+    if runs > 0 and first_run_date is None:
+        return None, False
+
+    return {
+        "version": STAR_PROMPT_SCHEMA_VERSION,
+        "runs": runs,
+        "first_run_date": first_run_date,
+        "dismissed": dismissed,
+    }, True
+
+
+def _write_star_prompt_state(path: Path, state: dict) -> bool:
+    try:
+        validated_dir = _validate_dir_chain_before_create(path.parent)
+        validated_dir.mkdir(parents=True, exist_ok=True)
+        private_files.replace_private_text(
+            validated_dir / path.name,
+            json.dumps(state, indent=2, sort_keys=True) + "\n",
+        )
+        return True
+    except OSError:
+        return False
+
+
+def _has_interactive_signal(environ: Mapping[str, str] | None = None) -> bool:
+    """Require either a recognized interactive agent host or a real terminal TTY."""
+    source = os.environ if environ is None else environ
+    if env.agent_host_signal(source):
+        return True
+    try:
+        return bool(sys.stdin.isatty() and sys.stdout.isatty())
+    except Exception:
+        return False
+
+
+def _is_non_interactive_host_env(
+    config: dict | None,
+    environ: Mapping[str, str] | None = None,
+) -> bool:
+    source = os.environ if environ is None else environ
+    if env.star_prompt_disabled(config, source):
+        return True
+    if env.report_checklist_disabled(source):
+        return True
+    if env._truthy(source.get(env.SCHEDULED_RUN_VAR)):
+        return True
+    if env.is_grok_bot_host(config, source):
+        return True
+    if env._truthy(source.get("CI")) or env._truthy(source.get("GITHUB_ACTIONS")):
+        return True
+    if not _has_interactive_signal(source):
+        return True
+    return False
+
+
+def is_star_prompt_eligible(
+    args: object | None,
+    config: dict | None,
+    *,
+    is_preflight: bool = False,
+    config_dir: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> bool:
+    """Shared eligibility predicate for both --preflight and post-render runtime."""
+    target_dir = env.CONFIG_DIR if config_dir is None else config_dir
+    if target_dir is None:
+        return False
+    source = os.environ if environ is None else environ
+    if _is_non_interactive_host_env(config, source):
+        return False
+    if args is not None:
+        if getattr(args, "mock", False):
+            return False
+        if getattr(args, "record_fixtures", None):
+            return False
+        if getattr(args, "cached_report", False):
+            return False
+        if getattr(args, "discover", None) is not None:
+            return False
+        if getattr(args, "hiring_signals", False):
+            return False
+        if getattr(args, "no_research_persistence", False):
+            return False
+        if getattr(args, "output", None):
+            return False
+        emit = getattr(args, "emit", "compact")
+        if is_preflight:
+            # --preflight --emit=json formats preflight JSON, not research JSON.
+            if emit not in {"compact", "json"}:
+                return False
+        elif emit != "compact":
+            return False
+    return True
+
+
+def would_write_star_prompt_state(
+    config: dict | None,
+    *,
+    args: object | None = None,
+    is_preflight: bool = False,
+    config_dir: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> bool:
+    """Side-effect-free check for --preflight: True if a run may update star-prompt.json."""
+    target_dir = env.CONFIG_DIR if config_dir is None else config_dir
+    if not is_star_prompt_eligible(
+        args, config, is_preflight=is_preflight, config_dir=target_dir, environ=environ,
+    ):
+        return False
+    path = _star_prompt_state_path(target_dir)
+    if path is None:
+        return False
+    state, ok = _read_star_prompt_state(path)
+    if not ok:
+        return False
+    if state is not None and state.get("dismissed"):
+        return False
+    return True
+
+
+def can_probe_github_star(environ: Mapping[str, str] | None = None) -> bool:
+    """True when a personal github.com gh CLI is eligible for the read-only star check."""
+    gh_bin, gh_env = _gh_env_for_star_check(environ)
+    return bool(gh_bin and gh_env is not None)
+
+
+def _gh_env_for_star_check(
+    environ: Mapping[str, str] | None = None,
+) -> tuple[str | None, dict[str, str] | None]:
+    """Resolve personal github.com gh CLI executable and clean subprocess env.
+
+    Skips when GH_TOKEN / GITHUB_TOKEN env overrides are set (often automation
+    or CI credentials) or when GH_HOST targets a non-github.com host.
+    """
+    source = os.environ if environ is None else environ
+    if (source.get("GH_TOKEN") or "").strip() or (source.get("GITHUB_TOKEN") or "").strip():
+        return None, None
+    gh_host = (source.get("GH_HOST") or "").strip().lower()
+    if gh_host and gh_host != "github.com":
+        return None, None
+    gh_bin = shutil.which("gh", path=source.get("PATH"))
+    if not gh_bin:
+        return None, None
+    clean_env = dict(source)
+    clean_env["GH_PROMPT_DISABLED"] = "1"
+    clean_env["GH_PAGER"] = ""
+    clean_env["GH_DEBUG"] = "0"
+    return gh_bin, clean_env
+
+
+def _parse_http_status(stdout: str) -> int | None:
+    for line in (stdout or "").splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        match = _HTTP_STATUS_RE.match(stripped)
+        return int(match.group(1)) if match else None
+    return None
+
+
+def _split_http_body(stdout: str) -> str:
+    normalized = (stdout or "").replace("\r\n", "\n").replace("\r", "\n")
+    if "\n\n" in normalized:
+        return normalized.split("\n\n", 1)[1]
+    return ""
+
+
+def _resolve_gh_login(gh_bin: str, gh_env: dict[str, str], *, timeout: float = 1.5) -> str | None:
+    try:
+        res = subproc.run_with_timeout(
+            [gh_bin, "api", "--hostname", "github.com", "--include", "/user"],
+            timeout=timeout,
+            env=gh_env,
+            input_text="",
+            cleanup_grace=0.5,
+            capture_limit_bytes=65536,
+        )
+    except (subproc.SubprocTimeout, OSError):
+        return None
+    if res.returncode != 0 or _parse_http_status(res.stdout) != 200:
+        return None
+    try:
+        payload = json.loads(_split_http_body(res.stdout))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    login = payload.get("login")
+    if isinstance(login, str) and _GITHUB_LOGIN_RE.fullmatch(login):
+        return login
+    return None
+
+
+def _resolve_gh_user_token(
+    gh_bin: str,
+    gh_env: dict[str, str],
+    login: str,
+    *,
+    timeout: float = 1.5,
+) -> str | None:
+    """Resolve the stored gh token bound to ``login`` in memory only (never printed).
+
+    Uses pipe-based capture (``capture_limit_bytes=None``) so ``subproc.run_with_timeout``
+    never writes the token to a disk-backed ``tempfile.TemporaryFile``.
+    """
+    try:
+        res = subproc.run_with_timeout(
+            [gh_bin, "auth", "token", "--hostname", "github.com", "--user", login],
+            timeout=timeout,
+            env=gh_env,
+            input_text="",
+            cleanup_grace=0.5,
+            capture_limit_bytes=None,
+        )
+    except (subproc.SubprocTimeout, OSError):
+        return None
+    if res.returncode != 0:
+        return None
+    token = (res.stdout or "").strip()
+    if not token or len(token) > 4096 or "\n" in token or "\r" in token:
+        return None
+    return token
+
+
+def _probe_github_star_status(
+    environ: Mapping[str, str] | None = None,
+) -> tuple[str, str | None]:
+    """Read-only check whether the signed-in gh user already starred the repo.
+
+    Returns ("starred", None), ("gh_ready", login), or ("link_only", None).
+    """
+    gh_bin, gh_env = _gh_env_for_star_check(environ)
+    if not gh_bin or gh_env is None:
+        return "link_only", None
+    try:
+        res = subproc.run_with_timeout(
+            [
+                gh_bin,
+                "api",
+                "--hostname",
+                "github.com",
+                "--include",
+                f"/user/starred/{STAR_PROMPT_REPO}",
+            ],
+            timeout=2.0,
+            env=gh_env,
+            input_text="",
+            cleanup_grace=0.5,
+            capture_limit_bytes=16384,
+        )
+    except (subproc.SubprocTimeout, OSError):
+        return "link_only", None
+
+    status = _parse_http_status(res.stdout)
+    if res.returncode == 0 and status == 204:
+        return "starred", None
+    if status == 404:
+        login = _resolve_gh_login(gh_bin, gh_env)
+        if login:
+            return "gh_ready", login
+    return "link_only", None
+
+
+def evaluate_star_prompt(
+    args: object,
+    config: dict | None,
+    *,
+    exit_code: int,
+    active_sources_count: int,
+    total_items: int,
+    config_dir: Path | None = None,
+    today: date | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> str | None:
+    """Update local run count and return a one-time STAR_OFFER stderr marker or None.
+
+    Checks terminal state (dismissed or damaged) before creating or acquiring
+    any lock file, then rechecks under a bounded cross-process lock and claims
+    dismissal before probing GitHub so concurrent runs never double-prompt and
+    lock contention never stalls completed research.
+    """
+    if exit_code != 0:
+        return None
+    if (
+        active_sources_count < STAR_PROMPT_MIN_ACTIVE_SOURCES
+        or total_items < STAR_PROMPT_MIN_ITEMS
+    ):
+        return None
+    target_dir = env.CONFIG_DIR if config_dir is None else config_dir
+    if not is_star_prompt_eligible(args, config, config_dir=target_dir, environ=environ):
+        return None
+    assert target_dir is not None
+    state_path = _star_prompt_state_path(target_dir)
+    if state_path is None:
+        return None
+
+    # Fast terminal check before creating or locking .star-prompt.lock.
+    pre_state, pre_ok = _read_star_prompt_state(state_path)
+    if not pre_ok or (pre_state is not None and pre_state.get("dismissed")):
+        return None
+
+    today_str = (today or date.today()).isoformat()
+    claimed_offer = False
+    try:
+        with _star_prompt_lock(target_dir):
+            state, ok = _read_star_prompt_state(state_path)
+            if not ok:
+                return None
+            if state is not None and state.get("dismissed"):
+                return None
+            runs = (state["runs"] if state else 0) + 1
+            first_run_date = (
+                state["first_run_date"]
+                if state and state.get("first_run_date")
+                else today_str
+            )
+            eligible = runs >= STAR_PROMPT_MIN_RUNS and today_str > first_run_date
+            updated = {
+                "version": STAR_PROMPT_SCHEMA_VERSION,
+                "runs": runs,
+                "first_run_date": first_run_date,
+                "dismissed": bool(eligible),
+            }
+            if not _write_star_prompt_state(state_path, updated):
+                return None
+            claimed_offer = eligible
+    except OSError:
+        return None
+
+    if not claimed_offer:
+        return None
+
+    mode, login = _probe_github_star_status(environ)
+    if mode == "starred":
+        return None
+    if mode == "gh_ready" and login:
+        return f"[last30days] STAR_OFFER: gh_ready:{login}"
+    return "[last30days] STAR_OFFER: link_only"
+
+
+def dismiss_star_prompt(*, config_dir: Path | None = None) -> tuple[bool, str]:
+    """Persist permanent dismissal of the one-time star prompt."""
+    target_dir = env.CONFIG_DIR if config_dir is None else config_dir
+    if target_dir is None:
+        return False, "Cannot dismiss star prompt: LAST30DAYS_CONFIG_DIR is disabled."
+    state_path = _star_prompt_state_path(target_dir)
+    assert state_path is not None
+    pre_state, pre_ok = _read_star_prompt_state(state_path)
+    if not pre_ok:
+        return False, f"Cannot update star prompt state safely: {state_path}"
+    if pre_state is not None and pre_state.get("dismissed"):
+        return True, f"Star prompt already dismissed ({state_path})."
+    try:
+        with _star_prompt_lock(target_dir):
+            state, ok = _read_star_prompt_state(state_path)
+            if not ok:
+                return False, f"Cannot update star prompt state safely: {state_path}"
+            updated = {
+                "version": STAR_PROMPT_SCHEMA_VERSION,
+                "runs": state["runs"] if state else 0,
+                "first_run_date": state["first_run_date"] if state else None,
+                "dismissed": True,
+            }
+            if not _write_star_prompt_state(state_path, updated):
+                return False, f"Failed to write star prompt dismissal: {state_path}"
+    except OSError as exc:
+        return False, f"Failed to dismiss star prompt: {exc}"
+    return True, f"Star prompt dismissed ({state_path})."
+
+
+def star_repo_via_gh(
+    *,
+    expected_login: str | None = None,
+    config_dir: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> tuple[int, str]:
+    """Star mvanhorn/last30days-skill via authenticated gh after explicit user consent.
+
+    Verifies the active github.com account BEFORE mutating local state and binds
+    the PUT strictly to that verified login's stored gh token in child env only
+    so an external account switch cannot star from a different account.
+    """
+    if expected_login is not None and not _GITHUB_LOGIN_RE.fullmatch(expected_login):
+        return 2, "Invalid --expected-login value."
+
+    gh_bin, gh_env = _gh_env_for_star_check(environ)
+    if not gh_bin or gh_env is None:
+        return 1, f"No personal github.com gh login available. Star manually at {STAR_PROMPT_URL}"
+
+    login = _resolve_gh_login(gh_bin, gh_env, timeout=2.0)
+    if not login:
+        return 1, f"Could not verify active github.com gh account. Star manually at {STAR_PROMPT_URL}"
+    if expected_login is not None and login.lower() != expected_login.lower():
+        return (
+            1,
+            f"Active gh account (@{login}) does not match confirmed account (@{expected_login}). "
+            f"Star manually at {STAR_PROMPT_URL}",
+        )
+
+    # Bind the PUT request strictly to the verified account token in memory only.
+    bound_token = _resolve_gh_user_token(gh_bin, gh_env, login, timeout=2.0)
+    if not bound_token:
+        return (
+            1,
+            f"Could not bind GitHub token for @{login}. Star manually at {STAR_PROMPT_URL}",
+        )
+    put_env = dict(gh_env)
+    put_env["GH_TOKEN"] = bound_token
+
+    try:
+        res = subproc.run_with_timeout(
+            [
+                gh_bin,
+                "api",
+                "--hostname",
+                "github.com",
+                "--include",
+                "-X",
+                "PUT",
+                f"/user/starred/{STAR_PROMPT_REPO}",
+                "--header",
+                "Content-Length: 0",
+            ],
+            timeout=4.0,
+            env=put_env,
+            input_text="",
+            cleanup_grace=0.5,
+            capture_limit_bytes=16384,
+        )
+    except (subproc.SubprocTimeout, OSError):
+        return 1, f"GitHub star request timed out or failed (not retried). Star manually at {STAR_PROMPT_URL}"
+
+    target_dir = env.CONFIG_DIR if config_dir is None else config_dir
+    if res.returncode == 0 and _parse_http_status(res.stdout) == 204:
+        dismiss_note = ""
+        if target_dir is not None:
+            ok, err_msg = dismiss_star_prompt(config_dir=target_dir)
+            if not ok:
+                dismiss_note = f" (warning: could not save local dismissal: {err_msg})"
+        return 0, f"Starred {STAR_PROMPT_REPO} on GitHub as @{login}.{dismiss_note}"
+
+    if target_dir is not None:
+        dismiss_star_prompt(config_dir=target_dir)
+    return 1, f"Could not star {STAR_PROMPT_REPO} via gh. Star manually at {STAR_PROMPT_URL}"

@@ -42,7 +42,6 @@ _UPLOAD_FILTER_MAX_END_LAG_DAYS = 2
 
 # Minimum duration tolerance (19 minutes) for YouTube's >20m server-side rounding.
 MIN_DURATION_SECONDS = 1140
-# Chapterless streams longer than 5 hours are usually ambient/24-7 loops.
 MAX_CHAPTERLESS_DURATION_SECONDS = 18000
 MAX_TIMESTAMP_FALLBACK_SECONDS = 28800
 
@@ -64,13 +63,10 @@ HIGHLIGHT_MAX_CHARS = 240
 MIN_CLUSTERED_VTT_MENTIONS = 2
 VTT_MENTION_CLUSTER_WINDOW_SECONDS = 120
 
-# Module-level cap on concurrent direct HTTPS VTT fetches (runs outside _ytdlp_slots
-# so VTT fetches never block yt-dlp, while keeping bounded_get subprocesses bounded).
 _VTT_FETCH_SLOTS = threading.Semaphore(4)
 _VTT_HTTP_TIMEOUT = 15.0
 _SSH_VTT_HTTP_TIMEOUT = 8.0
 
-# Per-run local direct-VTT HTTP 429 fast-fail flag (ContextVar, never a global bool).
 class _VttFastFail:
     def __init__(self) -> None:
         self.tripped = False
@@ -85,17 +81,12 @@ _vtt_fast_fail: contextvars.ContextVar[Optional[_VttFastFail]] = contextvars.Con
     "podcasts_vtt_fast_fail", default=None,
 )
 
-# In-run search cache (reset alongside youtube_yt.reset_search_cache()).
 _search_cache: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
 _search_cache_lock = threading.Lock()
 
-# Strict channel validation: YouTube @handle (must include >=1 alphanumeric) or UC... channel ID only.
 _CHANNEL_HANDLE_RE = re.compile(r"^@(?=[A-Za-z0-9._-]*[A-Za-z0-9])[A-Za-z0-9._-]{1,100}$")
 _CHANNEL_ID_RE = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
 
-# Brand-media divisions that emit >20m artist/music interviews and pollute company queries.
-# Matched by exact normalized channel name (plus <Artist>VEVO suffix) or known channel ID;
-# overridden when the user's topic explicitly names that division or host.
 _BRAND_MEDIA_CHANNEL_NAMES = frozenset({
     "apple music",
     "beats 1",
@@ -104,8 +95,9 @@ _BRAND_MEDIA_CHANNEL_NAMES = frozenset({
     "amazon music",
     "youtube music",
 })
+_YOUTUBE_MUSIC_TOPIC_CHANNEL_ID = "UC-9-kyTW8ZkZNDHQJ6FgpwQ"
 _BRAND_MEDIA_CHANNEL_IDS = frozenset({
-    "UC-9-kyTW8ZkZNDHQJ6FgpwQ",  # YouTube Music topic
+    _YOUTUBE_MUSIC_TOPIC_CHANNEL_ID,
 })
 
 _BRAND_MEDIA_OVERRIDE_HINTS: Dict[str, Tuple[str, ...]] = {
@@ -117,8 +109,6 @@ _BRAND_MEDIA_OVERRIDE_HINTS: Dict[str, Tuple[str, ...]] = {
     "youtube music": ("youtube music",),
 }
 
-# Sponsor-read markers; cues within [-30s, +90s] of a marker are excluded from
-# transcript mention scoring and highlight extraction.
 _SPONSOR_WINDOW_BEFORE = 30
 _SPONSOR_WINDOW_AFTER = 90
 _SPONSOR_RE = re.compile(
@@ -134,7 +124,6 @@ _SPONSOR_CHAPTER_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Stopwords excluded when deriving entity/topic tokens for podcast mention matching.
 _TOPIC_STOPWORDS = frozenset({
     "the", "a", "an", "and", "or", "for", "of", "to", "in", "on", "at", "by",
     "with", "from", "about", "what", "how", "why", "who", "when", "where",
@@ -282,7 +271,6 @@ def build_podcast_queries(
     cleaned = re.sub(r"\s+", " ", (topic or "").strip()).strip("?!.")
     if not cleaned:
         return []
-    # Strip trailing "podcast"/"interview" if the user already wrote it so we don't duplicate.
     core = youtube_yt._extract_core_subject(cleaned) or cleaned
     core_no_pod = re.sub(r"\b(?:podcasts?|interviews?)\b", "", core, flags=re.IGNORECASE)
     core_no_pod = re.sub(r"\s+", " ", core_no_pod).strip() or cleaned
@@ -297,7 +285,6 @@ def build_podcast_queries(
         queries.append(f"{quoted} podcast OR interview")
         return queries
 
-    # Quote multi-word entities (up to 4 words) to preserve entity precision on YouTube.
     words = core_no_pod.split()
     if 2 <= len(words) <= 3:
         primary = f'"{core_no_pod}" podcast OR interview'
@@ -351,8 +338,6 @@ def _strip_platform_boilerplate(text: str, topic: str) -> str:
 
 
 def _word_match(token: str, text_lower: str) -> bool:
-    # Pure CJK topics occur inside unspaced sentences, not between \w boundaries.
-    # Mixed tokens keep their Latin/digit boundaries (AI must not match OpenAI).
     if cjk.has_cjk(token) and all(
         not ch.isalnum() or cjk.has_cjk(ch) for ch in token
     ):
@@ -435,7 +420,6 @@ def select_vtt_caption_url(video_json: Dict[str, Any]) -> Optional[str]:
         tracks_map = video_json.get(container_key)
         if not isinstance(tracks_map, dict):
             continue
-        # Try requested languages in exact priority order, then any en-* variant.
         candidate_langs: List[str] = list(lang_order)
         for key in tracks_map:
             if isinstance(key, str) and key.startswith("en") and key not in candidate_langs:
@@ -455,9 +439,9 @@ def select_vtt_caption_url(video_json: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-def _parse_vtt_seconds(hours: Optional[str], minutes: str, seconds: str, millis: str) -> int:
+def _parse_vtt_seconds(hours: Optional[str], minutes: str, seconds: str, millis: str) -> float:
     h = int(hours) if hours else 0
-    return h * 3600 + int(minutes) * 60 + int(seconds) + (1 if int(millis) >= 500 else 0)
+    return h * 3600 + int(minutes) * 60 + int(seconds) + int(millis) / 1000
 
 
 def parse_vtt_cues(vtt_text: str) -> List[Tuple[int, str]]:
@@ -466,6 +450,8 @@ def parse_vtt_cues(vtt_text: str) -> List[Tuple[int, str]]:
         return []
     cues: List[Tuple[int, str]] = []
     prev_text = ""
+    prev_parts: List[str] = []
+    prev_end = 0.0
     lines = vtt_text.replace("\r\n", "\n").split("\n")
     idx = 0
     n = len(lines)
@@ -475,7 +461,8 @@ def parse_vtt_cues(vtt_text: str) -> List[Tuple[int, str]]:
         if not match:
             idx += 1
             continue
-        start_sec = _parse_vtt_seconds(match.group(1), match.group(2), match.group(3), match.group(4))
+        start_time = _parse_vtt_seconds(match.group(1), match.group(2), match.group(3), match.group(4))
+        start_sec = int(start_time + 0.5)
         idx += 1
         cue_parts: List[str] = []
         while idx < n and lines[idx].strip() != "":
@@ -492,15 +479,19 @@ def parse_vtt_cues(vtt_text: str) -> List[Tuple[int, str]]:
             idx += 1
         if not cue_parts:
             continue
-        # YouTube rolling captions repeat the previous line at the top of the next cue.
-        if prev_text and cue_parts[0] == prev_text:
-            cue_parts = cue_parts[1:]
-        text = " ".join(cue_parts).strip()
+        # Rolling captions can carry several trailing lines from the previous cue.
+        overlap = min(len(prev_parts), len(cue_parts)) if start_time <= prev_end else 0
+        while overlap and prev_parts[-overlap:] != cue_parts[:overlap]:
+            overlap -= 1
+        prev_parts = cue_parts
+        prev_end = _parse_vtt_seconds(match.group(5), match.group(6), match.group(7), match.group(8))
+        text = " ".join(cue_parts[overlap:]).strip()
         if not text:
             continue
-        if prev_text and text == prev_text:
-            continue
-        if prev_text and prev_text.endswith(text):
+        # A carried prefix is already removed. A later line can repeat a word from
+        # that prefix ("Apple" / "Apple") and still be a new mention. Only a cue
+        # with no novel lines is dropped when it repeats or trails the previous text.
+        if overlap == 0 and prev_text and (text == prev_text or prev_text.endswith(text)):
             continue
         cues.append((start_sec, text))
         prev_text = text
@@ -572,9 +563,7 @@ def _collect_excerpt_around(
         if span_cues:
             joined = " ".join(t for _, t in span_cues[:8])
             return span_cues[0][0], _clean_quote(joined)
-        # Never fall through to opening captions when a chapter span has no usable cues.
         return start_sec, ""
-    # Back up ~5-10 seconds to catch the start of the sentence without crossing sponsor windows.
     target_sec = cues[center_index][0]
     lo = center_index
     while (
@@ -621,7 +610,6 @@ def _best_mention_clusters(
     for i, (cue_idx, sec) in enumerate(hits):
         if sec <= used_until:
             continue
-        # Count hits in [sec, sec + window_seconds].
         count = 0
         last_sec = sec
         for j in range(i, len(hits)):
@@ -654,7 +642,6 @@ def extract_podcast_highlights(
     terms = _extract_topic_terms(topic)
     sponsor_spans = _sponsor_intervals(cues)
 
-    # 1. Check chapters for topic matches (excluding sponsor-read chapters/windows).
     matched_chapters: List[Dict[str, Any]] = []
     topic_allows_sponsor = bool(_SPONSOR_CHAPTER_RE.search(topic or ""))
     for ch in chapters:
@@ -678,12 +665,10 @@ def extract_podcast_highlights(
                 continue
         matched_chapters.append(ch)
 
-    # 2. Check VTT cues for non-sponsor topic mentions.
     vtt_hits = _find_clustered_vtt_mentions(cues, topic, terms, sponsor_spans)
     clusters = _best_mention_clusters(vtt_hits)
     best_cluster_mentions = clusters[0][0] if clusters else 0
 
-    # 3. Title match (relevance bar: title, chapter, or >=2 clustered non-sponsor VTT mentions).
     title_matches = _text_matches_topic(title, topic, terms)
 
     passes_bar = (
@@ -697,7 +682,6 @@ def extract_podcast_highlights(
     highlights: List[Dict[str, Any]] = []
     seen_buckets: set[int] = set()
 
-    # Prefer matching chapters first (anchor at chapter.start_seconds).
     for ch in matched_chapters:
         if len(highlights) >= MAX_HIGHLIGHTS_PER_EPISODE:
             break
@@ -734,7 +718,6 @@ def extract_podcast_highlights(
             hl_entry["chapter_only"] = True
         highlights.append(hl_entry)
 
-    # Fill remaining slots from clustered non-sponsor VTT mentions.
     for _, cue_idx, _ in clusters:
         if len(highlights) >= MAX_HIGHLIGHTS_PER_EPISODE:
             break
@@ -749,7 +732,6 @@ def extract_podcast_highlights(
         if bucket in seen_buckets:
             continue
         seen_buckets.add(bucket)
-        # Find enclosing chapter title if chapters exist.
         enclosing_ch = ""
         for ch in chapters:
             cs = int(ch.get("start_seconds") or 0)
@@ -841,7 +823,6 @@ def _fetch_vtts_parallel(
     threads: List[threading.Thread] = []
 
     def _worker(vid: str, url: str) -> None:
-        # Write-free read-only HTTP fetch; safe to abandon on lane deadline.
         deadline = youtube_yt._lane_deadline()
         if deadline is not None:
             rem = deadline - time.monotonic()
@@ -884,7 +865,6 @@ def _fetch_vtts_parallel(
         t.start()
         threads.append(t)
 
-    # Join up to the lane deadline (or bounded cap) so we never hang past budget.
     lane_deadline = youtube_yt._lane_deadline()
     join_until = lane_deadline if lane_deadline is not None else (time.monotonic() + per_req_timeout + 5.0)
     for t in threads:
@@ -930,7 +910,6 @@ def _parse_video_json(video: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                     "url": build_timestamp_url(video_id, start_s, duration or None),
                 })
 
-    # Duration gates: >= 19m (1140s), and reject >5h chapterless ambient loops.
     if duration < MIN_DURATION_SECONDS:
         return None
     if duration > MAX_CHAPTERLESS_DURATION_SECONDS and not chapters:
@@ -1075,7 +1054,6 @@ def _inspect_channels_two_stage(
         except (youtube_yt._YtdlpBlocked, subproc.SubprocTimeout, FileNotFoundError):
             break
 
-        # Screen flat entries by duration (>=19m) and title/description relevance.
         pick_ids: List[str] = []
         for line in (flat_res.stdout or "").splitlines():
             line = line.strip()
@@ -1101,7 +1079,6 @@ def _inspect_channels_two_stage(
             if len(pick_ids) >= CHANNEL_HYDRATE_LIMIT:
                 break
 
-        # Stage 2: hydrate only screened video URLs.
         for vid in pick_ids:
             if youtube_yt._youtube_transcripts_blocked() or youtube_yt._lane_out_of_time():
                 break
@@ -1186,7 +1163,6 @@ def search_podcasts(
     if not ssh_host and not youtube_yt.is_ytdlp_installed():
         return {"items": [], "error": "yt-dlp not installed", "meta": {"reason": "yt-dlp not installed"}}
 
-    # Skip person runs that have zero identity anchors: matches_person_identity fails closed.
     if person_run and not has_person_anchors:
         _log("Skipping podcasts on person run with no identity anchors")
         return {
@@ -1232,7 +1208,6 @@ def search_podcasts(
         search_error: Optional[str] = None
         blocked = False
 
-        # Primary search query (person runs with employer fall back to name-only if empty).
         for idx, q in enumerate(queries):
             if idx > 0 and raw_candidates:
                 break
@@ -1248,7 +1223,6 @@ def search_podcasts(
                     seen_ids.add(c["video_id"])
                     raw_candidates.append(c)
 
-        # Optional two-stage channel lookup when explicit channels were provided.
         if valid_channels and not blocked and not youtube_yt._lane_out_of_time():
             chan_cands = _inspect_channels_two_stage(
                 valid_channels, topic=topic, from_date=from_date, to_date=to_date, timeout=timeout,
@@ -1258,13 +1232,11 @@ def search_podcasts(
                     seen_ids.add(c["video_id"])
                     raw_candidates.append(c)
 
-        # Apply date window and brand-media noise filter.
         in_window = [
             c for c in _filter_date_window(raw_candidates, from_date, to_date, allow_before_from=False)
             if not _is_brand_media_noise(c.get("channel_name", ""), c.get("channel_id", ""), topic)
         ]
 
-        # Bounded evergreen Long-only fallback ONLY for anchored person_run or evergreen_ok.
         evergreen_used = False
         if (
             not in_window
@@ -1292,10 +1264,8 @@ def search_podcasts(
 
         checked_count = len(raw_candidates)
 
-        # Direct HTTPS VTT fetch outside _ytdlp_slots.
         vtt_map, vtt_attempted, vtt_failed = _fetch_vtts_parallel(in_window, vtt_limit=vtt_limit)
 
-        # Extract timestamped highlights and apply entity/topic relevance bar.
         kept_items: List[Dict[str, Any]] = []
         for cand in in_window:
             vtt_raw = vtt_map.get(cand["video_id"], "")
@@ -1373,10 +1343,9 @@ def search_podcasts(
                 item_out["evergreen_fallback"] = True
             kept_items.append(item_out)
 
-    # Sort kept episodes by views descending so top episodes lead stream ranks.
     kept_items.sort(key=lambda x: (-(x.get("engagement") or {}).get("views", 0), x.get("title", "")))
 
-    partial_vtt = bool(kept_items and vtt_attempted > 0 and vtt_failed == vtt_attempted and not vtt_map)
+    partial_vtt = vtt_failed > 0
     meta: Dict[str, Any] = {
         "checked": checked_count,
         "kept": len(kept_items),
@@ -1386,7 +1355,7 @@ def search_podcasts(
         "evergreen_used": evergreen_used,
         "partial_vtt": partial_vtt,
     }
-    if not kept_items and not search_error and not blocked:
+    if not kept_items and not search_error and not blocked and not partial_vtt:
         meta["reason"] = f"{checked_count} long-form videos checked; 0 matched topic/window"
         _log(meta["reason"])
     else:
@@ -1394,9 +1363,10 @@ def search_podcasts(
 
     payload: Dict[str, Any] = {
         "items": kept_items,
-        "error": search_error if not kept_items else None,
+        "error": search_error,
         "meta": meta,
     }
-    with _search_cache_lock:
-        _search_cache[cache_key] = payload
+    if not (search_error or blocked or partial_vtt):
+        with _search_cache_lock:
+            _search_cache[cache_key] = payload
     return payload

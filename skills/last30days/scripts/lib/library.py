@@ -38,6 +38,7 @@ _SUPPORTS_DIR_FD = (
 _SUPPORTS_LISTDIR_FD = os.listdir in getattr(os, "supports_fd", set())
 _DARWIN_F_GETPATH = 50
 _DARWIN_MAXPATHLEN = 1024
+MOCK_REPORT_MARKER = "<!-- LAST30DAYS_MOCK_REPORT -->"
 PUBLIC_DRILL_MARKER = "<!-- LAST30DAYS_PUBLIC_DRILL -->"
 PUBLIC_FRESHNESS_MARKER = "<!-- LAST30DAYS_PUBLIC_FRESHNESS -->"
 PUBLIC_CLUSTERS_MARKER = "<!-- LAST30DAYS_PUBLIC_CLUSTERS -->"
@@ -50,7 +51,9 @@ _COMPARISON_TITLE_SUFFIX = re.compile(r":\s*What the Community Says\s*\(/Last30D
 _TOPIC_META_COMMENT = re.compile(r"^<!--\s*last30days-topic:\s*(.+?)\s*-->$", re.MULTILINE)
 _BADGE_LINE = re.compile(r"^🌐\s*last30days\b[^\r\n]*$", re.MULTILINE)
 _BADGE_SYNCED_DATE = re.compile(r"\bsynced\s+(\d{4}-\d{2}-\d{2})\b", re.IGNORECASE)
-_BADGE_VERSION = re.compile(r"^v\d+\.\d+(?:\.\d+)*(?:[-+][A-Za-z0-9._-]+)?$")
+# A version segment, including "v?" from an install with no readable version.
+_BADGE_VERSION = re.compile(r"^v(?:\?|\d+\.\d+(?:\.\d+)*(?:[-+][A-Za-z0-9._-]+)?)$")
+_BADGE_DEPTH_WORDS = frozenset({"quick", "default", "deep", "cached"})
 _BADGE_MONTH_DAY_YEAR = re.compile(
     r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2}),\s*(\d{4})\b",
     re.IGNORECASE,
@@ -322,7 +325,6 @@ def _rewrite_ranked_clusters_sections(markdown: str) -> str:
                 idx = end
                 continue
             out.append(line)
-            # Split clusters on non-fenced `### N. ` headings.
             sec_fence: tuple[str, int] | None = None
             cluster_heading: str | None = None
             cluster_body: list[str] = []
@@ -552,9 +554,6 @@ class LibraryEntry:
 
     @property
     def identity_hash(self) -> str:
-        # Include the source filename stem so per-suffix runs of the same
-        # topic on the same date (--save-suffix per-client workflow) stay
-        # distinct entries instead of collapsing to one.
         seed = f"{self.topic}\n{self.source_path.stem}"
         return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:8]
 
@@ -1091,8 +1090,6 @@ def scan_library(
 
 def _suppress_superseded_raw(entries: dict[str, LibraryEntry]) -> dict[str, LibraryEntry]:
     """Hide unsuffixed raw dumps when a public finished brief covers the same topic and date."""
-    # Require agreement on the parsed topic as well as the slug and date.
-    # Distinct topics such as C# and C++ can share a slug.
     finished_keys = {
         (entry.slug, entry.topic.casefold(), entry.published_date)
         for entry in entries.values()
@@ -1147,6 +1144,8 @@ def parse_markdown_file(
         expected_parent_dir=expected_parent_dir,
         expected_parent_id=expected_parent_id,
     )
+    if content.startswith(MOCK_REPORT_MARKER):
+        raise ValueError("mock report")
     unbounded_private = is_unbounded_private_brief(content, source_format=source_format)
     parse_source = content if unbounded_private else public_markdown(content)
     meta_topic_match = _TOPIC_META_COMMENT.search(content)
@@ -1157,9 +1156,6 @@ def parse_markdown_file(
     if meta_topic_match:
         topic = _clean_inline(meta_topic_match.group(1))
     elif source_format == "finished-brief" and badge_topic:
-        # Preserve the badge topic so comparison display headings like
-        # "# Codex vs Cursor: What the Community Says (/Last30Days)" do not
-        # diverge from the raw report's topic and slug.
         topic = _clean_inline(badge_topic)
     elif report_title_match:
         topic = _clean_inline(report_title_match.group(1))
@@ -1194,33 +1190,38 @@ def parse_markdown_file(
     )
 
 
-def _parse_markdown(path: Path) -> LibraryEntry:
-    return parse_markdown_file(path, source_format="markdown")
-
-
 def _parse_badge_line(content: str) -> tuple[str, date | None]:
+    """The topic and window end date from the report's badge line.
+
+    The renderer joins topic, window and version with the " · " separator,
+    and a topic may contain that separator itself ("US · China trade"), so
+    the line is read from the right: trailing version and depth segments,
+    then the window, and every segment left is the topic.
+    """
     match = _BADGE_LINE.search(content)
     if match is None:
         return "", None
     line = match.group(0).strip()
-    parts = [part.strip() for part in line.split("·") if part.strip()]
-    topic = ""
-    published: date | None = None
     if synced := _BADGE_SYNCED_DATE.search(line):
         try:
-            published = date.fromisoformat(synced.group(1))
+            return "", date.fromisoformat(synced.group(1))
         except ValueError:
-            published = None
-    else:
-        for segment in parts[1:]:
-            if published is None:
-                parsed = _parse_badge_date(segment)
-                if parsed is not None:
-                    published = parsed
-                    continue
-            if not topic and not _BADGE_VERSION.fullmatch(segment) and segment.lower() not in {"quick", "default", "deep", "cached"}:
-                topic = segment
-    return topic, published
+            return "", None
+    segments = [part.strip() for part in line.split("·") if part.strip()][1:]
+    while segments and (
+        _BADGE_VERSION.fullmatch(segments[-1]) or segments[-1].lower() in _BADGE_DEPTH_WORDS
+    ):
+        segments.pop()
+    published: date | None = None
+    if segments and _looks_like_badge_date(segments[-1]):
+        published = _parse_badge_date(segments.pop())
+    return " · ".join(segments), published
+
+
+def _looks_like_badge_date(text: str) -> bool:
+    """True when ``text`` is shaped like the badge's window, whether or not
+    its dates are on the calendar."""
+    return bool(_BADGE_MONTH_DAY_YEAR.search(text) or _BADGE_ISO_DATE.search(text))
 
 
 def _parse_badge_date(text: str) -> date | None:
@@ -1286,11 +1287,23 @@ def _brief_prose_summary(content: str) -> str:
     return text[:500] if text else ""
 
 
+def _valid_iso_date(match: re.Match[str] | None) -> date | None:
+    if match is None:
+        return None
+    try:
+        return date.fromisoformat(match.group(1))
+    except ValueError:
+        return None
+
+
 def _markdown_date(content: str, path: Path, *, st: os.stat_result | None = None) -> date:
-    if match := _DATE_RANGE.search(content):
-        return date.fromisoformat(match.group(1))
-    if match := _DATED_FILENAME.search(path.stem):
-        return date.fromisoformat(match.group(1))
+    """The report's date: the end of its Date range, else the date in its
+    file name, else its mtime. A date that is not on the calendar
+    ("2026-02-30") is skipped, so the next source answers."""
+    if found := _valid_iso_date(_DATE_RANGE.search(content)):
+        return found
+    if found := _valid_iso_date(_DATED_FILENAME.search(path.stem)):
+        return found
     stat_res = st if st is not None else path.stat()
     return datetime.fromtimestamp(stat_res.st_mtime).date()
 

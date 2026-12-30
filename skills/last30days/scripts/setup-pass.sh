@@ -20,8 +20,6 @@ set -euo pipefail
 
 PREFIX="${LAST30DAYS_PASS_PREFIX:-last30days/}"
 STORE_DIR="${PASSWORD_STORE_DIR:-${HOME}/.password-store}"
-# Mirrors lib/env.py::KEYCHAIN_KEYS — kept in sync via
-# tests/test_env_pass.py::test_pass_keys_match_setup_script.
 ALL_KEYS=(
   OPENAI_API_KEY
   XAI_API_KEY
@@ -48,6 +46,9 @@ ALL_KEYS=(
   X_BEARER_TOKEN
   DEEPLINE_API_KEY
   TREG_API_KEY
+  DATAFORTOK_API_KEY
+  THREADS_ACCESS_TOKEN
+  THREADS_APP_TOKEN
 )
 
 REPLACE=0
@@ -73,9 +74,6 @@ matches_regex() {
   [[ "$value" =~ $pattern ]]
 }
 
-# Validate PREFIX: relative segments only (no leading '/', '-', or '.'; no '..'
-# or hidden segments; no control chars or whitespace), used verbatim to match lib/env.py.
-# Regexes live in variables because macOS Bash 3.2 rejects inline (...) in `=~`.
 prefix_re='^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*/?$'
 if [[ "$PREFIX" == *$'\n'* || "$PREFIX" == *$'\r'* ]] || ! matches_regex "$PREFIX" "$prefix_re"; then
   echo "invalid LAST30DAYS_PASS_PREFIX: must be a relative path prefix like 'last30days/'" >&2
@@ -106,7 +104,6 @@ if [[ ${#TARGETS[@]} -gt 0 ]]; then
   done
 fi
 
-# Checked after flag parsing so `--help` works on a box without pass installed.
 if ! command -v pass >/dev/null 2>&1; then
   echo "setup-pass.sh requires the pass(1) password manager (not found on PATH)." >&2
   exit 1
@@ -173,8 +170,6 @@ for key in "${TARGETS[@]}"; do
     skipped=$((skipped + 1))
     continue
   fi
-  # Don't let one failed insert (gpg misconfig, missing store key, disk) abort
-  # the whole batch under `set -e`; report it and move on.
   insert_args=(-m)
   if [[ "${REPLACE}" -eq 1 ]]; then
     insert_args+=(-f)

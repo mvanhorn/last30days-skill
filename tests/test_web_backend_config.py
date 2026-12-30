@@ -8,6 +8,30 @@ from lib import backends, competitors, env, grounding, resolve
 WINDOW = ("2026-11-01", "2026-12-01")
 
 
+@pytest.mark.parametrize("internal", [False, True])
+@pytest.mark.parametrize("requested, excluded, expected", [
+    (["hackernews"], "", {"hackernews"}),
+    (["hackernews", "web"], "", {"hackernews", "grounding"}),
+    (["hackernews", "web"], "web", {"hackernews"}),
+])
+def test_pinned_backend_respects_source_selection(monkeypatch, internal, requested, excluded, expected):
+    from lib import pipeline
+
+    calls = []
+
+    def retrieve(**kwargs):
+        calls.append(kwargs["source"])
+        return [], {}
+
+    monkeypatch.setattr(pipeline, "_retrieve_stream", retrieve)
+    pipeline.run(
+        topic="air fryer", depth="quick", mock=True, requested_sources=requested,
+        config={"LAST30DAYS_WEB_BACKEND": "brave", "EXCLUDE_SOURCES": excluded},
+        internal_subrun=internal, web_backend=None if internal else "brave",
+    )
+    assert set(calls) == expected
+
+
 def test_config_loads_the_web_backend_pin(monkeypatch):
     monkeypatch.setenv("LAST30DAYS_WEB_BACKEND", "parallel-mcp")
     assert env.get_config()["LAST30DAYS_WEB_BACKEND"] == "parallel-mcp"

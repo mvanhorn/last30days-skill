@@ -10,6 +10,8 @@ from unittest import mock
 
 from lib import discovery_handoff, pipeline, render, rerank, schema
 
+from tests.test_discover_enrich import _bundle_row
+
 
 def _x_item(item_id: str, text: str, likes: int, *, date: str = "2026-07-09") -> dict:
     return {
@@ -674,31 +676,6 @@ def _seed_item(
         published_at=published_at,
         engagement=engagement,
         snippet=f"Evidence about {title}",
-    )
-
-
-def _bundle_row(
-    nomination_id: str,
-    name: str,
-    items: list[schema.SourceItem],
-    *,
-    heuristic_junk: bool = False,
-) -> discovery_handoff.BundleNomination:
-    return discovery_handoff.BundleNomination(
-        nomination_id=nomination_id,
-        nomination=pipeline.Nomination(
-            name=name,
-            seed_score=50.0,
-            items=items,
-            summary=f"Summary of {name}",
-            junk_shape=heuristic_junk,
-            worthiness=None,
-        ),
-        cluster_id=f"c-{nomination_id}",
-        heuristic_name=name,
-        heuristic_junk=heuristic_junk,
-        sources=sorted({item.source for item in items}),
-        engagement_by_source={},
     )
 
 

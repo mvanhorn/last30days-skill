@@ -266,6 +266,31 @@ def test_last30days_register_round_trips_from_process_env(monkeypatch, tmp_path)
     assert env.get_config()["LAST30DAYS_REGISTER"] == "dev"
 
 
+def test_unset_register_defaults_to_none_so_eli5_mode_in_env_applies(monkeypatch, tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("ELI5_MODE=true\n", encoding="utf-8")
+    env_file.chmod(0o600)
+    monkeypatch.setenv("LAST30DAYS_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("LAST30DAYS_REGISTER", raising=False)
+    monkeypatch.delenv("ELI5_MODE", raising=False)
+    monkeypatch.setattr(env, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(env, "CONFIG_FILE", env_file)
+    monkeypatch.setattr(env, "_load_keychain", lambda *args, **kwargs: {})
+    monkeypatch.setattr(env, "_load_pass", lambda *args, **kwargs: {})
+    monkeypatch.setattr(env, "_find_project_env", lambda: None)
+
+    config = env.get_config()
+    args = cli.build_parser().parse_args(["topic"])
+
+    assert config["LAST30DAYS_REGISTER"] is None
+    assert cli._audience_register_for_run(args, config, None).name == "eli5"
+
+    env_file.write_text("ELI5_MODE=true\nLAST30DAYS_REGISTER=default\n", encoding="utf-8")
+    overridden = env.get_config()
+    assert overridden["LAST30DAYS_REGISTER"] == "default"
+    assert cli._audience_register_for_run(args, overridden, None).name == "default"
+
+
 def test_registers_do_not_shape_drill_output():
     args = cli.build_parser().parse_args(["--drill", "cluster 1"])
 

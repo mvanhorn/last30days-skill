@@ -150,6 +150,9 @@ def test_from_browser_off_skips_endpoints():
     {},
     {"BROWSER_CDP_URL": "ws://127.0.0.1:18800/devtools/page/test"},
     {"FROM_BROWSER": "firefox"},
+    {"FROM_BROWSER": "egolite"},
+    {"FROM_BROWSER": "egolite", "BROWSER_CONSENT": "true"},
+    {"FROM_BROWSER": "egolite,firefox", "BROWSER_CONSENT": "true"},
     {"FROM_BROWSER": "chrome", "BROWSER_CONSENT": "false"},
     {"FROM_BROWSER": "chrome", "BROWSER_CONSENT": "unknown"},
     {"FROM_BROWSER": "off", "BROWSER_CONSENT": "true"},
@@ -157,6 +160,13 @@ def test_from_browser_off_skips_endpoints():
 def test_missing_or_declined_consent_skips_endpoint_discovery(config):
     with mock.patch.object(chrome_cdp, "candidate_endpoints") as endpoints:
         assert chrome_cdp.read_x_cookies(config) is None
+    endpoints.assert_not_called()
+
+
+def test_environment_egolite_pin_skips_endpoint_discovery(monkeypatch):
+    monkeypatch.setenv("FROM_BROWSER", "egolite")
+    with mock.patch.object(chrome_cdp, "candidate_endpoints") as endpoints:
+        assert chrome_cdp.read_x_cookies({"BROWSER_CONSENT": "true"}) is None
     endpoints.assert_not_called()
 
 

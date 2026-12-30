@@ -51,20 +51,12 @@ DEPTH_CONFIG = {
     "deep": 30,
 }
 
-# A real story headline is a sentence; bare publication-name rows ("TechCrunch",
-# "New York Times") are section headers in the feed, not stories. Require at
-# least this many words to keep a record.
 MIN_HEADLINE_WORDS = 4
 
 SEARCH_TIMEOUT = 30
-# Techmeme's archive search returns 10 newest-first hits per page. Helpers
-# from the printing-press-library release with `search --pages` read enough
-# pages to fill the depth cap; each extra page gets this many more seconds.
 SEARCH_PAGE_SIZE = 10
 SEARCH_PAGE_TIMEOUT = 10
 
-# Old binaries print this prose to stdout (exit 0) on zero hits, even in JSON
-# mode. It is a zero-result response, not malformed output.
 _NO_RESULTS_PREFIX = "No results"
 
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -75,8 +67,6 @@ _URL_USERINFO_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]{0,15}://)[^\s/?#]+@")
 def _scrub_url_userinfo(text: str) -> str:
     return _URL_USERINFO_RE.sub(r"\1", text) if text else text
 
-# Keep only OS, cache/config-dir, locale, TLS, and proxy settings.
-# Never inherit unrelated provider secrets or runtime-injection vars like NODE_OPTIONS.
 _CHILD_ENV_ALLOWLIST = frozenset({
     "PATH", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA",
     "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
@@ -142,17 +132,9 @@ def _build_search_args(
     to_date: str | None = None,
     pages: int = 1,
 ) -> List[str]:
-    # --json (not --agent) avoids --compact, which blanks headline records on
-    # pre-PR-1383 binaries. Techmeme's `search` has no result-limit flag and
-    # returns pages of 10 newest-first hits, so the run window goes into the
-    # query as Techmeme's `date:[...]` operator; otherwise narrow queries burn
-    # all 10 slots on years-old archive hits. The helper passes the operator
-    # through to Techmeme unchanged. The depth cap and the date window are
-    # still applied client-side as a backstop. ``pages`` above 1 adds
-    # ``--pages N`` so a busy topic's window is not capped at those 10.
     query = topic
     clause = _date_clause(from_date, to_date)
-    if clause and "date:" not in topic:
+    if clause and not any(token.startswith("date:") for token in topic.split()):
         query = f"{topic} {clause}"
     args = [CLI_BIN, "search", "--json"]
     if pages > 1:
@@ -263,7 +245,6 @@ def search_techmeme(
         cmd, timeout=SEARCH_TIMEOUT + SEARCH_PAGE_TIMEOUT * (pages - 1),
     )
     if pages > 1 and _rejects_pages_flag(response):
-        # An older helper reads one page; upgrading it lifts the 10-hit cap.
         _log(
             "helper has no `search --pages`; reading one page of 10 (upgrade "
             f"via `npx -y {health.PRINTING_PRESS_NPM} install techmeme "
@@ -273,8 +254,6 @@ def search_techmeme(
         response = _run_cli(cmd, timeout=SEARCH_TIMEOUT)
     records = response.get("results") or []
     if isinstance(records, list):
-        # Hard date window: drop records whose date falls outside the research
-        # range; keep undated records (old binaries / unparseable markup).
         dated_in_window = []
         undated = []
         dropped = 0
@@ -289,18 +268,12 @@ def search_techmeme(
         if dropped:
             _log(f"dropped {dropped} records outside {from_date}..{to_date}")
         if records and not dated_in_window and not dropped:
-            # Every record lacks a usable date: old techmeme-pp-cli (no date
-            # key) or a Techmeme markup change upstream. Windowing is inactive.
             _log(
                 "no records carry usable dates; date windowing inactive "
                 "(old techmeme-pp-cli binary or upstream markup change; upgrade "
                 f"via `npx -y {health.PRINTING_PRESS_NPM} install techmeme "
                 "--cli-only`)"
             )
-        # Techmeme returns all matches; apply the depth cap after windowing.
-        # Dated in-window records take cap slots first so undated archive
-        # hits can never evict confirmed-fresh stories; undated records fill
-        # whatever slots remain.
         response["results"] = (dated_in_window + undated)[:limit]
     _log(f"found {len(response.get('results') or [])} records")
     return response
@@ -312,7 +285,6 @@ def _is_story_headline(headline: str, source: str) -> bool:
         return False
     if len(headline.split()) < MIN_HEADLINE_WORDS:
         return False
-    # A row whose headline is just the publication name is a header.
     if source and headline.strip().lower() == source.strip().lower():
         return False
     return True

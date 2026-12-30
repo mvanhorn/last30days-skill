@@ -203,30 +203,6 @@ def index_entry(
     return True
 
 
-def index_brief(
-    path: Path | str,
-    *,
-    db_path: Path | str = DEFAULT_LIBRARY_DB,
-) -> bool:
-    """Index one saved artifact, parsing it through ``scan_library``."""
-    source = _resolve_regular_source_path(path)
-    if source is None:
-        return False
-    if source.suffix.lower() == ".json":
-        entries, _ = library.scan_library(source.parent / ".missing", source.parent)
-    else:
-        entries, _ = library.scan_library(source.parent, source.parent / ".missing")
-    entry = next((item for item in entries if item.source_path == source), None)
-    if entry is None:
-        return False
-    target = Path(db_path).expanduser()
-    _ensure_private_directory(target.parent)
-    with _managed_connection(_connect(target)) as conn:
-        _upsert_entry(conn, entry)
-        conn.commit()
-    return True
-
-
 def search(
     query: str,
     *,
@@ -316,8 +292,6 @@ def _sync_library_rust(
     else:
         outcomes = []
 
-    # Merge scanned Markdown metadata + JSON entries using exact _keep_preferred semantics.
-    # Each value: (kind, mtime_ns, size, entry_id, slug, pub_date, stem, source_format, unbounded, fingerprint, payload)
     preferred: dict[str, dict[str, object]] = {}
 
     def _keep(record: dict[str, object]) -> None:
@@ -485,10 +459,6 @@ def _sync_library(
             )
         }
         current_ids: set[str] = set()
-        # If the FTS table was lost or recreated empty while library_documents
-        # survived, the fingerprint check alone would mark everything unchanged
-        # and searches would silently return nothing. Verify row counts agree
-        # before trusting fingerprints.
         fts_rows = conn.execute("SELECT count(*) FROM library_fts").fetchone()[0]
         fts_trustworthy = fts_rows >= len(existing) if existing else True
         for entry in entries:
@@ -767,7 +737,6 @@ def _ensure_private_directory(path: Path) -> Path:
             missing_names.append(current.name)
             current = current.parent
 
-    # Validate the deepest existing ancestor chain BEFORE creating anything.
     if os.name == "posix":
         verified = private_files._resolve_trusted_parent_dir(current)
     else:
@@ -831,7 +800,7 @@ def _dedupe_matches(matches: list[LibrarySearchMatch]) -> list[LibrarySearchMatc
             match.published_date,
             match.headline.casefold(),
             match.source_kind,
-            match.source_path,
+            match.url if match.source_kind == "store" else match.source_path,
         )
         if key not in seen:
             seen.add(key)

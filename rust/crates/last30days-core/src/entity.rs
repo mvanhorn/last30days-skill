@@ -3,6 +3,9 @@
 //! Mirrors `skills/last30days/scripts/lib/entity_extract.py`.
 
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use crate::cjk;
 
@@ -16,8 +19,57 @@ pub const ENTITY_STOPWORDS: &[&str] = &[
     "like", "back", "going", "breaking", "https", "http", "www", "com",
 ];
 
+/// Unicode `Decimal_Number` (`Nd`), the code points with `Numeric_Type=Decimal`.
+static DECIMAL_DIGIT_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\p{Nd}$").expect("DECIMAL_DIGIT_RE is a valid literal regex"));
+
+/// Code points with `Numeric_Type=Digit`: superscript, subscript, circled,
+/// parenthesized and dingbat digits, plus a few historic-script digits.
+/// None of them is `Nd`, and Rust has no predicate for this set.
+const NUMERIC_TYPE_DIGIT_RANGES: &[(char, char)] = &[
+    ('\u{00B2}', '\u{00B3}'),
+    ('\u{00B9}', '\u{00B9}'),
+    ('\u{1369}', '\u{1371}'),
+    ('\u{19DA}', '\u{19DA}'),
+    ('\u{2070}', '\u{2070}'),
+    ('\u{2074}', '\u{2079}'),
+    ('\u{2080}', '\u{2089}'),
+    ('\u{2460}', '\u{2468}'),
+    ('\u{2474}', '\u{247C}'),
+    ('\u{2488}', '\u{2490}'),
+    ('\u{24EA}', '\u{24EA}'),
+    ('\u{24F5}', '\u{24FD}'),
+    ('\u{24FF}', '\u{24FF}'),
+    ('\u{2776}', '\u{277E}'),
+    ('\u{2780}', '\u{2788}'),
+    ('\u{278A}', '\u{2792}'),
+    ('\u{10A40}', '\u{10A43}'),
+    ('\u{10E60}', '\u{10E68}'),
+    ('\u{11052}', '\u{1105A}'),
+    ('\u{1F100}', '\u{1F10A}'),
+];
+
+/// Python's `str.isdigit()` for one character: `Numeric_Type` is `Decimal` or `Digit`.
+///
+/// `char::is_numeric` is wider. It also accepts `Numeric_Type=Numeric` code
+/// points such as vulgar fractions (`½`) and Roman numerals (`Ⅷ`), which
+/// Python does not count as digits.
+fn is_python_digit(ch: char) -> bool {
+    if ch.is_ascii() {
+        return ch.is_ascii_digit();
+    }
+    if !ch.is_numeric() {
+        return false;
+    }
+    NUMERIC_TYPE_DIGIT_RANGES
+        .iter()
+        .any(|&(lo, hi)| (lo..=hi).contains(&ch))
+        || DECIMAL_DIGIT_RE.is_match(ch.encode_utf8(&mut [0; 4]))
+}
+
 /// Returns `true` when `word` carries an anchor signal: leading uppercase,
-/// all cased characters uppercase (matching Python `str.isupper()`), or any digit.
+/// all cased characters uppercase (matching Python `str.isupper()`), or any
+/// digit (matching Python `str.isdigit()`, so `½` is not a digit).
 pub fn has_anchor_signal(word: &str) -> bool {
     let mut chars = word.chars();
     let Some(first) = chars.next() else {
@@ -28,14 +80,14 @@ pub fn has_anchor_signal(word: &str) -> bool {
     }
     let mut has_cased = first.is_lowercase();
     let mut all_upper = false;
-    if first.is_numeric() {
+    if is_python_digit(first) {
         return true;
     }
     if !has_cased {
         all_upper = true;
     }
     for ch in chars {
-        if ch.is_numeric() {
+        if is_python_digit(ch) {
             return true;
         }
         if ch.is_uppercase() {

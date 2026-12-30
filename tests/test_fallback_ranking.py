@@ -519,13 +519,13 @@ def test_tool_task_match_is_scoped_to_explicit_projects():
 
 def test_project_feature_requests_and_complaints_do_not_establish_a_tool_capability():
     topic = "StudioOne tools to transcribe meeting recordings"
-    for heading in ("Top feature request", "Top complaint"):
+    for heading in ("Top feature request", "Top complaint", "Open issue (by comments)"):
         for metadata in ({}, {"repo_description": "Team scheduling calendar"}):
             card = _repo_snapshot("calendar", "one/calendar", 3000, 2, "one")
             card.metadata.update(metadata)
             card.snippet = (
                 "Project: one/calendar (3K stars, 2 open issues, Python)\n"
-                f"  Team scheduling calendar\n  {heading}: Transcribe meeting recordings"
+                f"  {heading}: Transcribe meeting recordings"
             )
             ranked = _rank(topic, {"github": [card]})
             assert not rerank.candidate_relevance_ok(ranked[0])

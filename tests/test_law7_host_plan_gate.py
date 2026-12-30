@@ -101,12 +101,11 @@ def _run_main(monkeypatch, argv, *, host_env=None, config=None):
 @pytest.mark.parametrize("name", env.AGENT_HOST_ENV_VARS)
 def test_each_runtime_marker_signals_an_agent_host(name):
     assert env.agent_host_signal({name: "1"}) == name
-    assert env.agent_hosted_run({name: "anything"})
 
 
 def test_explicit_host_agent_opt_in_signals_an_agent_host():
     assert env.agent_host_signal({"LAST30DAYS_HOST_AGENT": "1"}) == "LAST30DAYS_HOST_AGENT"
-    assert not env.agent_hosted_run({"LAST30DAYS_HOST_AGENT": "0"})
+    assert env.agent_host_signal({"LAST30DAYS_HOST_AGENT": "0"}) == ""
 
 
 def test_host_self_identification_signals_an_agent_host():
@@ -115,7 +114,7 @@ def test_host_self_identification_signals_an_agent_host():
 
 def test_no_markers_or_blank_markers_are_not_agent_hosted():
     assert env.agent_host_signal({}) == ""
-    assert not env.agent_hosted_run({"CLAUDECODE": "", "CODEX_THREAD_ID": "  "})
+    assert env.agent_host_signal({"CLAUDECODE": "", "CODEX_THREAD_ID": "  "}) == ""
 
 
 def test_signal_names_the_variable_never_its_value():

@@ -105,6 +105,27 @@ class TestBuildContextSummary(unittest.TestCase):
         self.assertEqual(resolve._build_context_summary(items), "")
 
 
+class TestGithubPlatformPaths(unittest.TestCase):
+    def test_platform_links_in_urls_and_prose_are_not_accounts_or_repos(self):
+        for path in (
+            "Apps/dependabot", "marketplace/actions/setup-node", "collections/tools",
+            "trending/python", "sponsors/octocat", "security/advisories", "login/oauth",
+            "join", "site/terms", "notifications", "notifications/beta", "customer-stories/acme",
+            "topics/ai", "orgs/acme",
+        ):
+            with self.subTest(path=path):
+                url = f"https://github.com/{path}"
+                items = [{"url": url}, {"snippet": f"See {url}."}]
+                self.assertEqual(resolve._extract_github_user(items), "")
+                self.assertEqual(resolve._extract_github_repos(items), [])
+
+    def test_platform_url_cannot_outvote_a_real_owner_in_prose(self):
+        items = [{"url": "https://github.com/apps/dependabot",
+                  "title": "See github.com/Octo-Labs/apps"}]
+        self.assertEqual(resolve._extract_github_user(items), "octo-labs")
+        self.assertEqual(resolve._extract_github_repos(items), ["Octo-Labs/apps"])
+
+
 class TestCanonicalizeGithubRepos(unittest.TestCase):
     def test_rewrites_integration_repo_to_canonical_product(self):
         repos = ["openai/codex", "anthropics/claude-code-action"]

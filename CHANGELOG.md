@@ -9,6 +9,204 @@ This project uses [towncrier](https://towncrier.readthedocs.io/). Upcoming notes
 
 <!-- towncrier release notes start -->
 
+## [5.1.2] - 2026-12-21
+
+### Fixed
+
+- OpenRouter reasoning now defaults to Gemini 3.1 Flash Lite GA before the preview retires. Explicit model pins and custom gateway defaults stay unchanged.
+
+
+## [5.1.1] - 2026-12-21
+
+### Fixed
+
+- Opening `last30days-core-windows-amd64.exe` directly now explains that it is a helper program rather than an installer and waits for Enter, instead of showing an empty console window. Release pages now say which file to download. ([#1932](https://github.com/mvanhorn/last30days-skill/issues/1932))
+- Instagram and TikTok results from yt-dlp now distinguish missing likes and comments from reported zeros. TikTok shares follow the same rule, including when DataForTok supplies the counts. Thanks to @Mattbusel for the Instagram fix. ([#1996](https://github.com/mvanhorn/last30days-skill/issues/1996))
+- Doctor recognizes YouTube and podcast searches routed over SSH without requiring local yt-dlp, and labels remote availability as unverified.
+- Freshness checks distinguish short model and region labels such as Model X and Model Y when comparing status claims.
+- Historical corpus searches now apply the date window before selecting the newest files and report when the scan limit omits eligible files.
+- Historical dev.to research excludes comments and replies posted after the requested day or missing a publication date.
+- Historical person research excludes background pages published after the requested cutoff while keeping genuinely undated evidence labeled as undated.
+- Historical web searches now try the configured SearXNG fallback when earlier search results lack usable dates.
+- Honor per-source fetch caps when retrying sparse results and avoid repeated Amazon searches.
+- Hook setup and removal preserve unrelated commands that mention the brief capture filename.
+- Independent research runs now refresh dev.to articles and comments, including previously empty results.
+- Instagram keyword and creator searches now exclude reels dated outside the research window before allocating paid transcript requests.
+- Keep explicitly selected sources unchanged when a web backend is pinned, including during discovery enrichment.
+- Keep named creators’ ranking boosts and author limits scoped to their platform when another account uses the same handle.
+- Keep original posters’ comments out of community quotes when Reddit replies arrive through a second provider.
+- Mock research now uses separate caches and a separate findings database. Saved mock Markdown stays out of live library searches, drills, and cached exports.
+- Mock research rejects live auto-resolution and automatic peer discovery. Supply explicit peers with `--competitors-list` or a comparison topic.
+- Overlapping watchlist runs now reserve the daily budget before starting research, so a second run waits for a known cost or skips the topic.
+- Paid web searches now honor research deadlines and cancellation. Perplexity keeps search results when the remaining budget expires before its agent request.
+- Podcast searches now report timeouts and partial caption coverage and retry failed searches instead of reusing cached failures.
+- Preflight lists the resolved `--output` file alongside other planned local writes for research and discovery.
+- Standalone skill installations near the filesystem root can check hook status and discover the native core without an indexing error.
+- Telegram now reads TELEGRAM_SOURCES from your configuration file. Shell settings take precedence and Telegram still requires opt-in.
+- The Claude Desktop setup prompt now explains which research features use the optional OpenAI API key.
+- The MCP research tool now returns hosted clarification choices and accepts a selected angle or a broad search on the next request.
+- The jobs footer now shows the actual date range for new roles outside the default 30-day window.
+- Top Community Comments now uses the Best Takes funny score floor of 40 for tagging and ordering within a story.
+- Trendshift live snapshots are now dated in UTC, matching the UTC research-window end so runs east of UTC no longer drop every Trendshift result after local midnight.
+- Watchlist deltas and saved research now distinguish FXMacroData events that cite the same calendar page. Existing saved URLs and observations are preserved.
+- Watchlist deltas report insufficient history when a completed run has fewer recorded sightings than its finding counts require.
+- Workday and SmartRecruiters counts now show a lower bound when a listing page is missing, empty, or shorter than the advertised total requires.
+- Workday now honors `LAST30DAYS_JOBS_RESPECT_ROBOTS=1` for primary job listings discovered on careers pages or supplied with `--jobs-board`.
+- X API searches retain posts from successful pages and report the cause when a later page fails.
+- Xiaohongshu now selects a search interval covering the requested dates and keeps only dated, in-window notes for historical research.
+
+
+## [5.1.0] - 2026-12-19
+
+### Added
+
+- Track current GitHub repository momentum in research and discovery with `--search trendshift` or `INCLUDE_SOURCES=trendshift`. No key is required. Default and deep runs include the configured source when a host plan leaves it unnamed, unless explicitly excluded. ([#861](https://github.com/mvanhorn/last30days-skill/issues/861))
+- Opt into Bilibili, Douyin, Weibo, and Zhihu by name with `INCLUDE_SOURCES` or `--search`. Douyin uses DuckDuckGo and Startpage and skips undated videos for historical requests. ([#1841](https://github.com/mvanhorn/last30days-skill/issues/1841))
+- Set `DATAFORTOK_API_KEY` to send discovered TikTok video URLs to DataForTok for metered reads before local extraction. Preflight shows the optional reader. Unusable replies fall back to `yt-dlp`. ([#1954](https://github.com/mvanhorn/last30days-skill/issues/1954))
+- Add a one-time post-value GitHub star prompt (after 5+ interactive runs across 2+ days, with a read-only `gh` pre-check, explicit-consent `--star-repo` / `--dismiss-star-prompt` commands, and `LAST30DAYS_NO_STAR_PROMPT=1` opt-out), static repository attribution links in exported HTML and library briefs, and live GitHub Stars badges across all localized READMEs.
+- Added FXMacroData as an opt-in source for currency, central-bank and economy topics. With `INCLUDE_SOURCES=fxmacrodata`, a topic such as "Fed rate cut" or "Japan inflation" adds the official releases published in the last 30 days and the headline releases scheduled next. USD works without a key; other currencies use `FXMACRODATA_API_KEY`.
+
+  Preserve distinct macro releases during text deduplication, detect lowercase currency pairs after ordinary words, and honor source opt-in in host-generated plans.
+- Set `LAST30DAYS_SEARXNG_FIRST=1` to try your SearXNG instance first in keyless web search. The engine now uses publication dates when available and omits relative time filters for historical searches.
+- Without a ScrapeCreators key, Threads can also use the official Threads API when you hold Meta tokens: `THREADS_ACCESS_TOKEN` adds Graph `keyword_search` results within the research window (merged with the browser search, whose copies keep like and reply counts), and `THREADS_APP_TOKEN` reports a matching US or JP trending topic and, with advanced access, its posts. Both are optional; the keyless browser search remains the default.
+
+### Changed
+
+- Threads keeps using ScrapeCreators when configured. Otherwise, install Chrome or Chromium to search without a key. A headless browser (Playwright, run through `uv run --with playwright` when the interpreter lacks it) reads the public, logged-out threads.com search page, both the fresh and the top result lists. It stays opt-in (`INCLUDE_SOURCES=threads` or `--search threads`); `LAST30DAYS_THREADS_BROWSER=off` turns it off and `LAST30DAYS_THREADS_PYTHON` picks the interpreter. Queries are capped at three words with shorter fallbacks, since Threads answers "No results." to longer ones.
+
+### Fixed
+
+- Entity grounding now matches an ASCII name only as a whole word, so "Stripe" no longer grounds on "striped", while a name next to Chinese or Japanese text and non-ASCII names still match. ([#1676](https://github.com/mvanhorn/last30days-skill/issues/1676))
+- The Rust core now accepts the same whitespace as the Python parser around "- Evidence:" and "What I learned" (non-breaking spaces, form feeds and other Unicode spaces), so both engines index the same summary. ([#1729](https://github.com/mvanhorn/last30days-skill/issues/1729))
+- The library no longer skips a saved report whose Date range or file name holds an impossible date such as 2026-02-30; it uses the next date source (file name, then modification time), as the Rust core already did. ([#1730](https://github.com/mvanhorn/last30days-skill/issues/1730))
+- Saved reports and finished briefs whose topic contains " · " (for example "US · China trade") keep their full topic and slug in the library instead of the first fragment, in both the Python parser and the Rust core, including badges that end in `v?`. ([#1742](https://github.com/mvanhorn/last30days-skill/issues/1742))
+- DripStack keeps usable articles when other rows have malformed fields and recognizes numeric publication dates during search. ([#1746](https://github.com/mvanhorn/last30days-skill/issues/1746))
+- Pinterest now filters pins by their creation date in UTC and keeps undated pins. ([#1748](https://github.com/mvanhorn/last30days-skill/issues/1748))
+- The employer-site lane now matches a person's name across accents and apostrophe styles ("José Álvarez" and "Jose Alvarez", "O’Connor" and "O'Connor"), and the bio comes from the text around that person on long team pages. ([#1754](https://github.com/mvanhorn/last30days-skill/issues/1754))
+- Instagram keyword searches keep reels with unreadable timestamps alongside dated matches and use the UTC day for valid timestamps. ([#1755](https://github.com/mvanhorn/last30days-skill/issues/1755))
+- Threads now counts replies, reposts and quotes from nested post data. An explicit zero on the post still takes precedence. ([#1789](https://github.com/mvanhorn/last30days-skill/issues/1789))
+- GitHub account and repository lookups now ignore platform links such as Apps, Marketplace, Sponsors and Notifications. ([#1793](https://github.com/mvanhorn/last30days-skill/issues/1793))
+- Job board searches limit how far they read ahead while a page is slow and stop requesting later pages when a request or parser fails. ([#1885](https://github.com/mvanhorn/last30days-skill/issues/1885))
+- Patent applicants and company names now match when one spells a leading "The" and the other omits it ("The Boeing Company" and "Boeing"), and the official-site lookup accepts the domain with or without the article. ([#1886](https://github.com/mvanhorn/last30days-skill/issues/1886))
+- The setup wizard's Grok Bot X summary now matches `grok-bot-x.md`: it lists the envelope's `schema` and `provider` fields, allows one `topic` call per planned X query (at most 2), limits `related` calls to handles the user passed, and points to the recipe file. The modal flow summary now makes the Reddit session offer after either X answer, as the Skip X branch already did. ([#1927](https://github.com/mvanhorn/last30days-skill/issues/1927))
+- Person topics at `--quick` depth no longer get contradictory instructions: the runbook checkpoints and the root report check now require `--x-handle` and `--github-user` only above `--quick`, matching the lookup skips and the engine's own exemption. `--subreddits` stays required at every depth, and a skipped lookup is not reported as a missing account. ([#1928](https://github.com/mvanhorn/last30days-skill/issues/1928))
+- The runbook now lists `PROMPTING` among the stored `QUERY_TYPE` values in place of the undefined `HOW-TO`, so prompting topics follow the prompting status line, report body, follow-up searches and invitation. ([#1929](https://github.com/mvanhorn/last30days-skill/issues/1929))
+- Avoid counting carried-over podcast caption lines as separate topic mentions, so a single mention cannot admit an unrelated episode. A new line after that carried prefix is still counted, even when it repeats a word from the line that was removed.
+- Competitor discovery can find Vue from a single “React VS Vue” headline when researching React.
+- Count a YouTube privacy-enhanced embed and the corresponding watch link as one video when combining podcast and YouTube results.
+- FXMacroData now refreshes releases and calendars for each research run, even when multiple runs share a Python process.
+- Fixed the watchlist examples in the configuration guide to run from the repository root.
+- Hyphenated hiring departments and titles such as `Machine-Learning` and `Data-Center` now match the same theme keywords as their space-separated forms, so they land under AI and infrastructure instead of a literal department theme or data and analytics.
+- Keep undated search results when a provider returns a long numeric ID whose first ten digits resemble a Unix timestamp.
+- The MCP server's report badge now shows the version the server was built with instead of `v?`.
+- The Rust core now treats combining marks (Devanagari, Hebrew, Arabic, and Thai vowel signs and diacritics) and circled letters as separators, as the Python engine does, so near-duplicate dedupe, relevance tokens, and clustering give the same result whichever engine handles a run.
+- The offline test suite can reach its local test servers when a contributor's environment configures an HTTP proxy.
+- The planner and web search instructions now tell agents to keep guesses about prices, sentiment, or winners out of queries while preserving constraints you specify.
+- Threads now reports partial coverage when a search fails but another search returns posts.
+- Trendshift now fetches the current listing for ordinary research windows, reports unavailable snapshots and fetch failures as source failures, and does not mislabel live rankings as historical evidence.
+
+
+## [5.0.1] - 2026-12-18
+
+### Fixed
+
+- Person runs no longer report "LinkedIn post read failed on an unexpected response" when treg finds no posts for a profile; that is now a finished read with zero posts, and posts already held from the profile read are kept. A LinkedIn profile the host found by search is confirmed when its current operating role is at a `--company` name, and a name-only match now reads "not verified, matched on name only" and says what it was not checked against, instead of "likely match".
+
+
+## [5.0.0] - 2026-12-18
+
+### Security
+
+- Stopped excluding the installed vendored X client (`scripts/lib/vendor/`) and credential setup helpers (`scripts/setup-keychain.sh`, `scripts/setup-pass.sh`) from `.skillignore` and `.clawhubignore`, and excluded dev-only `reddit_canary.py` and `x_lane_parity.py` from `dist/last30days.skill` so every packaged script stays visible to install-time security scans. ([#1863](https://github.com/mvanhorn/last30days-skill/issues/1863))
+
+### Added
+
+- Discovery accepts host judgments and angles on stdin. A topic run can now read its query plan, Reddit threads and short-form URLs together from one JSON document. ([#1817](https://github.com/mvanhorn/last30days-skill/issues/1817))
+- Add a persistent web-search backend preference with per-run overrides and fail-closed pinned discovery. ([#1828](https://github.com/mvanhorn/last30days-skill/issues/1828))
+- A person run with a treg key now finds the person's X and GitHub handles by name when the host passed none and their own links named none. It searches `<name> site:x.com` and `<name> github` through treg's Google search and uses a profile only when its title carries the exact name and no second profile does. The report labels these handles a likely match found by name search.
+- Add a Korean README with reciprocal language navigation and translation contract coverage.
+- Add an Indonesian README with reciprocal language navigation and translation contract coverage.
+- First-run setup offers a treg sign-in with GitHub (`treg login --github --source last30days`) right after the ScrapeCreators step, says what is sent to treg (queries, person names, employers, LinkedIn handles) and that calls are billed to the treg team balance, and saves the key as `TREG_API_KEY`. Users who already have a treg key are asked once on their first v5 run; the answer is saved as `TREG_DISCLOSURE` (`accepted` or `declined`) and can be changed in `~/.config/last30days/.env`.
+- Person runs now open with a real bio of who the person is: their current role with its start date, earlier roles, education and their own site and blog, even in a month they posted nothing. A past employer or a profile URL the host found still finds the right person, a bare name (`--person`) gets a hedged or uncertain identity instead of a guess, quiet people get dated older background from the open web, and a namesake's facts never reach the report.
+- Research photos, carousels and videos from named Instagram accounts with an opt-in feed lookup. A direct ScrapeCreators key retrieves one recent page per account, and the report includes posts within the research window.
+- treg calls on the Amazon reviews and the LinkedIn post search, profile, posts and people reads now ask for treg's free calls first: accounts created with `treg login --github --source last30days` get 100 free calls a day (at most 30 on any one of them), and the engine pays from the treg balance only when treg declines the free call. A run whose free calls ran out says so once in the report.
+
+### Changed
+
+- A name-only person run now uses the LinkedIn profile it finds. When the host passes a `--linkedin-candidate` URL from a `<name> linkedin` search, or the treg name search finds exactly one profile with that exact name, the run reads that profile's posts, uses its current employers and links, and fills the X and GitHub lanes from them. The report labels it a likely match, not confirmed. Several exact-name profiles still leave the identity uncertain.
+- Amazon search and reviews, LinkedIn post search and the person lookup on `TREG_API_KEY` let treg pick the provider, so when one fails treg tries the next where it has one.
+- With `TREG_API_KEY` and `TREG_DISCLOSURE=accepted`, LinkedIn is on by default with no `INCLUDE_SOURCES` entry, the host runs Amazon (amazon.com) for product and shopping questions, and person runs read the LinkedIn profile and recent posts through treg. Amazon never runs for unrelated topics, and on a person run only for a product the person makes or sells (their company's line, own brand, or book), and backend priority is unchanged. Behavior change: `EXCLUDE_SOURCES=linkedin` now stops every LinkedIn person read on every backend (treg, Deepline, ScrapeCreators, stored posts), so a Deepline user who excluded `linkedin` no longer gets Deepline person lookups.
+- `doctor`, the setup guide and CONFIGURATION.md now show how to get a `TREG_API_KEY` with `treg login --github --source last30days` and how to store it for last30days.
+- treg-backed LinkedIn people lookups now send first name, last name, and company filters (with a name-and-employer fallback when a profile hides experience rows), parse location text from search rows, and stop retrying after a daily-cap 429.
+
+### Fixed
+
+- Documented the HTTP 422 error a user reported when uploading a modified copy of v3.31.0 to ChatGPT Work. The cause is unknown. The installation guide lists alternative hosts because the project has no verified installation method for ChatGPT Work. ([#1351](https://github.com/mvanhorn/last30days-skill/issues/1351))
+- Fixed Telegram and Juejin pagination stopping early when a page mixed old posts with posts whose dates could not be parsed. ([#1670](https://github.com/mvanhorn/last30days-skill/issues/1670))
+- Fixed Phenom page parsing accepting deeply nested JSON on Python versions whose decoder recursion limit differs, by rejecting excessive nesting before decoding. ([#1680](https://github.com/mvanhorn/last30days-skill/issues/1680))
+- Keep valid Telegram posts when a channel response contains malformed rows or engagement counters. ([#1722](https://github.com/mvanhorn/last30days-skill/issues/1722))
+- Keep valid V2EX topics when a search response contains malformed rows or reply counters. ([#1723](https://github.com/mvanhorn/last30days-skill/issues/1723))
+- Digg clusters whose `firstPostAge` carries an out-of-range count are now dropped individually instead of raising `OverflowError` and failing the whole Digg source. ([#1736](https://github.com/mvanhorn/last30days-skill/issues/1736))
+- `--days`/`--lookback-days` now rejects values outside 0-3650 with a usage error, so a negative window no longer silently inverts the date range into an empty report and an oversized one no longer crashes with an OverflowError traceback. `--days 0` (single-day window) still works. ([#1740](https://github.com/mvanhorn/last30days-skill/issues/1740))
+- `deepline._post_date` now accepts float millisecond epochs and treats any timestamp whose conversion fails (`ValueError` / `OverflowError` / `OSError`, e.g. a microsecond-sized epoch) as undated for that post instead of raising out of `parse_posts` and discarding the whole paid posts page. ([#1745](https://github.com/mvanhorn/last30days-skill/issues/1745))
+- Automatic competitor discovery counts an explicitly renamed product once and expands a shorthand when a comparison headline supplies the full name. Historical peer searches use the requested dates and skip undated HTML fallback results. Keyword discovery prioritizes products that independent hosts compare and can return a shorter list when the evidence supports fewer peers. Names stay within their original search fields, repeated publisher domains use one slot, and identical responses keep a stable order across parallel searches. ([#1757](https://github.com/mvanhorn/last30days-skill/issues/1757))
+- Reddit session pages can now be retried with curl when the normal client gets HTTP 403 (`LAST30DAYS_REDDIT_CURL_FALLBACK=1`), and logged-in old.reddit.com pages are no longer misread as expired. ([#1787](https://github.com/mvanhorn/last30days-skill/issues/1787))
+- `planner._has_intent_modifier` now matches intent phrases on word boundaries instead of substrings, so "preview" no longer counts as "review" (and "Figma preview" no longer earns the paraphrase fan-out and subquery cap reserved for review/use-case topics). ([#1794](https://github.com/mvanhorn/last30days-skill/issues/1794))
+- Fixed comparisons starting with `VS Code`, so `/last30days VS Code vs Cursor` compares both editors. The fallback plan also keeps the full name when you search for `VS Code` alone. ([#1795](https://github.com/mvanhorn/last30days-skill/issues/1795))
+- Library search now limits store results per finding instead of per run, so a link re-seen on every watchlist run no longer fills the whole result window and hides older findings. ([#1799](https://github.com/mvanhorn/last30days-skill/issues/1799))
+- Keep library search topics and titles on one line so multiline posts do not disrupt the results layout. ([#1800](https://github.com/mvanhorn/last30days-skill/issues/1800))
+- Keep the story and quote guidance for topics about recommendation algorithms while preserving recommendation requests. ([#1801](https://github.com/mvanhorn/last30days-skill/issues/1801))
+- An explicit `--days=0` keeps one-shot discovery and host-supplied X posts on the requested UTC date. Posts published on that date receive full recency credit in a same-day window. ([#1816](https://github.com/mvanhorn/last30days-skill/issues/1816))
+- X API v2 topic search now uses space-joined keywords instead of an exact quoted phrase and relaxes trailing tokens up to 3 attempts on clean zero-result responses ([#1823](https://github.com/mvanhorn/last30days-skill/issues/1823)). ([#1823](https://github.com/mvanhorn/last30days-skill/issues/1823))
+- Amazon runs with a `TREG_API_KEY` now use treg first on amazon.com, so written reviews come back again instead of timing out on Bright Data, and treg results keep distinct product names. ([#1860](https://github.com/mvanhorn/last30days-skill/issues/1860))
+- LinkedIn person lookups by name on treg work again: the people search is sent the way treg requires instead of failing with HTTP 400, and the matched job title is read for identity checks. ([#1861](https://github.com/mvanhorn/last30days-skill/issues/1861))
+- treg-backed Amazon runs now read 50 recent reviews per product instead of 10. ([#1862](https://github.com/mvanhorn/last30days-skill/issues/1862))
+- The Claude Code plugin's Stop hook, and the hook `setup --install-hooks claude` writes, now run through `scripts/run-python.sh`, which picks the first working Python 3.12+ (`python3`, `python`, then `py -3`; older interpreters are skipped) instead of hard-coding `python3`. On Windows, where `python3` is the Microsoft Store placeholder, the hook no longer fails after every turn (Claude Code runs hook commands with Git Bash there); with no usable Python it exits silently. ([#1873](https://github.com/mvanhorn/last30days-skill/issues/1873))
+- - Reserve result slots for the covering LinkedIn search window even when the first page fills the narrow window’s quota.
+- A person run now ranks at most two Amazon product clusters, after the person's own posts and company news. The rest stay in the per-source evidence for the writer. Product and shopping topics keep the full Amazon lane. When a person's identity is confirmed by a past role, the report checklist tells the writer to label that company as their former employer and not to call its products theirs. The runbook says to pass the current employer as `--employer` and to put a known former employer in the plan under its full name (`Weber Grills`, not `Weber`), with no Amazon search for its products.
+- Amazon buyer evidence now holds up in person and comparison runs. Listings found with an explicit `--amazon-query` pass the person-identity gate, so sub-brand products (Ninja under SharkNinja) are no longer dropped as namesakes. A product listing is no longer treated as a first-party post by its brand. Review pulls go to the listing that names the model in the keyword (the Arc Ultra for "Sonos Arc Ultra"), not to the brand's most-rated product, and reviewed products keep their place in the stream. `--competitors-plan` entries accept a per-peer `amazon_query`.
+- Calculate recency scores exactly so an item with 10% of its lookback window remaining receives 10 points. The Python and Rust ranking engines use the same integer calculation.
+- Count overlapping StockTwits messages once and report repeated pagination cursors so sentiment samples are not presented as complete.
+- DripStack results that are tweets link to the post on X and name its author, instead of a dead `https://twitter-<handle>/...` address.
+- Fix `_format_stars` showing `1000K` instead of `1.0M` for star counts from 999,500 to 999,999.
+- GitHub contributor reports distinguish sampled repositories from complete merge counts and cite a dated merge on external project cards. Deep research follows merged PRs across search pages.
+- GitHub issue and pull request searches fill the result limit with matches for the research topic and date window. Reports identify who merged a PR when available, distinguish closed proposals, and link project reviews and community replies. Descriptions stay visible when screenshots or hidden template comments precede the author's text.
+- GitHub project and contributor reports show each leading open issue once and identify the sort order without assuming a complaint or feature request.
+- Grok results no longer credit posts to @i when the only attribution is an /i/status/ URL.
+- HTML reports keep ordered-list numbering when blank lines or nested bullets split a numbered list.
+- Historical Hacker News research selects replies by their own publication date. On Reddit, dated replies posted after the cutoff are excluded from quotes and derived insights, including comments fetched after ranking.
+
+  Automatic community, account and news lookups now use the requested research window for the topic and each comparison peer. Brave, Exa and Parallel publication timestamps are converted to their UTC day before filtering. Historical lookups keep dated results or results a provider bounded on both dates. A current homepage no longer overrides a historical account selection.
+- Historical arXiv reports skip returned revisions dated after the report's end date without changing papers' original submission dates.
+- Host-fetched X posts now keep their author attribution when an `x.com/i/web/status/` link matches the post ID.
+- If writing a new report with `--output` fails, the previous report stays intact. Thanks to [@rudycelekli](https://github.com/rudycelekli) for [#1708](https://github.com/mvanhorn/last30days-skill/pull/1708).
+- In a person run, the company and product subqueries now search their own text ("Weber grills company news") instead of the person's name, so a brief on someone at Weber includes Weber news and discussion. Company posts whose own title or body names the person's employer are no longer demoted or pruned for not naming the person. A match only in a video transcript or a comment does not count.
+- In a person run, the person's own LinkedIn posts no longer rank below their one-like X replies. Posts from the person's resolved accounts now count as first-party, so they are no longer demoted for not naming the person. A reply needs at least 10 likes to get the interaction floor; lower-engagement replies stay tagged as interactions but rank on their own score.
+- Instagram, TikTok, and YouTube's ScrapeCreators fallback fill their comment limits with replies that contain text, even when empty rows appear higher in the same response.
+  YouTube reports count captions already fetched even when they yield no highlights, so the final pass spends its transcript budget on videos that still need captions.
+  Video quotes keep WebVTT editor notes and styles out of spoken text. Chinese and Japanese captions can supply verbatim lines, and repeating enrichment keeps the speech already collected.
+- Keep distinct News RSS articles when their URLs differ in the case of a path or query value.
+- Keep podcast episodes whose unspaced Chinese, Japanese, or Korean titles and transcripts contain the requested topic.
+- Keep the free YouTube lane working when yt-dlp gets no playable formats from the android client, and stop a channel card in search results from expanding into every upload and timing out the search.
+- Keep the recency mode from an explicit how-to research plan, so a strict recent window does not silently include evergreen evidence.
+- Keep timestamped results on the final UTC day of the research window, including recent comments on older Reddit threads.
+- Keep valid Bluesky posts when a search response contains malformed rows or optional engagement fields.
+- Market odds outside the probability range are no longer presented as report evidence.
+- Person runs no longer take an X or GitHub handle from a bio page the user did not point at. When no LinkedIn lookup has checked the identity, links on an employer bio page fill empty `--x-handle` / `--github-user` slots only when the page sits on the `--employer` domain or the work email domain. A bio found by looking up a company name still shows in the report, but its links no longer pick the accounts the run reads, since that page may describe a namesake.
+- Polymarket act-time freshness verification now pins multi-market non-binary outcomes and close dates to the saved `lead_market_id` (falling back safely to `matched_market.market_id` on older reports) instead of switching to the highest-volume sibling market on re-fetch.
+- Preserve shorter fences inside fenced examples and keep the engine footer visible after unfinished examples in HTML exports.
+- Reddit subreddit listings from the Arctic Shift archive now include posts from the last day of the date window, and a one-day window no longer comes back empty.
+- Report dev.to historical retrieval as partial when a later page fails, retaining usable articles instead of presenting incomplete coverage as a complete search.
+- Retain Hacker News stories that match the research topic in their body, and preserve that text for ranking and synthesis.
+- Scheduled watchlist runs on Windows now read the research engine's output as UTF-8. Before, the locale codec (cp1252, cp1254, ...) stored garbled titles such as `CafÃ©`, or dropped the whole run as "Invalid research output" when a finding contained characters like curly quotes, CJK text or emoji.
+- Stop a short query token that appears mid-word in a hashtag (e.g. `ai` in `#mountains`) from being scored as a relevance match; concatenated hashtags like `#claudecode` still match by prefix or suffix.
+- TikTok hashtag and creator videos outside the research window no longer use up paid transcript slots, leaving those slots available for videos within the window.
+- Windows users can build `dist/last30days.skill` from a clean source checkout with `py -3 -I scripts/build_skill.py`. Both the native and Bash commands preserve the committed line endings even when Git uses CRLF for local checkouts.
+- X handle discovery skips common email and fediverse addresses, rejects overlong handles, and keeps adjacent Japanese text out of mentions such as `@handleさん`.
+- `/last30days doctor` no longer recommends YouTube comment setup when comments are turned off with `EXCLUDE_SOURCES=youtube_comments`.
+- `library harvest --source cursor` now finds Cursor agent transcripts under `~/.cursor/projects/<project>/agent-transcripts/` and reads their `message.content` parts, so finished Cursor briefs are saved instead of skipped.
+
+
 ## [4.10.0] - 2026-12-10
 
 ### Added

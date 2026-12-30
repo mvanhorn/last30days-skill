@@ -26,14 +26,13 @@ from __future__ import annotations
 import datetime
 import html
 import re
-import threading
 import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeout
 from typing import Any
 
-from . import http, log
+from . import dates, fetch_memo, http, log
 from .relevance import token_overlap_relevance
 
 ARTICLES_URL = "https://dev.to/api/articles"
@@ -46,12 +45,7 @@ SEARCH_PER_PAGE = {"quick": 10, "default": 20, "deep": 30}
 TAG_PER_PAGE = 30
 ENRICH_LIMIT = 3
 MAX_COMMENTS = 5
-# Search hits below this token-overlap score are dropped. Same bar as the
-# keyless Reddit lane: it keeps "kubernetes" hits and drops the newest-posts
-# noise a loose multi-word query ("claude code") returns.
 SEARCH_RELEVANCE_FLOOR = 0.25
-# Total wall-clock cap per request. The socket timeout alone bounds each
-# read, so a response trickling in small chunks could otherwise run on.
 REQUEST_DEADLINE_SECONDS = 20.0
 # Forem's per_page ceiling. A busy term ("kubernetes") has ~4,000 search hits
 # over 78 days, about 2 MB and 4-5 s per full page.
@@ -61,8 +55,6 @@ HISTORICAL_BUDGET_SECONDS = 45.0
 ENRICH_WAIT_SECONDS = 25.0
 
 _TAG_RE = re.compile(r"[^a-z0-9]")
-# Bot comments on dev.to ("Official Platform Update ... tr.ee/dev-to") hide
-# phishing behind link shorteners; real discussion rarely needs one.
 _SHORTENER_RE = re.compile(
     r"\b(?:bit\.ly|tinyurl\.com|tr\.ee|shorturl\.at|t\.co|rb\.gy|cutt\.ly|is\.gd|ow\.ly|tiny\.cc)/",
     re.IGNORECASE,
@@ -106,42 +98,26 @@ def _window_days(from_date: str | None, to_date: str | None) -> int:
         return 30
 
 
-# The pipeline calls a source once per subquery, and the tag feed does not
-# depend on the subquery, so identical URLs are fetched once per process.
-_RESPONSE_CACHE: dict[str, list[dict[str, Any]]] = {}
-_URL_LOCKS: dict[str, threading.Lock] = {}
-_LOCKS_GUARD = threading.Lock()
-
-
-def clear_cache() -> None:
-    with _LOCKS_GUARD:
-        _RESPONSE_CACHE.clear()
-        _URL_LOCKS.clear()
-
-
 def _get_list(
     url: str, headers: dict[str, str] | None = None, deadline: float | None = None,
 ) -> list[dict[str, Any]]:
-    # Concurrent subquery streams can request the same URL; the per-URL lock
-    # makes the second caller wait for the first fetch instead of repeating it.
-    with _LOCKS_GUARD:
-        lock = _URL_LOCKS.setdefault(url, threading.Lock())
-    with lock:
-        if url not in _RESPONSE_CACHE:
-            data = http.request(
-                "GET", url, headers=headers, timeout=15, retries=2,
-                deadline_monotonic=min(
-                    time.monotonic() + REQUEST_DEADLINE_SECONDS,
-                    deadline if deadline is not None else float("inf"),
-                ),
-                owned_get=True,
-            )
-            if not isinstance(data, list):
-                # Forem list endpoints always return a JSON array; anything
-                # else is a changed or error response, not "no matches".
-                raise ValueError(f"unexpected dev.to response shape: {type(data).__name__}")
-            _RESPONSE_CACHE[url] = [row for row in data if isinstance(row, dict)]
-        return [dict(row) for row in _RESPONSE_CACHE[url]]
+    end = time.monotonic() + REQUEST_DEADLINE_SECONDS
+    if deadline is not None:
+        end = min(end, deadline)
+
+    def fetch() -> list[dict[str, Any]]:
+        data = http.request(
+            "GET", url, headers=headers, timeout=15, retries=2,
+            deadline_monotonic=end, owned_get=True,
+        )
+        if not isinstance(data, list):
+            raise ValueError(f"unexpected dev.to response shape: {type(data).__name__}")
+        return [row for row in data if isinstance(row, dict)]
+
+    return fetch_memo.fetch_once(
+        ("devto", url, tuple(sorted((headers or {}).items()))), fetch,
+        timeout=max(0.0, end - time.monotonic()),
+    )
 
 
 def _published(article: dict[str, Any]) -> str:
@@ -182,7 +158,6 @@ def _fetch_rows(
             _log(f"{detail}; keeping the {page - 1} pages fetched")
             return rows
         rows.extend(batch)
-        # top=N bounds the result set at from_date, so a short page is the end.
         if len(batch) < HISTORICAL_PER_PAGE:
             return rows
     _log(f"{label}: stopped at {HISTORICAL_MAX_PAGES} pages; older in-window articles may be missing")
@@ -284,8 +259,6 @@ def search_devto(
                 continue
             relevant.append(row)
         if historical:
-            # A current window keeps the newest page; a past one keeps the
-            # most-engaged in-window hits so the item count stays comparable.
             relevant = _top_engaged(relevant, per_page)
         for row in relevant:
             row.setdefault("_devto_match", "search")
@@ -298,8 +271,6 @@ def search_devto(
         result["partial_error"] = "; ".join(partial_errors + errors)
     attempted = len(resolved_tags) + (1 if query else 0)
     if attempted and len(errors) == attempted:
-        # Every endpoint failed: surface it so the run reports a source
-        # failure instead of a quiet empty result.
         result["error"] = "; ".join(errors)
     return result
 
@@ -342,7 +313,9 @@ def _strip_html(text: str) -> str:
     return html.unescape(text).strip()
 
 
-def _fetch_comments(article_id: str, deadline: float | None = None) -> list[dict[str, Any]]:
+def _fetch_comments(
+    article_id: str, deadline: float | None = None, cutoff: str | None = None,
+) -> list[dict[str, Any]]:
     if deadline is not None and time.monotonic() >= deadline:
         return []
     url = f"{COMMENTS_URL}?{urllib.parse.urlencode({'a_id': article_id})}"
@@ -353,18 +326,28 @@ def _fetch_comments(article_id: str, deadline: float | None = None) -> list[dict
         return []
     comments = []
     for row in rows:
+        day = dates.iso_day(row.get("created_at"))
+        if cutoff and (not day or day > cutoff):
+            continue
         body_html = str(row.get("body_html") or "")
         text = _strip_html(body_html)
-        # Check the raw HTML too: a shortener can hide in an href.
         if not text or _SHORTENER_RE.search(html.unescape(body_html)):
             continue
         user = row.get("user") or {}
+        replies = row.get("children") or []
+        if cutoff:
+            replies = [
+                reply for reply in replies
+                if isinstance(reply, dict) and (reply_day := dates.iso_day(reply.get("created_at")))
+                and reply_day <= cutoff
+            ]
         comments.append({
+            "date": day,
             "author": str(user.get("username") or user.get("name") or ""),
             "text": text[:300] + "..." if len(text) > 300 else text,
             # The comments API exposes no like count; direct replies are the
             # only engagement signal it returns.
-            "replies": len(row.get("children") or []),
+            "replies": len(replies),
             "ai_disclosure_level": row.get("ai_disclosure_level"),
         })
     comments.sort(key=lambda c: c["replies"], reverse=True)
@@ -375,6 +358,7 @@ def enrich_source_items(
     items: list[Any],
     top_k: int = ENRICH_LIMIT,
     deadline: float | None = None,
+    cutoff: str | None = None,
 ) -> list[Any]:
     """Attach top comments to the first ``top_k`` ranked SourceItems with comments.
 
@@ -405,12 +389,13 @@ def enrich_source_items(
             return items
         wait_budget = min(wait_budget, remaining)
     executor = ThreadPoolExecutor(max_workers=len(targets))
+    options = {}
+    if deadline is not None:
+        options["deadline"] = deadline
+    if cutoff:
+        options["cutoff"] = cutoff
     futures = {
-        (
-            http.submit_with_context(executor, _fetch_comments, item.item_id, deadline)
-            if deadline is not None
-            else http.submit_with_context(executor, _fetch_comments, item.item_id)
-        ): item
+        http.submit_with_context(executor, _fetch_comments, item.item_id, **options): item
         for item in targets
     }
     try:
@@ -425,7 +410,6 @@ def enrich_source_items(
     except FuturesTimeout:
         _log("comment enrichment hit its time limit; keeping the comments that arrived")
     finally:
-        # Never block report finalization on a straggling comment fetch.
         executor.shutdown(wait=False, cancel_futures=True)
     attached = sum(1 for item in targets if item.metadata.get("top_comments"))
     _log(f"attached comments to {attached} of {len(targets)} top articles")

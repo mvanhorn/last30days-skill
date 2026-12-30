@@ -33,11 +33,8 @@ from urllib.parse import urlsplit
 
 from . import env
 
-# Placeholder that marks a provider key as "served by the proxy". It is never a
-# credential: http.request strips it before any request leaves the machine.
 SENTINEL = env.PROXY_SENTINEL
 
-# Lanes the proxy serves, keyed by the provider slug in the proxy path.
 PROVIDER_KEYS = {
     "scrapecreators": "SCRAPECREATORS_API_KEY",
     "xai": "XAI_API_KEY",
@@ -90,7 +87,6 @@ _ROUTES = {
     "parallel": ("POST", frozenset({"/v1/search"})),
 }
 
-# Provider auth headers. Every one is dropped from a proxied call.
 _PROVIDER_AUTH_HEADERS = frozenset({"authorization", "x-api-key", "x-treg-token"})
 
 CHARGE_HEADER = "x-l30d-charge-credits"
@@ -98,7 +94,6 @@ SESSION_HEADER = "X-L30D-Session"
 DEADLINE_HEADER = "X-L30D-Deadline"
 IDEMPOTENCY_HEADER = "Idempotency-Key"
 
-# Proxy-originated error codes that end a lane for the rest of the run.
 _EXHAUSTING_CODES = frozenset({"insufficient_credits", "spend_ceiling"})
 
 
@@ -123,8 +118,6 @@ _charged = Decimal(0)
 _calls = 0
 _exhausted: Optional[str] = None
 _unavailable: set[str] = set()
-# Idempotency keys whose charge is already in the session total, so a retry
-# that comes back already_settled never counts the same call twice.
 _counted_keys: set[str] = set()
 
 

@@ -31,10 +31,6 @@ from typing import Any, Callable, Iterator, Sequence
 from . import env, log, pipeline, rerank, schema
 
 
-# How long a nominations bundle stays valid. Deliberately a module constant
-# and NOT the LAST30DAYS_REPORT_CACHE_TTL_SECONDS env knob: a user who
-# lowered the report-cache TTL for drill freshness must not shrink the
-# window a host has to author judgments.
 DISCOVERY_HANDOFF_TTL_SECONDS = 3600.0
 _HOST_STDIN_MAX_BYTES = 1024 * 1024
 
@@ -47,27 +43,16 @@ _MAX_LOOKBACK_DAYS = MAX_LOOKBACK_DAYS
 
 _RESWEEP_REMEDY = "Run a fresh `--discover --nominate-only` re-sweep."
 
-# Leg-3 remedy: the pending report is leg-2 output, so the first fix is to
-# re-run the resume leg; only when the bundle itself has also gone stale does
-# the whole protocol restart.
 _RESUME_REMEDY = (
     "Re-run the resume leg (`--discover --judgments <file>`), or the full "
     "protocol from `--discover --nominate-only` if the bundle is stale too."
 )
 
-# Defensive caps on host-supplied text, ported from the retired engine-judge
-# pass: names become search queries and the /last30days handoff, angles
-# render verbatim on trend cards, so a runaway (or adversarial) value never
-# yields an unbounded string.
 _NAME_MAX_CHARS = 96
 _ANGLE_MAX_CHARS = 200
 
-# Unified trailing-punctuation charset for word-boundary truncation: names
-# and angle sentences share it so the strip sets cannot drift.
 _TRUNCATE_STRIP_CHARS = " \"'`.,;:!?-"
 
-# Digest evidence caps: the surface the engine judge used to see per
-# nomination (leader title, leader snippet, strongest community comment).
 _DIGEST_TITLE_MAX_CHARS = 220
 _DIGEST_SNIPPET_MAX_CHARS = 420
 _DIGEST_COMMENT_MAX_CHARS = 340
@@ -153,8 +138,6 @@ class HostJudgment:
     worthiness: int | None
 
 
-# The per-row-absent marker: what ``judgment_for`` returns for a nomination
-# the host omitted entirely. Every field falls back to the bundle heuristics.
 ROW_ABSENT = HostJudgment(name=None, junk=None, worthiness=None)
 
 
@@ -180,8 +163,6 @@ class PendingReport:
     run_ref: str
     report: dict[str, Any]
     angle_inputs: dict[str, dict[str, str]]
-    # Leg-2 provenance: True when a --mock resume wrote this file. Files
-    # written before the flag existed read as real (False).
     mock: bool = False
     path: Path | None = None
 
@@ -364,8 +345,6 @@ def write_nominations_bundle(
         state_dir.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     except OSError as exc:
-        # A locked/read-only/full disk is the protocol's clean exit-2 path,
-        # never a traceback.
         raise HandoffContractError(
             f"Could not write nominations bundle {path}: {exc}"
         ) from exc
@@ -597,8 +576,6 @@ def _parse_bundle_file(path: Path) -> NominationsBundle:
     nominations: list[BundleNomination] = []
     seen_ids: set[str] = set()
     for position, row in enumerate(rows_raw, start=1):
-        # Lenient per row: the bundle is engine-written, but one corrupted
-        # row must not discard the rest of the pool.
         if not isinstance(row, dict):
             _warn(
                 f"skipping malformed nomination row {position} in "
@@ -685,18 +662,11 @@ def _parse_bundle_file(path: Path) -> NominationsBundle:
         ))
 
     if not nominations:
-        # Leg 1 never writes an empty bundle (a zero-nomination sweep
-        # short-circuits with no bundle file), so an empty or all-invalid
-        # nominations array is corrupt state: fail closed, never hand the
-        # resume leg a silently empty pool.
         raise HandoffContractError(
             f"Nominations bundle {path} contains no readable nominations "
             f"(leg 1 never writes an empty pool). {_RESWEEP_REMEDY}"
         )
 
-    # Sweep status is advisory coverage context: restore it through the same
-    # deserializer every report uses, but degrade a malformed map to empty
-    # rather than discarding an otherwise-valid pool.
     try:
         source_status = schema._source_status_from_dict(payload)
     except (AttributeError, KeyError, TypeError, ValueError):
@@ -773,8 +743,6 @@ def _parse_pending_file(path: Path) -> PendingReport:
             f"Pending discovery report {path} must carry a top-level "
             f"\"report\" object. {_RESUME_REMEDY}"
         )
-    # Lenient per row (engine-written, but one corrupt row must not discard
-    # the rest): keep only well-shaped angle-input entries.
     angle_inputs_raw = payload.get("angle_inputs")
     angle_inputs = {
         str(nomination_id): {
@@ -970,9 +938,6 @@ def read_judgments(
     for row_id, row in _known_rows(
         rows, known, row_label="judgments", unknown_label="judgment"
     ):
-        # Only a real JSON boolean is a junk verdict: null, "false", 0, or
-        # any other non-bool value is per-row-absent (bundle heuristic),
-        # never coerced - bool("false") is True.
         raw_junk = row.get("junk")
         judgments[row_id] = HostJudgment(
             name=_sanitized_name(row.get("name")),
@@ -1031,7 +996,6 @@ def read_angles(
         podcast = _sanitized_angle(row.get("podcast"))
         x_article = _sanitized_angle(row.get("x_article"))
         if podcast is None and x_article is None:
-            # No usable hook at all: treat the row as absent.
             continue
         angles[row_id] = HostAngles(podcast=podcast, x_article=x_article)
     return angles
@@ -1098,8 +1062,6 @@ def resolve_name_collisions(
                 taken,
             )
             if resolved is None:
-                # Indistinguishable by content: keep the nomination anyway
-                # (distinct stories at leg 1) under an ordinal suffix.
                 suffix = 2
                 while f"{name} {suffix}".casefold() in taken:
                     suffix += 1

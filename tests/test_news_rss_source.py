@@ -33,12 +33,62 @@ def test_build_search_args_has_separator_and_sanitizes_sources():
 
 def test_child_env_strips_secrets_and_node_options(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-secret-value")
+    monkeypatch.setenv("SCRAPECREATORS_API_KEY", "sc-secret-value")
     monkeypatch.setenv("NODE_OPTIONS", "--require /tmp/evil.js")
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.internal:8080")
+    monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1")
+    monkeypatch.setenv("SSL_CERT_FILE", "/etc/ssl/cert.pem")
+    monkeypatch.setenv("LC_ALL", "en_US.UTF-8")
     env = news_rss._child_env()
-    assert "PATH" in env
+    assert env["PATH"] == "/usr/bin:/bin"
+    assert env["HTTPS_PROXY"] == "http://proxy.internal:8080"
+    assert env["NO_PROXY"] == "localhost,127.0.0.1"
+    assert env["SSL_CERT_FILE"] == "/etc/ssl/cert.pem"
+    assert env["LC_ALL"] == "en_US.UTF-8"
     assert "OPENAI_API_KEY" not in env
+    assert "SCRAPECREATORS_API_KEY" not in env
     assert "NODE_OPTIONS" not in env
+
+
+def test_search_news_rss_overfetches_buffer_and_trims_to_depth_limit(monkeypatch):
+    monkeypatch.setattr(news_rss.shutil, "which", lambda _name: "/usr/local/bin/news-rss-pp-cli")
+    captured_cmds: list[list[str]] = []
+
+    post_cutoff = [
+        {
+            "id": f"after-{i}",
+            "clean_title": f"Anthropic future article number {i}",
+            "url": f"https://reuters.com/after-{i}",
+            "published_date": "2026-12-10",
+        }
+        for i in range(6)
+    ]
+    in_window = [
+        {
+            "id": f"in-{i}",
+            "clean_title": f"Anthropic in-window article number {i}",
+            "url": f"https://reuters.com/in-{i}",
+            "published_date": "2026-11-20",
+        }
+        for i in range(6)
+    ]
+
+    def fake_run(cmd, timeout, env=None):
+        captured_cmds.append(list(cmd))
+        return _ok_proc(stdout=json.dumps({"items": post_cutoff + in_window}))
+
+    monkeypatch.setattr(news_rss.subproc, "run_with_timeout", fake_run)
+
+    # depth="quick" has limit=4 -> requests min(40, 4 + 8) = 12 and trims back to 4.
+    res = news_rss.search_news_rss("Anthropic", "2026-11-01", "2026-12-01", depth="quick")
+    assert captured_cmds[0][captured_cmds[0].index("--limit") + 1] == "12"
+    assert [r["id"] for r in res["results"]] == ["in-0", "in-1", "in-2", "in-3"]
+
+    # Over-fetch buffer caps at 40 even for large depth limits.
+    monkeypatch.setitem(news_rss.DEPTH_CONFIG, "deep", 38)
+    news_rss.search_news_rss("Anthropic", "2026-11-01", "2026-12-01", depth="deep")
+    assert captured_cmds[1][captured_cmds[1].index("--limit") + 1] == "40"
 
 
 def test_search_news_rss_missing_binary(monkeypatch):

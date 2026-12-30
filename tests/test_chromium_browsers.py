@@ -216,6 +216,34 @@ class TestChromiumRegistry:
 
         assert result == {"auth_token": "edge_auth", "ct0": "edge_ct0"}
 
+    def test_egolite_native_profile_selects_x_and_reddit(self, tmp_path):
+        profile = tmp_path / "Default" / "Network"
+        profile.mkdir(parents=True)
+        _make_cookies_db(
+            profile / "Cookies",
+            [
+                (".x.com", "auth_token", "test-ego-x-token"),
+                (".x.com", "ct0", "test-ego-ct0"),
+                (".reddit.com", "reddit_session", "test-ego-reddit"),
+            ],
+        )
+        from lib.env import read_reddit_session_cookie
+
+        _, service = CHROMIUM_BROWSER_PROFILES["egolite"]
+        with (
+            patch("lib.cookie_extract.platform.system", return_value="Darwin"),
+            patch.dict(CHROMIUM_BROWSER_PROFILES, {"egolite": (tmp_path, service)}),
+            patch("lib.chrome_cookies._get_chromium_encryption_key") as keychain,
+        ):
+            config = _base_config(
+                FROM_BROWSER="egolite", BROWSER_CONSENT="true",
+                REDDIT_FROM_BROWSER="egolite", REDDIT_BROWSER_CONSENT="true",
+            )
+            x = extract_browser_credentials(config)
+            assert x == {"AUTH_TOKEN": "test-ego-x-token", "CT0": "test-ego-ct0"}
+            assert read_reddit_session_cookie(config) == ("test-ego-reddit", "ok")
+        keychain.assert_not_called()
+
     def test_db_not_found_returns_none(self, tmp_path):
         empty = tmp_path / "Vivaldi"
         empty.mkdir()

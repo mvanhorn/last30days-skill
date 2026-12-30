@@ -1,0 +1,82 @@
+{
+  "format": "person-fixture/v1",
+  "treg": {
+    "people_company": [
+      {
+        "profile_url": "https://www.linkedin.com/in/mirela-castanho-bakes",
+        "name": "Mirela Castanho",
+        "headline": "Pastry chef and owner at Copper Pot Bakery"
+      }
+    ],
+    "people_name": [
+      {
+        "profile_url": "https://www.linkedin.com/in/mirela-castanho-bakes",
+        "name": "Mirela Castanho",
+        "headline": "Pastry chef and owner at Copper Pot Bakery"
+      }
+    ],
+    "profiles": {
+      "mirela-castanho-bakes": {
+        "publicIdentifier": "mirela-castanho-bakes",
+        "linkedinUrl": "https://www.linkedin.com/in/mirela-castanho-bakes",
+        "firstName": "Mirela",
+        "lastName": "Castanho",
+        "headline": "Pastry chef and owner at Copper Pot Bakery",
+        "currentPosition": [
+          {
+            "position": "Pastry Chef and Owner",
+            "companyName": "Copper Pot Bakery",
+            "startDate": {
+              "text": "Jun 2023"
+            },
+            "endDate": {
+              "text": "Present"
+            }
+          }
+        ],
+        "experience": [
+          {
+            "position": "Pastry Chef and Owner",
+            "companyName": "Copper Pot Bakery",
+            "startDate": {
+              "text": "Jun 2023"
+            },
+            "endDate": {
+              "text": "Present"
+            }
+          },
+          {
+            "position": "Office Coordinator",
+            "companyName": "Halvard Robotics",
+            "startDate": {
+              "text": "Jan 2019"
+            },
+            "endDate": {
+              "text": "Mar 2023"
+            }
+          }
+        ],
+        "education": [],
+        "websites": [
+          "https://copperpot-bakery.example"
+        ]
+      }
+    }
+  },
+  "brave": {
+    "Mirela Castanho": [
+      {
+        "title": "Mirela Castanho on Halvard Robotics' new warehouse arm",
+        "url": "https://web.example.test/person-fixtures/halvard-arm",
+        "description": "Mirela Castanho, who leads field trials at Halvard Robotics, demonstrates the new warehouse arm. Hand-written fixture content.",
+        "page_age": "2026-06-25T00:00:00Z"
+      },
+      {
+        "title": "Copper Pot Bakery's Mirela Castanho wins a regional pastry prize",
+        "url": "https://web.example.test/person-fixtures/pastry-prize",
+        "description": "Pastry chef Mirela Castanho of Copper Pot Bakery took first place at the regional fair. Hand-written fixture content.",
+        "page_age": "2026-06-28T00:00:00Z"
+      }
+    ]
+  }
+}

@@ -1,3 +1,4 @@
+import sys
 import contextlib
 import dataclasses
 import threading
@@ -527,6 +528,45 @@ class TestSourceFetchCap(unittest.TestCase):
             submissions,
         )
         self.assertEqual(6, mock_retrieve.call_count)
+
+    @patch("lib.pipeline._serve_envelope_lanes")
+    def test_zero_fetch_budget_suppresses_supplemental_x(self, serve):
+        plan = schema.QueryPlan(
+            intent="product", freshness_mode="balanced_recent", cluster_mode="topic",
+            raw_topic="air fryer", source_weights={"x": 1.0},
+            subqueries=[schema.SubQuery(label="primary", search_query="air fryer",
+                                        ranking_query="air fryer", sources=["x"])],
+        )
+        for cap in (0, 1):
+            serve.reset_mock()
+            pipeline._run_supplemental_searches(
+                topic="air fryer", bundle=schema.RetrievalBundle(), plan=plan,
+                config={"_max_source_fetches": cap, "_x_envelope": object()},
+                depth="default", date_range=("2026-11-09", "2026-12-09"), runtime=None,
+                mock=False, rate_limited_sources=set(), rate_limit_lock=threading.Lock(),
+            )
+            self.assertEqual(cap, serve.call_count)
+
+    @patch("lib.pipeline._retrieve_stream")
+    def test_thin_retry_obeys_remaining_source_fetch_budget(self, retrieve):
+        retrieve.return_value = ([], {})
+        for cap in (0, 1, 2):
+            with self.subTest(cap=cap):
+                retrieve.reset_mock()
+                pipeline.run(
+                    topic="air fryer", config={"_max_source_fetches": cap},
+                    depth="default", requested_sources=["amazon", "x"], mock=True,
+                    external_plan={
+                        "intent": "product", "freshness_mode": "balanced_recent",
+                        "cluster_mode": "topic",
+                        "subqueries": [{"label": "primary", "search_query": "air fryer",
+                                        "ranking_query": "air fryer", "sources": ["amazon", "x"]}],
+                        "source_weights": {"amazon": 1.0, "x": 1.0},
+                    },
+                )
+                sources = [call.kwargs["source"] for call in retrieve.call_args_list]
+                self.assertEqual(min(cap, 1), sources.count("amazon"))
+                self.assertEqual(cap, sources.count("x"))
 
     @patch("lib.pipeline._retrieve_stream")
     def test_zero_source_fetch_override_suppresses_capped_source(self, mock_retrieve):
@@ -1479,14 +1519,6 @@ class TestRetrievalBundleAuthPreservation(unittest.TestCase):
 class TestSupplementalSearches(unittest.TestCase):
     """R1: Phase 2 entity drilling should be wired into the pipeline."""
 
-    def test_run_supplemental_searches_exists(self):
-        """_run_supplemental_searches must be a callable in pipeline module."""
-        self.assertTrue(
-            hasattr(pipeline, "_run_supplemental_searches"),
-            "_run_supplemental_searches function not found in pipeline module",
-        )
-        self.assertTrue(callable(pipeline._run_supplemental_searches))
-
     @patch("lib.bird_x.search_handles")
     @patch("lib.entity_extract.extract_entities")
     def test_entity_extract_called_after_phase1(self, mock_extract, mock_handles):
@@ -1872,14 +1904,6 @@ class TestSupplementalSearches(unittest.TestCase):
 class TestThinSourceRetry(unittest.TestCase):
     """R2: Dynamic query refinement on thin results."""
 
-    def test_retry_thin_sources_exists(self):
-        """_retry_thin_sources must be a callable in pipeline module."""
-        self.assertTrue(
-            hasattr(pipeline, "_retry_thin_sources"),
-            "_retry_thin_sources function not found in pipeline module",
-        )
-        self.assertTrue(callable(pipeline._retry_thin_sources))
-
     @patch("lib.pipeline._retrieve_stream")
     def test_thin_source_retried_with_core_subject(self, mock_retrieve):
         """Sources with < 3 items and no errors should be retried."""
@@ -2003,8 +2027,10 @@ class TestThinSourceRetry(unittest.TestCase):
                 settings=settings,
             )
             # x (non-errored, thin) should be retried; reddit (errored) should not
-            if mock_retrieve.call_count > 0:
-                self.assertNotIn("reddit", [c.kwargs.get("source") for c in mock_retrieve.call_args_list])
+            retried_sources = [c.kwargs.get("source") for c in mock_retrieve.call_args_list]
+            self.assertGreater(mock_retrieve.call_count, 0)
+            self.assertIn("x", retried_sources)
+            self.assertNotIn("reddit", retried_sources)
 
     def test_retry_skipped_in_quick_mode(self):
         """_retry_thin_sources should return immediately in quick mode."""
@@ -2523,6 +2549,38 @@ class TestLinkedinAvailability(unittest.TestCase):
         sources = pipeline.available_sources({"INCLUDE_SOURCES": "linkedin"})
         self.assertNotIn("linkedin", sources)
 
+    def test_accepted_treg_key_alone_makes_linkedin_default_on(self):
+        config = {"TREG_API_KEY": "treg-test-token", "TREG_DISCLOSURE": "accepted"}
+        with patch.object(pipeline.brightdata, "is_available", return_value=False):
+            sources = pipeline.available_sources(config)
+        self.assertIn("linkedin", sources)
+        # Amazon stays a per-run host request (KTD1).
+        self.assertNotIn("amazon", sources)
+
+    def test_unaccepted_treg_key_keeps_linkedin_opt_in(self):
+        for answer in (None, "declined", "ACCEPT"):
+            config = {"TREG_API_KEY": "treg-test-token"}
+            if answer:
+                config["TREG_DISCLOSURE"] = answer
+            self.assertNotIn("linkedin", pipeline.available_sources(config))
+            self.assertIn("linkedin", pipeline.available_sources(config, ["linkedin"]))
+
+    def test_accepted_disclosure_without_a_treg_key_changes_nothing(self):
+        sources = pipeline.available_sources(
+            {"SCRAPECREATORS_API_KEY": "test-key", "TREG_DISCLOSURE": "accepted"}
+        )
+        self.assertNotIn("linkedin", sources)
+
+    def test_exclude_sources_beats_an_accepted_treg_key(self):
+        config = {
+            "TREG_API_KEY": "treg-test-token", "TREG_DISCLOSURE": "accepted",
+            "EXCLUDE_SOURCES": "linkedin,amazon",
+        }
+        with patch.object(pipeline.brightdata, "is_available", return_value=False):
+            sources = pipeline.available_sources(config, ["linkedin", "amazon"])
+        self.assertNotIn("linkedin", sources)
+        self.assertNotIn("amazon", sources)
+
 
 class TestKeylessGroundingAvailability(unittest.TestCase):
     """Grounding (general web) availability is host-aware.
@@ -2624,10 +2682,13 @@ class TestScrapeCreatorsTierGating(unittest.TestCase):
         self.assertIn("instagram", avail)
 
     def test_threads_off_without_include_sources(self):
-        self.assertNotIn("threads", pipeline.available_sources(dict(self.KEY)))
+        cfg = {**self.KEY, "LAST30DAYS_THREADS_PYTHON": sys.executable}
+        self.assertNotIn("threads", pipeline.available_sources(cfg))
 
+    @patch("lib.threads.browser_installed", new=lambda: True)
     def test_threads_on_with_include_sources(self):
-        cfg = {**self.KEY, "INCLUDE_SOURCES": "threads"}
+        # Keyless: the browser path, not the SC key, makes Threads available.
+        cfg = {"LAST30DAYS_THREADS_PYTHON": sys.executable, "INCLUDE_SOURCES": "threads"}
         self.assertIn("threads", pipeline.available_sources(cfg))
 
     def test_pinterest_off_without_include_sources(self):
@@ -2693,7 +2754,9 @@ class TestAmazonSourceGating:
 class TestAmazonOnTreg:
     """Without Bright Data, TREG_API_KEY runs the amazon source on amazon.com."""
 
-    TREG = {"TREG_API_KEY": "treg-test-token"}
+    # An accepted disclosure: a bare treg key no longer serves Amazon.
+    TREG = {"TREG_API_KEY": "treg-test-token", "TREG_DISCLOSURE": "accepted"}
+    KEY_ONLY = {"TREG_API_KEY": "treg-test-token"}
 
     @pytest.fixture
     def treg_http(self, monkeypatch):
@@ -2746,19 +2809,19 @@ class TestAmazonOnTreg:
         )
 
     def _search_rows(self):
-        return {"rows": [
+        return {"output": {"products": [
             {"asin": f"B0TREGAF0{i}", "price": "$59.99", "rating": 4.6, "reviews": 7800 - i,
              "sponsored": False, "title": f"Brand{i} Air Fryer, {i} Qt",
              "url": f"https://www.amazon.com/Fryer/dp/B0TREGAF0{i}"}
             for i in range(4)
-        ]}
+        ]}}
 
     def _review_rows(self):
-        return {"rows": [
+        return {"output": {"reviews": [
             {"asin": "B0TREGAF00", "rating": 5.0, "title": "Crisp", "text": "Crisps well.",
              "date": "2026-12-04", "verified": True, "vine": None, "helpful_votes": None,
              "author": "Fictional Buyer"},
-        ]}
+        ]}}
 
     def test_treg_only_without_opt_in_is_unavailable(self):
         with patch.object(pipeline.brightdata, "is_available", return_value=False):
@@ -2766,9 +2829,42 @@ class TestAmazonOnTreg:
 
     def test_treg_only_with_opt_in_is_available(self):
         with patch.object(pipeline.brightdata, "is_available", return_value=False):
-            assert "amazon" in pipeline.available_sources(dict(self.TREG), ["amazon"])
-            durable = {**self.TREG, "INCLUDE_SOURCES": "amazon"}
+            durable = {**self.KEY_ONLY, "INCLUDE_SOURCES": "amazon"}
             assert "amazon" in pipeline.available_sources(durable, None)
+            assert "amazon" in pipeline.available_sources(dict(durable), ["amazon"])
+
+    @pytest.mark.parametrize("extra,backend", [
+        ({"TREG_DISCLOSURE": "accepted"}, "treg"),
+        ({"TREG_DISCLOSURE": "declined"}, None),
+        ({}, None),
+        ({"INCLUDE_SOURCES": "amazon"}, "treg"),
+        ({"TREG_DISCLOSURE": "declined", "INCLUDE_SOURCES": "amazon"}, "treg"),
+    ])
+    def test_treg_amazon_backend_needs_consent(self, extra, backend):
+        # A treg key alone is no consent: --diagnose reports no backend, so
+        # the host never asks for a paid Amazon run, and --search amazon
+        # cannot reach treg either.
+        config = {**self.KEY_ONLY, **extra}
+        with patch.object(pipeline.brightdata, "is_available", return_value=False):
+            diag = pipeline.diagnose(dict(config), None, safe=True)
+            available = pipeline.available_sources(dict(config), ["reddit", "amazon"])
+        assert diag["amazon_backend"] == backend
+        assert ("amazon" in available) == (backend is not None)
+
+    def test_unconsented_treg_key_leaves_bright_data_unchanged(self):
+        with patch.object(pipeline.brightdata, "is_available", return_value=True):
+            for extra in ({}, {"TREG_DISCLOSURE": "declined"}):
+                diag = pipeline.diagnose({**self.KEY_ONLY, **extra}, None, safe=True)
+                assert diag["amazon_backend"] == "brightdata"
+            diag = pipeline.diagnose(dict(self.TREG), None, safe=True)
+            assert diag["amazon_backend"] == "treg"
+
+    def test_accepted_treg_key_still_needs_a_per_run_amazon_request(self):
+        accepted = {**self.TREG, "TREG_DISCLOSURE": "accepted"}
+        with patch.object(pipeline.brightdata, "is_available", return_value=False):
+            assert "amazon" not in pipeline.available_sources(dict(accepted), None)
+            assert "amazon" not in pipeline.available_sources(dict(accepted), ["reddit", "linkedin"])
+            assert "amazon" in pipeline.available_sources(dict(accepted), ["reddit", "amazon"])
 
     def test_other_marketplace_on_treg_only_is_unavailable(self, treg_http):
         requests = treg_http({})
@@ -4209,3 +4305,72 @@ class DiggRelevanceFloorTests(unittest.TestCase):
         for row in rows[1:]:
             row["relevance"] = 0.05
         self.assertEqual(["legacy1"], self._kept(rows))
+
+
+class TestOptInSourcesPlanInjection(unittest.TestCase):
+    """devto, v2ex, and juejin are wired into pipeline.run's plan injection."""
+
+    @staticmethod
+    def _run_with_plan(plan, *, config):
+        with (
+            patch("lib.pipeline.providers.resolve_runtime", return_value=(_make_runtime(), None)),
+            patch("lib.pipeline.planner.plan_query", return_value=plan),
+            patch("lib.pipeline._retrieve_stream", return_value=([], {})),
+        ):
+            return pipeline.run(
+                topic="claude code",
+                config=config,
+                depth="default",
+                requested_sources=None,
+                mock=False,
+                web_backend="none",
+            )
+
+    @staticmethod
+    def _make_plan(subqueries):
+        return schema.QueryPlan(
+            intent="concept",
+            freshness_mode="balanced_recent",
+            cluster_mode="none",
+            raw_topic="claude code",
+            subqueries=subqueries,
+            source_weights={s: 1.0 for sq in subqueries for s in sq.sources},
+        )
+
+    def test_activated_opt_in_sources_join_generated_plan_without_duplicating(self):
+        for source in ("devto", "v2ex", "juejin", "bilibili", "douyin", "weibo", "zhihu"):
+            with self.subTest(source=source, case="active_joins"):
+                plan = self._make_plan([
+                    schema.SubQuery(
+                        label="primary", search_query="claude code",
+                        ranking_query="q", sources=["hackernews"], weight=1.0,
+                    ),
+                ])
+                report = self._run_with_plan(plan, config={"INCLUDE_SOURCES": source})
+                self.assertIn(source, report.query_plan.subqueries[0].sources)
+                self.assertIn(source, report.query_plan.source_weights)
+
+            with self.subTest(source=source, case="inactive_omitted"):
+                plan = self._make_plan([
+                    schema.SubQuery(
+                        label="primary", search_query="claude code",
+                        ranking_query="q", sources=["hackernews"], weight=1.0,
+                    ),
+                ])
+                report = self._run_with_plan(plan, config={})
+                self.assertEqual(report.query_plan.subqueries[0].sources, ["hackernews"])
+
+            with self.subTest(source=source, case="existing_route_left_alone"):
+                plan = self._make_plan([
+                    schema.SubQuery(
+                        label="primary", search_query="claude code",
+                        ranking_query="q", sources=["hackernews"], weight=1.0,
+                    ),
+                    schema.SubQuery(
+                        label="focused", search_query="claude code hooks",
+                        ranking_query="q", sources=[source], weight=1.0,
+                    ),
+                ])
+                report = self._run_with_plan(plan, config={"INCLUDE_SOURCES": source})
+                self.assertEqual(report.query_plan.subqueries[0].sources, ["hackernews"])
+                self.assertEqual(report.query_plan.subqueries[1].sources, [source])

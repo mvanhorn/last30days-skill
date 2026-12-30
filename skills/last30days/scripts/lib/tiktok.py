@@ -34,14 +34,12 @@ def _sc_root() -> str:
     from . import env
     return env.get_scrapecreators_base_url()
 
-# Depth configurations: how many results to fetch / captions to extract
 DEPTH_CONFIG = {
     "quick":   {"results_per_page": 10, "max_captions": 3},
     "default": {"results_per_page": 20, "max_captions": 5},
     "deep":    {"results_per_page": 40, "max_captions": 8},
 }
 
-# Max words to keep from each caption
 CAPTION_MAX_WORDS = 500
 
 BUDGET_ERROR = "TikTok timed out: research budget exhausted or cancelled"
@@ -77,14 +75,12 @@ def expand_tiktok_queries(topic: str, depth: str) -> List[str]:
     core = _extract_core_subject(topic)
     queries = [core]
 
-    # Include cleaned original topic as variant if different from core
     original_clean = topic.strip().rstrip('?!.')
     if core.lower() != original_clean.lower() and len(original_clean.split()) <= 8:
         queries.append(original_clean)
 
     qtype = infer_query_intent(topic)
 
-    # Intent-specific TikTok content-type variants
     if qtype in ("breaking_news", "opinion"):
         queries.append(f"{core} edit OR reaction OR trend")
     elif qtype == "product":
@@ -96,11 +92,9 @@ def expand_tiktok_queries(topic: str, depth: str) -> List[str]:
     else:
         queries.append(f"{core} edit OR reaction OR trend")
 
-    # Deep depth: add viral content variant
     if depth == "deep":
         queries.append(f"{core} viral OR fyp OR trending")
 
-    # Cap by depth budget
     caps = {"quick": 1, "default": 2, "deep": 3}
     cap = caps.get(depth, 2)
     return queries[:cap]
@@ -152,10 +146,8 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
 
         date_str = _parse_date(raw)
 
-        # Compute relevance with hashtag boost
         relevance = _compute_relevance(core_topic, text, hashtag_names)
 
-        # Build URL: prefer share_url, fallback to constructed URL
         url = share_url.split("?")[0] if share_url else ""
         if not url and author_name and video_id:
             url = f"https://www.tiktok.com/@{author_name}/video/{video_id}"
@@ -176,7 +168,7 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
             "duration": duration,
             "relevance": relevance,
             "why_relevant": f"TikTok: {text[:60]}" if text else f"TikTok: {core_topic}",
-            "caption_snippet": "",  # populated by fetch_captions
+            "caption_snippet": "",
         })
     return items
 
@@ -309,7 +301,6 @@ def search_tiktok(
         _log(f"ScrapeCreators error: {e}")
         return {"items": [], "error": f"{type(e).__name__}: {e}"}
 
-    # Items are nested under aweme_info
     raw_entries = data.get("search_item_list") or data.get("data") or []
     raw_items = []
     for entry in raw_entries:
@@ -317,13 +308,10 @@ def search_tiktok(
             info = entry.get("aweme_info", entry)
             raw_items.append(info)
 
-    # Limit to configured count
     raw_items = raw_items[:config["results_per_page"]]
 
-    # Parse items
     items = _parse_items(raw_items, core_topic)
 
-    # Hard date filter
     in_range = [i for i in items if i["date"] and from_date <= i["date"] <= to_date]
     out_of_range = len(items) - len(in_range)
     if in_range:
@@ -331,9 +319,8 @@ def search_tiktok(
         if out_of_range:
             _log(f"Filtered {out_of_range} videos outside date range")
     else:
-        _log(f"No videos within date range, keeping all {len(items)}")
+        items = _filter_by_window(items, from_date, to_date, "keyword search")
 
-    # Sort by views descending
     items.sort(key=lambda x: x.get("engagement", {}).get("views") or 0, reverse=True)
 
     _log(f"Found {len(items)} TikTok videos")
@@ -381,9 +368,6 @@ def fetch_captions(
         if not url:
             continue
         try:
-            # Isolate transcript fetch errors from the pipeline-level
-            # capture_failures() context so an individual video's 400
-            # doesn't poison the entire source outcome.
             with http.capture_failures() as _tf:
                 data = http.get(
                     f"{_sc_base()}/video/transcript",
@@ -410,6 +394,16 @@ def fetch_captions(
     got = sum(1 for v in captions.values() if v)
     _log(f"Got captions for {got}/{len(top_items)} videos")
     return captions
+
+
+def _filter_by_window(
+    items: List[Dict[str, Any]], from_date: str, to_date: str, source: str,
+) -> List[Dict[str, Any]]:
+    kept = [item for item in items if not item["date"] or from_date <= item["date"] <= to_date]
+    dropped = len(items) - len(kept)
+    if dropped:
+        _log(f"Filtered {dropped} videos outside date range for {source}")
+    return kept
 
 
 def search_and_enrich(
@@ -454,29 +448,26 @@ def search_and_enrich(
     last_error = None
 
     try:
-        # Step 0a: Hashtag search (high-signal, runs first)
         if hashtags and token:
             for hashtag in hashtags:
                 raw_items = _hashtag_search(hashtag, token, deadline=deadline, cancel=cancel)
                 parsed = _parse_items(raw_items, core_topic)
-                for item in parsed:
+                for item in _filter_by_window(parsed, from_date, to_date, f"#{hashtag}"):
                     vid = item.get("video_id", "")
                     if vid and vid not in seen_ids:
                         seen_ids.add(vid)
                         items.append(item)
 
-        # Step 0b: Creator profile videos (high-signal)
         if creators and token:
             for creator in creators:
                 raw_items = _profile_videos(creator, token, deadline=deadline, cancel=cancel)
                 parsed = _parse_items(raw_items, core_topic)
-                for item in parsed:
+                for item in _filter_by_window(parsed, from_date, to_date, f"@{creator}"):
                     vid = item.get("video_id", "")
                     if vid and vid not in seen_ids:
                         seen_ids.add(vid)
                         items.append(item)
 
-        # Step 1: Multi-query keyword search — run ScrapeCreators for each expanded query
         if token:
             queries = expand_tiktok_queries(topic, depth)
             for q in queries:
@@ -493,11 +484,8 @@ def search_and_enrich(
     except http.DeadlineExceeded:
         last_error = BUDGET_ERROR
 
-    # Sort merged results by views descending
     items.sort(key=lambda x: x.get("engagement", {}).get("views") or 0, reverse=True)
 
-    # OSS fallback: web discovery + yt-dlp when the key is missing or credits
-    # are exhausted. Bounded by the same deadline/cancel as the paid path.
     from_oss = False
     if not items and (not token or shortform_oss.credits_exhausted(last_error)):
         cfg = config
@@ -518,8 +506,6 @@ def search_and_enrich(
     if not items:
         return {"items": [], "error": last_error}
 
-    # Attach captions as they arrive so a later timeout cannot discard them.
-    # OSS items already carry caption_snippet from the video description.
     if not from_oss and last_error != BUDGET_ERROR:
         try:
             fetch_captions(items, token, depth, deadline=deadline, cancel=cancel)
@@ -680,9 +666,6 @@ def _fetch_public_comments(
         return []
     _check_budget(deadline, cancel)
     try:
-        # Optional and backed up by ScrapeCreators: a failure here is logged,
-        # never recorded as the run's own, so a recovered stream stays
-        # cacheable and is not refetched (paid calls included) by later streams.
         with http.capture_failures():
             data = http.get(
                 _PUBLIC_COMMENTS_URL,
@@ -710,8 +693,6 @@ def _normalize_comments(
     out: List[Dict[str, Any]] = []
     for c, text in select_text_comments(raw_comments, max_comments, like_key="digg_count"):
         user = c.get("user") if isinstance(c.get("user"), dict) else {}
-        # Prefer unique_id (the @handle) over nickname (display name) so
-        # downstream render can cite @handle consistently across platforms.
         author = user.get("unique_id") or user.get("nickname") or ""
         create_time = c.get("create_time")
         date_str = ""
@@ -726,9 +707,6 @@ def _normalize_comments(
             "digg_count": c.get("digg_count", 0) or 0,
             "date": date_str,
         })
-        # Whether the post's own creator wrote this. Both are handles, a stable
-        # identifier, so they compare exactly. With no handle on either side
-        # the key is left out: unknown.
         handle = str(user.get("unique_id") or "").strip().lstrip("@").lower()
         owner = str(creator or "").strip().lstrip("@").lower()
         if handle and owner:

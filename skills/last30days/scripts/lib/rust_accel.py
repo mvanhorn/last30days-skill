@@ -96,9 +96,9 @@ def _candidate_binary_paths() -> list[Path]:
     if override:
         candidates.append(Path(override).expanduser())
     candidates.append(install_bin_path())
-    # Dev checkout layout: skills/last30days/scripts/lib/rust_accel.py -> repo root -> rust/target/release/
-    repo_root = Path(__file__).resolve().parents[4]
-    candidates.append(repo_root / "rust" / "target" / "release" / _BINARY_NAME)
+    parents = Path(__file__).resolve().parents
+    if len(parents) > 4:
+        candidates.append(parents[4] / "rust" / "target" / "release" / _BINARY_NAME)
     found_on_path = shutil.which(_BINARY_NAME)
     if found_on_path:
         candidates.append(Path(found_on_path))
@@ -147,11 +147,9 @@ def expected_skill_version(script_file: Path | None = None) -> str | None:
     here = (script_file if script_file is not None else Path(__file__)).resolve()
     candidates: list[str | None] = []
 
-    # 1. Standard skill install: <skill>/scripts/lib/rust_accel.py -> <skill>/SKILL.md
     if len(here.parents) > 2:
         candidates.append(skill_meta.read_skill_version(here.parents[2] / "SKILL.md"))
 
-    # 2. Plugin cache install: ancestor .claude-plugin/plugin.json
     for parent in here.parents:
         manifest = parent / ".claude-plugin" / "plugin.json"
         if manifest.is_file():
@@ -163,7 +161,6 @@ def expected_skill_version(script_file: Path | None = None) -> str | None:
                 candidates.append(raw_ver)
                 break
 
-    # 3. Extracted MCP bundle: <cache>/<version>/lib/rust_accel.py -> <cache>/<version>/.version
     if len(here.parents) > 1:
         candidates.append(_read_stamp(here.parents[1] / ".version"))
 
@@ -665,8 +662,6 @@ class _WorkerPool:
             finally:
                 self._lock.release()
         else:
-            # Another thread is mid-roundtrip; kill the worker directly so
-            # interpreter exit never deadlocks waiting for self._lock.
             self._terminate_proc(self._proc, force=True)
 
     def _ensure_started_locked(
@@ -676,7 +671,6 @@ class _WorkerPool:
     ) -> subprocess.Popen[bytes]:
         current_pid = os.getpid()
         if self._pid != current_pid:
-            # Forked child: drop parent handle without touching parent's child process.
             self._proc = None
             self._bin_path = None
             self._pid = current_pid
@@ -703,7 +697,6 @@ class _WorkerPool:
         self._proc = proc
         self._bin_path = bin_path
 
-        # Handshake once on worker start to confirm protocol compatibility.
         resp = self._roundtrip_locked(proc, {"op": "ping"}, timeout=min(5.0, timeout))
         if resp.get("status") != "ok" or resp.get("protocol") != PROTOCOL_VERSION:
             self._reset_locked()

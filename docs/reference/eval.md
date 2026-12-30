@@ -88,6 +88,36 @@ Include in the review:
 
 `test_intentional_out_of_window_regression_fails_recency_floor` is the standing negative control: it injects stale ranked evidence and proves the baseline check detects the regression.
 
+## Person-bio fixtures
+
+`tests/eval/person_fixtures/` holds one hand-written, fictional person run per identity branch: a namesake with an old role at the employer, a colleague with a different name, quiet people with older posts or open-web background, a bio from background alone, a past employer, a host-found profile URL, name-only runs with one or two exact-name profiles, a hedged profile with links, a posts read whose second page timed out, and treg running out of credits. The harness's `load_fixtures` never reads this directory, so the matrix above and its baseline floors do not change.
+
+Each case has a `manifest.json` (topic, person flags, plan, and an `expect` block: identity and LinkedIn status, lines the Person Profile must and must not show, read limits, and forbidden namesake URLs and phrases) and an `http.json` (`format: person-fixture/v1`: treg people searches, profile and posts reads, Deepline reads, Brave results by query, and page HTML by URL). `tests/eval/test_person_bio_fixtures.py` runs each case through the CLI's person resolve step and `pipeline.run` with only `http.request` and `http.get_text` answered from that file, renders the compact report, and checks it. A request the case did not record fails the case.
+
+```bash
+uv run pytest tests/eval/test_person_bio_fixtures.py -q
+```
+
+To check that no real name reached the fixtures or the branch, list the names one per line in a local file and point `PERSON_FIXTURE_DENYLIST` at it. The test scans every person fixture and `git diff origin/main...HEAD`, matches whole words, and reports only where and how many hits, never the names. Without the variable it skips.
+
+## Person-bio canary
+
+`scripts/person_bio_canary.py` grades bios of real people from a labeled set kept on the operator's machine, by default `~/.config/last30days/person-eval/cases.json`. Real names never enter the repository, and the script prints case numbers unless `--show-ids` is passed. It is never run in CI.
+
+Each case has an `id`, an `attendee` (at least `name`; `organization` and `email` become `--employer` and `--email` on a live run, otherwise `--person`), an optional `flags` object to set the person flags directly, and a `label` with `findable`, `hedged`, `identityTerms` and `role` (null when unknown), plus optional `backgroundFacts`, `wrongRoles`, `forbiddenFacts` and `pastRole`. A case missing a required label field fails with a message naming the field.
+
+Engine checks read the engine's compact output for the case from `--engine-dir/<id>.md`: the identity status matches the label and names an identity term, the labeled role appears in the Person Profile, every labeled background fact appears, and no wrong role or forbidden fact does. Prose checks read the final report from `--report-dir/<id>.md`: a bold opening lead that names the labeled role, hedge wording only for hedged cases, the matched past role when labeled, no claim that a findable person's role is unverified, and "quiet" only when the engine output shows LinkedIn posts were read with zero first-party items in the window.
+
+```bash
+# Grade saved engine output and reports; no network.
+uv run python scripts/person_bio_canary.py --engine-dir ~/l30d-canary/engine --report-dir ~/l30d-canary/reports
+
+# Run the engine once per case first. Paid provider calls.
+uv run python scripts/person_bio_canary.py --live --linkedin-opt-in --engine-dir ~/l30d-canary/engine
+```
+
+Without `--live` the script makes no network calls. `--live` runs the engine once per case with the operator's own keys and saves each output (mode 0600) to `--engine-dir`; `--linkedin-opt-in` adds `linkedin` to `INCLUDE_SOURCES` for those runs so paid LinkedIn person reads may happen. Exit status is 0 only when every graded case passes.
+
 ## Jobs Page Secret Signals labelled set
 
 This set is separate from the harness above, which runs the pipeline and never a model. Whether a report carries a Jobs Page Secret Signals section is the host model's judgment of the `## Jobs Digest` evidence, following `skills/last30days/references/hiring-signals.md`, so it cannot be scored offline.

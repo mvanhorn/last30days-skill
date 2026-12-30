@@ -51,21 +51,9 @@ ATS_PROVIDER_WORKDAY = "workday"
 # rows however large the board is.
 WORKDAY_PAGE_SIZE = 20
 WORKDAY_ROW_CEILING = 2000
-# One page takes about a second, so a full 2,000-row board is about 100 s read
-# one page at a time. Eight at once reads it in roughly 15 s.
 WORKDAY_MAX_WORKERS = 8
-# Wall time allowed for the whole lane on one topic: finding the careers page,
-# reading the board off it, the listing pages and the detail calls. A
-# comparison run gives each entity an equal share of it. When it is spent the
-# lane returns what it has read. Descriptions and true posted dates cost one
-# call per Workday role, so they are fetched only for the roles the digest
-# selected.
 JOBS_BUDGET_SECONDS = 45.0
-# The same allowance under its first name, for a board read on its own.
 WORKDAY_BUDGET_SECONDS = JOBS_BUDGET_SECONDS
-# Longest one request may take, so that one host that never answers cannot
-# spend the budget: a careers page on the company's known site, a page on a
-# domain only guessed from its name, and one call to a board's API.
 PAGE_TIMEOUT_SECONDS = 8
 GUESS_TIMEOUT_SECONDS = 4
 API_TIMEOUT_SECONDS = 10
@@ -75,22 +63,11 @@ API_TIMEOUT_SECONDS = 10
 SMARTRECRUITERS_PAGE_SIZE = 100
 SMARTRECRUITERS_ROW_CEILING = 2000
 
-# Company-run job boards. Most large companies run their careers site on one
-# of a few hiring platforms, and the careers page names it: such a board is
-# found by detection (``lib.job_boards.detect``) and read by that platform's
-# reader, with no entry here. This table is only for the few companies whose
-# board cannot be found from their official site: a job site of their own
-# with no platform behind it (Apple, Amazon, Google), or a careers page that
-# answers automated requests with a block while its hosted board does not
-# (Intel, Salesforce). Each is read only when the run knows the company's
-# official site, and the site's host is what picks the board, so a reader is
-# never reached by guessing a domain or matching a name.
 COMPANY_PROVIDER_APPLE = "apple"
 COMPANY_PROVIDER_AMAZON = "amazon"
 COMPANY_PROVIDER_EIGHTFOLD = "eightfold"
 COMPANY_PROVIDER_GOOGLE = "google"
 COMPANY_PROVIDER_IBM = "ibm"
-# Platforms found by detection, read by ``lib.job_boards``.
 PLATFORM_PROVIDER_ORACLE = board_detect.PROVIDER_ORACLE
 PLATFORM_PROVIDER_JIBE = board_detect.PROVIDER_JIBE
 PLATFORM_PROVIDER_PHENOM = board_detect.PROVIDER_PHENOM
@@ -98,9 +75,6 @@ PLATFORM_PROVIDER_TALENTBREW = board_detect.PROVIDER_TALENTBREW
 PLATFORM_PROVIDER_KULA = board_detect.PROVIDER_KULA
 SITEMAP_PROVIDER = "sitemap"
 _GOOGLE_BOARD = {"name": "Google", "provider": COMPANY_PROVIDER_GOOGLE, "board": "www.google.com"}
-# Official-site host -> the board that site's company runs. ``name`` is how
-# the footer names the company when its board cannot be read. A ``workday``
-# entry's ``board`` is the board token ``detect_ats`` would build.
 COMPANY_BOARDS: dict[str, dict[str, str]] = {
     "apple.com": {"name": "Apple", "provider": COMPANY_PROVIDER_APPLE, "board": "jobs.apple.com"},
     "amazon.com": {"name": "Amazon", "provider": COMPANY_PROVIDER_AMAZON, "board": "www.amazon.jobs"},
@@ -118,9 +92,6 @@ COMPANY_BOARDS: dict[str, dict[str, str]] = {
         "board": "salesforce.wd12/External_Career_Site",
     },
 }
-# Official-site host -> the careers page to read first, for a company whose
-# careers site is on a domain of its own that its official site does not link
-# in a way the lane can follow. The page is then read like any careers page.
 CAREERS_PAGES: dict[str, str] = {
     "disney.com": "https://join.disneycareers.com/global/en",
     "thewaltdisneycompany.com": "https://join.disneycareers.com/global/en",
@@ -128,17 +99,11 @@ CAREERS_PAGES: dict[str, str] = {
     # data, and careers.nothing.tech embeds a Greenhouse board that is gone.
     "nothing.tech": "https://careers.kula.ai/nothing",
 }
-# Official-site hosts whose job site is not read: its site prohibits
-# automated collection, or it answers every automated request (pages,
-# robots.txt and sitemap alike) with a block page. No request is sent to them.
 UNREADABLE_JOB_SITES: dict[str, dict[str, str]] = {
     "meta.com": {"name": "Meta", "reason": "its site prohibits automated collection"},
     "metacareers.com": {"name": "Meta", "reason": "its site prohibits automated collection"},
     "tesla.com": {"name": "Tesla", "reason": "it answers every automated request with a block page"},
 }
-# Share of the lane's remaining time a company board's listing leaves for the
-# role text of the roles the digest selects, so a long list never costs the
-# digest its text.
 DETAIL_SHARE = 1 / 3
 # Story search: before a board's newest-first read, the board is searched for
 # the run's story terms. A board with a keyword search is asked once per term,
@@ -148,13 +113,7 @@ DETAIL_SHARE = 1 / 3
 STORY_CALLS_PER_COMPANY = 4
 EIGHTFOLD_STORY_CALLS = 1
 STORY_TIMEOUT_SECONDS = 10
-# Story calls share this part of the time left when they start, so the
-# newest-first read always keeps the rest.
 STORY_SHARE = 1 / 3
-# A company board is read newest first, a bounded number of pages at once,
-# to its end or its ceiling. At about half a second a page, sixteen at once
-# read Apple's 6,500 rows (20 a page) in about 20 s, inside the listing's
-# share of the budget; Amazon (100 a page) and Oracle (200) take less.
 COMPANY_BOARD_ROW_CEILING = 7000
 COMPANY_BOARD_MAX_WORKERS = 16
 AMAZON_PAGE_SIZE = 100
@@ -162,7 +121,6 @@ AMAZON_PAGE_SIZE = 100
 AMAZON_HITS_CAP = 10_000
 APPLE_PAGE_SIZE = 20
 EIGHTFOLD_PAGE_SIZE = 10
-# The digest picks 40 roles; ten times that is enough to choose from.
 EIGHTFOLD_ROW_CEILING = 400
 # Apple's details call usually answers in 2 to 7 seconds, but about one call
 # in four stalls; a second attempt after a short limit nearly always answers.
@@ -171,9 +129,6 @@ APPLE_DETAIL_TIMEOUT_SECONDS = 6
 # chosen for the digest: the newest pages are almost all retail.
 APPLE_RETAIL_TEAM = "APPST"
 
-# Detection patterns: map an ATS embed/link found on a careers page to
-# (provider, slug). The published slug is authoritative - this is why discovery
-# is careers-page-first rather than blind probing.
 _ATS_LINK_PATTERNS: list[tuple[str, str]] = [
     (ATS_PROVIDER_ASHBY, r"(?:jobs|api)\.ashbyhq\.com/(?:posting-api/job-board/)?([A-Za-z0-9_.-]+)"),
     (ATS_PROVIDER_GREENHOUSE, r"boards(?:-api)?\.greenhouse\.io/(?:v1/boards/|embed/job_board\?for=)?([A-Za-z0-9_.-]+)"),
@@ -184,23 +139,17 @@ _ATS_LINK_PATTERNS: list[tuple[str, str]] = [
     (ATS_PROVIDER_WORKABLE, r"(?<![A-Za-z0-9_-])([A-Za-z0-9_-]{1,63})\.workable\.com"),
     (ATS_PROVIDER_SMARTRECRUITERS, r"(?:careers|jobs)\.smartrecruiters\.com/([A-Za-z0-9_.-]+)"),
     (ATS_PROVIDER_SMARTRECRUITERS, r"api\.smartrecruiters\.com/v1/companies/([A-Za-z0-9_.-]+)"),
-    # Workday needs three parts to rebuild its endpoints: tenant, host number
-    # and site. The site may follow a locale segment such as /en-US/.
     (
         ATS_PROVIDER_WORKDAY,
         r"(?<![A-Za-z0-9_-])([A-Za-z0-9_-]{1,63})\.(wd[0-9]+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Za-z]{2}/)?([A-Za-z0-9_-]+)",
     ),
-    # Kula is read by its platform reader, under the slug the link names.
     (PLATFORM_PROVIDER_KULA, board_detect.KULA_BOARD_LINK),
 ]
 
-# The hosts a board URL may be on: only these are read as a board's address.
 _BOARD_DOMAINS = (
     "greenhouse.io", "ashbyhq.com", "lever.co", "workable.com",
     "smartrecruiters.com", "myworkdayjobs.com",
 )
-# Shared multi-tenant ATS and hiring-platform domains whose sitemaps can list
-# roles for companies other than the target; never read as an owned sitemap.
 _SHARED_PLATFORM_DOMAINS = (
     *_BOARD_DOMAINS,
     "kula.ai",
@@ -208,10 +157,8 @@ _SHARED_PLATFORM_DOMAINS = (
     "eightfold.ai",
 )
 SUPPORTED_SYSTEMS = "Greenhouse, Ashby, Lever, Workable, SmartRecruiters and Workday"
-# Hiring platforms read off a careers page on the company's own site.
 PLATFORM_SYSTEMS = "Oracle Recruiting Cloud, Jibe, Phenom, TalentBrew, Eightfold and Kula"
 
-# Tokens that show up in ATS URLs but are never real board slugs.
 _SLUG_STOPWORDS = {"embed", "job_board", "v1", "v0", "api", "posting-api", "boards", "jobs", "job-boards", "www", "wday"}
 
 
@@ -236,20 +183,12 @@ class LaneBudget:
         self.seconds = float(seconds)
         self.started = self.clock()
         self.deadline = self.started + self.seconds
-        # Finding a board may be given less than the whole budget, so that a
-        # later company still has time; reading a found board has all of it.
         self._step_deadline = self.deadline
         self.slow: list[str] = []
         self._stopped_at = ""
-        # Board APIs that reached their own request limit while the lane
-        # still had time: that call's failure, not the lane's.
         self.unanswered: list[str] = []
-        # Set once the lane reached its answer for the topic, so a second
-        # pass of the same run does not ask the same hosts again.
         self._settled = False
-        # Careers page URL -> the address that answered it, after redirects.
         self.landed: dict[str, str] = {}
-        # Hosts that gave no answer at all, so no later step asks them again.
         self.unreachable: set[str] = set()
 
     @property
@@ -414,7 +353,7 @@ def _within_budget(call: Callable[[], Any], step: str, default: Any) -> Any:
     def worker() -> None:
         try:
             future.set_result(context.run(call))
-        except BaseException as exc:  # handed to the waiting caller
+        except BaseException as exc:
             future.set_exception(exc)
 
     threading.Thread(target=worker, daemon=True).start()
@@ -457,9 +396,6 @@ def _story_search_for(config: dict[str, Any], entity_count: int = 1) -> StorySea
     return StorySearch(terms, calls=max(1, STORY_CALLS_PER_COMPANY // entities))
 
 
-# Boards whose own search is asked for each story term, by provider: given
-# the board (a Workday token, else the board's entry), the term and the
-# call's hard deadline, each returns the rows found. Named like the readers.
 _STORY_SEARCHERS: dict[str, str] = {
     ATS_PROVIDER_WORKDAY: "search_workday_story",
     COMPANY_PROVIDER_AMAZON: "search_amazon_story",
@@ -471,7 +407,6 @@ _STORY_SEARCHERS: dict[str, str] = {
 # that text names the term. Rows from the others carry little or no text,
 # so their board's match is taken as it is.
 _STORY_TEXT_CHECKED = frozenset({COMPANY_PROVIDER_AMAZON, PLATFORM_PROVIDER_JIBE})
-# Boards read whole: their rows are matched against the terms where they are.
 _STORY_LOCAL = frozenset({
     ATS_PROVIDER_GREENHOUSE, ATS_PROVIDER_ASHBY, ATS_PROVIDER_LEVER,
     PLATFORM_PROVIDER_KULA, SITEMAP_PROVIDER,
@@ -537,8 +472,6 @@ def _search_story(provider: str, targets: list[Any]) -> tuple[list[dict[str, Any
             break
         story.calls -= 1
         try:
-            # A failed story call is said by ``story_partial``, not counted
-            # among the run's failures: the board's own read still follows.
             with http.capture_failures():
                 found = search(
                     target, term,
@@ -549,7 +482,7 @@ def _search_story(provider: str, targets: list[Any]) -> tuple[list[dict[str, Any
             if exc.status_code == 429 or exc.outcome_state == health.TIMEOUT:
                 break
             continue
-        except ValueError:  # BoardShapeError, bad JSON
+        except ValueError:
             partial = True
             continue
         if term not in searched:
@@ -560,8 +493,6 @@ def _search_story(provider: str, targets: list[Any]) -> tuple[list[dict[str, Any
             key = _story_key(row)
             if key and key not in seen:
                 seen.add(key)
-                # The order the board's search returned it, which the
-                # digest keeps among one term's roles.
                 rows.append({**row, "story_term": term, "story_rank": len(rows)})
     if partial:
         log.source_log(
@@ -569,7 +500,6 @@ def _search_story(provider: str, targets: list[Any]) -> tuple[list[dict[str, Any
             f"({len(searched)} of {len(story.terms)} terms searched); its newest-first read follows",
             tty_only=False,
         )
-    # A board whose every story call failed was never searched: "not run", not "no matches".
     return rows, _story_record(ran=bool(searched), terms=searched, partial=partial)
 
 
@@ -664,8 +594,6 @@ def search_jobs(
         _STORY.reset(story_token)
         _BUDGET.reset(token)
         budget.limit_discovery(None)
-    # A caller that tries several companies on one budget says once, for all
-    # of them, that none has a board (``log_no_board``).
     return items, _with_budget_outcome(items, artifact, budget, company, quiet=shared)
 
 
@@ -695,16 +623,11 @@ def _with_budget_outcome(
             artifact["_source_outcome"] = {
                 "state": health.TIMEOUT, "detail": reason, "attempted": True,
             }
-            # Only the lane's own budget running out means a second pass
-            # would run out again. A share of it running out, for one of
-            # several companies, leaves the rest of the budget to a retry.
             if budget.spent():
                 artifact["_source_out_of_time"] = True
         return artifact
     unanswered = budget.unanswered_snapshot()
     if unanswered and not items:
-        # Time was left, but a board's API never answered: the lane cannot
-        # say there is no board. Named, and open to a retry.
         reason = f"{company}: {'; '.join(unanswered[:4])}"
         log.source_log("Jobs", reason, tty_only=False)
         return {
@@ -815,7 +738,6 @@ def _search_jobs(
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     attempted: list[str] = []
 
-    # --- A company whose board cannot be found from its site, or is not read. ---
     registered = _registry_entry(site)
     if registered is not None:
         kind, entry = registered
@@ -836,10 +758,6 @@ def _search_jobs(
             return found
         budget.step_deadline = share
         if reason == "unanswered":
-            # A board that did not answer is not one that cannot be read:
-            # the budget names it, and a retry may read it. For a hosted
-            # board (e.g. Workday), the company's own site may still serve an
-            # owned job sitemap while the third-party host is slow/overloaded.
             if hosted:
                 roster = _sitemap_tier(
                     company, date_range, _sitemap_hosts([], site),
@@ -858,16 +776,12 @@ def _search_jobs(
             attempted=attempted, web_backend=web_backend, explicit=explicit, budget=budget,
         )
 
-    # --- Discovery: fetch the careers page and read the board off it (Tier 1). ---
     careers_html, careers_url, page_via = _find_careers_page(
         company, date_range, config, backend=web_backend, site=site,
     )
     provider, slug = (None, None)
     found_via = "slug-guess"
     probed: list[dict[str, Any]] | None = None
-    # What the careers page calls its organization, when that is a longer or
-    # shorter form of the company's name ("Anduril Industries" for "Anduril").
-    # A page a web search named is anyone's page and is not read for this.
     stated_names = [
         name for name in _stated_names(careers_html or "")
         if _leads_with(name, company) and not _same_company(name, company)
@@ -876,23 +790,12 @@ def _search_jobs(
     if careers_html:
         provider, slug = detect_ats(careers_html)
         if provider == PLATFORM_PROVIDER_KULA:
-            # A Kula board is under the slug the company chose, on Kula's own
-            # host, so a link from any careers page names it, as a hosted
-            # system's does; its platform reader reads it, and whose board it
-            # is follows from how the page was found or the name it states.
             platform = (provider, board_detect.kula_entry(slug or ""))
             provider = slug = None
         elif provider:
             attempted.append(f"careers:{provider}:{slug}")
             found_via = page_via
         elif page_via == "site":
-            # A hiring platform under the company's own host, named by the
-            # page: read by the platform's reader. Only on a site known to be
-            # the company's: a domain guessed from the name can be another
-            # business's, and a platform board states no company of its own
-            # (its reader names it after the company asked for), so it would
-            # pass as the company's. A page a web search named is not read
-            # for one either.
             platform = board_detect.detect_platform(careers_html, careers_url or "")
 
     if platform is not None:
@@ -925,8 +828,6 @@ def _search_jobs(
             platform=platform_provider,
         )
 
-    # Fallback discovery: cheap deterministic slug probe (only after careers-page
-    # discovery fails - never the entry point).
     if not provider:
         if stated_names:
             provider, slug, probe_attempts, probed = _probe_boards(company, also=stated_names)
@@ -934,17 +835,8 @@ def _search_jobs(
             provider, slug, probe_attempts, probed = _probe_boards(company)
         attempted.extend(probe_attempts)
         if provider and page_via == "site" and slug not in _candidate_slugs(company):
-            # The slug is the confirmed official site's own name for the
-            # company. A domain guessed from the company's name can be
-            # another business's, so the name it states may find a board but
-            # never makes it the company's: that board stays a slug guess.
             found_via = "site-name"
 
-    # --- Tier 1: call the resolved ATS API. Trust it only if it has jobs. ---
-    # Finding the board may have had a share of the budget; reading a found
-    # board has all that is left. The share comes back when the board turns
-    # out to hold nothing, so the fallbacks below cannot spend the time of
-    # the companies still to be tried.
     share = budget.step_deadline
     if provider and slug:
         found = _read_board(
@@ -958,7 +850,6 @@ def _search_jobs(
 
     budget.step_deadline = share
 
-    # --- Tier 2: parse JSON-LD JobPosting off the careers page. ---
     if careers_html:
         attempted.append("careers:jsonld")
         jsonld_items = extract_jsonld_jobs(careers_html, careers_url or "")
@@ -966,9 +857,14 @@ def _search_jobs(
             return jsonld_items, _artifact("jobs", company, attempted, jsonld_items,
                                            explicit, tier="careers-jsonld")
 
-    # --- The roster tier: the job sitemap of the company's own site. ---
+    sitemap_first = [_host(careers_url or "")] if page_via == "site" else []
+    if f"robots-disallowed:{provider}:{slug}" in attempted:
+        return _fall_through(
+            company, date_range, config, {"name": company, "site": site, "provider": provider},
+            ROBOTS_REASON, hosts=_sitemap_hosts(sitemap_first, site),
+            attempted=attempted, web_backend=web_backend, explicit=explicit, budget=budget,
+        )
     if site and _host(site):
-        sitemap_first = [_host(careers_url or "")] if page_via == "site" else []
         roster = _sitemap_tier(
             company, date_range, _sitemap_hosts(sitemap_first, site),
             attempted=attempted, explicit=explicit, budget=budget,
@@ -976,15 +872,12 @@ def _search_jobs(
         if roster is not None:
             return roster
 
-    # --- Tier 3: generic web search (noisy, low-confidence). ---
     return _web_tier(
         company, date_range, config, attempted=attempted, web_backend=web_backend,
         explicit=explicit,
     )
 
 
-# Providers ``_read_board`` reads by slug or token rather than through a
-# company reader.
 _HOSTED_PROVIDERS = frozenset({
     ATS_PROVIDER_GREENHOUSE, ATS_PROVIDER_ASHBY, ATS_PROVIDER_LEVER,
     ATS_PROVIDER_WORKABLE, ATS_PROVIDER_SMARTRECRUITERS, ATS_PROVIDER_WORKDAY,
@@ -1009,17 +902,6 @@ def _read_found_board(
     ``reason`` says why nothing was read: ``unanswered`` for a board that did
     not answer (a retry may read it), or the words the footer gives.
     """
-    entry = company_board or {"board": board}
-    listing = _listing_url(provider, entry)
-    if listing and board_robots.disallowed(
-        listing, deadline_monotonic=time.monotonic() + max(0.0, budget.remaining()),
-    ):
-        attempted.append(f"robots-disallowed:{provider}:{board}")
-        log.source_log(
-            "Jobs", f"{company}: the {provider} board {board} is not read: {ROBOTS_REASON} "
-            f"({board_robots.RESPECT_ROBOTS_VAR} is set)", tty_only=False,
-        )
-        return None, ROBOTS_REASON
     found = _read_board(
         company, provider, board, date_range,
         attempted=attempted, explicit=explicit, budget=budget,
@@ -1027,6 +909,8 @@ def _read_found_board(
     )
     if found is not None:
         return found, ""
+    if attempted and attempted[-1] == f"robots-disallowed:{provider}:{board}":
+        return None, ROBOTS_REASON
     if budget.has_unanswered(f"the {provider} board {board} did not answer"):
         return None, "unanswered"
     return None, f"its {provider} board answered with an error or with no roles the lane could read"
@@ -1139,7 +1023,6 @@ def _sitemap_tier(
         try:
             return sitemap.read_roster(hosts, company=company, deadline=deadline)
         except (UnicodeDecodeError, ValueError):
-            # A sitemap that is not text, or not XML a pattern can read.
             return [], {}
 
     items, info = _within_budget(read, "the job sitemap", ([], {}))
@@ -1231,22 +1114,27 @@ def _read_board(
     """
     if full:
         budget.limit_discovery(None)
+    listing = _listing_url(provider, company_board or {"board": slug})
+    if listing and board_robots.disallowed(
+        listing, deadline_monotonic=time.monotonic() + max(0.0, budget.remaining()),
+    ):
+        attempted.append(f"robots-disallowed:{provider}:{slug}")
+        log.source_log(
+            "Jobs", f"{company}: the {provider} board {slug} is not read: {ROBOTS_REASON} "
+            f"({board_robots.RESPECT_ROBOTS_VAR} is set)", tty_only=False,
+        )
+        return None
     board: dict[str, Any] = dict(probed_board or {})
     deadline = budget.deadline if full else min(budget.deadline, budget.step_deadline)
     list_deadline = deadline
     if company_board is not None and provider in _DETAIL_FETCHERS:
         list_deadline = deadline - budget.remaining() * DETAIL_SHARE
-    # Passed only when set, so the plain call stays what it always was.
     part: dict[str, Any] = {} if full else {"first_page_only": True}
     tenant_sites: list[str] = []
-    # Rows the board's own search found for the run's story terms, and what
-    # that search did; asked before the newest-first read, on a board read
-    # in full.
     story_rows: list[dict[str, Any]] = []
     story_record: dict[str, Any] | None = None
     try:
         if probed is not None:
-            # The probe already read this board; it is not read twice.
             items = probed
         elif _out_of_time(f"reading the {provider} board {slug}"):
             items = []
@@ -1266,7 +1154,6 @@ def _read_board(
                     slug, named_boards,
                     deadline_monotonic=time.monotonic() + max(0.0, budget.remaining()),
                 )
-                # Every site of the tenant is one company's, under one cap.
                 story_rows, story_record = _search_story(provider, [slug, *tenant_sites])
             items, board = search_workday_board(slug, deadline=deadline, **part)
         elif provider == ATS_PROVIDER_SMARTRECRUITERS:
@@ -1278,13 +1165,9 @@ def _read_board(
     except http.HTTPError as exc:
         if exc.outcome_state == health.TIMEOUT:
             _note_slow(f"the {provider} board {slug} did not answer")
-            # Its own request limit or the lane's: either way the board
-            # was found and not read, which is said by name.
             budget.note_unanswered(f"the {provider} board {slug} did not answer")
         items = []
-    except ValueError as exc:  # BoardShapeError, UnicodeDecodeError, bad JSON
-        # A company reader's answer in a shape or encoding it cannot read:
-        # the board was not read, and the run falls through, not over.
+    except ValueError as exc:
         if company_board is None:
             raise
         log.source_log(
@@ -1314,8 +1197,6 @@ def _read_board(
             )
         )
     if owned and tenant_sites:
-        # The tenant's other career sites are the company's too. They leave
-        # the role text of the selected roles its share of the time.
         items, board = read_workday_tenant_sites(
             slug, items, board, tenant_sites,
             deadline=deadline - budget.remaining() * DETAIL_SHARE,
@@ -1336,16 +1217,10 @@ def _read_board(
             extras = _merge_story_rows(items, story_rows)
             story_record["matches"] = _story_matches([*items, *extras])
         elif _story_terms():
-            # A board this lane has no story search for, or read in part.
             story_record = _story_record(ran=False, terms=[])
         if story_record is not None:
             artifact["story_search"] = story_record
-        # Roles a board marks as kept out of the digest (Apple's retail store
-        # roles) are counted on the board but never chosen.
         eligible = [item for item in items if not item.get("digest_excluded")]
-        # Story matches the newest-first read did not reach may be chosen,
-        # and are never counted as the board's roles.
-        # Named teams are read from the board's own roles, never story extras.
         teams = jobs_teams.named_teams(eligible, company=company, window_start=date_range[0])
         selected = jobs_digest.select_roles(
             eligible + [item for item in extras if not item.get("digest_excluded")],
@@ -1376,8 +1251,6 @@ def _read_board(
             )
         if notes:
             artifact["digest"]["note"] = "; ".join(notes)
-    # Counted last: Workday's true posted dates arrive with the detail
-    # calls above.
     artifact.update(_board_counts(items, board, date_range))
     coverage = _coverage_note(items, board, provider, budget)
     if coverage:
@@ -1467,7 +1340,6 @@ def search_board_url(
     known_sites = {companies[0]: site, **(sites or {})}
 
     def owner(stated: str) -> tuple[str, str]:
-        # A board that states no name is known by its slug (Workday: its tenant).
         own = stated or slug.split(".", 1)[0]
         for name in companies:
             if _same_company(own, name) or (stated and _leads_with(stated, name)):
@@ -1493,17 +1365,12 @@ def search_board_url(
         return "", "host"
 
     try:
-        # A board that is not there is the host's wrong URL, not an outage.
         with http.expected_misses(400, 401, 403, 404):
-            # Whose board it is can be known before the board is read: most
-            # systems state no name, Greenhouse states it in the board's own
-            # record, and SmartRecruiters on every row of its first page.
             settled: tuple[str, str] | None = None
             first: list[dict[str, Any]] | None = None
             _info: dict[str, Any] = {}
             if provider == ATS_PROVIDER_GREENHOUSE:
                 stated = _greenhouse_board_name(slug)
-                # With no record to go by, the rows say whose it is.
                 settled = owner(stated) if stated else None
             elif provider != ATS_PROVIDER_SMARTRECRUITERS:
                 settled = owner("")
@@ -1515,16 +1382,12 @@ def search_board_url(
                 settled = owner(next(
                     (str(item["company_name"]) for item in first if item.get("company_name")), "",
                 )) if first else ("", "host")
-            # A board that is not the company's is not read past the page
-            # that showed whose it is.
             unowned_page = first if settled is not None and not settled[0] else None
             found = _read_board(
                 companies[0], provider, slug, date_range,
                 attempted=[f"host:{provider}:{slug}"], explicit=explicit, budget=budget,
                 found_via="host",
                 owner=(lambda _stated: settled) if settled is not None else owner,
-                # Only a board already known to be the company's leaves the
-                # share and is read with all the time the lane has left.
                 full=bool(settled and settled[0]),
                 probed=unowned_page, probed_board=_info if unowned_page else None,
             )
@@ -1639,10 +1502,6 @@ def _stated_names(html: str) -> list[str]:
     return names[:_STATED_NAME_LIMIT]
 
 
-# --------------------------------------------------------------------------- #
-# Careers-page discovery
-# --------------------------------------------------------------------------- #
-
 def _coverage_note(
     items: list[dict[str, Any]], board: dict[str, Any], provider: str, budget: LaneBudget,
 ) -> str:
@@ -1715,14 +1574,11 @@ def _find_careers_page(
     ``search``, as ``_found_via`` says). Never raises.
     """
     backend = env.web_backend(config, backend)
-    # Only a host guessed from the company's name may turn out not to exist.
     guessed = not (site and _host(site))
     kept: tuple[str, str, str] | None = None
-    # Hosts that gave no answer at all: their other page is not asked.
     dead: set[str] = set()
     budget = _BUDGET.get()
     for phase in _careers_candidates(company, site):
-        # The site answered on its other host form: ask that one from now on.
         moved: dict[str, str] = {}
         for url, on_site, named in phase:
             host = _host(url)
@@ -1741,7 +1597,6 @@ def _find_careers_page(
             if no_answer:
                 dead.add(host)
                 if budget is not None:
-                    # Both host forms were asked for a known site.
                     budget.mark_unreachable({host, f"www.{host.removeprefix('www.')}",
                                              host.removeprefix("www.")})
             if page is None:
@@ -1750,8 +1605,6 @@ def _find_careers_page(
                 return page
             if kept is None:
                 kept = page
-            # The site's first careers page ends this group of pages; a
-            # later group is tried only while no page has named a board.
             break
     if kept is not None:
         return kept
@@ -1763,8 +1616,6 @@ def _find_careers_page(
             None,
         )
         if careers_url and not _out_of_time(f"the careers page {careers_url}"):
-            # A page a web search named, on anyone's host: like a guessed
-            # domain, its failure to answer is not an outage of the lane.
             html, _no_answer = _careers_text(careers_url, guessed=True)
             if html:
                 budget = _BUDGET.get()
@@ -1798,7 +1649,6 @@ def _careers_candidates(company: str, site: str) -> list[list[tuple[str, bool, b
     for host in _site_hosts(company, site):
         registered = _registry_entry(host)
         if registered is not None and registered[0] == "unreadable":
-            # A job site the lane does not read gets no request, on any path.
             continue
         groups.append([(f"https://{host}{path}", True, False) for path in ("/careers", "/jobs")])
     if known:
@@ -1867,10 +1717,7 @@ def _known_site_text(url: str) -> tuple[str | None, bool, str]:
 
     html, used = http.text_on_either_host_form(fetch, url)
     if html is None:
-        # A form that answered, even with a 403 or 404, is where the site's
-        # other page is asked.
         used = next((page for page, (_text, gone) in answers.items() if not gone), used)
-    # Only when every form tried gave no answer is the other page not asked.
     return html, all(gone for _text, gone in answers.values()), used
 
 
@@ -1893,7 +1740,6 @@ def _careers_text(url: str, *, guessed: bool) -> tuple[str | None, bool]:
     try:
         return _careers_fetch(url, host, guessed=guessed)
     except UnicodeDecodeError:
-        # Not a text page (a file, or text in another encoding): no page.
         return None, False
 
 
@@ -1905,8 +1751,6 @@ def _careers_fetch(url: str, host: str, *, guessed: bool) -> tuple[str | None, b
     budget = _BUDGET.get()
     with http.expected_misses(403, 404):
         if guessed:
-            # ``capture_failures`` keeps a guessed host's failures out of the
-            # run's record, whatever they are.
             with http.capture_failures() as failures:
                 html = http.get_text(
                     url, accept="text/html", retries=1, retry_dns=False, landed=landed,
@@ -1932,10 +1776,8 @@ def _careers_fetch(url: str, host: str, *, guessed: bool) -> tuple[str | None, b
     return html, timed_out or any(failure.no_host for failure in failures)
 
 
-# How many pages linked from a careers page are read when looking for the board.
 _LINKED_PAGE_LIMIT = 2
 _JOBS_LINK_WORDS = re.compile(r"job|position|opening|vacanc|search|board|role", re.I)
-# A link to a file is not a jobs page (a PDF under /jobs/ is a legal notice).
 _FILE_LINK = re.compile(r"\.(?:pdf|docx?|xlsx?|pptx?|zip|png|jpe?g|gif|svg|webp|mp4|ics|xml|json|css|js)$", re.I)
 _GENERIC_HOST_LABELS = board_detect._SECOND_LEVEL_PUBLIC_LABELS | frozenset({
     "www", "jobs", "career", "careers", "int",
@@ -2058,7 +1900,6 @@ def _search_for_careers_url(
             continue
         url = str(raw.get("url") or "").strip()
         if not url or not board_detect.is_safe_public_url(url) or _is_search_redirect(url):
-            # An ad or a search engine's own redirect is no one's careers page.
             continue
         lowered = url.lower()
         if any(token in lowered for token in (
@@ -2094,7 +1935,6 @@ def _is_search_redirect(url: str) -> bool:
     )
 
 
-# One posting on a supported board: the URL shapes each provider gives a role.
 _POSTING_URL_PATTERNS: tuple[str, ...] = (
     r"^(?:boards|job-boards)(?:\.eu)?\.greenhouse\.io/([A-Za-z0-9_.-]+)/jobs/\d+",
     r"^jobs\.ashbyhq\.com/([A-Za-z0-9_.%-]+)/[0-9a-f-]{20,}",
@@ -2226,10 +2066,6 @@ def _board_counts(
     """
     from_date, to_date = date_range
     if board.get("board_newest_first") or board.get("board_reports_total"):
-        # A board that reports its own total, read newest first or in its own
-        # order up to a ceiling: the open-role count is the total it reports,
-        # and the roles new in the window are counted only when the read
-        # covered the window (went past its oldest day, or read the board).
         covered = bool(board.get("board_window_covered"))
         return {
             "open_roles": max(int(board.get("board_total") or 0), len(items)),
@@ -2243,7 +2079,7 @@ def _board_counts(
                 if covered else None
             ),
         }
-    floor = bool(board.get("board_capped") or board.get("board_cut_short"))
+    floor = bool(board.get("board_capped") or board.get("board_cut_short") or board.get("board_rows_omitted"))
     dated = not floor and all(
         item.get("posted_date_true") and item.get("date") for item in items
     )
@@ -2268,7 +2104,6 @@ def detect_ats(html: str) -> tuple[str | None, str | None]:
             if not slug or slug.lower() in _SLUG_STOPWORDS:
                 continue
             if provider == ATS_PROVIDER_WORKDAY:
-                # One token carries all three parts: "tenant.wdN/site".
                 slug = f"{match.group(1)}.{match.group(2)}/{slug}"
             return provider, slug
     return None, None
@@ -2284,7 +2119,6 @@ def _probe_ats(company: str) -> tuple[str | None, str | None, list[str]]:
     return provider, slug, attempts
 
 
-# Slugs tried beyond the company's own: those of the names its careers page states.
 _STATED_SLUG_LIMIT = 4
 
 
@@ -2310,9 +2144,6 @@ def _probe_boards(
         slug for name in also or [] for slug in _candidate_slugs(name) if slug not in slugs
     ]
     slugs += list(dict.fromkeys(more))[:_STATED_SLUG_LIMIT]
-    # Workable/SmartRecruiters are omitted here: their slugs rarely match the
-    # company name, so blind probing is unreliable - they're reached only via
-    # careers-page discovery, where the real slug is published.
     for slug in slugs:
         for provider in (ATS_PROVIDER_GREENHOUSE, ATS_PROVIDER_ASHBY, ATS_PROVIDER_LEVER):
             if _out_of_time(f"the {provider} probe for the slug {slug}"):
@@ -2322,10 +2153,6 @@ def _probe_boards(
                 with http.expected_misses(400, 401, 403, 404):
                     items = _fetch_ats(provider, slug)
             except http.DeadlineExceeded:
-                # The request's hard deadline is the earlier of its own
-                # limit and the time the lane has left (``_bounds``). Only
-                # the second ends the probing; a provider that used up its
-                # own limit is that probe's failure, and the next is asked.
                 budget = _BUDGET.get()
                 if budget is not None:
                     budget.note_slow(f"the {provider} API had not answered for the slug {slug}")
@@ -2360,10 +2187,6 @@ def _probe_boards(
     return None, None, attempts, None
 
 
-# --------------------------------------------------------------------------- #
-# Tier 1: ATS API fetchers + parsers
-# --------------------------------------------------------------------------- #
-
 def _fetch_ats(provider: str, slug: str, *, retries: int = 2) -> list[dict[str, Any]]:
     fetchers: dict[str, Callable[..., list[dict[str, Any]]]] = {
         ATS_PROVIDER_GREENHOUSE: search_greenhouse_board,
@@ -2375,7 +2198,6 @@ def _fetch_ats(provider: str, slug: str, *, retries: int = 2) -> list[dict[str, 
     fetcher = fetchers.get(provider)
     if not fetcher:
         return []
-    # Only the three providers a slug is probed on take an attempt count.
     if retries != 2 and provider in (
         ATS_PROVIDER_GREENHOUSE, ATS_PROVIDER_ASHBY, ATS_PROVIDER_LEVER,
     ):
@@ -2487,13 +2309,14 @@ def read_smartrecruiters_board(
             info["board_unanswered"] = True
         return [], info
     items = parse_smartrecruiters_response(first, slug)
+    first_rows = first.get("content")
+    omitted = not isinstance(first_rows, list) or len(items) < len(first_rows)
     total = max(_reported_total(first, "totalFound"), len(items))
     info["board_total"] = total
     info["board_capped"] = total > SMARTRECRUITERS_ROW_CEILING
     if first_page_only:
-        # With no reported total, a full page may not be the whole board.
         info.update(
-            board_cut_short=total > len(items) or (
+            board_cut_short=omitted or total > len(items) or (
                 "totalFound" not in first and len(items) >= SMARTRECRUITERS_PAGE_SIZE
             ),
             board_first_page_only=True,
@@ -2511,18 +2334,17 @@ def read_smartrecruiters_board(
         deadline,
         clock,
     )
-    # A full page from a board that reports no total may not be the last one.
-    info["board_cut_short"] = any(not isinstance(payload, dict) for payload in rest) or (
-        "totalFound" not in first and len(items) >= SMARTRECRUITERS_PAGE_SIZE
-    )
+    page_counts = [len(items)]
     for payload in rest:
-        if isinstance(payload, dict):
-            items.extend(parse_smartrecruiters_response(payload, slug))
+        parsed = parse_smartrecruiters_response(payload, slug) if isinstance(payload, dict) else []
+        page_counts.append(len(parsed))
+        items.extend(parsed)
+    info["board_cut_short"] = omitted or any(
+        count < min(SMARTRECRUITERS_PAGE_SIZE, total - index * SMARTRECRUITERS_PAGE_SIZE)
+        for index, count in enumerate(page_counts)
+    ) or ("totalFound" not in first and page_counts[0] >= SMARTRECRUITERS_PAGE_SIZE)
     return items[:SMARTRECRUITERS_ROW_CEILING], info
 
-
-# Workday: a paginated listing with no descriptions, plus one detail call per
-# role. The board token is "tenant.wdN/site", as detect_ats builds it.
 
 def _workday_parts(token: str) -> tuple[str, str] | None:
     """Split a board token into (host, API base URL), or None if malformed."""
@@ -2564,8 +2386,6 @@ def _workday_run(
         if remaining <= 0:
             return _OUT_OF_TIME
         try:
-            # Each call makes up to two attempts; one page or detail that
-            # never finishes is cut off at its own limit, not the board's.
             return call(time.monotonic() + min(remaining, _request_seconds(API_TIMEOUT_SECONDS, 2)))
         except http.HTTPError:
             return None
@@ -2661,7 +2481,6 @@ def search_workday_board(
             deadline_monotonic=http_deadline,
         )
 
-    # The total is reported on the first page only, so read that one first.
     first, unanswered = _run_first_page(page(0), deadline, clock)
     if not isinstance(first, dict) or not isinstance(first.get("jobPostings"), list):
         if unanswered:
@@ -2677,7 +2496,6 @@ def search_workday_board(
     info["board_capped"] = total >= WORKDAY_ROW_CEILING
     wanted = min(total, WORKDAY_ROW_CEILING)
     if first_page_only:
-        # For a board not yet known to be the company's.
         items = parse_workday_response(first, token)
         info.update(board_cut_short=total > len(items), board_first_page_only=True)
         return items, info
@@ -2686,16 +2504,19 @@ def search_workday_board(
         deadline,
         clock,
     )
-    info["board_cut_short"] = any(not isinstance(payload, dict) for payload in rest)
-
     items: list[dict[str, Any]] = []
-    for payload in [first, *rest]:
-        if isinstance(payload, dict):
-            items.extend(parse_workday_response(payload, token))
+    for index, payload in enumerate([first, *rest]):
+        rows = payload.get("jobPostings") if isinstance(payload, dict) else None
+        expected = min(WORKDAY_PAGE_SIZE, wanted - index * WORKDAY_PAGE_SIZE)
+        parsed = parse_workday_response(payload, token) if isinstance(payload, dict) else []
+        if not isinstance(rows, list) or len(rows) < expected or (expected and not parsed):
+            info["board_cut_short"] = True
+        elif len(parsed) < len(rows):
+            info["board_rows_omitted"] = True
+        items.extend(parsed)
     return items[:WORKDAY_ROW_CEILING], info
 
 
-# Paths a Workday host's robots.txt lists that are not career sites.
 _WORKDAY_NON_SITES = {"refreshfacet", "wday"}
 
 
@@ -2723,8 +2544,6 @@ def workday_tenant_sites(
     found: dict[str, str] = {site.lower(): token}
     for provider, slug in sorted(named):
         if provider == ATS_PROVIDER_WORKDAY and slug.split(".", 1)[0] == tenant:
-            # ``_boards_named`` lower-cases its slugs; Workday site names are
-            # not case sensitive.
             found.setdefault(slug.split("/", 1)[1], slug)
     rules = board_robots.rules_for(
         urlparse(parts[0]).hostname or "", deadline_monotonic=deadline_monotonic,
@@ -2787,14 +2606,16 @@ def read_workday_tenant_sites(
             if key not in seen:
                 seen.add(key)
                 merged.append(row)
+        cut_short = cut_short or bool(read.get("board_cut_short"))
+        capped = capped or bool(read.get("board_capped"))
+        totals.append(min(int(read.get("board_total") or 0), WORKDAY_ROW_CEILING))
         if not rows:
             continue
         sites.append({"site": other.split("/", 1)[1], "roles": len(rows)})
-        totals.append(min(int(read.get("board_total") or 0), WORKDAY_ROW_CEILING))
-        capped = capped or bool(read.get("board_capped"))
-        cut_short = cut_short or bool(read.get("board_cut_short"))
+        if read.get("board_rows_omitted"):
+            info = {**info, "board_rows_omitted": True}
     if len(sites) < 2:
-        return items, info
+        return items, {**info, "board_capped": capped, "board_cut_short": cut_short}
     if len(merged) > COMPANY_BOARD_ROW_CEILING:
         capped = True
     log.source_log(
@@ -2843,7 +2664,6 @@ def parse_workday_response(payload: dict[str, Any], token: str = "") -> list[dic
             date=None,
             department="",
             location=str(job.get("locationsText") or "").strip(),
-            # One row is one requisition with all its locations ("2 Locations").
             whole_posting=True,
         ))
     return items
@@ -3010,7 +2830,7 @@ def parse_smartrecruiters_response(payload: dict[str, Any], slug: str = "") -> l
         return []
     items: list[dict[str, Any]] = []
     for job in content:
-        if not isinstance(job, dict):
+        if not isinstance(job, dict) or not str(job.get("name") or "").strip():
             continue
         department = ""
         if isinstance(job.get("department"), dict):
@@ -3044,11 +2864,6 @@ def parse_smartrecruiters_response(payload: dict[str, Any], slug: str = "") -> l
             location=location,
         ))
     return items
-
-
-# --------------------------------------------------------------------------- #
-# Tier 2: JSON-LD JobPosting crawler
-# --------------------------------------------------------------------------- #
 
 
 def extract_jsonld_jobs(html: str, base_url: str = "") -> list[dict[str, Any]]:
@@ -3168,10 +2983,6 @@ def _jsonld_location(obj: dict[str, Any]) -> str:
     return ""
 
 
-# --------------------------------------------------------------------------- #
-# Tier 3: generic web search fallback
-# --------------------------------------------------------------------------- #
-
 def search_jobs_web(
     company: str,
     date_range: tuple[str, str],
@@ -3219,10 +3030,6 @@ def search_jobs_web(
     artifact.update({"label": "jobs-web", "company": company, "resultCount": len(items)})
     return items, artifact
 
-
-# --------------------------------------------------------------------------- #
-# Item builders + helpers
-# --------------------------------------------------------------------------- #
 
 def _ats_item(
     *,
@@ -3359,7 +3166,6 @@ def _candidate_slugs(company: str) -> list[str]:
     compact = re.sub(r"(inc|labs|ai|hq|app|tech)$", "", base)
     if compact and compact != base:
         candidates.append(compact)
-    # hyphenated form (e.g. "listen labs" -> "listen-labs")
     hyphen = re.sub(r"[^a-z0-9]+", "-", company.lower()).strip("-")
     if hyphen and hyphen not in candidates:
         candidates.append(hyphen)
@@ -3474,8 +3280,6 @@ def _read_newest_first(
     }
     first, unanswered = _run_first_page(page(0), deadline, clock)
     if first is None or first is _OUT_OF_TIME:
-        # No answer, an overload or a rate limit is not the board refusing
-        # to be read: the run says it did not answer, and a retry may.
         info["board_unanswered"] = unanswered
         return [], info
     try:
@@ -3491,14 +3295,7 @@ def _read_newest_first(
     pages = [list(items), *rest]
     for rows in rest:
         items.extend(rows)
-    # Every page up to the ceiling answered: a board that lost a role or two
-    # while it was read is still read whole.
     every_page = len(rest) == len(calls)
-    # Newest first, a row older than the window means the window was read
-    # whole; in any other order only the whole board covers it.
-    # Only rows reached through full pages count: a page that served fewer
-    # rows than asked for leaves a gap the offsets skip, and a role posted in
-    # the window may sit in it.
     older = False
     if newest_first and window_start is not None:
         for rows in pages:
@@ -3507,9 +3304,6 @@ def _read_newest_first(
                 break
             if len(rows) < page_size:
                 break
-    # A board that serves fewer rows a page than asked for (a server-side cap)
-    # answers every page and still leaves rows unread: whole only when the
-    # rows read come to the total, give or take the drift of a live board.
     drift = max(2, info["board_total"] // 100)
     whole = (
         every_page and info["board_total"] <= row_ceiling
@@ -3537,37 +3331,57 @@ def _paged_run(
     came back empty or would start after the deadline. Once one has, no later
     call that has not started yet is made; an earlier one still is, so the
     pages before the failed one are all read."""
-    lock = threading.Lock()
+    if not calls:
+        return []
+    width = max(1, min(workers, len(calls)))
+    cond = threading.Condition()
     first_bad = [len(calls)]
+    finished = [False] * len(calls)
+    frontier = [0]  # lowest page index not yet finished
 
     def mark(index: int) -> None:
-        with lock:
+        with cond:
             first_bad[0] = min(first_bad[0], index)
 
     def run(index: int, call: Callable[[float], Any]) -> Any:
-        if index > first_bad[0]:
-            return _STOPPED
-        remaining = deadline - clock()
-        if remaining <= 0:
-            mark(index)
-            return _OUT_OF_TIME
+        # A page starts only once every page up to ``width`` places before it has finished.
+        # A slow failing page then cannot let the other workers run more than width - 1
+        # pages past it: a failure is only known when its call returns.
+        with cond:
+            while index - width >= frontier[0]:
+                cond.wait()
+            stopped = index > first_bad[0]
         try:
-            payload = call(time.monotonic() + min(remaining, _request_seconds(API_TIMEOUT_SECONDS, 2)))
-        except http.HTTPError:
+            if stopped:
+                return _STOPPED
+            remaining = deadline - clock()
+            if remaining <= 0:
+                mark(index)
+                return _OUT_OF_TIME
+            try:
+                payload = call(time.monotonic() + min(remaining, _request_seconds(API_TIMEOUT_SECONDS, 2)))
+            except http.HTTPError:
+                mark(index)
+                return None
+            try:
+                rows = parse(payload)[0] if payload is not None else []
+            except BoardShapeError:
+                rows = []
+            if not rows:
+                mark(index)
+            return rows
+        except Exception:
             mark(index)
-            return None
-        try:
-            rows = parse(payload)[0] if payload is not None else []
-        except BoardShapeError:
-            rows = []
-        if not rows:
-            mark(index)
-        return rows
+            raise
+        finally:
+            with cond:
+                finished[index] = True
+                while frontier[0] < len(calls) and finished[frontier[0]]:
+                    frontier[0] += 1
+                cond.notify_all()
 
-    if not calls:
-        return []
     pages: list[list[dict[str, Any]]] = []
-    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(calls)))) as executor:
+    with ThreadPoolExecutor(max_workers=width) as executor:
         futures = [
             http.submit_with_context(executor, run, index, call)
             for index, call in enumerate(calls)
@@ -3716,13 +3530,9 @@ def read_amazon_board(
         page, parse_amazon_response, page_size=AMAZON_PAGE_SIZE,
         row_ceiling=COMPANY_BOARD_ROW_CEILING, window_start=date_range[0], deadline=deadline,
     )
-    # The search stops counting at 10,000, so that total is a floor.
     info["board_total_floor"] = info["board_total"] >= AMAZON_HITS_CAP
     return items, info
 
-
-# Apple: a JSON search API, 20 rows per call with a short summary, one row per
-# role and location, and a JSON details call per role with the full text.
 
 _APPLE_SEARCH_URL = "https://jobs.apple.com/api/v1/search"
 _APPLE_DETAILS_URL = "https://jobs.apple.com/api/v1/jobDetails/{position}?locale=en-us"
@@ -3763,7 +3573,6 @@ def parse_apple_response(payload: Any) -> tuple[list[dict[str, Any]], int]:
         team = job.get("team") if isinstance(job.get("team"), dict) else {}
         locations = [loc for loc in job.get("locations") or [] if isinstance(loc, dict)]
         slug = quote(str(job.get("transformedPostingTitle") or "role").strip() or "role", safe="-_.")
-        # A standing requisition: flagged as managed, or typed ``PIPE``.
         pipeline = bool(job.get("managedPipelineRole")) or job.get("type") == "PIPE"
         summary = str(job.get("jobSummary") or "").strip()
         item = _ats_item(
@@ -3808,7 +3617,6 @@ def read_apple_board(
         page, parse_apple_response, page_size=APPLE_PAGE_SIZE,
         row_ceiling=COMPANY_BOARD_ROW_CEILING, window_start=date_range[0], deadline=deadline,
     )
-    # The board's total counts rows, so the rows read are counted the same way.
     info["board_rows_read"] = len(items)
     return _one_row_per_role(items), info
 
@@ -3835,7 +3643,6 @@ def _one_row_per_role(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 office for office in item["offices"] if office not in kept["offices"]
             )
     for role in roles.values():
-        # The digest names a role's places from ``locations`` when a row has it.
         role["locations"] = list(role["offices"])
     return list(roles.values())
 
@@ -3983,8 +3790,6 @@ def read_eightfold_board(
     items, info = _read_eightfold_generation({**entry, "api": "pcsx"}, deadline=deadline)
     if items or info.get("board_unanswered"):
         return items, info
-    # The robots check before the read covered the first generation's
-    # listing; the second has its own path, checked before it is asked.
     if board_robots.disallowed(
         _eightfold_listing_url(entry["board"], "v2"),
         deadline_monotonic=time.monotonic() + max(0.0, deadline - _clock()()),
@@ -4022,7 +3827,6 @@ def _read_eightfold_generation(
         page_size=EIGHTFOLD_PAGE_SIZE, row_ceiling=EIGHTFOLD_ROW_CEILING,
         window_start=None, deadline=deadline,
     )
-    # No row carries a true posted date, so the window is never counted.
     info["board_window_covered"] = False
     return items, info
 
@@ -4099,13 +3903,6 @@ def fetch_eightfold_details(
     return _fill_role_text(items, call, text_of, deadline=deadline)
 
 
-# Readers of company-run and platform boards, by provider: given the board's
-# entry (from the registry or from detection) and the listing's deadline,
-# each returns ``(items, board_info)`` like the hosted readers. Detail
-# fetchers fill role text for the roles the digest selected and return how
-# many were left unfetched (late, failed). Both are named, and looked up
-# when called, so a test may stand in for one: a bare name is a function of
-# this module, ``module:function`` one of ``lib.job_boards``.
 _COMPANY_READERS: dict[str, str] = {
     COMPANY_PROVIDER_AMAZON: "read_amazon_board",
     COMPANY_PROVIDER_APPLE: "read_apple_board",
@@ -4153,7 +3950,6 @@ def _listing_url(provider: str, entry: dict[str, Any]) -> str:
     if provider == COMPANY_PROVIDER_AMAZON:
         return f"https://{board or 'www.amazon.jobs'}/en/search.json"
     if provider == COMPANY_PROVIDER_EIGHTFOLD:
-        # An entry that names its generation is asked on that one alone.
         return _eightfold_listing_url(board, str(entry.get("api") or "pcsx"))
     if provider == ATS_PROVIDER_WORKDAY:
         return workday_list_url(board)

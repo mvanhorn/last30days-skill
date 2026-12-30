@@ -27,7 +27,6 @@ if __package__ in (None, ""):
 
 from lib import subproc
 
-# Reserve TERM and KILL/reap time inside the caller's operation budget.
 CLEANUP_GRACE_SECONDS = 0.1
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 MAX_ERROR_BODY_BYTES = 64 * 1024

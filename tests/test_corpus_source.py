@@ -52,6 +52,22 @@ def test_scans_matching_text_and_markdown_with_path_titles(tmp_path):
     assert result.items[0].metadata["local_only"] is True
     assert result.items[0].url.startswith("corpus://")
     assert str(note) not in result.items[0].url
+    assert result.items[0].snippet == ""
+
+
+def test_corpus_search_leaves_item_snippet_empty(tmp_path):
+    note = tmp_path / "quarterly-notes.md"
+    note.write_text(
+        "Unrelated meeting intro paragraph.\n\nMCP servers expose local tools.\n",
+        encoding="utf-8",
+    )
+    _set_mtime(note, "2026-07-05T12:00:00")
+
+    result = _scan(tmp_path)
+
+    assert len(result.items) == 1
+    assert result.items[0].snippet == ""
+    assert "MCP servers expose local tools." in result.items[0].body
 
 
 def test_multilingual_matching_reuses_shared_cjk_tokenizer(tmp_path):
@@ -161,6 +177,28 @@ def test_result_budget_caps_one_corpus_stream(tmp_path):
     assert len(_scan(tmp_path, limit=3).items) == 3
 
 
+def test_window_precedes_scan_cap_and_only_eligible_overflow_is_reported(tmp_path, monkeypatch):
+    monkeypatch.setattr(corpus, "MAX_FILES", 2)
+    for day in (1, 10, 11, 12):
+        note = tmp_path / f"note-{day}.md"
+        note.write_text("MCP servers local note", encoding="utf-8")
+        _set_mtime(note, f"2026-07-{day:02d}T23:59:59")
+    exact = _scan(tmp_path)
+    assert [item.published_at for item in exact.items] == ["2026-07-10", "2026-07-01"]
+    assert exact.files_scanned == 2
+    assert not exact.notes
+
+    _set_mtime(tmp_path / "note-11.md", "2026-07-08T00:00:00")
+    limited = _scan(tmp_path)
+    assert [item.published_at for item in limited.items] == ["2026-07-10", "2026-07-08"]
+    assert limited.files_scanned == 2
+    assert any("scan limit" in note for note in limited.notes)
+
+    all_time = _scan(tmp_path, all_time=True)
+    assert [item.published_at for item in all_time.items] == ["2026-07-12", "2026-07-10"]
+    assert any("scan limit" in note for note in all_time.notes)
+
+
 def test_file_cap_is_shared_fairly_across_corpus_roots(tmp_path, monkeypatch):
     archive = tmp_path / "archive"
     relevant = tmp_path / "relevant"
@@ -255,6 +293,54 @@ def test_corpus_never_enters_remote_rerank_or_fun_prompts(tmp_path, monkeypatch)
 
     assert report.items_by_source["corpus"]
     remote.generate_json.assert_not_called()
+
+
+def test_private_corpus_skips_public_entity_miss_pruning(tmp_path, monkeypatch):
+    note = tmp_path / "meeting-notes.md"
+    note.write_text(
+        "Architecture review notes covering Anthropic Claude Code rollout and local workflows.\n",
+        encoding="utf-8",
+    )
+    _set_mtime(note, "2026-07-05T00:00:00")
+    pruned_inputs: list[list[schema.Candidate]] = []
+    real_prune = pipeline.rerank.prune_fallback_entity_misses
+
+    def spy_prune(candidates, *, topic):
+        pruned_inputs.append(list(candidates))
+        return real_prune(candidates, topic=topic)
+
+    monkeypatch.setattr(pipeline.rerank, "prune_fallback_entity_misses", spy_prune)
+
+    report = pipeline.run(
+        topic="Anthropic Claude Code",
+        config={"_CORPUS_DIRS": [str(tmp_path)], "EXCLUDE_SOURCES": ""},
+        depth="quick",
+        requested_sources=["corpus"],
+        mock=True,
+        as_of_date="2026-07-10",
+        external_plan={
+            "intent": "product",
+            "freshness_mode": "balanced_recent",
+            "cluster_mode": "story",
+            "source_weights": {"corpus": 1.0},
+            "subqueries": [{
+                "label": "primary",
+                "search_query": "Anthropic Claude Code",
+                "ranking_query": "Anthropic Claude Code",
+                "sources": ["corpus"],
+            }],
+        },
+    )
+
+    corpus_candidates = [c for c in report.ranked_candidates if c.source == "corpus"]
+    assert len(corpus_candidates) == 1
+    assert corpus_candidates[0].title == "meeting notes"
+    assert pruned_inputs
+    assert all(
+        candidate.source != "corpus"
+        for batch in pruned_inputs
+        for candidate in batch
+    )
 
 
 def test_explicit_unconfigured_corpus_records_skipped_outcome():
@@ -631,7 +717,7 @@ Public verification continues.
 """,
         encoding="utf-8",
     )
-    entry = library._parse_markdown(raw)
+    entry = library.parse_markdown_file(raw, source_format="markdown")
     public_raw = memory / "public-raw.md"
     public_raw.write_text(
         """# last30days: Public release
@@ -649,7 +735,7 @@ Public verification continues.
 """,
         encoding="utf-8",
     )
-    public_entry = library._parse_markdown(public_raw)
+    public_entry = library.parse_markdown_file(public_raw, source_format="markdown")
     marked_raw = memory / "marked-raw.md"
     marked_raw.write_text(
         f"""# last30days: Marked release
@@ -664,7 +750,7 @@ Public verification continues.
 """,
         encoding="utf-8",
     )
-    marked_entry = library._parse_markdown(marked_raw)
+    marked_entry = library.parse_markdown_file(marked_raw, source_format="markdown")
     publish_many = mock.Mock(return_value={})
     monkeypatch.setattr("lib.html_publish.publish_html_documents", publish_many)
     monkeypatch.setattr("lib.html_publish.publish_html", mock.Mock(return_value={"url": "https://example.test/index"}))
@@ -776,13 +862,13 @@ Router notes.
     args = cli.build_parser().parse_args(["library", "feed", "--save-dir", str(memory), "--publish"])
     assert cli._run_library_feed(args, {}) == 0
     published = publish_many.call_args.args[0]
-    legacy_entry = library._parse_markdown(legacy_path)
+    legacy_entry = library.parse_markdown_file(legacy_path, source_format="markdown")
     legacy_html = published[legacy_entry.entry_id]
     local_html = (memory / "briefs" / legacy_entry.output_name).read_text(encoding="utf-8")
     assert "Stable route identifiers simplify deployments." in legacy_html
     assert "How do stable route identifiers work?" in legacy_html
     for path in (current_path, public_path):
-        assert published[library._parse_markdown(path).entry_id].count("Public deploy headline") >= 3
+        assert published[library.parse_markdown_file(path, source_format="markdown").entry_id].count("Public deploy headline") >= 3
     assert library.PUBLIC_CLUSTERS_MARKER not in public_path.read_text(encoding="utf-8")
 
     db_path = tmp_path / "library.db"
@@ -803,7 +889,7 @@ def test_private_corpus_cannot_escape_via_library_search_and_feed_publish(tmp_pa
 
     db_path = tmp_path / "index" / "library.db"
     library_index.sync_library(memory, tmp_path / "no-briefings", db_path=db_path)
-    entry = library._parse_markdown(saved)
+    entry = library.parse_markdown_file(saved, source_format="markdown")
     legacy_hash = hashlib.sha256(entry.content.encode("utf-8")).hexdigest()
     with sqlite3.connect(db_path) as conn:
         conn.execute(
@@ -897,7 +983,7 @@ def test_corpus_env_keys_are_registered(monkeypatch):
 def test_library_renderer_private_switch_is_load_bearing(tmp_path):
     report_path = tmp_path / "mcp-raw.md"
     report_path.write_text(render.render_full(_privacy_report()), encoding="utf-8")
-    entry = library._parse_markdown(report_path)
+    entry = library.parse_markdown_file(report_path, source_format="markdown")
 
     assert "PRIVATE-CORPUS-SENTINEL" in html_render.render_library_brief(entry)
     assert "PRIVATE-CORPUS-SENTINEL" not in html_render.render_library_brief(

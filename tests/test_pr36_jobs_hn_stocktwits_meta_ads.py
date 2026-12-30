@@ -865,6 +865,7 @@ def test_greptile2_jobs_teams_spaced_ampersand_around_company_name():
         "equity markets",
         "defi tokens",
         "crypto coin",
+        "CRYPTO COIN",
     ],
 )
 def test_greptile2_stocktwits_skips_generic_finance_only_topics(topic):
@@ -892,10 +893,3 @@ def test_greptile3_stocktwits_allows_uppercase_ticker_matching_generic_word(topi
 
     assert captured_q == ["COIN"]
     assert syms == ["COIN"]
-
-
-@pytest.mark.parametrize("topic", ["crypto coin", "CRYPTO COIN"])
-def test_greptile3_stocktwits_still_blocks_generic_coin_phrases(topic):
-    with patch.object(stocktwits, "_get_json") as mock_get:
-        assert stocktwits.detect_symbols(topic, resolve=True) == []
-        mock_get.assert_not_called()

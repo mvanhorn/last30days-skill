@@ -31,7 +31,6 @@ from lib.private_files import prepare_private_sqlite_files
 DB_DIR = Path.home() / ".local" / "share" / "last30days"
 DB_PATH = DB_DIR / "research.db"
 
-# Allow override for testing
 _db_override = None
 
 
@@ -191,7 +190,6 @@ _UPDATABLE_FINDING_COLUMNS = frozenset({
     "dismissed",
 })
 
-# Future migrations keyed by version number
 MIGRATIONS: Dict[int, str] = {
     2: """
 CREATE TABLE IF NOT EXISTS finding_sightings (
@@ -246,6 +244,14 @@ CREATE TABLE IF NOT EXISTS removed_run_usage (
 );
 
 CREATE INDEX IF NOT EXISTS idx_removed_run_usage_day ON removed_run_usage(run_day);
+""",
+    6: """
+DROP INDEX idx_findings_url;
+ALTER TABLE findings RENAME COLUMN source_url TO event_identity;
+ALTER TABLE findings ADD COLUMN source_url TEXT;
+UPDATE findings SET source_url = event_identity, event_identity = NULL;
+CREATE INDEX idx_findings_url ON findings(source_url);
+CREATE UNIQUE INDEX idx_finding_identity ON findings(coalesce(event_identity, source_url));
 """,
 }
 
@@ -348,10 +354,6 @@ def _backfill_owner_sightings(conn: sqlite3.Connection) -> None:
         conn.execute("INSERT INTO settings (key, value) VALUES (?, '1')", (marker,))
 
 
-# --- Topics ---
-
-
-# Ledger dates survive aggregate ownership reassignment; references are a legacy fallback.
 _FINDING_TOPICS_SQL = """
 SELECT finding_id, topic_id,
        COALESCE(MIN(sighting_seen), MIN(legacy_first_seen)) AS first_seen
@@ -490,7 +492,8 @@ def get_topic(name: str) -> Optional[Dict[str, Any]]:
         conn.close()
 
 
-# --- Research Runs ---
+class BudgetBlocked(Exception):
+    """Watchlist spending is unavailable under the current daily limit."""
 
 
 def record_run(
@@ -502,12 +505,26 @@ def record_run(
     prompt_tokens: int = 0,
     completion_tokens: int = 0,
     token_cost: Optional[float] = None,
+    *,
+    enforce_budget: bool = False,
 ) -> int:
     """Record a research run. Returns the run ID."""
     conn = _connect()
     try:
-        # A worker can flush its usage journal after topic deletion. Retain the
-        # identity across both tables so a late update cannot hit a newer run.
+        if enforce_budget:
+            conn.execute("BEGIN IMMEDIATE")
+        started = conn.execute("SELECT datetime('now')").fetchone()[0]
+        if enforce_budget:
+            row = conn.execute("SELECT value FROM settings WHERE key='daily_budget'").fetchone()
+            try:
+                limit = parse_budget(row[0] if row else _DEFAULT_SETTINGS["daily_budget"])
+            except ValueError as exc:
+                raise BudgetBlocked(f"Invalid daily_budget setting ({exc}); refusing to run until reconfigured") from exc
+            cost, unknown = _daily_usage(conn, started[:10])
+            if cost >= limit:
+                raise BudgetBlocked(f"Budget exceeded: ${cost:.2f}/${limit:.2f}")
+            if unknown:
+                raise BudgetBlocked(f"Budget unknown: {unknown} run(s) today have unreported provider charges")
         cursor = conn.execute(
             """INSERT INTO research_runs
                (id, topic_id, run_date, source_mode, status, error_message,
@@ -515,10 +532,10 @@ def record_run(
                VALUES (
                    max(coalesce((SELECT max(id) FROM research_runs), 0),
                        coalesce((SELECT max(run_id) FROM removed_run_usage), 0)) + 1,
-                   ?, datetime('now'), ?, ?, ?, ?, ?, ?, ?, ?
+                   ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                )""",
             (
-                topic_id, source_mode, status, error_message,
+                topic_id, started, source_mode, status, error_message,
                 duration_seconds, prompt_tokens, completion_tokens, token_cost,
                 int(token_cost is None),
             ),
@@ -570,9 +587,6 @@ def get_latest_completed_runs(topic_id: int, limit: int = 2) -> List[Dict[str, A
         conn.close()
 
 
-# --- Findings ---
-
-
 _SUPPORTS_RETURNING = sqlite3.sqlite_version_info >= (3, 35, 0)
 
 
@@ -588,6 +602,12 @@ def _merge_finding_scores(target: Dict[str, Any], incoming: Dict[str, Any]) -> N
         target["relevance_score"] = new_rel
 
 
+def _event_identity(finding: Dict[str, Any]) -> str | None:
+    if finding.get("source") == "fxmacrodata" and finding.get("event_key"):
+        return f"fxmacrodata:{finding['event_key']}"
+    return None
+
+
 def store_findings(
     run_id: int,
     topic_id: int,
@@ -595,21 +615,19 @@ def store_findings(
     *,
     count_by_topic: bool = False,
 ) -> Dict[str, int]:
-    """Store deduplicated findings and count new/updated URLs.
+    """Store deduplicated findings and count new/updated identities.
 
-    Watchlist runs classify a URL by whether the topic has seen it before.
+    FX releases can share a citation URL, so distinguish them by event.
     """
-    # Collect findings that have a URL, preserving first-seen order while
-    # collapsing same-batch duplicate URLs so one run never self-conflicts on
-    # source_url or double-increments sighting_count.
     by_url: Dict[str, Dict[str, Any]] = {}
     for f in findings:
         url = f.get("source_url") or f.get("url")
         if not url:
             continue
-        existing_in_batch = by_url.get(url)
+        key = _event_identity(f) or url
+        existing_in_batch = by_url.get(key)
         if existing_in_batch is None:
-            by_url[url] = dict(f)
+            by_url[key] = dict(f, source_url=url)
         else:
             _merge_finding_scores(existing_in_batch, f)
     with_urls: List[tuple[str, Dict[str, Any]]] = list(by_url.items())
@@ -631,21 +649,17 @@ def store_findings(
         conn.execute("BEGIN IMMEDIATE")
         topic_updated_count = None
         if count_by_topic:
-            # Check the same membership sources as _FINDING_TOPICS_SQL for
-            # this batch, before the upsert advances the latest run pointer.
             urls = list(by_url)
             placeholders = ",".join("?" for _ in urls)
             topic_updated_count = conn.execute(
                 f"""SELECT COUNT(*) FROM findings f
                     LEFT JOIN research_runs r ON r.id = f.run_id
-                    WHERE f.source_url IN ({placeholders})
+                    WHERE coalesce(f.event_identity, f.source_url) IN ({placeholders})
                       AND (f.topic_id = ? OR r.topic_id = ? OR f.id IN (
                           SELECT finding_id FROM finding_sightings WHERE topic_id = ?
                       ))""",
                 (*urls, topic_id, topic_id, topic_id),
             ).fetchone()[0]
-        # A legacy latest-run link can be the only record of a topic's
-        # observation. Save it as a historical sighting before the upsert.
         conn.executemany(
             """INSERT INTO finding_sightings
                (finding_id, topic_id, source, source_url, source_title,
@@ -655,7 +669,7 @@ def store_findings(
                FROM findings f
                JOIN research_runs r ON r.id = f.run_id
                JOIN topics t ON t.id = r.topic_id
-               WHERE f.source_url = ? AND f.topic_id IS NOT r.topic_id
+               WHERE coalesce(f.event_identity, f.source_url) = ? AND f.topic_id IS NOT r.topic_id
                  AND NOT EXISTS (
                      SELECT 1 FROM finding_sightings s
                      WHERE s.finding_id = f.id AND s.topic_id = r.topic_id
@@ -664,9 +678,10 @@ def store_findings(
         )
         upsert_sql = """INSERT INTO findings
                (run_id, topic_id, source, source_url, source_title,
-                author, content, summary, engagement_score, relevance_score)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(source_url) DO UPDATE SET
+                author, content, summary, engagement_score, relevance_score, event_identity)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(coalesce(event_identity, source_url)) DO UPDATE SET
+                   source_url = excluded.source_url,
                    last_seen = datetime('now'),
                    sighting_count = max(coalesce(sighting_count, 1), 1) + 1,
                    engagement_score = max(
@@ -677,13 +692,14 @@ def store_findings(
                 run_id,
                 topic_id,
                 f.get("source", "unknown"),
-                url,
+                f["source_url"],
                 f.get("source_title") or f.get("title", ""),
                 f.get("author", ""),
                 f.get("content") or f.get("text", ""),
                 f.get("summary", ""),
                 f.get("engagement_score") or 0,
                 f.get("relevance_score", 0),
+                _event_identity(f),
             )
             for url, f in with_urls
         ]
@@ -691,24 +707,23 @@ def store_findings(
             new_count = 0
             updated_count = 0
             rows_by_url: Dict[str, sqlite3.Row] = {}
-            returning_sql = f"{upsert_sql} RETURNING id, source_url, sighting_count"
+            returning_sql = f"{upsert_sql} RETURNING id, coalesce(event_identity, source_url) AS identity_key, sighting_count"
             for params in upsert_rows:
                 row = conn.execute(returning_sql, params).fetchone()
-                rows_by_url[params[3]] = row
+                rows_by_url[row["identity_key"]] = row
                 if row["sighting_count"] == 1:
                     new_count += 1
                 else:
                     updated_count += 1
             _record_sightings(conn, run_id, topic_id, with_urls, rows_by_url)
         else:
-            # SQLite < 3.35 fallback: BEGIN IMMEDIATE prevents concurrent
-            # inserts or deletes between this lookup and the upsert.
             urls = [url for url, _ in with_urls]
             placeholders = ",".join("?" for _ in urls)
             existing_urls = {
-                row["source_url"]
+                row["identity_key"]
                 for row in conn.execute(
-                    f"SELECT source_url FROM findings WHERE source_url IN ({placeholders})",
+                    f"""SELECT coalesce(event_identity, source_url) AS identity_key
+                        FROM findings WHERE coalesce(event_identity, source_url) IN ({placeholders})""",
                     urls,
                 ).fetchall()
             }
@@ -752,7 +767,7 @@ def _record_sightings(
 ) -> None:
     """Record the findings observed during this run.
 
-    The aggregate findings table keeps one row per URL and updates that row on
+    The aggregate findings table keeps one row per identity and updates that row on
     re-sighting. This ledger preserves the run/topic membership needed for
     watchlist deltas and dossiers.
     """
@@ -766,10 +781,11 @@ def _record_sightings(
     if missing_urls:
         placeholders = ",".join("?" for _ in missing_urls)
         rows = conn.execute(
-            f"SELECT id, source_url FROM findings WHERE source_url IN ({placeholders})",
+            f"""SELECT id, coalesce(event_identity, source_url) AS identity_key
+                FROM findings WHERE coalesce(event_identity, source_url) IN ({placeholders})""",
             missing_urls,
         ).fetchall()
-        rows_by_url.update({row["source_url"]: row for row in rows})
+        rows_by_url.update({row["identity_key"]: row for row in rows})
 
     sighting_rows = []
     for url, finding in by_url.items():
@@ -781,7 +797,7 @@ def _record_sightings(
             run_id,
             topic_id,
             finding.get("source", "unknown"),
-            url,
+            finding["source_url"],
             finding.get("source_title") or finding.get("title", ""),
             finding.get("engagement_score") if finding.get("engagement_score") is not None else 0,
             finding.get("relevance_score") if finding.get("relevance_score") is not None else 0,
@@ -811,9 +827,10 @@ def get_sightings_for_run(topic_id: int, run_id: int) -> List[Dict[str, Any]]:
     conn = _connect()
     try:
         rows = conn.execute(
-            """SELECT * FROM finding_sightings
-               WHERE topic_id = ? AND run_id = ?
-               ORDER BY id""",
+            """SELECT s.*, f.event_identity FROM finding_sightings s
+               JOIN findings f ON f.id = s.finding_id
+               WHERE s.topic_id = ? AND s.run_id = ?
+               ORDER BY s.id""",
             (topic_id, run_id),
         ).fetchall()
         return [dict(r) for r in rows]
@@ -836,6 +853,15 @@ def compute_topic_delta(topic_id: int) -> Dict[str, Any]:
     current_run, previous_run = runs[0], runs[1]
     current = _sightings_by_url(get_sightings_for_run(topic_id, current_run["id"]))
     previous = _sightings_by_url(get_sightings_for_run(topic_id, previous_run["id"]))
+
+    for run, observed in ((current_run, current), (previous_run, previous)):
+        expected = (run["findings_new"] or 0) + (run["findings_updated"] or 0)
+        if len(observed) < expected:
+            return {
+                "topic": topic_name,
+                "status": "insufficient_history",
+                "message": "Missing recorded sightings. Need two completed runs with complete history.",
+            }
 
     current_urls = set(current)
     previous_urls = set(previous)
@@ -872,13 +898,13 @@ def _get_topic_by_id(topic_id: int) -> Optional[Dict[str, Any]]:
 
 
 def _sightings_by_url(sightings: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
-    """Index sightings by stable URL identity for run-to-run delta comparisons.
+    """Index sightings by release identity or URL for run-to-run delta comparisons.
 
     URL-less sightings are intentionally excluded because there is no stable
     cross-run identity to classify them as new, continued, or dropped.
     """
     return {
-        sighting["source_url"]: sighting
+        (sighting.get("event_identity") or sighting["source_url"]): sighting
         for sighting in sightings
         if sighting.get("source_url")
     }
@@ -1002,13 +1028,6 @@ def dismiss_finding(finding_id: int):
     update_finding(finding_id, dismissed=1)
 
 
-# --- Discovery topic queue ---
-
-# Conservative floor for fuzzy queue matching (overlap coefficient of entity
-# tokens via entity_extract.entity_overlap). Tunable: raise toward 1.0 for
-# stricter matching, lower for looser. Matching is annotate-only - a fuzzy
-# match stamps prior-surfacing context onto an incoming topic but NEVER merges
-# queue rows, so a too-loose threshold can mislabel a card yet never lose data.
 DISCOVERY_QUEUE_OVERLAP_THRESHOLD = 0.6
 
 
@@ -1202,38 +1221,32 @@ def mark_discovery_covered(name: str, as_of: str) -> Optional[Dict[str, Any]]:
         conn.close()
 
 
-# --- Cost Tracking ---
-
-
 def get_daily_usage(date: Optional[str] = None) -> tuple[float, int]:
     """Get the known cost and count of unknown-cost runs for one UTC day."""
     conn = _connect()
     try:
-        date = date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        row = conn.execute(
-            """SELECT coalesce(sum(token_cost), 0), coalesce(sum(cost_unknown = 1), 0)
-               FROM (
-                   SELECT token_cost, cost_unknown FROM research_runs WHERE date(run_date) = date(?1)
-                   UNION ALL
-                   SELECT token_cost, cost_unknown FROM removed_run_usage WHERE run_day = date(?1)
-               )""",
-            (date,),
-        ).fetchone()
-        return row[0], row[1]
+        return _daily_usage(conn, date)
     finally:
         conn.close()
+
+
+def _daily_usage(conn: sqlite3.Connection, date: Optional[str] = None) -> tuple[float, int]:
+    date = date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    row = conn.execute(
+        """SELECT coalesce(sum(token_cost), 0), coalesce(sum(cost_unknown = 1), 0)
+           FROM (
+               SELECT token_cost, cost_unknown FROM research_runs WHERE date(run_date) = date(?1)
+               UNION ALL
+               SELECT token_cost, cost_unknown FROM removed_run_usage WHERE run_day = date(?1)
+           )""",
+        (date,),
+    ).fetchone()
+    return row[0], row[1]
 
 
 def get_daily_cost(date: Optional[str] = None) -> float:
     """Get total token cost for a given day (default: today)."""
     return get_daily_usage(date)[0]
-
-
-def get_daily_unknown_cost_runs(date: Optional[str] = None) -> int:
-    return get_daily_usage(date)[1]
-
-
-# --- Settings ---
 
 
 def get_setting(key: str, default: Optional[str] = None) -> Optional[str]:
@@ -1305,9 +1318,6 @@ def parse_budget(raw: object) -> float:
     return 0.0 if value == 0 else value
 
 
-# --- Stats ---
-
-
 def get_stats() -> Dict[str, Any]:
     """Get overall database stats."""
     conn = _connect()
@@ -1337,7 +1347,6 @@ def get_stats() -> Dict[str, Any]:
             (week_ago,),
         ).fetchone()[0]
 
-        # Source breakdown
         sources = {}
         for row in conn.execute(
             "SELECT source, COUNT(*) as cnt FROM findings GROUP BY source"
@@ -1405,6 +1414,7 @@ def finding_from_candidate(candidate: schema.Candidate) -> Dict[str, Any]:
     return {
         "source": candidate.source or "unknown",
         "source_url": candidate.url,
+        **_release_fields(primary_item),
         "source_title": candidate.title,
         "author": author,
         "content": body,
@@ -1412,6 +1422,12 @@ def finding_from_candidate(candidate: schema.Candidate) -> Dict[str, Any]:
         "engagement_score": candidate.engagement or 0,
         "relevance_score": candidate.final_score or candidate.rerank_score or candidate.local_relevance,
     }
+
+
+def _release_fields(item: schema.SourceItem | None) -> dict[str, str]:
+    if item and item.source == "fxmacrodata" and item.metadata.get("event_key"):
+        return {"event_key": str(item.metadata["event_key"])}
+    return {}
 
 
 def findings_from_report(
@@ -1432,12 +1448,13 @@ def findings_from_report(
 
     for candidate in report.ranked_candidates:
         converted = finding_from_candidate(candidate)
-        if candidate.url and candidate.url in seen_by_url:
-            _merge_finding_scores(seen_by_url[candidate.url], converted)
+        key = _event_identity(converted) or candidate.url
+        if key and key in seen_by_url:
+            _merge_finding_scores(seen_by_url[key], converted)
             continue
         findings.append(converted)
         if candidate.url:
-            seen_by_url[candidate.url] = converted
+            seen_by_url[key] = converted
 
     supplement_sources = (
         list(report.items_by_source)
@@ -1451,6 +1468,7 @@ def findings_from_report(
             converted = {
                 "source": source_name,
                 "source_url": item.url,
+                **_release_fields(item),
                 "source_title": item.title,
                 "author": item.author or "",
                 "content": item.body or "",
@@ -1458,17 +1476,15 @@ def findings_from_report(
                 "engagement_score": item.engagement_score or 0.0,
                 "relevance_score": item.local_relevance or 0.5,
             }
-            if item.url and item.url in seen_by_url:
-                _merge_finding_scores(seen_by_url[item.url], converted)
+            key = _event_identity(converted) or item.url
+            if key and key in seen_by_url:
+                _merge_finding_scores(seen_by_url[key], converted)
                 continue
             findings.append(converted)
             if item.url:
-                seen_by_url[item.url] = converted
+                seen_by_url[key] = converted
 
     return findings[:limit] if limit is not None else findings
-
-
-# --- CLI interface ---
 
 
 def _since_cutoff(value: str) -> str:
@@ -1478,7 +1494,6 @@ def _since_cutoff(value: str) -> str:
         )
     try:
         days = int(value[:-1])
-        # Use UTC to match SQLite's datetime('now') timestamps.
         return (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
     except (ValueError, OverflowError) as exc:
         raise argparse.ArgumentTypeError("duration is out of range") from exc
@@ -1517,7 +1532,6 @@ def main():
     parser = argparse.ArgumentParser(description="Query the last30days research database")
     sub = parser.add_subparsers(dest="command")
 
-    # query
     q = sub.add_parser("query", help="Query findings for a topic")
     q.add_argument("topic", help="Topic name")
     q.add_argument(
@@ -1528,18 +1542,15 @@ def main():
     )
     q.set_defaults(func=_cli_query)
 
-    # search
     s = sub.add_parser("search", help="Full-text search across findings")
     s.add_argument("query", help="Search query")
     s.add_argument("--limit", type=int, default=20, help="Max results")
     s.set_defaults(func=_cli_search)
 
-    # trending
     t = sub.add_parser("trending", help="Show trending topics")
     t.add_argument("--days", type=int, default=7, help="Look back N days")
     t.set_defaults(func=_cli_trending)
 
-    # stats
     st = sub.add_parser("stats", help="Show database stats")
     st.set_defaults(func=_cli_stats)
 
@@ -1548,7 +1559,6 @@ def main():
         parser.print_help()
         sys.exit(1)
 
-    # Ensure DB exists
     init_db()
     args.func(args)
 

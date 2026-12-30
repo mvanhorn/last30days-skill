@@ -1,11 +1,12 @@
 """dev.to source: tag and search retrieval, relevance gating, comments."""
 
 import datetime
+import time
 import urllib.parse
 
 import pytest
 
-from lib import devto, normalize, pipeline
+from lib import devto, fetch_memo, normalize, pipeline
 
 
 TODAY = datetime.date(2026, 10, 11)
@@ -14,13 +15,6 @@ TODAY = datetime.date(2026, 10, 11)
 @pytest.fixture(autouse=True)
 def _fixed_today(monkeypatch):
     monkeypatch.setattr(devto, "_today", lambda: TODAY)
-
-
-@pytest.fixture(autouse=True)
-def _fresh_cache():
-    devto.clear_cache()
-    yield
-    devto.clear_cache()
 
 
 def _article(article_id, title, *, tags=("ai",), published="2026-10-05T12:00:00Z", reactions=5, comments=2):
@@ -293,11 +287,30 @@ def test_partial_failure_keeps_results_and_total_failure_reports_error(monkeypat
     assert [a["id"] for a in partial["articles"]] == [1]
     assert "error" not in partial
 
-    devto.clear_cache()
+    fetch_memo.reset()
     _install(monkeypatch, FakeApi(fail={"tag", "search"}))
     failed = devto.search_devto("rust async", "2026-09-11", "2026-10-11", tags=["rust"])
     assert failed["articles"] == []
     assert "tag feed down" in failed["error"] and "search down" in failed["error"]
+
+
+def test_separate_runs_refresh_articles_and_comments(monkeypatch):
+    api = _install(monkeypatch, FakeApi())
+
+    def search():
+        return devto.search_devto("rust", "2026-09-11", "2026-10-11", tags=["rust"], search_query="")
+
+    with fetch_memo.run_scope():
+        assert search()["articles"] == []
+        assert devto._fetch_comments("1") == []
+        api.tags["rust"] = [_article(1, "Rust", tags=("rust",))]
+        api.comments["1"] = [{"body_html": "Updated"}]
+        with fetch_memo.run_scope():
+            assert [a["id"] for a in search()["articles"]] == [1]
+            assert devto._fetch_comments("1")[0]["text"] == "Updated"
+        assert search()["articles"] == []
+        assert devto._fetch_comments("1") == []
+    assert len(api.calls) == 6
 
 
 def test_identical_requests_are_fetched_once(monkeypatch):
@@ -324,6 +337,22 @@ def test_parse_maps_engagement_and_metadata():
 def _source_items(articles):
     parsed = devto.parse_devto_response({"articles": articles}, query="rust")
     return normalize.normalize_source_items("devto", parsed, "2026-09-11", "2026-10-11")
+
+
+def test_historical_comments_rank_by_replies_through_cutoff(monkeypatch):
+    _install(monkeypatch, FakeApi(comments={"1": [
+        {"body_html": "Future", "created_at": "2026-10-11"},
+        {"body_html": "Unknown"},
+        {"body_html": "Earlier", "created_at": "2026-10-06",
+         "children": [{"created_at": "2026-10-11"}, {}]},
+        {"body_html": "On cutoff", "created_at": "2026-10-11T00:30:00+01:00",
+         "children": [{"created_at": "2026-10-10T23:59:59Z"}]},
+    ]}))
+    items = _source_items([_article(1, "Rust one", comments=4)])
+    items = pipeline._finalize_items_by_source({"devto": items}, to_date="2026-10-10")["devto"]
+    assert [(c["excerpt"], c["score"], c["date"]) for c in items[0].metadata["top_comments"]] == [
+        ("On cutoff", 1, "2026-10-10"), ("Earlier", 0, "2026-10-06"),
+    ]
 
 
 def test_enrichment_targets_ranked_survivors_and_drops_spam(monkeypatch):
@@ -419,33 +448,6 @@ def test_doctor_reports_devto_as_opt_in_until_enabled():
     assert doctor._devto_record({"INCLUDE_SOURCES": "devto"})["status"] == "ok"
 
 
-def _plan(sources):
-    from lib import schema
-
-    return schema.QueryPlan(
-        intent="concept",
-        freshness_mode="balanced_recent",
-        cluster_mode="none",
-        raw_topic="claude code",
-        subqueries=[schema.SubQuery(label="primary", search_query="claude code",
-                                    ranking_query="q", sources=list(sources), weight=1.0)],
-        source_weights={source: 1.0 for source in sources},
-    )
-
-
-def test_activated_devto_joins_a_host_plan_that_omits_it():
-    plan = _plan(["hackernews"])
-    pipeline._ensure_opt_in_source_in_plan(plan, ["hackernews", "devto"], "devto")
-    assert "devto" in plan.subqueries[0].sources
-    assert "devto" in plan.source_weights
-
-
-def test_inactive_devto_is_not_added_to_a_plan():
-    plan = _plan(["hackernews"])
-    pipeline._ensure_opt_in_source_in_plan(plan, ["hackernews"], "devto")
-    assert plan.subqueries[0].sources == ["hackernews"]
-
-
 def test_doctor_never_live_probes_devto():
     from lib import doctor
 
@@ -475,9 +477,13 @@ def test_requests_carry_a_total_deadline(monkeypatch):
         return []
 
     monkeypatch.setattr(devto.http, "request", capture)
+    before = time.monotonic()
     devto._get_list("https://dev.to/api/articles?tag=rust")
+    after = time.monotonic()
     assert seen["owned_get"] is True
-    assert seen["deadline_monotonic"] is not None
+    deadline = seen["deadline_monotonic"]
+    assert isinstance(deadline, float)
+    assert before < deadline <= after + devto.REQUEST_DEADLINE_SECONDS
 
 
 def test_enrichment_stops_waiting_at_its_time_limit(monkeypatch):
@@ -499,14 +505,3 @@ def test_enrichment_stops_waiting_at_its_time_limit(monkeypatch):
     release.set()
     assert elapsed < 2
     assert not items[0].metadata.get("top_comments")
-
-
-def test_existing_devto_route_is_left_alone():
-    from lib import schema
-
-    plan = _plan(["hackernews"])
-    plan.subqueries.append(schema.SubQuery(label="focused", search_query="claude code hooks",
-                                           ranking_query="q", sources=["devto"], weight=1.0))
-    pipeline._ensure_opt_in_source_in_plan(plan, ["hackernews", "devto"], "devto")
-    assert plan.subqueries[0].sources == ["hackernews"]
-    assert plan.subqueries[1].sources == ["devto"]

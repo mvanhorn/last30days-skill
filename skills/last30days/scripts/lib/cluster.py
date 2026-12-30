@@ -157,8 +157,6 @@ def cluster_candidates(
     }
 
     groups: list[list[schema.Candidate]] = []
-    # Lower threshold for breaking_news: related articles share fewer exact
-    # words but cover the same event.
     threshold = 0.42 if plan.intent == "breaking_news" else 0.48
     for candidate in candidates:
         assigned = False
@@ -192,7 +190,6 @@ def cluster_candidates(
             )
         )
 
-    # Second pass: merge small clusters that share entities across sources.
     clusters = _merge_entity_clusters(
         clusters,
         candidates,
@@ -231,7 +228,6 @@ def _merge_entity_clusters(
 
     candidate_map = {c.candidate_id: c for c in all_candidates}
 
-    # Build entity sets per cluster
     cluster_entities: list[set[str]] = []
     for cl in clusters:
         entities: set[str] = set()
@@ -241,9 +237,7 @@ def _merge_entity_clusters(
                 entities |= entity_extract.extract_text_entities(_candidate_text(cand))
         cluster_entities.append(entities)
 
-    # Track running merged cluster sizes so a small cluster cannot absorb
-    # unbounded unrelated stories past max_cluster_size.
-    merged_into: dict[int, int] = {}  # index -> merge target index
+    merged_into: dict[int, int] = {}
     cluster_sizes = [len(cl.candidate_ids) for cl in clusters]
     for i in range(len(clusters)):
         if i in merged_into or cluster_sizes[i] >= max_cluster_size:
@@ -252,14 +246,9 @@ def _merge_entity_clusters(
         for j in range(i + 1, len(clusters)):
             if j in merged_into or cluster_sizes[i] + cluster_sizes[j] > max_cluster_size:
                 continue
-            # Require different sources to merge (same-source should already be grouped)
             sources_j = set(clusters[j].sources)
             if sources_i == sources_j and len(sources_i) == 1:
                 continue
-            # Prevent Polymarket clusters from merging with non-Polymarket
-            # clusters. Prediction markets about "Sam Altman equity" should not
-            # merge into a news cluster about "Sam Altman rivalry" just because
-            # both mention the same entity.
             poly_i = "polymarket" in sources_i
             poly_j = "polymarket" in sources_j
             if poly_i != poly_j:
@@ -284,18 +273,15 @@ def _merge_entity_clusters(
     if not merged_into:
         return clusters
 
-    # Build merged cluster list
     result: list[schema.Cluster] = []
     for i, cl in enumerate(clusters):
         if i in merged_into:
             continue
-        # Collect all clusters merged into this one
         merge_sources = [i] + [j for j, target in merged_into.items() if target == i]
         if len(merge_sources) == 1:
             result.append(cl)
             continue
 
-        # Combine candidates from all merged clusters
         combined_cids: list[str] = []
         combined_sources: set[str] = set()
         best_score = 0.0
@@ -304,7 +290,6 @@ def _merge_entity_clusters(
             combined_sources.update(clusters[idx].sources)
             best_score = max(best_score, clusters[idx].score)
 
-        # Pick representatives from combined pool
         combined_candidates = [candidate_map[cid] for cid in combined_cids if cid in candidate_map]
         combined_candidates.sort(key=_cluster_sort_key)
         ordered_cids = [c.candidate_id for c in combined_candidates]

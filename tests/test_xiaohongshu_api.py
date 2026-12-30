@@ -10,7 +10,7 @@ from unittest import mock
 import pytest
 
 import last30days as cli
-from lib import env, http, pipeline, xiaohongshu_api
+from lib import dates, env, http, pipeline, xiaohongshu_api
 
 
 def test_search_flag_accepts_xhs_alias():
@@ -107,7 +107,24 @@ def test_to_int_accepts_chinese_count_suffixes():
     assert xiaohongshu_api._to_int(None) == 0
 
 
-def test_search_feeds_normalizes_xiaohongshu_response():
+@mock.patch.object(dates, "get_date_range", return_value=("2026-07-01", "2026-07-01"))
+def test_historical_window_filters_before_depth_limit(_today):
+    def note(day):
+        ts = int(datetime(2026, 5, day, tzinfo=timezone.utc).timestamp() * 1000)
+        return {"id": str(day), "noteCard": {"time": ts}}
+
+    feeds = [{"id": "unknown"}] * 8 + [note(day) for day in (1, 2, 3, 4)]
+    with mock.patch.object(http, "get", return_value={"data": {"is_logged_in": True}}), \
+            mock.patch.object(http, "post", return_value={"data": {"feeds": feeds}}) as post:
+        items = xiaohongshu_api.search_feeds(
+            "tea", "2026-05-02", "2026-05-03", "http://localhost:18060", depth="quick",
+        )
+    assert [item["date"] for item in items] == ["2026-05-02", "2026-05-03"]
+    assert post.call_args.args[1]["filters"]["publish_time"] == "半年内"
+
+
+@mock.patch.object(dates, "get_date_range", return_value=("2026-07-01", "2026-07-01"))
+def test_search_feeds_normalizes_xiaohongshu_response(_today):
     timestamp_ms = int(datetime(2026, 7, 1, tzinfo=timezone.utc).timestamp() * 1000)
     response = {
         "data": {
@@ -133,7 +150,7 @@ def test_search_feeds_normalizes_xiaohongshu_response():
     with mock.patch.object(xiaohongshu_api.http, "get", return_value={"data": {"is_logged_in": True}}) as get_mock, \
             mock.patch.object(xiaohongshu_api.http, "post", return_value=response) as post_mock:
         items = xiaohongshu_api.search_feeds(
-            "matcha latte", "2026-06-01", "2026-07-01",
+            "matcha latte", "2026-06-25", "2026-07-01",
             "http://localhost:18060/", depth="default",
         )
 
@@ -161,6 +178,18 @@ def test_search_feeds_normalizes_xiaohongshu_response():
             },
         }
     ]
+
+
+@mock.patch.object(dates, "get_date_range", return_value=("2026-07-01", "2026-07-01"))
+def test_older_window_avoids_relative_filters_and_reports_missing_dates(_today):
+    with mock.patch.object(http, "get", return_value={"data": {"is_logged_in": True}}), \
+            mock.patch.object(http, "post", return_value={"data": {"feeds": [{"id": "one"}]}}) as post:
+        with pytest.raises(http.HTTPError, match="no publication dates"):
+            xiaohongshu_api.search_feeds("tea", "2025-06-01", "2025-07-01", "http://localhost:18060")
+        assert "publish_time" not in post.call_args.args[1]["filters"]
+        current = xiaohongshu_api.search_feeds("tea", "2026-06-01", "2026-07-01", "http://localhost:18060")
+        assert current[0]["date"] is None
+        assert post.call_args.args[1]["filters"]["publish_time"] == "半年内"
 
 
 def test_search_feeds_requires_logged_in_xiaohongshu_session():

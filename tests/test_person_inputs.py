@@ -258,3 +258,71 @@ def test_person_inputs_separate_cached_reports_and_the_email_is_only_hashed():
     by_email = options("--email", "dana@northwind.example")
     assert by_email != options("--email", "dana@contoso.example")
     assert "dana@northwind.example" not in json.dumps(by_email)
+
+
+class TestDiscoveredIdentityFlags:
+    CANDIDATE = "https://www.linkedin.com/in/dana-okafor-host"
+
+    def test_new_flags_parse(self):
+        args = cli.build_parser().parse_args([NAME, "--person", "--linkedin-candidate", self.CANDIDATE])
+        assert args.person is True
+        assert args.linkedin_candidate == self.CANDIDATE
+        plain = cli.build_parser().parse_args([NAME])
+        assert plain.person is False and plain.linkedin_candidate is None
+
+    def test_candidate_is_kept_apart_from_the_supplied_url(self):
+        ctx = person.build_person_context(NAME, employer="Northwind Freight", linkedin_candidate=self.CANDIDATE)
+        assert ctx.linkedin_candidate_url == self.CANDIDATE
+        assert ctx.linkedin_url == ""
+        assert self.CANDIDATE not in ctx.anchors
+        assert ctx.identity_status == "not checked"
+
+    def test_person_flag_alone_builds_a_weak_context(self):
+        ctx = person.build_person_context(NAME, person=True)
+        assert ctx.person_flagged and ctx.identity_weak and ctx.anchors == []
+        assert person.build_person_context(NAME, person=False) is None
+
+    def test_supplied_and_candidate_urls_together_exit_2(self, tmp_path):
+        rc, _, err = _cli(
+            [NAME, "--linkedin", "https://www.linkedin.com/in/dana-a", "--linkedin-candidate", self.CANDIDATE],
+            tmp_path,
+        )
+        assert rc == 2
+        assert "--linkedin-candidate" in err
+
+    def test_malformed_candidate_exits_2_naming_its_flag(self, tmp_path):
+        rc, _, err = _cli([NAME, "--linkedin-candidate", "https://www.linkedin.com/company/northwind"], tmp_path)
+        assert rc == 2
+        assert "--linkedin-candidate must be a profile URL" in err
+
+    def test_person_flag_reaches_the_run(self, tmp_path):
+        captured: dict = {}
+        rc, _, err = _cli([NAME, "--mock", "--person"], tmp_path, run=_capturing_run(captured))
+        assert rc == 0, err
+        ctx = captured["config"]["_person"]
+        assert ctx.person_flagged
+        assert ctx.identity_status == "not checked"
+
+    def test_person_flag_needs_a_topic_and_a_single_entity(self, tmp_path):
+        rc, _, err = _cli(["--person"], tmp_path)
+        assert rc == 2 and "--person" in err
+        rc, _, err = _cli(["Dana Okafor vs Lee Park", "--person"], tmp_path)
+        assert rc == 2 and "comparison" in err
+
+    def test_new_flags_separate_cached_reports(self):
+        def options(*argv):
+            return cli._cache_research_options(cli.build_parser().parse_args([NAME, *argv]))
+
+        assert options("--person") != options()
+        assert options("--linkedin-candidate", self.CANDIDATE) != options()
+        assert options("--linkedin-candidate", self.CANDIDATE) != options("--linkedin", self.CANDIDATE)
+
+    def test_hosted_route_refuses_the_new_flags(self):
+        args = cli.build_parser().parse_args([NAME, "--person", "--linkedin-candidate", self.CANDIDATE])
+        unsupported = cli._unsupported_hosted_options(args)
+        assert "--person" in unsupported and "--linkedin-candidate" in unsupported
+        assert cli._unsupported_hosted_options(cli.build_parser().parse_args([NAME])) == []
+
+    def test_employer_help_says_current_or_most_recent(self):
+        [action] = [a for a in cli.build_parser()._actions if "--employer" in a.option_strings]
+        assert "current or most recent employer" in action.help

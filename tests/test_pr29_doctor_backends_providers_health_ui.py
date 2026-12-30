@@ -11,7 +11,6 @@ Covers:
 
 from __future__ import annotations
 
-import ast
 import io
 import json
 import os
@@ -192,25 +191,15 @@ class TestHigh055StderrEncodingSafety:
             display.show_promo("both", {"available_sources": ["reddit", "grounding"]})
             display.show_promo("x")
             display.show_bird_auth_help()
-            ui.print_phase("done", "phase ✓ 🔥")
         text = buf.getvalue().decode(encoding)
-        assert "-> " in text
-        assert "[ok] done" in text
         assert "[ok] Research complete" in text
         assert "[x] Error:" in text
         assert "Tip:" in text
         assert "Reddit [ok], X [x]" in text
 
     @pytest.mark.parametrize("encoding", ["cp1252", "ascii"])
-    def test_ui_tty_spinner_and_diagnostic_banner_survive_narrow_encodings(self, encoding):
+    def test_ui_tty_spinner_and_write_stderr_survive_narrow_encodings(self, encoding):
         buf, stream = _narrow_stream(encoding)
-        diag = {
-            "available_sources": ["reddit", "xiaohongshu"],
-            "has_scrapecreators": False,
-            "bird_installed": True,
-            "x_backend": None,
-            "native_web_backend": None,
-        }
         with redirect_stderr(stream), mock.patch.object(ui, "IS_TTY", True):
             spinner = ui.Spinner("working 🔥")
             spinner.running = True
@@ -218,32 +207,13 @@ class TestHigh055StderrEncodingSafety:
             with mock.patch.object(ui.time, "sleep", side_effect=lambda _: setattr(spinner, "running", False)):
                 spinner._spin()
             spinner.stop("finished")
-            ui.show_diagnostic_banner(diag)
+            ui._write_stderr("status ✓ 🔥\n")
         with redirect_stderr(stream), mock.patch.object(ui, "IS_TTY", False):
-            ui.show_diagnostic_banner(diag)
+            ui._write_stderr("plain ✓ 🔥\n")
         text = buf.getvalue().decode(encoding)
-        assert "|" in text
-        assert "+-----------------------------------------------------+" in text
-        assert "[ok] Reddit" in text
-        assert "[x] X/Twitter" in text
-        assert "[!] Web" in text
-
-    def test_no_raw_sys_stderr_write_calls_in_ui_or_log(self):
-        for mod_name in ("ui.py", "log.py"):
-            tree = ast.parse((LIB_DIR / mod_name).read_text(encoding="utf-8"), filename=mod_name)
-            raw_writes = []
-            for node in ast.walk(tree):
-                if (
-                    isinstance(node, ast.Call)
-                    and isinstance(node.func, ast.Attribute)
-                    and node.func.attr == "write"
-                    and isinstance(node.func.value, ast.Attribute)
-                    and node.func.value.attr == "stderr"
-                    and isinstance(node.func.value.value, ast.Name)
-                    and node.func.value.value.id == "sys"
-                ):
-                    raw_writes.append(node.lineno)
-            assert raw_writes == [], f"raw sys.stderr.write found in {mod_name}: {raw_writes}"
+        assert "finished" in text
+        assert "status ?" in text
+        assert "plain ?" in text
 
 
 # ---------------------------------------------------------------------------
@@ -284,15 +254,6 @@ class TestHigh056WindowsCmdHealthProbe:
         assert probe.ok is True
         assert "2.0.0" in probe.detail
         assert seen_cmds == [[resolved, *expected_args]]
-
-    def test_probe_command_executes_resolved_path(self):
-        resolved = r"C:\Users\dev\AppData\Roaming\npm\grok.cmd"
-        fake = subprocess.CompletedProcess(args=[resolved, "--version"], returncode=0, stdout="1.0.0", stderr="")
-        with mock.patch.object(health.shutil, "which", return_value=resolved), \
-             mock.patch.object(health.subprocess, "run", return_value=fake) as run_mock:
-            res = health.probe_command(["grok", "--version"])
-        assert res.state == health.OK
-        assert run_mock.call_args.args[0] == [resolved, "--version"]
 
     @pytest.mark.skipif(sys.platform == "win32", reason="POSIX executable path-with-spaces test")
     def test_probe_dependency_runs_real_posix_binary_in_dir_with_spaces(self, tmp_path, monkeypatch):

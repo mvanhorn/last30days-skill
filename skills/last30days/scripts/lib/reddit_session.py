@@ -62,14 +62,10 @@ BASE = "https://www.reddit.com"
 LOGGED_IN_MARKERS = ("user-logged-in",)
 LOGGED_IN_CLASS = re.compile(r'class="[^"]*\bloggedin\b[^"]*"')
 REQUEST_CAP = 60
-# Post-search pages per depth; comments, communities and each in-community
-# search take one page.
 POST_PAGES = {"quick": 1, "default": 2, "deep": 3}
-# Threads hydrated through thread JSON per lane call.
 HYDRATE_LIMITS = {"quick": 8, "default": 15, "deep": 25}
 COMMUNITY_SEARCHES = 3
 COMMENTS_PER_THREAD = 10
-# Two consecutive thread 403s mean the session, not the threads, is refused.
 _EXPIRED_AFTER_FORBIDDEN = 2
 _DISCOVER_CACHE_MAX = 64
 _LOGGED_OUT_403_MARKERS = (
@@ -82,14 +78,11 @@ COMMENT_UNIT_MARKER = 'view-events="search/view/comment"'
 COMMUNITY_UNIT_MARKER = 'view-events="search/view/subreddit"'
 NO_RESULTS_MARKER = reddit_search.NO_RESULTS_MARKER
 
-# Page states.
 OK = "ok"
 EXPIRED = "session-expired"
 THROTTLED = "throttled"
 ERROR = "error"
 
-# Fields of a thread's JSON that describe the viewer, not the thread. They are
-# never copied; strip_viewer_fields removes them from a raw row.
 VIEWER_FIELDS = (
     "likes", "saved", "clicked", "visited", "hidden", "user_reports", "mod_reports",
     "mod_reason_by", "mod_reason_title", "mod_note", "approved_by", "approved_at_utc",
@@ -103,7 +96,6 @@ VIEWER_FIELDS = (
 # is treated as non-public.
 _PUBLIC_TYPES = frozenset({"public", "restricted", "archived"})
 
-# The per-lane-call budget owner: the entity (topic) a lane call serves.
 _entity: contextvars.ContextVar[str] = contextvars.ContextVar("last30days_reddit_session_entity", default="")
 _current: contextvars.ContextVar[Optional["Session"]] = contextvars.ContextVar(
     "last30days_reddit_session", default=None,
@@ -221,7 +213,7 @@ class Session:
         self._discover_cache: dict[tuple, "Discovery"] = {}
         self._discover_inflight: dict[tuple, _InflightDiscovery] = {}
 
-    def __repr__(self) -> str:  # never the cookie
+    def __repr__(self) -> str:
         return f"<reddit Session fp={self.fp} state={self.state}>"
 
     __str__ = __repr__
@@ -328,8 +320,6 @@ class Session:
             return sub_key in self.public_subs
 
 
-# --- run-level session ---------------------------------------------------------
-
 def reset_run_state() -> None:
     """Forget this run's session (call once per command, and from tests)."""
     with _run_lock:
@@ -431,8 +421,6 @@ def relogin_hint(session: Session) -> str:
     return f"log in to reddit.com in {session.browser or 'your browser'}"
 
 
-# --- page parsers -----------------------------------------------------------------
-
 def page_state(status: Optional[int], body: Optional[str]) -> str:
     """What one session search page says about the session."""
     if status == 200:
@@ -440,8 +428,6 @@ def page_state(status: Optional[int], body: Optional[str]) -> str:
         logged_in = any(m in page for m in LOGGED_IN_MARKERS) or bool(LOGGED_IN_CLASS.search(page))
         return OK if logged_in else EXPIRED
     if status == 403:
-        # A valid session gets this page; a refusal with the cookie attached
-        # is Reddit no longer honoring it.
         return EXPIRED
     if status == 429:
         return THROTTLED
@@ -585,16 +571,12 @@ def post_flags(text: str) -> dict[str, tuple[bool, bool]]:
     return out
 
 
-# --- discovery ----------------------------------------------------------------------
-
 @dataclass
 class Discovery:
     """What one session discovery call found."""
 
     refs: list[ThreadRef] = field(default_factory=list)
-    # Live search-hit copies, by post id, for threads thread JSON did not reach.
     hits: dict[str, dict] = field(default_factory=dict)
-    # The matched comment of a comment hit, stored the way an item stores comments.
     comments: dict[str, dict] = field(default_factory=dict)
     state: Optional[str] = None
     dropped_private: int = 0
@@ -714,7 +696,7 @@ def discover(
         return Discovery(state=ERROR)
     try:
         window = reddit_search._time_filter(from_date, to_date)
-    except Exception as exc:  # defensive: discovery must never raise
+    except Exception as exc:
         _log(f"session search failed: {type(exc).__name__}")
         return Discovery(state=ERROR)
     key = (str(topic or ""), depth, window, _effective_named(session))
@@ -758,7 +740,7 @@ def discover(
         try:
             complete = _discover(session, topic, depth, deadline, found, window, cancel=cancel)
             cancelled = bool(cancel is not None and cancel.is_set())
-        except Exception as exc:  # the session must never break the lane
+        except Exception as exc:
             _log(f"session search failed: {type(exc).__name__}")
             found.state = found.state or ERROR
         finally:
@@ -857,8 +839,6 @@ def _discover(
             _post_hits(session, body or "", topic, found)
     return True
 
-
-# --- thread JSON hydrator -------------------------------------------------------------
 
 DROP = {"_drop": True}
 
@@ -996,15 +976,10 @@ def hydrator(
                     consecutive_403.clear()
                     out[ref.post_id] = post
                 if session.state == EXPIRED and consecutive_403:
-                    # The session, not this trailing streak of threads, was refused:
-                    # release only the trailing 403s to the free chain while preserving
-                    # any earlier per-thread DROP verdicts.
                     trailing = set(consecutive_403)
                     forbidden = [pid for pid in forbidden if pid not in trailing]
                 elif not answered and not session.verified and len(consecutive_403) == 1:
                     only_pid = consecutive_403[0]
-                    # Only release a single 403 when Reddit positively indicated a
-                    # whole-session refusal; otherwise fail closed with DROP.
                     if only_pid in logged_out_403:
                         _record(session, EXPIRED, "thread JSON refused")
                         forbidden = [pid for pid in forbidden if pid != only_pid]
@@ -1026,10 +1001,6 @@ def hydrator(
                         for c in kept:
                             if str(c.get("id") or "") == matched["id"] or matched["id"] in str(c.get("url") or ""):
                                 c["matched"] = True
-            # Omit logged-in matched_comment details on refs that thread_post
-            # never verified (e.g. cap reached or session expired) before the
-            # archive fallback runs, unless visibility is already confirmed or
-            # the user explicitly named the subreddit.
             allowed_named = _effective_named(session)
             for ref in refs:
                 post = out.get(ref.post_id)
@@ -1051,8 +1022,6 @@ def hydrator(
     return run
 
 
-# Threads that name the topic only in one matched comment fill in only while
-# fewer than this many threads name it in their title or body.
 COMMENT_ONLY_FILL_BELOW = 8
 
 

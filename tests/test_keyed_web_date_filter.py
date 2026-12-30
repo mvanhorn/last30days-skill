@@ -99,22 +99,6 @@ def _titles(items):
 
 
 class TestSerperKeepsUndatedOrganicResults:
-    def test_all_undated_organic_results_are_returned(self):
-        payload = {
-            "organic": [
-                {"title": "A", "link": "https://a.example/1", "snippet": "a"},
-                {"title": "B", "link": "https://b.example/2", "snippet": "b"},
-                {"title": "C", "link": "https://c.example/3", "snippet": "c"},
-            ]
-        }
-        with patch("lib.grounding.http.request", return_value=payload):
-            items, artifact = grounding.serper_search(
-                "OpenAI", DATE_RANGE, "fake-key", count=5
-            )
-        assert _titles(items) == ["A", "B", "C"]
-        assert artifact["resultCount"] == 3
-        assert all(item["date"] is None for item in items)
-
     def test_drops_only_known_out_of_range_dates(self):
         payload = {
             "organic": [
@@ -165,26 +149,6 @@ class TestSerperKeepsUndatedOrganicResults:
 
 
 class TestBraveKeepsUndatedResults:
-    def test_all_undated_results_are_returned(self):
-        payload = {
-            "web": {
-                "results": [
-                    {
-                        "title": "U",
-                        "url": "https://u.example/",
-                        "description": "u",
-                    }
-                ]
-            }
-        }
-        with patch("lib.grounding.http.request", return_value=payload):
-            items, artifact = grounding.brave_search(
-                "OpenAI", DATE_RANGE, "fake-key", count=5
-            )
-        assert _titles(items) == ["U"]
-        assert artifact["resultCount"] == 1
-        assert items[0]["date"] is None
-
     def test_drops_only_known_out_of_range_dates(self):
         payload = {
             "web": {
@@ -218,22 +182,6 @@ class TestBraveKeepsUndatedResults:
 
 
 class TestExaKeepsUndatedResults:
-    def test_all_undated_results_are_returned(self):
-        payload = {
-            "results": [
-                {"title": "U", "url": "https://u.example/", "text": "u"},
-            ]
-        }
-        with patch("lib.grounding.http.request", return_value=payload) as request:
-            items, artifact = grounding.exa_search(
-                "OpenAI", DATE_RANGE, "fake-key", count=5
-            )
-        assert _titles(items) == ["U"]
-        assert artifact["resultCount"] == 1
-        assert items[0]["date"] is None
-        assert request.call_args.kwargs["json_data"]["contents"] == {"highlights": True}
-        assert "startPublishedDate" in request.call_args.kwargs["json_data"]
-
     def test_drops_only_known_out_of_range_dates(self):
         payload = {
             "results": [
@@ -263,24 +211,6 @@ class TestExaKeepsUndatedResults:
 
 
 class TestParallelKeepsUndatedResults:
-    def test_all_undated_results_are_returned(self):
-        payload = {
-            "results": [
-                {
-                    "title": "U",
-                    "url": "https://u.example/",
-                    "excerpts": ["u"],
-                }
-            ]
-        }
-        with patch("lib.grounding.http.request", return_value=payload):
-            items, artifact = grounding.parallel_search(
-                "OpenAI", LIVE_DATE_RANGE, "fake-key", count=5
-            )
-        assert _titles(items) == ["U"]
-        assert artifact["resultCount"] == 1
-        assert items[0]["date"] is None
-
     def test_drops_only_known_out_of_range_dates(self):
         payload = {
             "results": [

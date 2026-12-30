@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Shell entry point for the source-checkout builder. Windows can run it directly
-# with py -3 -I scripts/build_skill.py.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"

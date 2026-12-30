@@ -93,6 +93,8 @@ _REGISTERS = {
             "devto": 1.25,
             "v2ex": 1.15,
             "juejin": 1.15,
+            "bilibili": 1.15,
+            "zhihu": 1.15,
             "grounding": 1.10,
         },
     ),
@@ -117,8 +119,6 @@ _REGISTERS = {
             "reddit": 1.10,
         },
     ),
-    # ELI5 historically changed only the agent's prose. Keep the renderer
-    # descriptor identical to default and express its voice in SKILL.md.
     "eli5": _preset("eli5"),
 }
 

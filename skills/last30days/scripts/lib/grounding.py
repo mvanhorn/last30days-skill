@@ -47,10 +47,6 @@ def claim_source_map(report: schema.Report) -> dict[str, GroundedClaimText]:
     return grounded
 
 
-# ---------------------------------------------------------------------------
-# Brave Search API
-# ---------------------------------------------------------------------------
-
 def brave_search(
     query: str, date_range: tuple[str, str], api_key: str, count: int = 5,
     freshness: str | None = None,
@@ -101,10 +97,6 @@ def brave_search(
     artifact = {"label": "brave", "webSearchQueries": [query], "resultCount": len(items)}
     return items, artifact
 
-
-# ---------------------------------------------------------------------------
-# Exa AI Search
-# ---------------------------------------------------------------------------
 
 # Exa's company and people indexes reject publication-date filters (HTTP 400).
 # people also rejects excludeDomains. See https://exa.ai/docs/reference/search
@@ -168,6 +160,7 @@ def exa_search(
     category: str | None = None,
     objective: str | None = None,
     deadline_monotonic: float | None = None,
+    cancel: threading.Event | None = None,
     retries: int | None = None,
 ) -> tuple[list[dict], dict]:
     """Search Exa. ``date_range`` is omitted for entity lookups and for
@@ -176,6 +169,8 @@ def exa_search(
     limits: dict = {}
     if deadline_monotonic is not None:
         limits["deadline_monotonic"] = deadline_monotonic
+    if cancel is not None:
+        limits["cancel"] = cancel
     if retries is not None:
         limits["retries"] = retries
     data = http.request(
@@ -246,13 +241,11 @@ def exa_people_search(
     )
 
 
-# ---------------------------------------------------------------------------
-# Serper (Google Search wrapper)
-# ---------------------------------------------------------------------------
-
 def serper_search(
     query: str, date_range: tuple[str, str], api_key: str, count: int = 5,
     *, include_news: bool = False,
+    deadline_monotonic: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> tuple[list[dict], dict]:
     data = http.request(
         "POST", "https://google.serper.dev/search",
@@ -263,6 +256,7 @@ def serper_search(
             "tbs": f"cdr:1,cd_min:{_serper_date_param(date_range[0])},cd_max:{_serper_date_param(date_range[1])}",
         },
         timeout=15,
+        deadline_monotonic=deadline_monotonic, cancel=cancel,
     )
     items = []
     organic = _result_rows(data.get("organic"))
@@ -291,10 +285,6 @@ def serper_search(
     artifact = {"label": "serper", "webSearchQueries": [query], "resultCount": len(items)}
     return items, artifact
 
-
-# ---------------------------------------------------------------------------
-# Parallel AI Search
-# ---------------------------------------------------------------------------
 
 def parallel_search(
     query: str, date_range: tuple[str, str], api_key: str, count: int = 5,
@@ -458,8 +448,6 @@ def _with_dated_news(
         }
     if not news_by_url:
         return web[:count]
-    # The carousel can be longer than the entire stream. Let stories that name
-    # the subject reach the report ranker, keeping the provider order on ties.
     topic = relevance.PreparedQuery(query)
     news = sorted(news_by_url.values(), key=lambda item: relevance.token_overlap_relevance(
         topic, f"{item['title']} {item['snippet']}",
@@ -477,10 +465,6 @@ def _with_dated_news(
 
 
 
-# ---------------------------------------------------------------------------
-# Dispatcher
-# ---------------------------------------------------------------------------
-
 def configured_backend(config: dict) -> str | None:
     """Return the first configured search API backend, excluding keyless search.
 
@@ -497,7 +481,6 @@ def configured_backend(config: dict) -> str | None:
         if config.get(key) and not proxy.is_sentinel(config.get(key)):
             return backend
     for backend, key in backends:
-        # A proxy lane the service said it cannot serve is skipped for the run.
         if config.get(key) and not proxy.provider_unavailable(backend):
             return backend
     return None
@@ -541,8 +524,6 @@ def web_search(
                 cancel=cancel,
             )
         except Exception:
-            # The service has no key for this proxied provider: try the next
-            # backend instead of failing the web source.
             if chosen in tried or not proxy.provider_unavailable(chosen):
                 raise
             tried.add(chosen)
@@ -571,29 +552,32 @@ def _web_search_with(
         else config.get("_enrich_cancel")
     )
     news_options = {"include_news": True} if include_news else {}
+    limits = {}
+    if effective_deadline is not None:
+        limits["deadline_monotonic"] = effective_deadline
+    if effective_cancel is not None:
+        limits["cancel"] = effective_cancel
     if backend == "brave":
         key = config.get("BRAVE_API_KEY")
         if not key:
             raise RuntimeError("BRAVE_API_KEY is required when web_backend='brave'")
-        items, artifact = brave_search(query, date_range, key, **news_options)
+        items, artifact = brave_search(query, date_range, key, **news_options, **limits)
     elif backend == "exa":
         key = config.get("EXA_API_KEY")
         if not key:
             raise RuntimeError("EXA_API_KEY is required when web_backend='exa'")
-        items, artifact = exa_search(query, date_range, key)
+        items, artifact = exa_search(query, date_range, key, **limits)
     elif backend == "serper":
         key = config.get("SERPER_API_KEY")
         if not key:
             raise RuntimeError("SERPER_API_KEY is required when web_backend='serper'")
-        items, artifact = serper_search(query, date_range, key, **news_options)
+        items, artifact = serper_search(query, date_range, key, **news_options, **limits)
     elif backend == "parallel":
         key = config.get("PARALLEL_API_KEY")
         if not key:
             raise RuntimeError("PARALLEL_API_KEY is required when web_backend='parallel'")
-        items, artifact = parallel_search(query, date_range, key)
+        items, artifact = parallel_search(query, date_range, key, **limits)
     elif backend == "parallel-mcp":
-        # The MCP client is not behind the http.request proxy seam, so it
-        # never receives the proxy-lane placeholder.
         mcp_kwargs: dict = {}
         if effective_deadline is not None:
             mcp_kwargs["deadline_monotonic"] = min(
@@ -608,6 +592,24 @@ def _web_search_with(
         )
     elif backend == "keyless":
         keyless_kwargs: dict = {}
+        if config.get("LAST30DAYS_SEARXNG_URL"):
+            def select_searxng(rows: list[dict], count: int) -> list[dict]:
+                from . import reddit_refs
+
+                candidates = [row for row in rows if not _known_date_out_of_range(row["date"], date_range)]
+                if date_range[1] >= datetime.now(timezone.utc).date().isoformat():
+                    return candidates[:count]
+                if not _reddit_excluded(config):
+                    ranked = [row for row in candidates if row["date"] or reddit_refs.canonical_thread(row["url"])]
+                    pending = [row for row in ranked[:count] if not row["date"]]
+                    if pending:
+                        with http.capture_failures():
+                            _enrich_reddit_items(
+                                pending, deadline_monotonic=effective_deadline, cancel=effective_cancel,
+                            )
+                return [row for row in candidates if _in_date_range(row["date"], date_range)][:count]
+
+            keyless_kwargs["select_searxng"] = select_searxng
         if effective_deadline is not None:
             keyless_kwargs["deadline_monotonic"] = effective_deadline
         if effective_cancel is not None:
@@ -625,11 +627,6 @@ def _web_search_with(
         or (enrich_deadline is not None and time.monotonic() >= enrich_deadline)
     )
     if items and not _reddit_excluded(config) and not budget_stopped:
-        # Reddit enrichment is a best-effort secondary fetch on already-retrieved
-        # web results. Isolate its HTTP failures in a throwaway capture sink so a
-        # reddit.com fetch failure (e.g. a 403 on a datacenter IP) is not
-        # attributed to the web/grounding source itself — which would otherwise
-        # discard the successfully retrieved results and report the source failed.
         enrich_kwargs: dict = {}
         if effective_deadline is not None:
             enrich_kwargs["deadline_monotonic"] = effective_deadline
@@ -640,8 +637,6 @@ def _web_search_with(
     return items, artifact
 
 
-# Reserve headroom before the outer run deadline so optional Reddit enrichment
-# never crowds the stream future timeout and causes retrieved web results to be discarded.
 _REDDIT_ENRICH_HEADROOM_SECONDS = 3.0
 
 
@@ -689,6 +684,8 @@ def _enrich_reddit_items(
         return items
     refs_by_item: list[tuple[dict, reddit_refs.ThreadRef]] = []
     for item in items:
+        if item.get("enriched_via") == "arctic":
+            continue
         ref = reddit_refs.canonical_thread(str(item.get("url") or ""))
         if ref is not None:
             ref.provenance.add("web")
@@ -706,7 +703,7 @@ def _enrich_reddit_items(
     except (http.DeadlineExceeded, TimeoutError) as exc:
         sys.stderr.write(f"[Web] Reddit enrichment timed out: {exc}\n")
         return items
-    except Exception as exc:  # enrichment is best-effort on results already in hand
+    except Exception as exc:
         sys.stderr.write(f"[Web] Reddit enrichment failed: {exc}\n")
         return items
     by_id: dict[str, dict] = {}
@@ -774,10 +771,6 @@ def _enrich_reddit_items(
         item["enriched_via"] = "arctic"
     return items
 
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _normalize_date(value: object) -> str | None:
     if value is None:

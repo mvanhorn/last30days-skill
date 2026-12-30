@@ -9,7 +9,6 @@ reader semantics, TTL and version gating, sanitation, collision handling,
 and the host-facing digest.
 """
 
-import inspect
 import io
 import json
 import os
@@ -1058,14 +1057,3 @@ def test_angles_bundle_id_mismatch_against_pending_report(tmp_path):
     assert "re-run this same leg" in message
     assert "--discover --judgments" not in message
     assert "--discover --nominate-only" not in message
-
-
-# --- Hygiene ---------------------------------------------------------------------
-
-
-def test_handoff_module_does_not_reference_the_engine_judge():
-    """The legacy engine-judge module is deleted (U6); the handoff module
-    ports its sanitizers and must never reference the module by name."""
-    source = inspect.getsource(handoff)
-    needle = "discovery" + "_judge"  # split so this pin never matches itself
-    assert needle not in source

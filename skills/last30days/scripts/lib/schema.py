@@ -12,6 +12,18 @@ from typing import Any, Literal
 
 from . import dates, health
 
+ENABLEMENT_HOST_NOTE = "enablement-host:"
+
+FirstPartyHandles = set[str] | dict[str, set[str] | None]
+
+
+def first_party_on(handles: FirstPartyHandles, source: str, author: str) -> bool:
+    """Bare sets and None scopes denote unscoped handles from older callers."""
+    if not author or author not in handles:
+        return False
+    scope = handles[author] if isinstance(handles, dict) else None
+    return scope is None or source in scope
+
 
 def _drop_none(value: Any) -> Any:
     """Recursively remove None values from dataclass-derived structures."""
@@ -74,13 +86,9 @@ class QueryPlan:
     source_weights: dict[str, float]
     notes: list[str] = field(default_factory=list)
     person_identity_anchors: list[str] = field(default_factory=list)
-    # The host's Polymarket subject hints: {kind, aliases, related[{name, relation}]}.
     polymarket_hints: dict[str, Any] | None = None
-    # The run's own stories, which the jobs lane searches each board for.
     jobs_queries: list[str] = field(default_factory=list)
-    # Optional YouTube podcast channel handles/IDs for targeted episode inspection.
     podcast_channels: list[str] = field(default_factory=list)
-    # A person run: the identity gate fails closed even with no anchors.
     person_run: bool = False
 
 
@@ -102,7 +110,6 @@ class SourceItem:
     why_relevant: str = ""
     snippet: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
-    # Signal fields populated by signals.annotate_stream (after construction)
     local_relevance: float | None = None
     freshness: int | None = None
     engagement_score: float | None = None
@@ -182,6 +189,11 @@ class Cluster:
             raise ValueError("representative_ids must be a subset of candidate_ids")
 
 
+def is_amazon_only_cluster(cluster: Cluster) -> bool:
+    """True when every source behind the cluster is Amazon."""
+    return bool(cluster.sources) and set(cluster.sources) == {"amazon"}
+
+
 RunOutcomeState = Literal[
     "ok",
     "no-results",
@@ -233,9 +245,6 @@ class SourceOutcome:
     attempted: bool = True
     detail: str | None = None
     at: str = field(default_factory=_utc_now)
-    # Most specific state among sub-request failures the adapter swallowed
-    # while still delivering items. Stays informational while items exist;
-    # becomes the outcome state if post-retrieval filtering empties the source.
     lane_failure_state: RunOutcomeState | None = None
     fix_hint: str | None = None
 
@@ -387,21 +396,10 @@ class RetrievalBundle:
     errors_by_source: dict[str, str] = field(default_factory=dict)
     source_status: dict[str, SourceOutcome] = field(default_factory=dict)
     artifacts: dict[str, Any] = field(default_factory=dict)
-    # Swallowed sub-request failures on a source that still delivered items.
-    # These never change the outcome state (the source succeeded); they ride
-    # along as ``SourceOutcome.detail`` so ``doctor --postmortem`` can show
-    # what a healthy-looking run lost without branding the source partial.
     detail_by_source: dict[str, str] = field(default_factory=dict)
     lane_state_by_source: dict[str, RunOutcomeState] = field(default_factory=dict)
-    # Hard failures recorded via record_failure, kept separate from promoted
-    # lane_state_by_source entries so a sibling stream delivering items can
-    # revert a promoted lane state back to OK while hard failures stick.
     failed_sources: set[str] = field(default_factory=set)
-    # Most specific raw failure state recorded via record_failure per source,
-    # preserved even when items_by_source causes source_status to show PARTIAL.
     failure_state_by_source: dict[str, RunOutcomeState] = field(default_factory=dict)
-    # The raw rows of the company's job board, kept until ranking is done so
-    # the Jobs Digest can add the roles the run ranked highest. Never rendered.
     jobs_board_rows: list[dict[str, Any]] = field(default_factory=list)
 
     def mark_attempted(self, source: str) -> None:
@@ -464,8 +462,6 @@ class RetrievalBundle:
 
         self.failed_sources.add(source)
         self.failure_state_by_source[source] = winning_raw
-        # Preserve AUTH_FAILED even when items exist: it's an actionable signal
-        # (re-login needed) that shouldn't be downgraded to PARTIAL.
         if winning_raw == AUTH_FAILED:
             outcome_state: RunOutcomeState = AUTH_FAILED
         else:
@@ -507,9 +503,6 @@ class RetrievalBundle:
             elif set(existing_clauses).issubset(incoming_clauses):
                 detail = "; ".join(dict.fromkeys(incoming_clauses))
             else:
-                # Order merged clauses longest-first (Python's stable sort
-                # preserves arrival order on ties) so concurrent subqueries
-                # produce a deterministic leading detail regardless of finish order.
                 detail = "; ".join(
                     sorted(
                         dict.fromkeys(existing_clauses + incoming_clauses),
@@ -543,16 +536,12 @@ class RetrievalBundle:
         detail = None
         fix_hint = None
         if previous and previous.state == health.OK and not items:
-            # A later empty subquery must not downgrade a source that already
-            # delivered items to no-results.
             state = health.OK
         lane_state = None
         if state in (health.OK, NO_RESULTS):
             detail = self.detail_by_source.get(source)
             lane_state = self.lane_state_by_source.get(source)
             if state == NO_RESULTS and lane_state and not has_items:
-                # Nothing delivered and sub-requests failed: that is the
-                # failure, not a clean empty result.
                 state = lane_state
         prev_is_hard = (
             source in self.failed_sources
@@ -563,11 +552,6 @@ class RetrievalBundle:
             )
         )
         if prev_is_hard and previous is not None and previous.state not in (health.OK, NO_RESULTS):
-            # Preserve AUTH_FAILED state even when items are added: it's an
-            # actionable signal (re-login needed) that shouldn't be downgraded
-            # to PARTIAL. Other hard failure states become PARTIAL when items
-            # exist. Promoted lane_state values are not hard failures and
-            # revert to OK as soon as any sibling stream delivers items.
             if previous.state == AUTH_FAILED:
                 state = AUTH_FAILED
             else:
@@ -868,7 +852,6 @@ def candidate_out_of_window(candidate: Candidate) -> bool:
         start_day, end_day = start.date(), end.date()
         has_dated_evidence = False
         for item in candidate.source_items:
-            # Comment search can date the evidence even when the thread has no date.
             for value in (item.published_at, (item.metadata or {}).get("matched_comment_date")):
                 parsed = dates.parse_date(value)
                 if parsed is not None:
@@ -1096,7 +1079,6 @@ def without_sources(report: Report, excluded_sources: set[str]) -> Report:
         clean.drill_of = None
         clean.artifacts.pop("drill_context", None)
         clean.artifacts.pop("drill_history", None)
-        # Older cached drill plans can mix private titles into public queries.
         clean.query_plan.subqueries = []
     return clean
 
@@ -1235,7 +1217,6 @@ def is_summable_engagement_field(source: str, field: str) -> bool:
 def _is_counter_field(field: str) -> bool:
     normalized = field.lower()
     return not (
-        # Author-reach and position/score metadata, not per-item engagement.
         normalized in {"rank", "rating", "score", "trustscore", "followers", "subscribers"}
         or normalized.endswith(("_rank", "_score", "_ratio", "_rate", "_followers"))
     )
@@ -1365,18 +1346,9 @@ def to_agent_export(
     }
 
 
-# Discovery nominations handoff bundle (leg 1 of the three-command
-# host-judged protocol). The bundle serializes the FULL judge pool losslessly
-# so leg 2 can recompute floor/velocity/entity-token disambiguation exactly
-# as an in-memory run would. Bump the version on any incompatible change to
-# the bundle shape; the handoff reader rejects other versions outright.
 DISCOVERY_NOMINATIONS_SCHEMA_VERSION = "1.0"
 DISCOVERY_NOMINATIONS_KIND = "discovery-nominations"
 
-# Pending-report contract (leg 2 -> leg 3 of the host-judged protocol). Leg 2
-# persists the floored/folded/ranked report plus the per-topic angle inputs;
-# leg 3 rebuilds the report from it and never re-runs anything. Bump the
-# version on any incompatible change; the handoff reader rejects others.
 DISCOVERY_PENDING_SCHEMA_VERSION = "1.0"
 DISCOVERY_PENDING_KIND = "discovery-pending"
 

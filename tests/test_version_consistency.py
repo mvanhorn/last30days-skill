@@ -98,7 +98,7 @@ class TestVersionConsistency(unittest.TestCase):
                     and (
                         "defaults to" in line
                         or (
-                            path.parent == ROOT
+                            path.parent in (ROOT, ROOT / "i18n")
                             and path.name.startswith("README.")
                             and path.name.endswith(".md")
                         )
