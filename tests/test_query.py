@@ -280,22 +280,36 @@ class TestExtractCompoundTerms(unittest.TestCase):
         self.assertIn("vc-backed", terms)
         self.assertIn("start-up", terms)
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ChineseQueryIntentTests(unittest.TestCase):
     def test_chinese_topics_are_classified(self):
-        from lib.query import infer_query_intent
         cases = {
             "怎么安装 Docker": "how_to",
             "怎么配置代理": "how_to",
+            "如何部署模型": "how_to",
+            "Docker 教程": "how_to",
             "对比 Claude Code 和 Codex": "comparison",
+            "两者的区别": "comparison",
             "iPhone 评测": "opinion",
+            "这款手机值不值得买": "opinion",
             "哪款手机好": "product",
+            "iPhone 价格": "product",
             "大选预测": "prediction",
             "最新的比亚迪销量怎么样": "breaking_news",
+            "安装包销量": "breaking_news",
+            "比较好的手机": "breaking_news",
+            "怎么办": "breaking_news",
+            "review 评测 of 怎么样": "opinion",
         }
         for topic, expected in cases.items():
             with self.subTest(topic=topic):
                 self.assertEqual(infer_query_intent(topic), expected)
+
+    def test_tiktok_expansion_uses_chinese_intent(self):
+        from lib.tiktok import expand_tiktok_queries
+        queries = expand_tiktok_queries("怎么安装 Docker", "default")
+        self.assertFalse(any("reaction" in q for q in queries))
+
+
+if __name__ == "__main__":
+    unittest.main()
+

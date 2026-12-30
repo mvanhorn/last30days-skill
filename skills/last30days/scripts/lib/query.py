@@ -107,6 +107,17 @@ def extract_core_subject(
     return result.rstrip('?!.') if not max_words else (result or topic.lower().strip())
 
 
+# Chinese has no word boundaries, so these are substring patterns. They stay
+# specific on purpose: bare 安装/配置/比较/值得/概率 also appear in product and
+# news topics ("安装包销量", "比较好的手机"), and 怎么样 / 怎么办 mean "how is it"
+# / "what to do", not an install-style question.
+_ZH_COMPARISON = re.compile(r"对比|区别")
+_ZH_HOW_TO = re.compile(r"怎么(?:安装|配置|部署|设置|搭建|使用|做)|如何|教程")
+_ZH_OPINION = re.compile(r"评测|点评|值不值得")
+_ZH_PRODUCT = re.compile(r"价格|哪款")
+_ZH_PREDICTION = re.compile(r"预测|赔率")
+
+
 def infer_query_intent(topic: str) -> str:
     """Classify a topic into a coarse intent for adapter query expansion.
 
@@ -123,13 +134,8 @@ def infer_query_intent(topic: str) -> str:
     does NOT delegate here; its expansion only needs that signal.
     """
     text = topic.lower().strip()
-    if re.search(r"\b(vs|versus|compare|difference between)\b", text) or re.search(
-        r"对比|区别|比较", text
-    ):
+    if re.search(r"\b(vs|versus|compare|difference between)\b", text) or _ZH_COMPARISON.search(text):
         return "comparison"
-    # Chinese has no word boundaries, so these are substring matches.
-    if re.search(r"怎么(?!样)|如何|教程|安装|配置", text):
-        return "how_to"
     if re.search(
         r"\b(how to|tutorial|guide|setup|step by step|deploy|install|"
         r"configuration|configure|troubleshoot|troubleshooting|error|errors|"
@@ -137,17 +143,13 @@ def infer_query_intent(topic: str) -> str:
         text,
     ):
         return "how_to"
-    if re.search(r"\b(thoughts on|worth it|should i|opinion|review)\b", text):
+    if _ZH_HOW_TO.search(text):
+        return "how_to"
+    if re.search(r"\b(thoughts on|worth it|should i|opinion|review)\b", text) or _ZH_OPINION.search(text):
         return "opinion"
-    if re.search(r"评测|值得|点评", text):
-        return "opinion"
-    if re.search(r"价格|哪款", text):
+    if re.search(r"\b(pricing|feature|features|best .* for)\b", text) or _ZH_PRODUCT.search(text):
         return "product"
-    if re.search(r"预测|概率", text):
-        return "prediction"
-    if re.search(r"\b(pricing|feature|features|best .* for)\b", text):
-        return "product"
-    if re.search(r"\b(predict|prediction|odds|forecast|chance)\b", text):
+    if re.search(r"\b(predict|prediction|odds|forecast|chance)\b", text) or _ZH_PREDICTION.search(text):
         return "prediction"
     return "breaking_news"
 
