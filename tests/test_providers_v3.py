@@ -55,6 +55,41 @@ class ProvidersV3Tests(unittest.TestCase):
                 self.assertEqual(providers.OPENROUTER_URL, post.call_args.args[0])
                 self.assertEqual(expected, post.call_args.args[1]["model"])
 
+    def test_atlascloud_default_reaches_chat_completions(self):
+        config = {"ATLASCLOUD_API_KEY": "test-key", "LAST30DAYS_REASONING_PROVIDER": "atlascloud"}
+        with mock.patch.dict(os.environ, {"ATLASCLOUD_BASE_URL": ""}):
+            runtime, client = providers.resolve_runtime(config, depth="default")
+            self.assertEqual("atlascloud", runtime.reasoning_provider)
+            self.assertEqual(providers.ATLASCLOUD_DEFAULT, runtime.planner_model)
+            self.assertEqual(providers.ATLASCLOUD_DEFAULT, runtime.rerank_model)
+            with mock.patch.object(
+                client, "_post", return_value={"choices": [{"message": {"content": "ok"}}]}
+            ) as post:
+                self.assertEqual("ok", client.generate_text(runtime.planner_model, "prompt"))
+        self.assertEqual("https://api.atlascloud.ai/v1/chat/completions", post.call_args.args[0])
+        self.assertEqual("deepseek-ai/deepseek-v4-flash", post.call_args.args[1]["model"])
+        self.assertEqual("Bearer test-key", post.call_args.kwargs["headers"]["Authorization"])
+
+    def test_atlascloud_missing_key_is_an_error(self):
+        with self.assertRaises(RuntimeError):
+            providers.resolve_runtime({"LAST30DAYS_REASONING_PROVIDER": "atlascloud"}, depth="default")
+
+    def test_auto_selects_atlascloud_after_openrouter(self):
+        runtime, _ = providers.resolve_runtime(
+            {"ATLASCLOUD_API_KEY": "test-key", "LAST30DAYS_REASONING_PROVIDER": "auto"},
+            depth="default",
+        )
+        self.assertEqual("atlascloud", runtime.reasoning_provider)
+        runtime, _ = providers.resolve_runtime(
+            {
+                "ATLASCLOUD_API_KEY": "test-key",
+                "OPENROUTER_API_KEY": "test-or",
+                "LAST30DAYS_REASONING_PROVIDER": "auto",
+            },
+            depth="default",
+        )
+        self.assertEqual("openrouter", runtime.reasoning_provider)
+
     def test_openrouter_preserves_custom_gateway_defaults_and_explicit_pins(self):
         config = {"OPENROUTER_API_KEY": "test-key", "LAST30DAYS_REASONING_PROVIDER": "openrouter"}
         with mock.patch.dict(os.environ, {"OPENROUTER_BASE_URL": "https://gateway.test/v1"}):
@@ -332,6 +367,16 @@ class ResolveEndpointTests(unittest.TestCase):
             ),
         )
 
+    def test_atlascloud_uses_chat_completions_path(self):
+        self.assertEqual(
+            "https://example.test/v1/chat/completions",
+            self._resolve(
+                "https://example.test/v1",
+                env_var="ATLASCLOUD_BASE_URL",
+                default=providers.ATLASCLOUD_URL,
+            ),
+        )
+
     def test_openrouter_full_endpoint_url_is_preserved(self):
         self.assertEqual(
             "https://example.test/api/v1/chat/completions",
@@ -429,6 +474,7 @@ class TestProviderUsage(unittest.TestCase):
             (providers.OpenAIClient("dummy"), {"input_tokens": 11, "output_tokens": 7, "total_tokens": 18}),
             (providers.XAIClient("dummy"), {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}),
             (providers.OpenRouterClient("dummy"), {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}),
+            (providers.AtlasCloudClient("dummy"), {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}),
         ]
         for client, usage in cases:
             with self.subTest(provider=client.name):

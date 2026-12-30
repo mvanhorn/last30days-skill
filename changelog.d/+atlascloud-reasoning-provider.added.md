@@ -1,0 +1,1 @@
+- Added Atlas Cloud as a reasoning provider for planning and reranking: set `ATLASCLOUD_API_KEY` (optionally `ATLASCLOUD_BASE_URL`, `LAST30DAYS_REASONING_PROVIDER=atlascloud`). Default model is `deepseek-ai/deepseek-v4-flash`; auto-detect tries it after OpenRouter.

@@ -20,6 +20,7 @@ ENDPOINT_OVERRIDE_KEYS = {
     "LAST30DAYS_YOUTUBE_SSH_HOST",
     "OPENAI_BASE_URL",
     "OPENROUTER_BASE_URL",
+    "ATLASCLOUD_BASE_URL",
     "SCRAPECREATORS_BASE_URL",
     "XAI_BASE_URL",
     "XIAOHONGSHU_API_BASE",
@@ -34,6 +35,7 @@ PROVIDER_CREDENTIALS = {
     "openai": "OpenAI API key",
     "xai": "xAI API key",
     "openrouter": "OpenRouter API key",
+    "atlascloud": "Atlas Cloud API key",
     "perplexity": "Perplexity API key",
     "scrapecreators": "ScrapeCreators API key",
     "datafortok": "DataForTok API key",
@@ -271,6 +273,10 @@ def build(
             "label": PROVIDER_CREDENTIALS["xai"],
         },
         "openrouter": {"present": bool(providers.get("openrouter")), "label": PROVIDER_CREDENTIALS["openrouter"]},
+        "atlascloud": {
+            "present": _has_secret(config.get("ATLASCLOUD_API_KEY")),
+            "label": PROVIDER_CREDENTIALS["atlascloud"],
+        },
         "perplexity": {"present": bool(providers.get("perplexity")), "label": PROVIDER_CREDENTIALS["perplexity"]},
         "scrapecreators": {
             "present": (

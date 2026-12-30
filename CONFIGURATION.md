@@ -622,7 +622,8 @@ An explicit `--register` wins over `LAST30DAYS_REGISTER`; the environment/config
 2. **OpenAI** - `OPENAI_API_KEY` only. Codex ChatGPT auth at `~/.codex/auth.json` is intentionally not used as an OpenAI provider credential.
 3. **xAI** - `XAI_API_KEY`
 4. **OpenRouter** - `OPENROUTER_API_KEY` (reasoning provider and synchronous Sonar fallback for the Perplexity source)
-5. **Local / deterministic** - always available, lowest quality (set `LAST30DAYS_REASONING_PROVIDER=local` or `off` to force local scoring even when keys are configured)
+5. **Atlas Cloud** - `ATLASCLOUD_API_KEY` (OpenAI-compatible chat completions gateway; default model `deepseek-ai/deepseek-v4-flash`; get a key at [console.atlascloud.ai/api-keys](https://console.atlascloud.ai/api-keys?utm_source=github&utm_medium=link&utm_campaign=last30days-skill))
+6. **Local / deterministic** - always available, lowest quality (set `LAST30DAYS_REASONING_PROVIDER=local` or `off` to force local scoring even when keys are configured)
 
 Entity and competitor auto-resolution requires a configured Brave, Exa, Serper, or Parallel search backend. OpenRouter and Perplexity credentials alone do not enable auto-resolution. Their Perplexity-source search routes retain their explicit opt-in behavior.
 
@@ -692,6 +693,7 @@ Point a provider at a gateway (LiteLLM, an enterprise proxy, a self-hosted OpenA
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1/responses` |
 | `XAI_BASE_URL` | `https://api.x.ai/v1/responses` |
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1/chat/completions` |
+| `ATLASCLOUD_BASE_URL` | `https://api.atlascloud.ai/v1/chat/completions` |
 | `SCRAPECREATORS_BASE_URL` | `https://api.scrapecreators.com` |
 
 These redirect the request that carries the provider's `Authorization: Bearer <key>` header, so they are a credential boundary, not just a URL setting:

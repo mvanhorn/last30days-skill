@@ -2460,7 +2460,8 @@ def diagnose(
         "openrouter": bool(config.get("OPENROUTER_API_KEY")),
         "perplexity": bool(config.get("PERPLEXITY_API_KEY")),
     }
-    reasoning_provider_available = any(
+    # Atlas Cloud stays out of providers_status: the diagnose "providers" key set is frozen.
+    reasoning_provider_available = bool(config.get("ATLASCLOUD_API_KEY")) or any(
         providers_status[name] for name in ("google", "openai", "xai", "openrouter")
     )
     external_commands = {
