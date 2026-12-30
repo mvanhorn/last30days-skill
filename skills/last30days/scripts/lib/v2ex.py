@@ -181,7 +181,9 @@ def parse_v2ex_response(response: dict[str, Any], query: str = "") -> list[dict[
 _LEADING_MENTIONS = re.compile(r"^(?:@\S+\s*)+")
 
 
-def _fetch_replies(topic_id: str, op: str, deadline: float | None = None) -> tuple[int, list[dict[str, Any]]] | None:
+def _fetch_replies(
+    topic_id: str, op: str, deadline: float | None = None, cutoff: str | None = None,
+) -> tuple[int, list[dict[str, Any]]] | None:
     """Return the topic's reply count and its leading community replies.
 
     Replies arrive in thread order with no votes. Replies that open with an
@@ -207,6 +209,9 @@ def _fetch_replies(topic_id: str, op: str, deadline: float | None = None) -> tup
         member = row.get("member")
         if not isinstance(member, dict):
             continue
+        day = _reply_date(row.get("created"))
+        if cutoff and (not day or day > cutoff):
+            continue
         author = str(member.get("username") or "")
         raw_text = _clean(row.get("content"))
         text = _LEADING_MENTIONS.sub("", raw_text)
@@ -215,7 +220,7 @@ def _fetch_replies(topic_id: str, op: str, deadline: float | None = None) -> tup
         (mentions if text != raw_text else direct).append({
             "author": author,
             "text": text[:300] + "..." if len(text) > 300 else text,
-            "date": _reply_date(row.get("created")),
+            "date": day,
         })
     return len(rows), (direct + mentions)[:MAX_COMMENTS]
 
@@ -231,6 +236,8 @@ def enrich_source_items(
     items: list[Any],
     top_k: int = ENRICH_LIMIT,
     deadline: float | None = None,
+    *,
+    cutoff: str | None = None,
 ) -> list[Any]:
     """Attach replies to the first ``top_k`` ranked SourceItems.
 
@@ -255,12 +262,13 @@ def enrich_source_items(
             return items
         wait_budget = min(wait_budget, remaining)
     executor = ThreadPoolExecutor(max_workers=len(targets))
+    options = {}
+    if deadline is not None:
+        options["deadline"] = deadline
+    if cutoff:
+        options["cutoff"] = cutoff
     futures = {
-        (
-            http.submit_with_context(executor, _fetch_replies, item.item_id, item.author, deadline)
-            if deadline is not None
-            else http.submit_with_context(executor, _fetch_replies, item.item_id, item.author)
-        ): item
+        http.submit_with_context(executor, _fetch_replies, item.item_id, item.author, **options): item
         for item in targets
     }
     try:

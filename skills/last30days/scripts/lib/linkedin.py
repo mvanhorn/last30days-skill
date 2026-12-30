@@ -135,7 +135,7 @@ def _buckets_for_window(
         _log(f"Inverted window ({from_date}..{to_date}), using {fallback}")
         return [fallback]
 
-    today = today or datetime.date.today()
+    today = today or datetime.datetime.now(datetime.timezone.utc).date()
     age_days = (today - start).days + 1
     if age_days < 0:
         _log(f"Window starts in the future ({from_date}), using {fallback}")

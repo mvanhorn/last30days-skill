@@ -283,8 +283,11 @@ class Session:
                 entity = _entity.get()
                 if not self._take(entity):
                     return None, None
+                cookie_header = self._cookie
+                if not cookie_header.startswith(("token_v2=", "reddit_session=")):
+                    cookie_header = f"reddit_session={cookie_header}"
                 status, body, from_memo = http.reddit_session_get(
-                    url, f"reddit_session={self._cookie}", accept=accept,
+                    url, cookie_header, accept=accept,
                     deadline_monotonic=deadline, limiter=self.limiter,
                     on_extra_request=lambda: self._take(entity),
                 )

@@ -312,10 +312,11 @@ Reddit（含留言）、Hacker News、Polymarket 和 GitHub 立即可用，查�
 | Threads | 不需要 ScrapeCreators 金鑰 · [Chrome / Chromium +（Playwright / `uv`）](../CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn（貼文與人物）+ Amazon 評論（amazon.com） | treg 金鑰：首次執行的設定流程會提供 `treg login --github --source last30days` | 依呼叫次數從 treg 團隊餘額扣款：每次 LinkedIn 查詢或搜尋約 0.001 到 0.004 美元，每次 Amazon 搜尋 0.0135 美元，每次抓取評論 0.00015 美元 |
 | 不用金鑰的 TikTok（以及 Instagram，盡力而為） | `yt-dlp`，在未設定 ScrapeCreators 金鑰時使用；結果較少，且沒有留言 | 免費 |
+| 在 `yt-dlp` 之前讀取 TikTok 影片（選用） | 設定 [`DATAFORTOK_API_KEY`](../CONFIGURATION.md#datafortok-tiktok-reader)，即可在 TikTok 的免金鑰備援流程中使用 [DataForTok](https://datafortok.com)。未設定 ScrapeCreators 金鑰，或 ScrapeCreators 點數用盡且未傳回可用貼文時，才會使用這個備援流程。DataForTok 會在 `yt-dlp` 之前嘗試讀取有限數量的合格公開影片網址。仍需用來尋找影片的來源和 `yt-dlp`。 | 每次成功讀取影片扣除 2 點。確認電子郵件地址後可免費獲得 200 點（可讀取 100 次），無須綁卡。即使 last30days 等待結果逾時，仍可能扣點。 |
 | Xiaohongshu (RED) | 執行已登入的 x-mcp 瀏覽器外掛或 `xiaohongshu-mcp` 服務，並在單次執行時以 `--search xhs` 啟用，或在 `.env` 中設定 `INCLUDE_SOURCES=xiaohongshu`；last30days 會依序自動探測 `http://localhost:18060` 和 `http://host.docker.internal:18060`，自訂網址請使用 `XIAOHONGSHU_API_BASE` | 不需要 last30days API 金鑰；取決於你本機的瀏覽器工作階段服務 |
 | DripStack（付費財經電子報） | 需自行啟用：單次執行加上 `--search dripstack`，或在 `.env` 中設定 `INCLUDE_SOURCES=dripstack` | 不需要金鑰；免費的公開搜尋 API |
 | Perplexity Agent API / Search API / Deep Research | Perplexity 金鑰，或以 OpenRouter 金鑰作為 Sonar 備援 | 按用量計費；直接使用 Perplexity 金鑰可啟用 Agent API 和背景 Deep Research |
-| 網頁搜尋 | Brave Search 金鑰 | 每月 2,000 次免費查詢 |
+| [網頁搜尋](../CONFIGURATION.md#web-search-backend-priority) | 可選用 Brave、Exa、Serper 或 Parallel 的 API 金鑰。若要啟用 Parallel MCP，請指定 `--web-backend=parallel-mcp` | 有免金鑰的免費選項，API 費用依供應商而異 |
 
 ### macOS 鑰匙圈（選用）
 

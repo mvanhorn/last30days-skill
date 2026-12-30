@@ -1,6 +1,7 @@
 """Tests for reddit_arctic — keyless post-score lookup via arctic-shift (U6)."""
 
 import socket
+from datetime import date, datetime, timezone
 from unittest import mock
 from urllib.error import URLError
 from urllib.parse import parse_qs, urlsplit
@@ -287,6 +288,48 @@ class TestWindowedFetchListings:
         queries = [parse_qs(urlsplit(call.args[0]).query) for call in get.call_args_list]
         assert [(query["after"][0], query["before"][0]) for query in queries] == [
             ("9999-12-24", "9999-12-31"), ("9999-12-16", "9999-12-24"),
+        ]
+
+    def test_multiday_window_ending_at_last_representable_day_keeps_final_day(self, listing_clock):
+        with mock.patch.object(reddit_arctic.http, "get", return_value=_resp([])) as get:
+            reddit_arctic.fetch_listings(["tea"], from_date="9999-12-16", to_date="9999-12-31")
+
+        queries = [parse_qs(urlsplit(call.args[0]).query) for call in get.call_args_list]
+        assert [(query["after"][0], query.get("before", [None])[0]) for query in queries] == [
+            ("9999-12-24", None), ("9999-12-16", "9999-12-24"),
+        ]
+
+    def test_from_date_only_uses_utc_today_and_leaves_newest_slice_open(
+        self, listing_clock, monkeypatch,
+    ):
+        class FrozenDateTime:
+            @classmethod
+            def now(cls, tz=None):
+                frozen = datetime(2026, 10, 20, 1, 30, tzinfo=timezone.utc)
+                return frozen.astimezone(tz) if tz is not None else frozen.replace(tzinfo=None)
+
+        class LocalDayBehind(date):
+            @classmethod
+            def today(cls):
+                return date(2026, 10, 19)
+
+        monkeypatch.setattr(reddit_arctic, "datetime", FrozenDateTime)
+        monkeypatch.setattr(reddit_arctic, "date", LocalDayBehind)
+        with mock.patch.object(reddit_arctic.http, "get", return_value=_resp([])) as get:
+            reddit_arctic.fetch_listings(["tea"], from_date="2026-10-07")
+
+        queries = [parse_qs(urlsplit(call.args[0]).query) for call in get.call_args_list]
+        assert [(query["after"][0], query.get("before", [None])[0]) for query in queries] == [
+            ("2026-10-14", None), ("2026-10-07", "2026-10-14"),
+        ]
+
+    def test_to_date_near_first_representable_day_does_not_overflow(self, listing_clock):
+        with mock.patch.object(reddit_arctic.http, "get", return_value=_resp([])) as get:
+            reddit_arctic.fetch_listings(["tea"], to_date="0001-01-15")
+
+        queries = [parse_qs(urlsplit(call.args[0]).query) for call in get.call_args_list]
+        assert [(query["after"][0], query["before"][0]) for query in queries] == [
+            ("0001-01-09", "0001-01-16"), ("0001-01-01", "0001-01-09"),
         ]
 
     def test_visits_every_subreddit_before_the_next_slice(self, listing_clock):

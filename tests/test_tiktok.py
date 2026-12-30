@@ -63,6 +63,23 @@ class TestTikTokStatsZeroPreserved(unittest.TestCase):
         }
         items = _parse_items([raw], "test")
         self.assertIsNone(items[0]["engagement"]["views"])
+        self.assertIsNone(items[0]["engagement"]["likes"])
+        self.assertIsNone(items[0]["engagement"]["comments"])
+        self.assertIsNone(items[0]["engagement"]["shares"])
+
+    def test_missing_individual_counts_stay_missing(self):
+        raw = {
+            "aweme_id": "1",
+            "desc": "test",
+            "share_url": "https://www.tiktok.com/@u/video/1",
+            "author": {"unique_id": "u"},
+            "statistics": {"play_count": 100, "digg_count": None, "comment_count": 10},
+        }
+        items = _parse_items([raw], "test")
+        self.assertEqual(100, items[0]["engagement"]["views"])
+        self.assertIsNone(items[0]["engagement"]["likes"])
+        self.assertEqual(10, items[0]["engagement"]["comments"])
+        self.assertIsNone(items[0]["engagement"]["shares"])
 
     def test_stats_as_non_dict(self):
         raw = {

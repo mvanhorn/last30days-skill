@@ -101,36 +101,22 @@ mislabeling is recoverable and data loss is not.
 
 ### 3. Two-phase hook: match ALL topics before recording ANY
 
-`_annotate_and_record_discovery_queue` computes priors for every topic first,
-then records surfacings, inside one `store.scoped_db` block
-(`_annotate_and_record_discovery_queue` in `skills/last30days/scripts/last30days.py`):
-
-```python
-with store.scoped_db(_scoped_store_db(args)):
-    store.init_db()
-    # Phase 1: match EVERY topic before recording ANY. Interleaving
-    # match+record in one loop lets topic N fuzzy-match a same-anchor
-    # sibling row this very run recorded seconds earlier, falsely
-    # annotating a first-ever topic as "surfaced 2nd time".
-    priors = [
-        _pre_run_prior_state(prior, run_ref)
-        for prior in (
-            store.match_discovery_topic(topic.name) for topic in report.topics
-        )
-    ]
-    # Phase 2: record this run's surfacings. ...
-    for topic, prior in zip(report.topics, priors):
-```
+The CLI calls `store.record_discovery_run` inside the scoped database.
+That function reads every topic's pre-run prior before recording any
+surfacing, and commits the queue changes and their receipts together in
+one SQLite transaction.
 
 WHY: one report often contains same-anchor siblings ("Gemma 4 chat templates" /
 "Gemma 4 tool calling fixes"). Interleaved match+record lets topic N fuzzy-match
 the row topic N-1 wrote seconds earlier, falsely annotating a first-ever topic
 as a repeat. Caught in review; regression-tested.
 
-`_pre_run_prior_state` wraps each match so a finalize retry sees the state from
-BEFORE its own earlier attempt: a row stamped with this run's `run_ref` has its
-own surfacing subtracted (covered state kept), so the retry renders exactly like
-the first attempt instead of annotating "surfaced 2nd time".
+A receipt keyed by the nonblank run reference and normalized topic name
+persists the original pre-run annotation. Retrying an earlier finalize
+after another run has surfaced the same topic neither counts it again nor
+reads that later run's annotations. Migration 7 backfills the last-known
+run of each legacy row using the earlier approximate prior-state rule;
+older run identities were never stored and cannot be reconstructed.
 
 ### 4. Covered inheritance: fresh rows born covered, existing rows never mutated
 
@@ -149,8 +135,8 @@ ON CONFLICT(normalized_name) DO UPDATE SET
     domain = CASE WHEN excluded.domain <> '' THEN excluded.domain ELSE domain END
 ```
 
-The caller passes it when a topic's prior is covered
-(`_annotate_and_record_discovery_queue`). Locked by the flip-flop regression test
+The batch recorder passes it when a topic's original prior is covered
+(`store.record_discovery_run`). Locked by the flip-flop regression test
 `test_covered_status_survives_judge_rename_across_runs` and by
 `test_record_discovery_surfacing_inherit_never_alters_existing_row_status`
 (both in `tests/test_store.py`; the second pins that ON CONFLICT ignores

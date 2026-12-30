@@ -11,6 +11,7 @@ from lib.query import (
     extract_core_subject,
     infer_query_intent,
 )
+from lib.tiktok import expand_tiktok_queries
 
 
 class TestExtractCoreSubject(unittest.TestCase):
@@ -279,6 +280,71 @@ class TestExtractCompoundTerms(unittest.TestCase):
         terms = extract_compound_terms("vc-backed start-up")
         self.assertIn("vc-backed", terms)
         self.assertIn("start-up", terms)
+
+class TestChineseQueryIntent(unittest.TestCase):
+    def test_chinese_topics_are_classified(self):
+        cases = {
+            "怎么安装 Docker": "how_to",
+            "Docker 安装": "how_to",
+            "配置代理": "how_to",
+            "安装指南": "how_to",
+            "如何部署模型": "how_to",
+            "Docker 教程": "how_to",
+            "对比 Claude Code 和 Codex": "comparison",
+            "两者的区别": "comparison",
+            "iPhone 评测": "opinion",
+            "这款手机值得买吗": "opinion",
+            "如何看待 AI 取代程序员": "opinion",
+            "哪款手机好": "product",
+            "iPhone 价格": "product",
+            "MacBook Pro 配置和价格": "product",
+            "大选预测": "prediction",
+            "最新的比亚迪销量怎么样": "breaking_news",
+            "安装包销量": "breaking_news",
+            "比较好的手机": "breaking_news",
+            "怎么办": "breaking_news",
+            # Mixed-language: Chinese how_to outranks Chinese opinion,
+            # and an English how_to keyword outranks Chinese opinion.
+            "评测 怎么使用 Cursor": "how_to",
+            "how to 评测": "how_to",
+            "review 评测 of 怎么样": "opinion",
+        }
+        for topic, expected in cases.items():
+            with self.subTest(topic=topic):
+                self.assertEqual(infer_query_intent(topic), expected)
+
+    def test_tiktok_expansion_matches_english_how_to(self):
+        queries = expand_tiktok_queries("怎么安装 Docker", "default")
+        self.assertEqual(queries[1], "怎么安装 docker tutorial OR hack OR tip")
+
+    def test_tiktok_expansion_treats_configuration_and_pricing_as_product(self):
+        for topic in (
+            "MacBook Pro 配置和价格",
+            "MacBook Pro 配置和价格详情",
+            "MacBook Pro 配置和 pricing",
+            "MacBook Pro pricing 和配置",
+            "MacBook Pro 配置、價格",
+        ):
+            with self.subTest(topic=topic):
+                self.assertEqual(infer_query_intent(topic), "product")
+                self.assertTrue(
+                    expand_tiktok_queries(topic, "default")[1].endswith(" review OR haul OR unboxing")
+                )
+
+    def test_tiktok_expansion_keeps_configuration_instructions(self):
+        for topic in (
+            "配置代理",
+            "怎么配置价格告警",
+            "如何配置和设置价格",
+            "MacBook Pro 配置和价格，配置网络代理",
+            "配置网络代理，MacBook Pro pricing 和配置",
+        ):
+            with self.subTest(topic=topic):
+                self.assertEqual(infer_query_intent(topic), "how_to")
+                self.assertTrue(
+                    expand_tiktok_queries(topic, "default")[1].endswith(" tutorial OR hack OR tip")
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

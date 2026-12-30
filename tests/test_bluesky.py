@@ -45,6 +45,14 @@ class TestParseDate(unittest.TestCase):
 
 
 class TestParseBlueskyResponse(unittest.TestCase):
+    def test_post_dates_use_utc(self):
+        posts = [
+            {"indexedAt": "2026-03-01T00:30:00+02:00"},
+            {"indexedAt": "invalid", "record": {"createdAt": "2026-02-28T23:30:00-02:00"}},
+        ]
+        items = bluesky.parse_bluesky_response({"posts": posts})
+        self.assertEqual([item["date"] for item in items], ["2026-02-28", "2026-03-01"])
+
     def test_basic_post(self):
         response = {
             "posts": [{
