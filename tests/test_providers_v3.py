@@ -7,7 +7,7 @@ from unittest import mock
 from typing import get_args
 
 from lib import env
-from lib import providers
+from lib import providers, proxy
 
 
 class ProvidersV3Tests(unittest.TestCase):
@@ -74,21 +74,20 @@ class ProvidersV3Tests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             providers.resolve_runtime({"LAST30DAYS_REASONING_PROVIDER": "atlascloud"}, depth="default")
 
-    def test_auto_selects_atlascloud_after_openrouter(self):
+    def test_auto_ignores_atlascloud_key(self):
+        key = {"ATLASCLOUD_API_KEY": "test-key"}
         runtime, _ = providers.resolve_runtime(
-            {"ATLASCLOUD_API_KEY": "test-key", "LAST30DAYS_REASONING_PROVIDER": "auto"},
+            {**key, "LAST30DAYS_REASONING_PROVIDER": "auto"},
             depth="default",
         )
-        self.assertEqual("atlascloud", runtime.reasoning_provider)
-        runtime, _ = providers.resolve_runtime(
-            {
-                "ATLASCLOUD_API_KEY": "test-key",
-                "OPENROUTER_API_KEY": "test-or",
-                "LAST30DAYS_REASONING_PROVIDER": "auto",
-            },
-            depth="default",
-        )
-        self.assertEqual("openrouter", runtime.reasoning_provider)
+        self.assertEqual("local", runtime.reasoning_provider)
+        for credentials, expected in (
+            ({"OPENROUTER_API_KEY": "test-or"}, "openrouter"),
+            ({"XAI_API_KEY": proxy.SENTINEL}, "xai"),
+        ):
+            with self.subTest(provider=expected):
+                runtime, _ = providers.resolve_runtime({**key, **credentials}, depth="default")
+                self.assertEqual(expected, runtime.reasoning_provider)
 
     def test_openrouter_preserves_custom_gateway_defaults_and_explicit_pins(self):
         config = {"OPENROUTER_API_KEY": "test-key", "LAST30DAYS_REASONING_PROVIDER": "openrouter"}
@@ -167,6 +166,19 @@ class ProvidersV3Tests(unittest.TestCase):
         )
         self.assertTrue(res["local_mode"])
         self.assertEqual("local", res["reasoning_provider"])
+
+    def test_pipeline_diagnose_uses_atlascloud_only_when_selected_and_keyed(self):
+        from lib import pipeline
+
+        key = {"ATLASCLOUD_API_KEY": "test-key"}
+        self.assertTrue(pipeline.diagnose(key, safe=True)["local_mode"])
+        selected = {"LAST30DAYS_REASONING_PROVIDER": "atlascloud"}
+        missing = pipeline.diagnose({**selected, "OPENROUTER_API_KEY": "test-or"}, safe=True)
+        self.assertTrue(missing["local_mode"])
+        self.assertIn("ATLASCLOUD_API_KEY", " ".join(missing["permission_preflight"]["action_items"]))
+        active = pipeline.diagnose({**selected, **key}, safe=True)
+        self.assertFalse(active["local_mode"])
+        self.assertEqual("atlascloud", active["reasoning_provider"])
 
     def test_explicit_gemini_without_key_still_raises(self):
         with self.assertRaises(RuntimeError):

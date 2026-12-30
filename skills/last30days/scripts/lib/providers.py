@@ -495,6 +495,7 @@ class AtlasCloudClient(ReasoningClient):
             },
             timeout=90,
             bypass_proxy=is_loopback_http_endpoint(endpoint),
+            usage_provider=self.name,
         )
         self._record_response_usage(
             response,
@@ -589,8 +590,6 @@ def resolve_runtime(config: dict[str, Any], depth: str) -> tuple[schema.Provider
             provider_name = "xai"
         elif config.get("OPENROUTER_API_KEY"):
             provider_name = "openrouter"
-        elif config.get("ATLASCLOUD_API_KEY"):
-            provider_name = "atlascloud"
         elif xai_key:
             provider_name = "xai"
         else:
@@ -653,6 +652,7 @@ def resolve_runtime(config: dict[str, Any], depth: str) -> tuple[schema.Provider
         )
         return runtime, OpenRouterClient(openrouter_key)
 
+    # An inherited Atlas Cloud key alone must not route prompts to the gateway.
     if provider_name == "atlascloud":
         atlascloud_key = config.get("ATLASCLOUD_API_KEY")
         if not atlascloud_key:

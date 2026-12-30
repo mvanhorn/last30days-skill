@@ -367,6 +367,12 @@ def build(
     }
 
     action_items: list[str] = []
+    if (
+        not hosted_mode
+        and diagnose.get("reasoning_provider") == "atlascloud"
+        and not credentials["atlascloud"]["present"]
+    ):
+        action_items.append("Atlas Cloud is selected. Set ATLASCLOUD_API_KEY or choose another reasoning provider.")
     if ignored_project_config:
         action_items.append("Project config was ignored; set LAST30DAYS_TRUST_PROJECT_CONFIG=1 to trust it.")
     templated_keys = env.templated_config_keys(config)

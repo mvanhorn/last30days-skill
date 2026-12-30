@@ -2461,9 +2461,13 @@ def diagnose(
         "perplexity": bool(config.get("PERPLEXITY_API_KEY")),
     }
     # Atlas Cloud stays out of providers_status: the diagnose "providers" key set is frozen.
-    reasoning_provider_available = bool(config.get("ATLASCLOUD_API_KEY")) or any(
-        providers_status[name] for name in ("google", "openai", "xai", "openrouter")
-    )
+    reasoning_provider_cfg = (config.get("LAST30DAYS_REASONING_PROVIDER") or "auto").strip().lower()
+    if reasoning_provider_cfg == "atlascloud":
+        reasoning_provider_available = bool(config.get("ATLASCLOUD_API_KEY"))
+    else:
+        reasoning_provider_available = any(
+            providers_status[name] for name in ("google", "openai", "xai", "openrouter")
+        )
     external_commands = {
         "yt-dlp": bool(which("yt-dlp")),
         "digg-pp-cli": bool(which("digg-pp-cli")),
@@ -2492,7 +2496,6 @@ def diagnose(
     local_writes: list[dict[str, str]] = []
     if config.get("LAST30DAYS_MEMORY_DIR"):
         local_writes.append({"kind": "report", "path": str(config.get("LAST30DAYS_MEMORY_DIR"))})
-    reasoning_provider_cfg = (config.get("LAST30DAYS_REASONING_PROVIDER") or "auto").strip().lower()
     reasoning_provider_forced_local = reasoning_provider_cfg in {"local", "off", "none"}
     diag = {
         "providers": providers_status,
