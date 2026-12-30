@@ -426,6 +426,7 @@ The engine then acts as your account. Automated use of a logged-in account may b
 |---|---|---|
 | `REDDIT_BROWSER_CONSENT` | `.env` | `true` after a yes, `false` after a no. Anything else is no consent. `false` disables the session even when `AGENTCOOKIE=on`. |
 | `REDDIT_FROM_BROWSER` | `.env` | The browser `setup --reddit-session` found your Reddit login in (for example `chrome`). The session reads only this browser, independent of `FROM_BROWSER`, so X can use Firefox while Reddit uses Chrome. |
+| `REDDIT_CDP_URL` | `.env` or environment | Loopback HTTP DevTools endpoint for a dedicated Microsoft Edge instance on Linux or macOS. The fallback requires `REDDIT_FROM_BROWSER=edge` and separate Reddit consent, and runs when the native read misses the login. |
 | `REDDIT_SESSION_OFFERED` | `.env` | `true` once you have answered, so a returning user is asked once. |
 | `LAST30DAYS_SCHEDULED_RUN` | process environment only | `1` marks an unattended run. `watchlist.py` and `briefing.py` set it; set it yourself in cron jobs that call `last30days.py` directly. A scheduled run never uses the session unless `LAST30DAYS_REDDIT_SESSION_SCHEDULED=1`. A `.env` line is ignored. |
 | `LAST30DAYS_REDDIT_SESSION_SCHEDULED` | `.env` or environment | `1` lets a scheduled run use the session. Watchlist runs still never read a browser cookie, because they pass `--no-browser-cookies`. |
@@ -433,9 +434,11 @@ The engine then acts as your account. Automated use of a logged-in account may b
 
 `setup --reddit-session` records the yes and finds the login. It prints JSON with a `status`: `found` (with `browser`), `not-found` (with the browsers it `checked`; log in to reddit.com in one and run it again), `vetoed` (a saved refusal blocks every browser read) or `unavailable` (a Grok Bot host). `setup --no-reddit-session` records the no. Passing both is an error, and `--reddit-session` with `--no-browser-cookies` is refused.
 
+For the optional Edge fallback, use a dedicated debugging instance signed into the Reddit account you intend to authorize. The DevTools product check verifies Edge. In a browser with multiple contexts, the account depends on the page target. The endpoint named by `REDDIT_CDP_URL` is the one used for Reddit.
+
 What the session reads and sends:
 
-- Only the `reddit_session` cookie, read once per run from the recorded browser. It is sent only in a `Cookie` header to `https://www.reddit.com` (and `*.reddit.com`); a redirect anywhere else drops it. The value is never saved, logged, printed, cached or written to a report, and `doctor` shows consent and browser state without reading it.
+- The engine reads the login from the recorded browser once per run. Native reads check the `reddit_session` cookie. A configured Reddit CDP profile is queried only for Reddit-site cookies and can also use `token_v2`. The engine sends one login cookie in a `Cookie` header to `https://www.reddit.com` (and `*.reddit.com`); a redirect anywhere else drops it. The value is never saved, logged, printed, cached or written to a report, and `doctor` shows consent and browser state without reading it.
 - At most 60 reddit.com requests per run, paced at 1 request per second, shared across the entities of a comparison run. Identical requests in a run are fetched once.
 - Over-18 posts are always dropped. Posts from private or quarantined communities are dropped unless you named the community (`r/<name>` in the topic). A thread the session cannot open (HTTP 403) is dropped.
 - Comment matches older than the window are dropped; a match inside the window keeps its thread and shows the comment date.

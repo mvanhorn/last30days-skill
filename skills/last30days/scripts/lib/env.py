@@ -818,6 +818,7 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         ('BROWSER_CONSENT', None),
         (REDDIT_CONSENT_VAR, None),
         (REDDIT_FROM_BROWSER_VAR, None),
+        (REDDIT_CDP_URL_VAR, None),
         (REDDIT_OFFERED_VAR, None),
         (REDDIT_SESSION_SCHEDULED_VAR, None),
         (SCHEDULED_RUN_VAR, None),
@@ -1221,6 +1222,7 @@ COOKIE_DOMAINS: dict[str, dict[str, Any]] = {
 
 REDDIT_CONSENT_VAR = "REDDIT_BROWSER_CONSENT"
 REDDIT_FROM_BROWSER_VAR = "REDDIT_FROM_BROWSER"
+REDDIT_CDP_URL_VAR = "REDDIT_CDP_URL"
 REDDIT_OFFERED_VAR = "REDDIT_SESSION_OFFERED"
 REDDIT_SESSION_COOKIE_VAR = "REDDIT_SESSION_COOKIE"
 SCHEDULED_RUN_VAR = "LAST30DAYS_SCHEDULED_RUN"
@@ -1319,7 +1321,7 @@ def reddit_consent_state(config: dict[str, Any]) -> str:
 def read_reddit_session_cookie(
     config: dict[str, Any], browser: str | None = None,
 ) -> tuple[str | None, str]:
-    """The ``reddit_session`` cookie from one browser: ``(value, status)``.
+    """The Reddit login from one browser: ``(cookie, status)``.
 
     Reads only the recorded ``REDDIT_FROM_BROWSER`` (or ``browser``), never
     ``FROM_BROWSER``. ``status`` is ``ok``, ``not-logged-in``,
@@ -1342,11 +1344,15 @@ def read_reddit_session_cookie(
         return None, "permission-denied"
     except Exception:
         fallback_status = "error"
-    if not value:
+    if not value and name == "edge":
         from . import chrome_cdp
-        cdp_cfg = dict(config)
-        cdp_cfg[REDDIT_FROM_BROWSER_VAR] = name
-        value = chrome_cdp.read_reddit_cookie(cdp_cfg)
+        login = chrome_cdp.read_reddit_cookie(config)
+        if login:
+            from . import http as _http
+            cookie_name, value = login
+            header = f"{cookie_name}={value}"
+            _http.add_fixture_redactions([header, value])
+            return header, "ok"
     if not value:
         return None, fallback_status
     from . import http as _http

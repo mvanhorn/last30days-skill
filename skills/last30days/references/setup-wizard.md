@@ -232,7 +232,7 @@ The magic of /last30days is Reddit comments + X posts together - and both are fr
 **Reddit (free, works out of the box):**
 - Free keyless discovery (Reddit search + shreddit) gives threads + top comments with upvote counts. No setup required.
 - `SCRAPECREATORS_API_KEY=xxx` - optional Reddit search backfill when the free path returns **fewer than 5 items** (default floor). A run makes at most one ScrapeCreators Reddit backfill per distinct query, date window, and subreddit set, and a backfill is several API calls (searches plus comment fetches, roughly 10 at default depth). Set `LAST30DAYS_REDDIT_SC_MIN_ITEMS=0` to backfill only when the free path returns nothing, or `LAST30DAYS_REDDIT_BACKEND=scrapecreators` to make ScrapeCreators primary.
-- Logged-in session (optional, its own consent; may breach Reddit's terms): `setup --reddit-session` finds the browser holding your `reddit_session` cookie and saves its name as `REDDIT_FROM_BROWSER`, never the value. `REDDIT_BROWSER_CONSENT=false` turns it off.
+- Logged-in session (optional, its own consent, may breach Reddit's terms). `setup --reddit-session` finds the browser holding your Reddit login and saves its name as `REDDIT_FROM_BROWSER`, never the value. `REDDIT_BROWSER_CONSENT=false` turns it off. See the [Reddit session reference](reddit-session.md) for the optional dedicated Edge fallback.
 
 **YouTube (free, open source):**
 - Run `brew install yt-dlp` (or `pip install yt-dlp`) - enables YouTube search + transcripts.
