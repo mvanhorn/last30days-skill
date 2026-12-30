@@ -22,6 +22,47 @@ def make_item(item_id: str, source: str, url: str, title: str, rank_score: float
 
 
 class FusionV3Tests(unittest.TestCase):
+    def test_x_permalink_variants_share_a_rank_and_keep_source_evidence(self):
+        plan = schema.QueryPlan(
+            intent="breaking_news", freshness_mode="strict_recent", cluster_mode="story",
+            raw_topic="telescope",
+            subqueries=[schema.SubQuery(
+                label="primary", search_query="telescope", ranking_query="Telescope news",
+                sources=["x", "hackernews"], weight=1.0,
+            )],
+            source_weights={"x": 0.5, "hackernews": 0.5},
+        )
+        post = make_item("X1", "x", "https://x.com/Astro/status/12345", "Telescope news", 0.9)
+        share = make_item("X2", "x", "https://mobile.twitter.com/astro/status/12345?s=20", "Shared", 0.7)
+        story = make_item("H1", "hackernews", "https://x.com/i/web/status/12345", "Discussion", 0.8)
+        story.metadata["hn_url"] = "https://news.ycombinator.com/item?id=321"
+        streams = {("primary", "x"): [post, share], ("primary", "hackernews"): [story]}
+
+        candidates = fusion.weighted_rrf(streams, plan, pool_limit=10)
+
+        self.assertEqual(len(candidates), 1)
+        merged = candidates[0]
+        self.assertEqual(merged.url, post.url)
+        self.assertEqual({it.url for it in merged.source_items}, {post.url, story.url})
+        self.assertEqual(merged.native_ranks, {"primary:x": 1, "primary:hackernews": 1})
+        self.assertAlmostEqual(merged.rrf_score, 1 / (fusion.RRF_K + 1))
+
+    def test_only_matching_x_status_permalinks_collapse(self):
+        def key(url):
+            return fusion.candidate_key(make_item("X1", "x", url, "Result", 0.9))
+
+        post = key("https://x.com/i/status/12345")
+        self.assertEqual(post, key("https://www.twitter.com/astro/statuses/12345#reply"))
+        for url in (
+            "https://x.com/astro/status/12346",
+            "https://x.com/astro/status/12345abc",
+            "https://x.com/astro/status/12345/analytics",
+            "https://other.example/astro/status/12345",
+            "https://x.com.example.org/astro/status/12345",
+        ):
+            with self.subTest(url=url):
+                self.assertNotEqual(post, key(url))
+
     def test_weighted_rrf_merges_duplicate_urls(self):
         plan = schema.QueryPlan(
             intent="breaking_news",
