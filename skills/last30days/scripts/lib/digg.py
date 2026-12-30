@@ -54,7 +54,7 @@ from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 from urllib.parse import urlparse
 
 from . import health, log, subproc
-from .fusion import _normalize_url
+from .fusion import _normalize_url, x_status_id
 from .relevance import LOW_SIGNAL_QUERY_TOKENS, STOPWORDS, token_overlap_relevance
 
 
@@ -1061,10 +1061,6 @@ def enrich_source_items(
     return items
 
 
-_X_HOSTS = ("x.com", "twitter.com")
-_X_STATUS_PATH = re.compile(r"/status(?:es)?/(\d+)")
-
-
 def match_key(url: Any) -> Optional[str]:
     """Key under which a story source and another item count as the same thing.
 
@@ -1076,14 +1072,9 @@ def match_key(url: Any) -> Optional[str]:
     if not isinstance(url, str) or not _is_safe_http_url(url.strip()):
         return None
     url = url.strip()
-    host = urlparse(url).netloc.lower()
-    for prefix in ("www.", "mobile.", "m."):
-        if host.startswith(prefix):
-            host = host[len(prefix):]
-    if host in _X_HOSTS:
-        status = _X_STATUS_PATH.search(urlparse(url).path)
-        if status:
-            return f"x-status:{status.group(1)}"
+    status_id = x_status_id(url)
+    if status_id:
+        return f"x-status:{status_id}"
     return _normalize_url(url)
 
 
