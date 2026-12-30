@@ -332,6 +332,25 @@ def test_zen_keeps_first_partial_without_combining_roots(tmp_path, mock_firefox_
         }
 
 
+@pytest.mark.parametrize("name", ["token_v2", "reddit_session"])
+def test_zen_accepts_one_reddit_cookie_in_first_usable_root(tmp_path, mock_firefox_env, name):
+    first, later = tmp_path / "first", tmp_path / "later"
+    mock_firefox_env(
+        profiles_dir=first,
+        profiles={"abc123.default-release": [(".reddit.com", name, "dummy-first-login")]},
+    )
+    mock_firefox_env(
+        profiles_dir=later,
+        profiles={"abc123.default-release": [
+            (".reddit.com", "token_v2", "dummy-later-current"),
+            (".reddit.com", "reddit_session", "dummy-later-legacy"),
+        ]},
+    )
+    with patch("lib.cookie_extract._zen_profiles_dir_candidates", return_value=[first, later]):
+        login, status = env.read_reddit_session_cookie({"REDDIT_FROM_BROWSER": "zen"})
+    assert (login, status) == (f"{name}=dummy-first-login", "ok")
+
+
 @pytest.mark.parametrize("flatpak_layout", ["zen", ".zen"])
 def test_zen_finds_linux_flatpak_after_old_and_partial_roots(
     tmp_path, monkeypatch, mock_firefox_env, flatpak_layout,
@@ -493,7 +512,7 @@ def test_reddit_setup_reads_committed_windows_firefox_wal_after_shm_error(
         assert database.with_name("cookies.sqlite-wal").stat().st_size > 0
         writer.execute("UPDATE moz_cookies SET value = 'dummy-uncommitted'")
 
-        assert env.read_reddit_session_cookie({}, "firefox") == ("dummy-committed", "ok")
+        assert env.read_reddit_session_cookie({}, "firefox") == ("reddit_session=dummy-committed", "ok")
         env_path = tmp_path / ".env"
         result = setup_wizard.run_reddit_session_setup({}, env_path, consent=True)
 
@@ -553,7 +572,7 @@ def test_windows_firefox_wal_change_rejects_the_copied_pair(monkeypatch, mock_fi
 @pytest.mark.parametrize("condition, expected", [
     ("zeroed-header", (None, "error")),
     ("truncated-first-frame", (None, "error")),
-    ("truncated-trailing-frame", ("dummy-current", "ok")),
+    ("truncated-trailing-frame", ("reddit_session=dummy-current", "ok")),
 ])
 def test_windows_firefox_wal_recovery_validates_initial_snapshot(
     monkeypatch, mock_firefox_env, condition, expected,
@@ -600,7 +619,7 @@ def test_failed_windows_firefox_snapshot_does_not_hide_another_profile(
     blocked = profiles / "abc123.default-release" / "cookies.sqlite"
     simulate_wsl_firefox(monkeypatch, profiles, blocked, sqlite3.SQLITE_IOERR_SHMOPEN)
 
-    assert env.read_reddit_session_cookie({}, "firefox") == ("dummy-other", "ok")
+    assert env.read_reddit_session_cookie({}, "firefox") == ("reddit_session=dummy-other", "ok")
     assert env.extract_browser_credentials({"FROM_BROWSER": "firefox", "BROWSER_CONSENT": "true"}) == {
         "AUTH_TOKEN": "dummy-auth", "CT0": "dummy-ct0",
     }

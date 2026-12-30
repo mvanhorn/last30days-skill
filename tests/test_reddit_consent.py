@@ -203,7 +203,7 @@ class TestBrowserChoice:
     def test_windows_zen_store_is_read_like_firefox(self, spy, monkeypatch):
         monkeypatch.setattr(env.os, "name", "nt")
         spy.logged_in = {"zen"}
-        assert env.read_reddit_session_cookie({}, "zen") == (COOKIE, "ok")
+        assert env.read_reddit_session_cookie({}, "zen") == (f"reddit_session={COOKIE}", "ok")
 
 
 class TestSetup:

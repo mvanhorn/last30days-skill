@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import math
 import re
+import sys
 from collections.abc import Iterable
 from datetime import datetime
+from fractions import Fraction
 
 from . import digg, entity_extract, http, providers, reddit_refs, relevance, schema, signals
 
@@ -36,8 +38,37 @@ _DISCOVERY_ENGAGEMENT_FIELDS = {
 }
 
 
-def discovery_engagement_total(item: schema.SourceItem) -> float:
-    """Return comparable native interaction counts for discovery evidence."""
+def finite_discovery_counter(value: object) -> int | float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        return value if math.isfinite(value) else None
+    except OverflowError:
+        return None
+
+
+def _bound_discovery_total(total: int | float | Fraction) -> int | float:
+    limit = sys.float_info.max
+    bounded = max(-limit, min(limit, total))
+    return float(bounded) if isinstance(bounded, Fraction) else bounded
+
+
+def _sum_discovery_counters(counters: Iterable[int | float]) -> int | float | Fraction:
+    values = tuple(counters)
+    if all(isinstance(value, int) for value in values):
+        return sum(values)
+    try:
+        return math.fsum(values)
+    except OverflowError:
+        # Retain cancellations even when a partial sum exceeds the float range.
+        return sum((Fraction(value) for value in values), start=Fraction())
+
+
+def sum_discovery_counters(counters: Iterable[int | float]) -> int | float:
+    return _bound_discovery_total(_sum_discovery_counters(counters))
+
+
+def _discovery_counters(item: schema.SourceItem) -> Iterable[int | float]:
     fields = _DISCOVERY_ENGAGEMENT_FIELDS.get(item.source)
     if fields is None:
         fields = tuple(
@@ -45,30 +76,42 @@ def discovery_engagement_total(item: schema.SourceItem) -> float:
             for field in item.engagement
             if field.lower() not in {"rank", "rank_score", "upvote_ratio", "rating"}
         )
-    return sum(
-        float(item.engagement.get(field) or 0)
-        for field in fields
-        if isinstance(item.engagement.get(field), (int, float))
-        and not isinstance(item.engagement.get(field), bool)
-    )
+    for field in fields:
+        count = finite_discovery_counter(item.engagement.get(field))
+        if count is not None:
+            yield count
+
+
+def discovery_engagement_total(item: schema.SourceItem) -> float:
+    """Return comparable native interaction counts for discovery evidence."""
+    return float(sum_discovery_counters(_discovery_counters(item)))
+
+
+def discovery_engagement_for_items(items: Iterable[schema.SourceItem]) -> float:
+    return float(sum_discovery_counters(
+        count for item in items for count in _discovery_counters(item)
+    ))
+
+
+def _discovery_signal_total(item: schema.SourceItem) -> int | float | Fraction:
+    if item.source == "trendshift":
+        value = finite_discovery_counter(item.metadata.get("discovery_signal"))
+        if value is not None:
+            return max(0.0, value)
+    return _sum_discovery_counters(_discovery_counters(item))
 
 
 def discovery_signal_total(item: schema.SourceItem) -> float:
     """Return discovery strength without relabeling a listing rank as engagement."""
-    if item.source == "trendshift":
-        value = item.metadata.get("discovery_signal")
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return max(0.0, float(value))
-    return discovery_engagement_total(item)
+    return float(_bound_discovery_total(_discovery_signal_total(item)))
 
 
-def engagement_velocity_score(
+def _weighted_discovery_signal(
     item: schema.SourceItem,
     *,
     as_of_date: str,
 ) -> float:
-    """Weight native engagement by age, with an explicit first-week boost."""
-    signal = discovery_signal_total(item)
+    signal = _discovery_signal_total(item)
     if signal <= 0:
         return 0.0
     try:
@@ -80,7 +123,22 @@ def engagement_velocity_score(
     recency_weight = 1.0 / math.sqrt(age_days + 1)
     if age_days < 7:
         recency_weight *= 1.5
+    if isinstance(signal, Fraction) or signal > sys.float_info.max:
+        # The recency weight can bring an oversized interaction total into range.
+        weighted = Fraction(signal) * Fraction(recency_weight)
+        if weighted > sys.float_info.max:
+            return math.inf
+        return round(float(weighted), 4)
     return round(signal * recency_weight, 4)
+
+
+def engagement_velocity_score(
+    item: schema.SourceItem,
+    *,
+    as_of_date: str,
+) -> float:
+    """Weight native engagement by age, with an explicit first-week boost."""
+    return float(_bound_discovery_total(_weighted_discovery_signal(item, as_of_date=as_of_date)))
 
 
 def discovery_velocity_score(
@@ -89,10 +147,10 @@ def discovery_velocity_score(
     as_of_date: str,
 ) -> float:
     """Score a topic cluster and reward independent cross-source confirmation."""
-    raw = sum(engagement_velocity_score(item, as_of_date=as_of_date) for item in items)
+    raw = sum(_weighted_discovery_signal(item, as_of_date=as_of_date) for item in items)
     source_count = len({item.source for item in items})
     corroboration = 1.0 + (0.15 * max(0, source_count - 1))
-    return round(raw * corroboration, 4)
+    return round(float(_bound_discovery_total(raw * corroboration)), 4)
 
 
 FLOOR_MIN_ENGAGEMENT = 25.0
@@ -126,9 +184,9 @@ def passes_discovery_floor(
     # interaction count. Allow only its top five positions to nominate a
     # single-source discovery topic; lower-ranked entries still need normal
     # interaction or cross-source evidence.
-    if ranked_listing_signal >= 0.2 and not junk_shape:
+    if math.isfinite(ranked_listing_signal) and ranked_listing_signal >= 0.2 and not junk_shape:
         return True
-    if engagement_total < FLOOR_MIN_ENGAGEMENT:
+    if not math.isfinite(engagement_total) or engagement_total < FLOOR_MIN_ENGAGEMENT:
         return False
     if junk_shape:
         corroboration = seed_source_count if seed_source_count is not None else source_count
@@ -145,7 +203,7 @@ JUDGE_BLEND_BASE = 0.5
 def judge_blended_score(velocity: float, worthiness: float | None) -> float:
     """Velocity-dominant, worthiness-weighted ranking score (constants above)."""
     effective = 50.0 if worthiness is None else max(0.0, min(100.0, worthiness))
-    return velocity * (JUDGE_BLEND_BASE + effective / 100.0)
+    return float(_bound_discovery_total(velocity * (JUDGE_BLEND_BASE + effective / 100.0)))
 
 
 RESCUE_FLOOR_MAX = 40.0

@@ -154,6 +154,52 @@ def test_bilibili_comments(monkeypatch):
     assert [(c["author"], c["excerpt"], c["score"]) for c in comments] == [("reader", "hello", 6)]
 
 
+@pytest.mark.parametrize("source", ["v2ex", "juejin", "bilibili"])
+def test_historical_comments_apply_cutoff_before_selecting_top_five(monkeypatch, tmp_path, source):
+    # V2EX prioritizes direct replies over mentions. The other two rank by likes.
+    early = "@op on cutoff" if source == "v2ex" else "on cutoff"
+    replies = [(early, STAMP + 86399, 1), ("undated", None, 9)] + [
+        (f"later {i}", STAMP + 86400 + i, 8) for i in range(5)
+    ]
+
+    def fetch(method, url, **kwargs):
+        if source == "v2ex":
+            return [{"member": {"username": "reader"}, "content": text, "created": ts}
+                    for text, ts, _ in replies]
+        if source == "juejin":
+            return {"err_no": 0, "data": [
+                {"user_info": {"user_name": "reader"},
+                 "comment_info": {"comment_content": text, "ctime": ts, "digg_count": likes}}
+                for text, ts, likes in replies
+            ]}
+        return {"code": 0, "data": {"replies": [
+            {"content": {"message": text}, "ctime": ts, "like": likes}
+            for text, ts, likes in replies
+        ]}}
+
+    monkeypatch.setattr(pipeline.http, "request", fetch)
+
+    def comments(to_date):
+        item = schema.SourceItem(
+            item_id="42", source=source, title="cats", body="", url="", published_at=WINDOW[0],
+            engagement={"comments": len(replies)}, metadata={"aid": 42},
+        )
+        result = pipeline._finalize_items_by_source({source: [item]}, to_date=to_date)
+        return [(c["excerpt"], c["date"]) for c in result[source][0].metadata["top_comments"]]
+
+    with pipeline.http.recording_requests(tmp_path):
+        historical = comments(WINDOW[0])
+        live = comments(None)
+    assert historical == [("on cutoff", WINDOW[0])]
+    assert len(live) == 5
+    assert live[0] == ("undated", "")
+
+    # Reverse the order so one shared replay queue would return the wrong evidence.
+    with pipeline.http.replaying_requests(tmp_path):
+        assert comments(None) == live
+        assert comments(WINDOW[0]) == historical
+
+
 @pytest.mark.parametrize("source", ["weibo", "zhihu", "bilibili"])
 def test_first_page_failure(monkeypatch, source):
     monkeypatch.setattr(juejin.http, "request", lambda *a, **kw: {})

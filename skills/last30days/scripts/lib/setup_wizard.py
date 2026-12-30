@@ -2015,7 +2015,7 @@ def run_reddit_session_setup(
     The answer itself is the consent, so this is the one place that reads the
     reddit.com cookie outside a research run, and only on a yes. It reads
     browsers in order (the recorded one, then Chrome, then the rest), stops at
-    the first with a ``reddit_session`` cookie, records that browser as
+    the first with a Reddit login cookie, records that browser as
     ``REDDIT_FROM_BROWSER`` and never prints or saves the cookie.
     ``FROM_BROWSER=off`` and a Grok Bot host read nothing; a
     ``BROWSER_CONSENT=false`` saved for X does not block this explicit yes. Either answer writes ``REDDIT_SESSION_OFFERED=true``

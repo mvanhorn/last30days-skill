@@ -11,6 +11,7 @@ import re
 from collections import Counter
 from collections.abc import Collection
 from datetime import date
+from typing import Any
 from urllib.parse import urlparse
 
 from . import (
@@ -226,6 +227,26 @@ def render_discovery(report: schema.DiscoveryReport) -> str:
             [
                 f"**Evidence:** {_format_discovery_engagement(topic.engagement_by_source)}",
                 "",
+            ]
+        )
+        # Sorted + deduped: evidence order can vary between runs, and the
+        # brief must stay deterministic.
+        source_urls = sorted(
+            {
+                url
+                for value in topic.evidence_urls
+                if isinstance(value, str)
+                and (url := value.strip())
+                and not any(ch.isspace() for ch in url)
+            }
+        )[:3]
+        source_links = [link for url in source_urls if (link := _markdown_url_link(url))]
+        if source_links:
+            lines.append("**Sources:**")
+            lines.extend(f"- {link}" for link in source_links)
+            lines.append("")
+        lines.extend(
+            [
                 f"**Research next:** `{topic.command}`",
                 "",
             ]

@@ -1069,8 +1069,8 @@ def test_parallel_mcp_no_redirect_blocks_all_3xx_including_https_downgrade():
         headers={"Authorization": "Bearer secret", "Mcp-Session-Id": "sess-1"},
     )
     for code, target in (
-        (301, "https://search.parallel.ai/other"),
-        (302, "http://search.parallel.ai/mcp"),
+        (301, "https://mcp.parallel.ai/other"),
+        (302, "http://mcp.parallel.ai/mcp?tools=web_search"),
         (307, "https://evil.example/mcp"),
         (308, "http://127.0.0.1/mcp"),
     ):
