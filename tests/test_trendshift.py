@@ -89,6 +89,30 @@ def test_search_uses_shared_html_fetch_and_filters_unrelated_repositories(monkey
     assert captured == {"url": "https://trendshift.io/", "accept": "text/html"}
 
 
+def _ranked_listing(names):
+    return "\n".join(
+        f'<a href="/repositories/{index}">{name}</a>' for index, name in enumerate(names, 1)
+    )
+
+
+def test_quick_search_matches_repositories_ranked_past_the_depth_limit(monkeypatch):
+    page = _ranked_listing([f"other/widget{index}" for index in range(13)] + ["acme/rocket"])
+    monkeypatch.setattr(trendshift.http, "get_text", lambda *args, **kwargs: page)
+
+    items = trendshift.search_trendshift("rocket", "2026-08-29", "2026-09-28", depth="quick")
+
+    assert [(item["title"], item["engagement"]["rank"]) for item in items] == [("acme/rocket", 14)]
+
+
+def test_depth_still_limits_matches_and_the_topicless_listing(monkeypatch):
+    page = _ranked_listing([f"acme{index}/rocket" for index in range(15)])
+    monkeypatch.setattr(trendshift.http, "get_text", lambda *args, **kwargs: page)
+
+    for topic in ("rocket", ""):
+        items = trendshift.search_trendshift(topic, "2026-08-29", "2026-09-28", depth="quick")
+        assert [item["engagement"]["rank"] for item in items] == list(range(1, 11))
+
+
 def test_historical_snapshot_is_not_mislabeled_as_current_listing(monkeypatch):
     get_text = mock.Mock(return_value=LISTING)
     monkeypatch.setattr(trendshift.http, "get_text", get_text)
