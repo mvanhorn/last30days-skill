@@ -72,10 +72,11 @@ Atlas Cloud requires `LAST30DAYS_REASONING_PROVIDER=atlascloud` and `ATLASCLOUD_
 
 ### Browser cookies
 
-- Direct reads from your browser's cookie store are off by default and require your consent during setup. To withdraw consent, set `BROWSER_CONSENT=false` or `FROM_BROWSER=off`. Either setting also disables the `agentcookie` sidecar, even with `AGENTCOOKIE=on`. Credentials supplied directly by the user remain usable.
-- The engine reads only `auth_token` and `ct0` for `.x.com`, and `_session_id` for `.truthsocial.com`. It filters by domain and cookie name before it decrypts anything.
+- Direct reads from your browser's cookie store are off by default and require your consent during setup. Set `BROWSER_CONSENT=false` to withdraw X browser consent or `REDDIT_BROWSER_CONSENT=false` to withdraw Reddit consent. `FROM_BROWSER=off` blocks both. Withdrawing X consent also disables the `agentcookie` sidecar. Directly supplied credentials remain usable.
+- Browser-store reads filter by domain and cookie name before decryption. They look for `auth_token` and `ct0` for `.x.com`, `_session_id` for `.truthsocial.com`, and the Reddit login cookie when Reddit has separate consent.
 - The Firefox and Chromium readers query a copy of the browser's whole cookie database, written to a temporary file with `0600` permissions and deleted afterward.
 - Cookie values stay in memory and pass to the X client through its environment. The engine doesn't save them to `.env` or any other file.
+- The Reddit session sends one login cookie to Reddit. Its optional DevTools fallback asks only the dedicated Edge endpoint configured by `REDDIT_CDP_URL` for Reddit site cookies. Use a dedicated debugging instance for the approved account. The endpoint's product identifies Edge, and the selected page target determines the account context.
 - On eligible hosts (Linux, Mac mini, Darwin agentcookie sink, or any host with `AGENTCOOKIE=on`), the engine asks the sidecar for `.x.com` cookies only after `AGENTCOOKIE=on` or affirmative `BROWSER_CONSENT`. An installed binary alone grants no access. Explicit refusal still wins; set `AGENTCOOKIE=off` to disable only the sidecar.
 - The MCP server disables browser cookies unless you set `LAST30DAYS_MCP_ALLOW_BROWSER_COOKIES`.
 

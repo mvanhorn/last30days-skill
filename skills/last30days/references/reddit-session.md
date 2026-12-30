@@ -27,3 +27,7 @@ A skip, an unrelated reply or no answer is a no. Never read a reddit.com cookie 
 - On no: run `"${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" setup --no-reddit-session`. It records the refusal and the offer. Free Reddit keeps working.
 
 Never print, ask for or echo a cookie value. Then return to the step that sent you here: the next first-run step, or the returning user's original request (research a waiting topic right away; do not show the welcome or any other onboarding step).
+
+For the optional DevTools fallback, the user must select `REDDIT_FROM_BROWSER=edge` and configure `REDDIT_CDP_URL` for a dedicated local Edge instance signed into the Reddit account they intend to authorize. Explain this before using the endpoint. The product check verifies Edge. In a browser with multiple contexts the account depends on the selected page target. Reddit consent applies to the dedicated instance the user configured.
+
+The Reddit session is limited to local research on supported hosts. Scheduled runs require the additional `LAST30DAYS_REDDIT_SESSION_SCHEDULED=1` opt-in.

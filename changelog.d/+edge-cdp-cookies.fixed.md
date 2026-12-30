@@ -1,0 +1,1 @@
+Support Microsoft Edge CDP endpoints for consented live X cookie discovery. The optional Reddit fallback uses a separate profile endpoint configured with `REDDIT_CDP_URL` and verifies it matches the selected browser before checking the Reddit login.

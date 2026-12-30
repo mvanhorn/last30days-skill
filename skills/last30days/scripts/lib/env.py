@@ -820,6 +820,7 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         ('BROWSER_CONSENT', None),
         (REDDIT_CONSENT_VAR, None),
         (REDDIT_FROM_BROWSER_VAR, None),
+        (REDDIT_CDP_URL_VAR, None),
         (REDDIT_OFFERED_VAR, None),
         (REDDIT_SESSION_SCHEDULED_VAR, None),
         (SCHEDULED_RUN_VAR, None),
@@ -1223,6 +1224,7 @@ COOKIE_DOMAINS: dict[str, dict[str, Any]] = {
 
 REDDIT_CONSENT_VAR = "REDDIT_BROWSER_CONSENT"
 REDDIT_FROM_BROWSER_VAR = "REDDIT_FROM_BROWSER"
+REDDIT_CDP_URL_VAR = "REDDIT_CDP_URL"
 REDDIT_OFFERED_VAR = "REDDIT_SESSION_OFFERED"
 REDDIT_SESSION_COOKIE_VAR = "REDDIT_SESSION_COOKIE"
 SCHEDULED_RUN_VAR = "LAST30DAYS_SCHEDULED_RUN"
@@ -1342,22 +1344,32 @@ def read_reddit_session_cookie(
         return None, "error"
     if os.name == "nt" and name not in FIREFOX_FORMAT_BROWSERS:
         return None, "unsupported-encryption"
+    login = None
+    fallback_status = "not-logged-in"
     try:
         from . import cookie_extract
+
         cookies = cookie_extract.extract_cookies(
             name, REDDIT_COOKIE_DOMAIN, list(REDDIT_COOKIE_NAMES)
         ) or {}
+        login = next(((key, cookies[key]) for key in REDDIT_COOKIE_NAMES if cookies.get(key)), None)
     except PermissionError:
         return None, "permission-denied"
     except Exception:
-        return None, "error"
-    name_value = next(((name, cookies[name]) for name in REDDIT_COOKIE_NAMES if cookies.get(name)), None)
-    if not name_value:
-        return None, "not-logged-in"
-    value = f"{name_value[0]}={name_value[1]}"
+        fallback_status = "error"
+    if login is None and name == "edge":
+        from . import chrome_cdp
+
+        login = chrome_cdp.read_reddit_cookie(config)
+    if login is None:
+        return None, fallback_status
+
     from . import http as _http
-    _http.add_fixture_redactions([value, name_value[1]])
-    return value, "ok"
+
+    cookie_name, value = login
+    header = f"{cookie_name}={value}"
+    _http.add_fixture_redactions([header, value])
+    return header, "ok"
 
 
 

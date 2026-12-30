@@ -2039,6 +2039,7 @@ def run_reddit_session_setup(
         return {"status": "declined", "consent": False, "env_written": written}
     result: Dict[str, Any] = {"consent": True, "env_written": written, "note": REDDIT_SESSION_NOTE}
     probe = dict(config)
+    probe[_env.REDDIT_CONSENT_VAR] = "true"
     probe["_BROWSER_COOKIE_MODE"] = "read"
     refusal = _env.global_cookie_refusal(probe, reddit_consent=True)
     if refusal:
@@ -2046,7 +2047,7 @@ def run_reddit_session_setup(
         return result
     checked = []
     for browser in _reddit_scan_order(config):
-        cookie, state = (reader or _env.read_reddit_session_cookie)(config, browser)
+        cookie, state = (reader or _env.read_reddit_session_cookie)(probe, browser)
         checked.append({"browser": browser, "result": state})
         if cookie:
             result["env_written"] = bool(
