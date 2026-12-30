@@ -13,7 +13,7 @@ import pytest
 
 OPENSSL_AVAILABLE = shutil.which("openssl") is not None
 
-from lib import chrome_cookies
+from lib import chrome_cookies, env
 from lib.chrome_cookies import (
     CHROME_KEY_LENGTH,
     CHROME_PBKDF2_ITERATIONS,
@@ -261,6 +261,34 @@ def test_denied_default_copy_uses_complete_pair_in_later_profile(tmp_path):
             tmp_path, "Chrome Safe Storage", ".x.com", ["auth_token", "ct0"]
         )
     assert found == {"auth_token": "dummy-auth", "ct0": "dummy-ct0"}
+
+
+@pytest.mark.parametrize("name", ["token_v2", "reddit_session"])
+def test_single_reddit_login_survives_an_unreadable_chromium_profile(tmp_path, name):
+    default = tmp_path / "Default" / "Network"
+    alternate = tmp_path / "Profile 1" / "Network"
+    default.mkdir(parents=True)
+    alternate.mkdir(parents=True)
+    _create_chrome_cookies_db(str(default / "Cookies"), [
+        (".reddit.com", name, "dummy-login", b""),
+    ])
+    blocked = alternate / "Cookies"
+    blocked.touch()
+    real_copyfile = chrome_cookies.copy_snapshot
+
+    def guarded_copyfile(source, target):
+        if Path(source) == blocked:
+            raise PermissionError(1, "Operation not permitted", str(blocked))
+        return real_copyfile(source, target)
+
+    with (
+        mock.patch("lib.cookie_extract.platform.system", return_value="Darwin"),
+        mock.patch.object(chrome_cookies, "CHROME_BASE_DIR", tmp_path),
+        mock.patch.object(chrome_cookies, "copy_snapshot", side_effect=guarded_copyfile),
+    ):
+        assert env.read_reddit_session_cookie({"REDDIT_FROM_BROWSER": "chrome"}) == (
+            f"{name}=dummy-login", "ok",
+        )
 
 # ---------------------------------------------------------------------------
 # PKCS7 padding tests

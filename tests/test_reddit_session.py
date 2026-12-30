@@ -538,3 +538,15 @@ def test_read_reddit_session_cookie_keeps_legacy_cookie(monkeypatch):
     )
     assert status == "ok"
     assert value == "reddit_session=old-token"
+
+
+@pytest.mark.parametrize(("cookie", "header"), [
+    ("dummy-padded==", "reddit_session=dummy-padded=="),
+    ("reddit_session=dummy-legacy", "reddit_session=dummy-legacy"),
+    ("token_v2=dummy-current", "token_v2=dummy-current"),
+])
+def test_session_preserves_the_reddit_cookie_name(fake, cookie, header):
+    session = reddit_session.Session(cookie, browser="chrome")
+    url = reddit_session.thread_url("1abcde")
+    assert session.fetch(url, accept="application/json")[0] == 200
+    assert fake.calls == [(url, header)]
