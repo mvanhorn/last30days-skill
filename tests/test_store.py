@@ -1310,6 +1310,53 @@ def test_remove_topic_by_exact_legacy_name_preserves_active_history(tmp_path, mo
     assert store.list_topics() == []
 
 
+@pytest.mark.parametrize("already_upgraded", [False, True])
+@pytest.mark.parametrize("command", ["query", "delta"])
+def test_history_commands_prefer_exact_legacy_topic(tmp_path, monkeypatch, capsys, already_upgraded, command):
+    import watchlist
+
+    active_name = "Grid batteries"
+    legacy_name = "grid batteries "
+    monkeypatch.setattr(store, "_db_override", tmp_path / "research.db")
+    with monkeypatch.context() as v6:
+        v6.setattr(store, "MIGRATIONS", {
+            key: value for key, value in store.MIGRATIONS.items() if key <= 6
+        })
+        store.init_db()
+        with closing(store._connect()) as conn, conn:
+            conn.executemany(
+                "INSERT INTO topics (id, name) VALUES (?, ?)",
+                [(1, active_name), (2, legacy_name)],
+            )
+        for topic_id in (1, 2):
+            for sequence in ("previous", "current"):
+                run_id = store.record_run(topic_id)
+                store.store_findings(run_id, topic_id, [{
+                    "source": "reddit",
+                    "source_url": f"https://example.test/{topic_id}/{sequence}",
+                }])
+    if already_upgraded:
+        store.init_db()
+
+    module = store if command == "query" else watchlist
+    for name, expected_name, topic_id in [
+        (legacy_name, legacy_name, 2),
+        ("GRID BATTERIES", active_name, 1),
+    ]:
+        monkeypatch.setattr(sys, "argv", [f"{module.__name__}.py", command, name])
+        module.main()
+        output = json.loads(capsys.readouterr().out)
+        assert output["topic"] == expected_name
+        findings = output["findings"] if command == "query" else output["findings"]["new"]
+        expected_urls = {f"https://example.test/{topic_id}/current"}
+        if command == "query":
+            expected_urls.add(f"https://example.test/{topic_id}/previous")
+        assert {row["source_url"] for row in findings} == expected_urls
+
+    assert store.get_topic(legacy_name)["id"] == 1
+    assert [(row["id"], row["enabled"]) for row in store.list_topics()] == [(1, 1), (2, 0)]
+
+
 def test_add_topic_locks_legacy_adoption_against_concurrent_insert(tmp_path, monkeypatch):
     db_path = _seed_v6_duplicate_topics(tmp_path, monkeypatch)
     assert store.remove_topic("AI capex")
@@ -1940,7 +1987,12 @@ def test_store_query_since_accepts_non_negative_day_durations(
     seen = []
     monkeypatch.setattr(store, "datetime", FixedDateTime)
     monkeypatch.setattr(store, "init_db", lambda: None)
-    monkeypatch.setattr(store, "get_topic", lambda name: {"id": 1, "name": name})
+
+    def get_history_topic(name, *, prefer_exact):
+        assert prefer_exact
+        return {"id": 1, "name": name}
+
+    monkeypatch.setattr(store, "get_topic", get_history_topic)
     monkeypatch.setattr(
         store, "get_new_findings", lambda topic_id, since: seen.append(since) or []
     )

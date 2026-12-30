@@ -447,17 +447,25 @@ def _normalize_topic_name(name: str) -> str:
     return normalized if any(char.isalnum() or char == "_" for char in normalized) else ""
 
 
-def _find_topic_id(conn: sqlite3.Connection, name: str) -> Optional[int]:
-    """Resolve a topic by normalized name, falling back to the exact string of
-    a legacy row left with normalized_name NULL."""
+def _find_topic_id(
+    conn: sqlite3.Connection, name: str, *, prefer_exact: bool = False,
+) -> Optional[int]:
     normalized = _normalize_topic_name(name)
-    row = conn.execute(
-        "SELECT id FROM topics WHERE normalized_name = ?", (normalized,)
-    ).fetchone()
-    if row is None:
+    if prefer_exact:
+        # A listing can still name a disabled legacy row exactly.
         row = conn.execute(
-            "SELECT id FROM topics WHERE normalized_name IS NULL AND name = ?", (name,)
+            """SELECT id FROM topics WHERE name = ? OR normalized_name = ?
+               ORDER BY (name = ?) DESC LIMIT 1""",
+            (name, normalized, name),
         ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT id FROM topics WHERE normalized_name = ?", (normalized,)
+        ).fetchone()
+        if row is None:
+            row = conn.execute(
+                "SELECT id FROM topics WHERE normalized_name IS NULL AND name = ?", (name,)
+            ).fetchone()
     return row["id"] if row else None
 
 
@@ -550,15 +558,9 @@ def remove_topic(name: str) -> bool:
     conn = _connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
-        # List output can still name a disabled legacy row exactly.
-        row = conn.execute(
-            """SELECT id FROM topics WHERE name = ? OR normalized_name = ?
-               ORDER BY (name = ?) DESC LIMIT 1""",
-            (name, _normalize_topic_name(name), name),
-        ).fetchone()
-        if row is None:
+        topic_id = _find_topic_id(conn, name, prefer_exact=True)
+        if topic_id is None:
             return False
-        topic_id = row["id"]
         findings = conn.execute(
             f"""WITH memberships AS ({_FINDING_TOPICS_SQL})
                 SELECT f.id, f.topic_id, f.run_id, r.topic_id AS run_topic_id,
@@ -624,12 +626,12 @@ def list_topics() -> List[Dict[str, Any]]:
         conn.close()
 
 
-def get_topic(name: str) -> Optional[Dict[str, Any]]:
-    """Get a topic by name."""
+def get_topic(name: str, *, prefer_exact: bool = False) -> Optional[Dict[str, Any]]:
+    """Resolve the normalized owner, or prefer the listed name for history."""
     init_db()
     conn = _connect()
     try:
-        topic_id = _find_topic_id(conn, name)
+        topic_id = _find_topic_id(conn, name, prefer_exact=prefer_exact)
         if topic_id is None:
             return None
         row = conn.execute(
@@ -1733,7 +1735,7 @@ def _since_cutoff(value: str) -> str:
 
 def _cli_query(args):
     """Handle CLI query command."""
-    topic = get_topic(args.topic)
+    topic = get_topic(args.topic, prefer_exact=True)
     if not topic:
         print(json.dumps({"error": f"Topic not found: {args.topic}"}))
         return
