@@ -1088,7 +1088,7 @@ def _fetch_discovery_source(
         return _mock_discovery_items(source, plan.domain, to_date), None
     if source == "reddit":
         result = reddit_listing.fetch_discovery_listings(
-            plan.subreddits, depth=depth, query=plan.domain,
+            plan.subreddits, depth=depth, query=plan.domain, config=config,
         )
         items = result.get("items") or []
         if keyword_gate:
