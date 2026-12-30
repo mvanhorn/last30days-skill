@@ -8,7 +8,10 @@ if [ $# -eq 0 ]; then
   exit 1
 fi
 TOPIC="$*"
-SLUG=$(echo "$TOPIC" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]/-/g' | sed 's/--*/-/g' | sed 's/^-//' | sed 's/-$//')
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# Ask the engine for the filename slug so both always agree on the saved path.
+SLUG=$(cd "$SCRIPT_DIR" && PYTHONIOENCODING=utf-8 "${LAST30DAYS_PYTHON:-python3}" -c \
+  'import sys; from lib import library; sys.stdout.write(library.topic_filename_slug(sys.argv[1]))' "$TOPIC")
 LAST30DAYS_MEMORY_DIR="${LAST30DAYS_MEMORY_DIR:-$HOME/Documents/Last30Days}"
 DIR="$LAST30DAYS_MEMORY_DIR"
 DATE=$(date +%Y-%m-%d)
