@@ -9,8 +9,15 @@ from . import cjk
 
 _TIME = r"(?:[0-9]{2,}:)?[0-9]{2}:[0-9]{2}\.[0-9]{3}"
 _TIMING = re.compile(rf"^[ \t]*{_TIME}[ \t]+-->[ \t]+{_TIME}(?:[ \t].*)?$", re.MULTILINE)
+_NON_SPEECH_BLOCK = re.compile(r"^[ \t]*(?:NOTE(?:[ \t].*)?|STYLE[ \t]*|REGION[ \t]*)$", re.MULTILINE)
+# Space-only lines can be cue text. Treat them as separators before a
+# recognized block header or cue timing with an optional cue identifier.
+_CUE_SEPARATOR = re.compile(
+    rf"\n{{2,}}|\n[ \t]+\n(?={_NON_SPEECH_BLOCK.pattern}|(?:[^\n]+\n)?{_TIMING.pattern})",
+    re.MULTILINE,
+)
+_UNTIMED_BLOCK_SEPARATOR = re.compile(r"\n[ \t]*\n")
 _HEADER = re.compile(r"^WEBVTT(?:[ \t].*)?$", re.MULTILINE)
-_NON_SPEECH_BLOCK = re.compile(r"^(?:NOTE(?:[ \t]|$)|STYLE$|REGION$)")
 _CUE_TAG = re.compile(rf"<(?:/?[a-zA-Z][\w.-]*(?:[ \t][^<>]*)?|{_TIME})>")
 
 
@@ -40,8 +47,8 @@ def transcript_text(value: object, *, dedupe_lines: bool = False) -> str:
 
     words = []
     previous, previous_end = [], 0.0
-    # Only an empty line ends a cue: YouTube puts a lone space inside its cues.
-    for block in re.split(r"\n{2,}", text):
+    separator = _CUE_SEPARATOR if timed else _UNTIMED_BLOCK_SEPARATOR
+    for block in separator.split(text):
         lines = block.strip().splitlines()
         if not lines or _NON_SPEECH_BLOCK.match(lines[0].strip()):
             continue

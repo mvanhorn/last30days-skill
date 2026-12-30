@@ -66,6 +66,7 @@ def test_youtube_tries_free_direct_captions_for_a_notes_only_download(monkeypatc
     ({"transcript": NOTES + CUES}, "I weigh the beans & water. 12:30 is when we open.", True),
     ({"transcript": NOTES}, WRITTEN, False),
     ({"transcript": "12:30 is when we open."}, "12:30 is when we open.", True),
+    ({"transcript": "WEBVTT\n \t\n12:30 is when we open."}, "12:30 is when we open.", True),
     ({"transcript": (NOTES + CUES).splitlines()}, "I weigh the beans & water. 12:30 is when we open.", True),
     ({"transcript": [None, {"text": "The burrs are quieter.", "start": 2}, {"text": 17}]},
      "The burrs are quieter.", True),
@@ -165,3 +166,32 @@ def test_youtube_keeps_the_words_under_a_blank_caption_line():
         ("00:05.000", "00:07.000", " \nthe<00:00:05.500><c> beans</c>"),
     )
     assert youtube_yt._clean_vtt(vtt) == "we weigh the beans"
+
+
+@pytest.mark.parametrize("next_cue_id", ["", "second cue\n"])
+@pytest.mark.parametrize("separator", [" \t\n", " \t\n \n"])
+def test_youtube_recognizes_whitespace_separators_before_the_next_cue(next_cue_id, separator):
+    vtt = (
+        "WEBVTT\n\n"
+        "first cue\n00:01.000 --> 00:03.000\nwe weigh\n \nthe beans\n"
+        f"{separator}{next_cue_id}"
+        "00:03.000 --> 00:04.000\nthe beans\nand water"
+    )
+
+    assert youtube_yt._clean_vtt(vtt) == "we weigh the beans and water"
+
+
+@pytest.mark.parametrize("block", [
+    "NOTE editor\nSpelling checked.",
+    "STYLE\n::cue { color: lime; }",
+    "REGION\nid:bottom\nwidth:80%",
+])
+def test_youtube_ignores_non_speech_blocks_after_whitespace_separators(block):
+    vtt = (
+        "WEBVTT\nKind: captions\nLanguage: en\n \n"
+        "first cue\n00:01.000 --> 00:03.000\nwe weigh\n \nthe beans\n \n"
+        f"{block}\n \t\n"
+        "second cue\n00:03.000 --> 00:04.000\nthe beans\nand water"
+    )
+
+    assert youtube_yt._clean_vtt(vtt) == "we weigh the beans and water"
