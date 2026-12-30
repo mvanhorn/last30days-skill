@@ -316,7 +316,7 @@ Reddit (із коментарями), Hacker News, Polymarket і GitHub прац
 | Xiaohongshu (RED) | Запустіть залогінений браузерний плагін x-mcp або сервіс `xiaohongshu-mcp` і увімкніть через `--search xhs` для запуску або `INCLUDE_SOURCES=xiaohongshu` у `.env`; last30days автоматично перевіряє `http://localhost:18060`, потім `http://host.docker.internal:18060`, або задайте власний URL через `XIAOHONGSHU_API_BASE` | API-ключ last30days не потрібен; залежить від вашого локального сервісу браузерної сесії |
 | DripStack (преміальні фінансові розсилки) | Явне підключення: `--search dripstack` на запуск або `INCLUDE_SOURCES=dripstack` у `.env` | Без ключа; безплатний публічний API пошуку |
 | Perplexity Agent API / Search API / Deep Research | Ключ Perplexity або ключ OpenRouter як резерв Sonar | Оплата за використання; прямий ключ відкриває Agent API та фоновий Deep Research |
-| Вебпошук | Ключ Brave Search | 2 000 безплатних запитів/місяць |
+| [Вебпошук](../CONFIGURATION.md#web-search-backend-priority) | За бажанням: ключ API Brave, Exa, Serper або Parallel. Щоб увімкнути Parallel MCP, використайте `--web-backend=parallel-mcp` | Є безплатні варіанти без ключа; тарифи API різняться |
 
 ### macOS Keychain (необов'язково)
 

@@ -316,7 +316,7 @@ Platform-platform ini tidak saling terhubung. X tidak tahu apa pendapat Reddit. 
 | Xiaohongshu (RED) | Jalankan plugin browser x-mcp yang sudah login atau layanan `xiaohongshu-mcp` dan opt-in dengan `--search xhs` per run atau `INCLUDE_SOURCES=xiaohongshu` di `.env`; last30days otomatis memeriksa `http://localhost:18060` lalu `http://host.docker.internal:18060`, atau gunakan `XIAOHONGSHU_API_BASE` untuk URL kustom | Tanpa API key last30days; bergantung pada layanan sesi browser lokal Anda |
 | DripStack (newsletter keuangan premium) | Opt-in: `--search dripstack` per run, atau `INCLUDE_SOURCES=dripstack` di `.env` | Tanpa key; API pencarian publik gratis |
 | Perplexity Agent API / Search API / Deep Research | Key Perplexity, atau key OpenRouter sebagai fallback Sonar | Bayar sesuai pemakaian; key langsung mengaktifkan Agent API dan Deep Research di latar belakang |
-| Pencarian web | Key Brave Search | 2.000 query gratis/bulan |
+| [Pencarian web](../CONFIGURATION.md#web-search-backend-priority) | Opsional: kunci API Brave, Exa, Serper, atau Parallel. Untuk mengaktifkan Parallel MCP, gunakan `--web-backend=parallel-mcp` | Ada opsi gratis tanpa kunci; tarif API bervariasi |
 
 ### macOS Keychain (opsional)
 

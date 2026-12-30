@@ -32,7 +32,7 @@ from urllib.request import (
     getproxies,
 )
 
-from . import brightdata, health, private_files, providers, rust_accel
+from . import brightdata, health, private_files, providers, proxy, rust_accel
 from .private_files import replace_private_text, write_private_text
 
 logger = logging.getLogger(__name__)
@@ -998,6 +998,7 @@ _OPENCLAW_KEY_NAMES = [
     "BRAVE_API_KEY",
     "EXA_API_KEY",
     "SERPER_API_KEY",
+    "PARALLEL_API_KEY",
     "OPENAI_API_KEY",
     "AUTH_TOKEN",
 ]
@@ -1020,7 +1021,7 @@ def run_openclaw_setup(config: Dict[str, Any]) -> Dict[str, Any]:
     keys: Dict[str, bool] = {}
     for key_name in _OPENCLAW_KEY_NAMES:
         short = key_name.lower().replace("_api_key", "").replace("_key", "").replace("_token", "")
-        keys[short] = bool(config.get(key_name))
+        keys[short] = bool(proxy.real_key(config.get(key_name)))
 
     if config.get("XAI_API_KEY"):
         x_method: Optional[str] = "xai"
@@ -1038,6 +1039,7 @@ def run_openclaw_setup(config: Dict[str, Any]) -> Dict[str, Any]:
         "rust_core": bool(rust_core.get("installed")),
         "rust_core_action": rust_core.get("action", ""),
         "keys": keys,
+        "via_api_key": proxy.via_api_key(config),
         "x_method": x_method,
     }
     if digg_path:

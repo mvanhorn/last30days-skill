@@ -10,7 +10,7 @@ from unittest.mock import patch, MagicMock
 import pytest
 
 import last30days as cli
-from lib import setup_wizard
+from lib import proxy, setup_wizard
 
 
 class TestRunOpenclawSetup:
@@ -36,6 +36,7 @@ class TestRunOpenclawSetup:
         assert result["yt_dlp"] is True
         assert result["node"] is True
         assert result["python3"] is True
+        assert result["keys"]["parallel"] is False
         assert all(v is False for v in result["keys"].values())
         assert result["x_method"] is None
         assert result["digg_cli"] is False
@@ -74,6 +75,24 @@ class TestRunOpenclawSetup:
         assert result["keys"]["xai"] is True
         assert result["keys"]["brave"] is True
         assert result["keys"]["scrapecreators"] is False
+
+    @_patch_digg_noop
+    @patch("shutil.which", return_value=None)
+    def test_web_keys_distinguish_user_keys_from_proxy_access(self, _mock_which, _mock_digg):
+        config = {
+            "BRAVE_API_KEY": "",
+            "SERPER_API_KEY": proxy.SENTINEL,
+            "PARALLEL_API_KEY": "dummy-parallel-key",
+        }
+
+        result = setup_wizard.run_openclaw_setup(config)
+
+        assert result["keys"]["brave"] is False
+        assert result["keys"]["exa"] is False
+        assert result["keys"]["serper"] is False
+        assert result["keys"]["parallel"] is True
+        assert result["via_api_key"] == ["SERPER_API_KEY"]
+        assert "dummy-parallel-key" not in json.dumps(result)
 
     def test_openclaw_metadata_keeps_scrapecreators_optional(self):
         """OpenClaw metadata should not hard-require the ScrapeCreators key."""

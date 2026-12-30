@@ -246,15 +246,16 @@ The magic of /last30days is Reddit comments + X posts together - and both are fr
 
 **Bonus: TikTok, Instagram, YouTube comments (ScrapeCreators):**
 - `SCRAPECREATORS_API_KEY=xxx` - 10,000 free calls at scrapecreators.com.
-- After adding your key, set `INCLUDE_SOURCES=tiktok,instagram` to turn on the popular ones. (Threads, Pinterest, LinkedIn, and Meta Ads are also available via `INCLUDE_SOURCES=threads,pinterest,linkedin,meta_ads` for power users.)
+- Set `INCLUDE_SOURCES=tiktok,instagram`. Other options: `threads,pinterest,linkedin,meta_ads`.
 
-**Other optional sources (add anytime):**
-- `PERPLEXITY_API_KEY=xxx` - preferred Agent/Search API path with citations; set `INCLUDE_SOURCES=perplexity`. Existing `OPENROUTER_API_KEY` installs keep the synchronous Sonar fallback.
-- `XIAOHONGSHU_API_BASE=http://localhost:18060` - Xiaohongshu/RED via a logged-in x-mcp browser plugin or `xiaohongshu-mcp` service; optional unless the local service runs on a custom URL. Opt in per run with `--search xhs`, or persistently via `INCLUDE_SOURCES=xiaohongshu`.
-- Keyless, opt-in only. For DripStack (premium newsletters, free API) use `--search dripstack` or `INCLUDE_SOURCES=dripstack`. For Trendshift (daily GitHub ranking) use `--search trendshift` or `INCLUDE_SOURCES=trendshift`.
-- Telegram (public channels) is opt-in via `--telegram-sources=handle1,handle2` (auto-activates for that run) or persistently via `TELEGRAM_SOURCES=handles` + `INCLUDE_SOURCES=telegram`. Requires `SCRAPECREATORS_API_KEY`. Named public channels only; no keyword discovery.
+**Other optional sources:**
+- `PERPLEXITY_API_KEY=xxx` + `INCLUDE_SOURCES=perplexity` for Agent/Search with citations. `OPENROUTER_API_KEY` keeps the synchronous Sonar fallback.
+- Xiaohongshu/RED: `--search xhs` or `INCLUDE_SOURCES=xiaohongshu`. Use a logged-in x-mcp browser plugin or `xiaohongshu-mcp`. Set `XIAOHONGSHU_API_BASE` if the service is not at `http://localhost:18060`.
+- Keyless opt-ins: DripStack (premium newsletters, free API) via `--search dripstack` or `INCLUDE_SOURCES=dripstack`; Trendshift (daily GitHub ranking) via `--search trendshift` or `INCLUDE_SOURCES=trendshift`.
+- Telegram: `SCRAPECREATORS_API_KEY` + `--telegram-sources=handle1,handle2` for one run or `TELEGRAM_SOURCES=handles` + `INCLUDE_SOURCES=telegram` persistently. Named public channels only; no keyword discovery.
 - `BSKY_HANDLE=you.bsky.social` + `BSKY_APP_PASSWORD=xxx` - Bluesky (free app password).
-- `BRAVE_API_KEY=xxx` or `EXA_API_KEY=xxx` - web search backends.
+- Web search: optional `BRAVE_API_KEY`, `EXA_API_KEY`, `SERPER_API_KEY` or `PARALLEL_API_KEY` (in priority order).
+- Only on request, `--web-backend=parallel-mcp` sends objectives and queries to Parallel. Free without a key; uses `PARALLEL_API_KEY` if set.
 - `TREG_API_KEY` - LinkedIn and amazon.com, paid per call: see the **treg offer** above.
 
 **CRITICAL: NEVER overwrite an existing `.env`.** Before writing ANY key:

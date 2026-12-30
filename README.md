@@ -320,7 +320,7 @@ These platforms don't have relationships with each other. X doesn't know what Re
 | Xiaohongshu (RED) | Run a logged-in x-mcp browser plugin or `xiaohongshu-mcp` service and opt in with `--search xhs` per run or `INCLUDE_SOURCES=xiaohongshu` in `.env`; last30days auto-probes `http://localhost:18060` then `http://host.docker.internal:18060`, or use `XIAOHONGSHU_API_BASE` for a custom URL | No last30days API key; depends on your local browser-session service |
 | DripStack (premium financial newsletters) | Opt-in: `--search dripstack` per run, or `INCLUDE_SOURCES=dripstack` in `.env` | No key; free public search API |
 | Perplexity Agent API / Search API / Deep Research | Perplexity key, or OpenRouter key as Sonar fallback | Pay as you go; a direct key enables Agent API and background Deep Research |
-| Web search | Brave Search key | 2,000 free queries/month |
+| [Web search](CONFIGURATION.md#web-search-backend-priority) | Optional: a Brave, Exa, Serper, or Parallel API key. To opt in to Parallel MCP, use `--web-backend=parallel-mcp` | Free keyless options; API pricing varies |
 
 ### macOS Keychain (optional)
 
