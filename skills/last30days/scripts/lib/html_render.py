@@ -6,7 +6,7 @@ import html
 import re
 import secrets
 from collections import OrderedDict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from urllib.parse import urlsplit
 
@@ -1056,7 +1056,7 @@ def _safe_library_href(url: str) -> str | None:
     return escaped
 
 
-def _render_inline_links(escaped: str, code_prefix: str) -> str:
+def _render_inline_links(escaped: str, code_prefix: str, restore_literals: Callable[[str], str]) -> str:
     if "](" not in escaped:
         return escaped
 
@@ -1081,7 +1081,7 @@ def _render_inline_links(escaped: str, code_prefix: str) -> str:
         if end is None or end == start:
             continue
         search_from = end + 1
-        url = escaped[start:end]
+        url = restore_literals(escaped[start:end])
         if code_prefix in url or not _is_safe_link_url(url):
             continue
         parts.append(escaped[copied_until:match.start()])
@@ -1091,27 +1091,34 @@ def _render_inline_links(escaped: str, code_prefix: str) -> str:
     return "".join(parts)
 
 
+# A code span, a backslash-escaped ASCII punctuation character, or an entity
+# written by render._escape_markdown_plain_text.
+_INLINE_LITERAL = re.compile(r"`([^`]+)`|\\([!-/:-@\[-`{-~])|&(?:amp|lt|gt);")
+
+
 def _inline_markdown(text: str) -> str:
-    escaped = html.escape(text, quote=True)
     nonce = secrets.token_hex(12)
     code_prefix = f"__CODE_{nonce}_"
-    code_tokens: dict[str, str] = {}
+    literal_prefix = f"__LITERAL_{nonce}_"
+    tokens: dict[str, str] = {}
 
-    def code_replace(match: re.Match[str]) -> str:
-        token = f"{code_prefix}{len(code_tokens)}__"
-        code_tokens[token] = f"<code>{match.group(1)}</code>"
+    def hold(match: re.Match[str]) -> str:
+        code, char = match.groups()
+        if code is not None:
+            token = f"{code_prefix}{len(tokens)}__"
+            tokens[token] = f"<code>{html.escape(code)}</code>"
+        else:
+            token = f"{literal_prefix}{len(tokens)}__"
+            tokens[token] = html.escape(char or html.unescape(match[0]))
         return token
 
-    escaped = re.sub(r"`([^`]+)`", code_replace, escaped)
+    def restore(prefix: str, value: str) -> str:
+        return re.sub(rf"{prefix}\d+__", lambda match: tokens.get(match[0], match[0]), value)
+
+    escaped = html.escape(_INLINE_LITERAL.sub(hold, text))
     escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
-    escaped = _render_inline_links(escaped, code_prefix)
-    if code_tokens:
-        token_re = re.compile(rf"{re.escape(code_prefix)}\d+__")
-        escaped = token_re.sub(
-            lambda match: code_tokens.get(match.group(0), match.group(0)),
-            escaped,
-        )
-    return escaped
+    escaped = _render_inline_links(escaped, code_prefix, lambda url: restore(literal_prefix, url))
+    return restore(code_prefix, restore(literal_prefix, escaped))
 
 
 def _is_table_row(line: str) -> bool:
@@ -1124,7 +1131,10 @@ def _is_table_separator(line: str) -> bool:
 
 
 def _split_table_cells(line: str) -> list[str]:
-    """Split a Markdown table row on unescaped ``|`` and unescape ``\\|`` and ``\\\\``."""
+    """Split a Markdown table row on unescaped ``|`` and unescape ``\\|``.
+
+    Other escapes, including ``\\\\``, are left for ``_inline_markdown``.
+    """
     stripped = line.strip()
     if not stripped:
         return []
@@ -1138,7 +1148,7 @@ def _split_table_cells(line: str) -> list[str]:
     while i < n:
         ch = stripped[i]
         if ch == "\\" and i + 1 < n and stripped[i + 1] in ("|", "\\"):
-            buf.append(stripped[i + 1])
+            buf.append("|" if stripped[i + 1] == "|" else "\\\\")
             i += 2
             ended_with_delimiter = False
         elif ch == "|":
