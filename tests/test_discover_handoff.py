@@ -164,14 +164,14 @@ def test_bundle_round_trip_is_lossless(tmp_path):
         assert row.heuristic_name == entry.heuristic_name
         assert row.heuristic_junk == entry.heuristic_junk
         assert row.sources == sorted({i.source for i in entry.nomination.items})
-    assert read.path == tmp_path / handoff.NOMINATIONS_BUNDLE_FILENAME
+    assert read.path == tmp_path / f"discover-nominations-{written.bundle_id}.json"
 
 
 def test_save_dir_takes_precedence_over_config_dir(tmp_path):
     save_dir = tmp_path / "saves"
     config_dir = tmp_path / "config"
     written = _write(config_dir, save_dir=save_dir)
-    assert written.path == save_dir / handoff.NOMINATIONS_BUNDLE_FILENAME
+    assert written.path == save_dir / f"discover-nominations-{written.bundle_id}.json"
     read = handoff.read_nominations_bundle(save_dir=save_dir, config_dir=config_dir)
     assert read.bundle_id == written.bundle_id
 
@@ -216,8 +216,7 @@ def test_bundle_round_trips_sweep_source_status_and_mock_flag(tmp_path):
 def test_bundle_reader_defaults_source_status_and_mock_for_older_files(tmp_path):
     """Older bundles carry neither key: restore an empty status map and a
     real (mock=False) provenance."""
-    _write(tmp_path)
-    path = tmp_path / handoff.NOMINATIONS_BUNDLE_FILENAME
+    path = _write(tmp_path).path
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload.pop("source_status", None)
     payload.pop("mock", None)
@@ -230,7 +229,7 @@ def test_bundle_reader_defaults_source_status_and_mock_for_older_files(tmp_path)
 @pytest.mark.parametrize("warnings", [None, "warning", {"warning": "text"}, ["valid", 3]])
 def test_bundle_ignores_malformed_advisory_warnings(tmp_path, capsys, warnings):
     written = _write(tmp_path)
-    path = tmp_path / handoff.NOMINATIONS_BUNDLE_FILENAME
+    path = written.path
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["warnings"] = warnings
     path.write_text(json.dumps(payload), encoding="utf-8")
@@ -352,8 +351,7 @@ def test_bundle_reader_warns_and_keeps_valid_rows(tmp_path, capsys):
     """Lenient per row: a non-object row and a row whose nested nomination
     fails to construct are each warned (always visible) and skipped, while
     every valid row still parses."""
-    _write(tmp_path)
-    path = tmp_path / handoff.NOMINATIONS_BUNDLE_FILENAME
+    path = _write(tmp_path).path
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["nominations"] = [
         "not an object",
@@ -438,8 +436,7 @@ def test_error_top_level_non_dict(tmp_path):
 def test_error_bundle_nominations_must_be_a_list(tmp_path):
     """A dict (or anything non-list) under "nominations" is corrupt state:
     fail closed with the re-sweep remedy, never an empty pool."""
-    _write(tmp_path)
-    path = tmp_path / handoff.NOMINATIONS_BUNDLE_FILENAME
+    path = _write(tmp_path).path
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["nominations"] = {"n1": {"id": "n1"}}
     path.write_text(json.dumps(payload), encoding="utf-8")
@@ -455,8 +452,7 @@ def test_error_bundle_all_rows_malformed_fails_closed(tmp_path):
     short-circuits with no bundle file), so a non-empty nominations array
     that parses to ZERO valid rows is corrupt state: HandoffContractError
     with the re-sweep remedy, not a silent empty pool."""
-    _write(tmp_path)
-    path = tmp_path / handoff.NOMINATIONS_BUNDLE_FILENAME
+    path = _write(tmp_path).path
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["nominations"] = [
         "not an object",
@@ -469,8 +465,7 @@ def test_error_bundle_all_rows_malformed_fails_closed(tmp_path):
 
 
 def test_error_bundle_empty_nominations_list_fails_closed(tmp_path):
-    _write(tmp_path)
-    path = tmp_path / handoff.NOMINATIONS_BUNDLE_FILENAME
+    path = _write(tmp_path).path
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["nominations"] = []
     path.write_text(json.dumps(payload), encoding="utf-8")
@@ -493,15 +488,14 @@ def test_write_bundle_unwritable_dir_is_contract_error_not_traceback(tmp_path):
         with pytest.raises(handoff.HandoffContractError) as excinfo:
             _write(state_dir)
         message = excinfo.value.message
-        assert str(state_dir / handoff.NOMINATIONS_BUNDLE_FILENAME) in message
+        assert str(state_dir / "discover-nominations-") in message
         assert "Permission denied" in message
     finally:
         state_dir.chmod(0o700)
 
 
 def test_error_wrong_schema_version(tmp_path):
-    _write(tmp_path)
-    path = tmp_path / handoff.NOMINATIONS_BUNDLE_FILENAME
+    path = _write(tmp_path).path
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["schema_version"] = "99.0"
     path.write_text(json.dumps(payload), encoding="utf-8")
@@ -511,8 +505,7 @@ def test_error_wrong_schema_version(tmp_path):
 
 
 def test_error_stale_ttl(tmp_path):
-    _write(tmp_path)
-    path = tmp_path / handoff.NOMINATIONS_BUNDLE_FILENAME
+    path = _write(tmp_path).path
     payload = json.loads(path.read_text(encoding="utf-8"))
     stale = datetime.now(timezone.utc) - timedelta(
         seconds=handoff.DISCOVERY_HANDOFF_TTL_SECONDS + 60
@@ -529,7 +522,7 @@ def test_ttl_is_not_the_report_cache_env_knob(tmp_path, monkeypatch):
     freshness must not shrink the judgment-authoring window."""
     monkeypatch.setenv("LAST30DAYS_REPORT_CACHE_TTL_SECONDS", "1")
     written = _write(tmp_path)
-    path = tmp_path / handoff.NOMINATIONS_BUNDLE_FILENAME
+    path = written.path
     payload = json.loads(path.read_text(encoding="utf-8"))
     two_minutes_old = datetime.now(timezone.utc) - timedelta(seconds=120)
     payload["generated_at"] = two_minutes_old.isoformat()
@@ -1057,3 +1050,91 @@ def test_angles_bundle_id_mismatch_against_pending_report(tmp_path):
     assert "re-run this same leg" in message
     assert "--discover --judgments" not in message
     assert "--discover --nominate-only" not in message
+
+@pytest.mark.parametrize("invalid_id", ["../escape", "/tmp/escape", "..\\escape", "abcd", "", None, 123])
+def test_keyed_handoff_path_rejects_untrusted_identifier(tmp_path, invalid_id):
+    with pytest.raises(handoff.HandoffContractError, match="Invalid bundle_id"):
+        handoff.validate_bundle_id(invalid_id)
+    if invalid_id is not None:
+        with pytest.raises(handoff.HandoffContractError, match="Invalid bundle_id"):
+            handoff.nominations_bundle_path(tmp_path, invalid_id)
+        with pytest.raises(handoff.HandoffContractError, match="Invalid bundle_id"):
+            handoff.pending_report_path(tmp_path, invalid_id)
+    assert not list(tmp_path.iterdir())
+
+
+def test_keyed_lookup_does_not_fall_back_to_another_run(tmp_path):
+    legacy = _write(tmp_path)
+    legacy.path.rename(handoff.nominations_bundle_path(tmp_path))
+    current = _write(tmp_path)
+    assert handoff.read_nominations_bundle(config_dir=tmp_path, bundle_id=legacy.bundle_id).bundle_id == legacy.bundle_id
+    assert handoff.read_nominations_bundle(config_dir=tmp_path, bundle_id=current.bundle_id).bundle_id == current.bundle_id
+    with pytest.raises(handoff.HandoffContractError, match="requested"):
+        handoff.read_nominations_bundle(config_dir=tmp_path, bundle_id="deadbeefdeadbeef")
+    with pytest.raises(handoff.HandoffContractError, match="Multiple discovery runs"):
+        handoff.read_nominations_bundle(config_dir=tmp_path)
+    with pytest.raises(handoff.HandoffContractError, match="No discovery nominations bundle"):
+        handoff.read_nominations_bundle(
+            save_dir=tmp_path / "other", config_dir=tmp_path, bundle_id=current.bundle_id,
+        )
+
+    tampered = json.loads(current.path.read_text(encoding="utf-8"))
+    tampered["bundle_id"] = legacy.bundle_id
+    current.path.write_text(json.dumps(tampered), encoding="utf-8")
+    with pytest.raises(handoff.HandoffContractError, match="requested"):
+        handoff.read_nominations_bundle(config_dir=tmp_path, bundle_id=current.bundle_id)
+
+
+def test_atomic_pending_replacement_failure_preserves_previous_report(tmp_path, monkeypatch):
+    original = _pending_payload()
+    path = handoff.write_pending_report(tmp_path, original)
+    data = path.read_bytes()
+
+    def fail_replace(*_args):
+        raise OSError("simulated interruption at replace")
+
+    monkeypatch.setattr(handoff.private_files, "replace_staged_file", fail_replace)
+    with pytest.raises(handoff.HandoffContractError, match="simulated interruption"):
+        handoff.write_pending_report(tmp_path, dict(original, run_ref="new"))
+    assert path.read_bytes() == data
+    assert not list(tmp_path.glob(f".{path.name}.*"))
+
+
+def test_later_write_prunes_expired_keyed_files_only(tmp_path):
+    old = datetime.now(timezone.utc) - timedelta(seconds=handoff.DISCOVERY_HANDOFF_TTL_SECONDS + 60)
+    expired_bundle = _write(tmp_path)
+    payload = json.loads(expired_bundle.path.read_text(encoding="utf-8"))
+    payload["generated_at"] = old.isoformat()
+    expired_bundle.path.write_text(json.dumps(payload), encoding="utf-8")
+    expired_pending = handoff.write_pending_report(
+        tmp_path, _pending_payload(bundle_id=expired_bundle.bundle_id, generated_at=old.isoformat())
+    )
+    still_fresh = handoff.write_pending_report(
+        tmp_path, _pending_payload(bundle_id="abcd1234abcd1234")
+    )
+    for path in (expired_bundle.path, expired_pending, still_fresh):
+        os.utime(path, (old.timestamp(), old.timestamp()))
+
+    # Legacy singleton and unrelated similarly named files are not GC targets.
+    _write_pending(tmp_path, generated_at=old.isoformat())
+    unrelated = tmp_path / "discover-pending-not-a-bundle.json"
+    unrelated.write_text("leave alone", encoding="utf-8")
+    fresh_bundle = _write(tmp_path)
+    assert fresh_bundle.path.exists()
+    assert not expired_bundle.path.exists()
+    assert not expired_pending.exists()
+    assert still_fresh.exists()
+    assert handoff.pending_report_path(tmp_path).exists()
+    assert unrelated.read_text(encoding="utf-8") == "leave alone"
+
+
+
+def test_implicit_pending_selection_ignores_expired_runs(tmp_path):
+    expired = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    stale = _pending_payload(bundle_id="abcd1234abcd1234", generated_at=expired)
+    handoff.write_pending_report(tmp_path, stale)
+    fresh = _pending_payload()
+    handoff.write_pending_report(tmp_path, fresh)
+    assert handoff.read_pending_report(config_dir=tmp_path).bundle_id == fresh["bundle_id"]
+    with pytest.raises(handoff.HandoffContractError, match="stale"):
+        handoff.read_pending_report(config_dir=tmp_path, bundle_id=stale["bundle_id"])
