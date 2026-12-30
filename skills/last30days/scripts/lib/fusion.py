@@ -106,7 +106,7 @@ def _canonical_youtube_url(url: str) -> str | None:
 
 _X_PERMALINK = re.compile(
     r"https?://(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com/"
-    r"(?:i/web|[a-z0-9_]{1,15})/status(?:es)?/([0-9]+)(?:/(?:photo|video)/[0-9]+)?/?(?:[?#].*)?",
+    r"(?:(?:i/web|[a-z0-9_]+)/)?status(?:es)?/([0-9]+)(?:/(?:photo|video)/[0-9]+)?/?(?:[?#].*)?",
     re.IGNORECASE | re.ASCII,
 )
 

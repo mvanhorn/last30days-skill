@@ -44,6 +44,8 @@ class FusionV3Tests(unittest.TestCase):
         merged = candidates[0]
         self.assertEqual(merged.url, post.url)
         self.assertEqual({it.url for it in merged.source_items}, {post.url, story.url})
+        hn = next(it for it in merged.source_items if it.source == "hackernews")
+        self.assertEqual(hn.metadata["hn_url"], story.metadata["hn_url"])
         self.assertEqual(merged.native_ranks, {"primary:x": 1, "primary:hackernews": 1})
         self.assertAlmostEqual(merged.rrf_score, 1 / (fusion.RRF_K + 1))
 
