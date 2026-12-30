@@ -11,6 +11,7 @@ import re
 from collections import Counter
 from collections.abc import Collection
 from datetime import date
+from typing import Any
 from urllib.parse import urlparse
 
 from . import (
