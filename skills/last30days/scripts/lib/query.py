@@ -109,12 +109,18 @@ def extract_core_subject(
 
 # Chinese has no word boundaries, so these are substring patterns. 比较 and 概率
 # stay out on purpose: they appear in news topics ("比较好的手机"). 安装 is
-# excluded when it starts 安装包 ("installer package"), a product/news noun, and
-# 配置 when price or parameters follow (配置和价格): there it means a device's specs.
+# excluded when it starts 安装包 ("installer package"), a product/news noun.
 _ZH_COMPARISON = re.compile(r"对比|区别")
-_ZH_HOW_TO = re.compile(r"安装(?!包)|配置(?![和与及]?(?:价格|参数))|部署|搭建|设置|教程|指南|如何(?!看待)|怎么(?:使用|做)")
+_ZH_HOW_TO = re.compile(r"安装(?!包)|部署|搭建|设置|教程|指南|如何(?!看待)|怎么(?:使用|做|配置)")
+# Record only the occurrences of 配置 listed alongside price or parameters.
+_ZH_SPEC_TERM = r"(?:价格|價格|参数|參數|(?<![a-z0-9_])pricing(?![a-z0-9_]))"
+_ZH_SPEC_JOIN = r"\s*[和与與及、，,]\s*"
+_ZH_SPEC_LISTS = (
+    re.compile(rf"(?P<config>配置)(?:(?:{_ZH_SPEC_JOIN}|\s+){_ZH_SPEC_TERM}|{_ZH_SPEC_TERM}(?!\w))"),
+    re.compile(rf"{_ZH_SPEC_TERM}{_ZH_SPEC_JOIN}(?P<config>配置)(?!\w)"),
+)
 _ZH_OPINION = re.compile(r"评测|点评|值得|如何看待|怎么看")
-_ZH_PRODUCT = re.compile(r"价格|哪款")
+_ZH_PRODUCT = re.compile(r"价格|價格|哪款")
 _ZH_PREDICTION = re.compile(r"预测|赔率")
 
 
@@ -145,13 +151,18 @@ def infer_query_intent(topic: str) -> str:
         text,
     ):
         return "how_to"
-    if _ZH_HOW_TO.search(text):
+    spec_positions = {
+        match.start("config") for pattern in _ZH_SPEC_LISTS for match in pattern.finditer(text)
+    }
+    if _ZH_HOW_TO.search(text) or any(
+        match.start() not in spec_positions for match in re.finditer("配置", text)
+    ):
         return "how_to"
     if _ZH_OPINION.search(text) or re.search(
         r"\b(thoughts on|worth it|should i|opinion|review)\b", text
     ):
         return "opinion"
-    if _ZH_PRODUCT.search(text) or re.search(
+    if spec_positions or _ZH_PRODUCT.search(text) or re.search(
         r"\b(pricing|feature|features|best .* for)\b", text
     ):
         return "product"

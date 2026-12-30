@@ -317,6 +317,34 @@ class TestChineseQueryIntent(unittest.TestCase):
         queries = expand_tiktok_queries("怎么安装 Docker", "default")
         self.assertEqual(queries[1], "怎么安装 docker tutorial OR hack OR tip")
 
+    def test_tiktok_expansion_treats_configuration_and_pricing_as_product(self):
+        for topic in (
+            "MacBook Pro 配置和价格",
+            "MacBook Pro 配置和价格详情",
+            "MacBook Pro 配置和 pricing",
+            "MacBook Pro pricing 和配置",
+            "MacBook Pro 配置、價格",
+        ):
+            with self.subTest(topic=topic):
+                self.assertEqual(infer_query_intent(topic), "product")
+                self.assertTrue(
+                    expand_tiktok_queries(topic, "default")[1].endswith(" review OR haul OR unboxing")
+                )
+
+    def test_tiktok_expansion_keeps_configuration_instructions(self):
+        for topic in (
+            "配置代理",
+            "怎么配置价格告警",
+            "如何配置和设置价格",
+            "MacBook Pro 配置和价格，配置网络代理",
+            "配置网络代理，MacBook Pro pricing 和配置",
+        ):
+            with self.subTest(topic=topic):
+                self.assertEqual(infer_query_intent(topic), "how_to")
+                self.assertTrue(
+                    expand_tiktok_queries(topic, "default")[1].endswith(" tutorial OR hack OR tip")
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
