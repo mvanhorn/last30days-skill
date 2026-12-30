@@ -1233,7 +1233,7 @@ REDDIT_COOKIE_DOMAIN = ".reddit.com"
 REDDIT_COOKIE_NAMES = ("token_v2", "reddit_session")
 FIREFOX_FORMAT_BROWSERS = ("firefox", "zen")
 SILENT_COOKIE_BROWSERS = (*FIREFOX_FORMAT_BROWSERS, "safari")
-CHROMIUM_COOKIE_BROWSERS = ("chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium")
+CHROMIUM_COOKIE_BROWSERS = ("chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "egolite", "chromium")
 COOKIE_BROWSER_NAMES = (*SILENT_COOKIE_BROWSERS, *CHROMIUM_COOKIE_BROWSERS)
 # Setup's scan order for X and the Reddit login: Chromium first, so Safari's
 # usual Full Disk Access prompt is reached last.
@@ -1396,8 +1396,8 @@ def cookie_extraction_browsers(config: dict[str, Any]) -> list[str]:
     """Browsers to try for cookie extraction, honoring FROM_BROWSER.
 
     Default (FROM_BROWSER unset): no browser-cookie reads. The Chromium family
-    (Chrome, Brave, Edge, Vivaldi, Opera, Arc, Dia, Ardia, Chromium) is
-    available only when
+    (Chrome, Brave, Edge, Vivaldi, Opera, Arc, Dia, Ardia, ego lite, Chromium)
+    is available only when
     explicitly selected because reading their cookies on macOS requires the
     browser's Safe Storage Keychain key, which triggers a system password prompt
     that cannot be reliably suppressed. On Windows only Firefox and Zen cookie

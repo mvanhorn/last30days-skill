@@ -680,6 +680,11 @@ def extract_ardia_cookies(domain: str, cookie_names: List[str]) -> Optional[Dict
     return _extract_chromium_family_cookies("ardia", domain, cookie_names)
 
 
+def extract_egolite_cookies(domain: str, cookie_names: List[str]) -> Optional[Dict[str, str]]:
+    """Extract cookies from ego lite (Chromium-based agent browser by Citro Labs)."""
+    return _extract_chromium_family_cookies("egolite", domain, cookie_names)
+
+
 def extract_chromium_cookies(domain: str, cookie_names: List[str]) -> Optional[Dict[str, str]]:
     """Extract cookies from open-source Chromium for the given domain (macOS only)."""
     return _extract_chromium_family_cookies("chromium", domain, cookie_names)
@@ -717,9 +722,9 @@ def extract_cookies(
 
     Args:
         browser: One of 'firefox', 'zen', 'chrome', 'brave', 'edge', 'vivaldi',
-            'opera', 'arc', 'dia', 'ardia', 'chromium', 'safari', or 'auto'.
+            'opera', 'arc', 'dia', 'ardia', 'egolite', 'chromium', 'safari', or 'auto'.
             'auto' tries browsers in platform-appropriate order:
-            - macOS: Chrome -> Brave -> Edge -> Vivaldi -> Opera -> Arc -> Dia -> Ardia -> Chromium -> Firefox -> Zen -> Safari
+            - macOS: Chrome -> Brave -> Edge -> Vivaldi -> Opera -> Arc -> Dia -> Ardia -> ego lite -> Chromium -> Firefox -> Zen -> Safari
             - Linux and Windows: Firefox -> Zen
         domain: The cookie domain to match (e.g. ".x.com").
         cookie_names: List of cookie names to extract.
@@ -801,7 +806,7 @@ def extract_cookies_with_source(
 
     Args:
         browser: One of 'firefox', 'zen', 'chrome', 'brave', 'edge', 'vivaldi',
-            'opera', 'arc', 'dia', 'ardia', 'chromium', 'safari', or 'auto'.
+            'opera', 'arc', 'dia', 'ardia', 'egolite', 'chromium', 'safari', or 'auto'.
         domain: Bare or dot-prefixed cookie domain (e.g. "x.com" or ".x.com").
         cookie_names: List of cookie names to extract.
 
@@ -826,6 +831,7 @@ def extract_cookies_with_source(
         "arc": extract_arc_cookies,
         "dia": extract_dia_cookies,
         "ardia": extract_ardia_cookies,
+        "egolite": extract_egolite_cookies,
         "chromium": extract_chromium_cookies,
         "safari": extract_safari_cookies,
     }
@@ -842,7 +848,7 @@ def extract_cookies_with_source(
 
     system = platform.system()
     if system == "Darwin":
-        order = ["chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium", "firefox", "zen", "safari"]
+        order = ["chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "egolite", "chromium", "firefox", "zen", "safari"]
     else:
         order = ["firefox", "zen"]
 

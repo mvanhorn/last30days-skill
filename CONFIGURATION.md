@@ -332,7 +332,7 @@ A host counts as an "extra host" when ANY of these hold: `AGENTCOOKIE=on` (expli
 
 CDP endpoint resolution (extra hosts only, no port scan): `BROWSER_CDP_URL` if set, else port `18800` when it answers as Chrome, else `9222` + the X display number. Port `18800` is the last30days extras **NUX convention** — the agent launches a throwaway login Chrome with `SAND_CHROME_REMOTE_DEBUG_PORT=18800` (see SKILL.md's "X on Linux / Mac mini"), so it is not confused with a daily Chrome profile on `9222`+display (box-chrome's own built-in default). `18800` is tried first but falls through when it yields no complete pair, so a logged-out Chrome there never shadows a logged-in profile; pin `BROWSER_CDP_URL` if a stale session answers there. A Node `--inspect` endpoint is rejected; a Chrome page target is required.
 
-**Throwaway login helper (`box_chrome_login.py`).** When `FROM_BROWSER` selects `zen` without `chrome` or `chromium`, the helper skips the Chrome login. On other extra hosts with `box-chrome` on PATH, launch the throwaway login Chrome via `python3 skills/last30days/scripts/box_chrome_login.py --exec` (omit `--exec` to print the launch command; add `--json` for machine-readable output). By default it creates and verifies an owner-only `0700` per-user profile directory (`$XDG_RUNTIME_DIR/last30days-x-chrome`, `$XDG_CACHE_HOME/last30days/x-chrome`, or `~/.cache/last30days/x-chrome`) and confirms that the profile directory and every ancestor in its resolved path are trusted non-symlink directories that other local users cannot replace. Pass `--profile-dir <dir>` (and optionally `--url <url>`) to override the default profile path — for example when `~/.cache` is a symlink or group/world-writable — using a private `0700` directory under a trusted non-symlink path.
+**Throwaway login helper (`box_chrome_login.py`).** When `FROM_BROWSER` selects `zen` or `egolite` without `chrome` or `chromium`, the helper skips the Chrome login. On other extra hosts with `box-chrome` on PATH, launch the throwaway login Chrome via `python3 skills/last30days/scripts/box_chrome_login.py --exec` (omit `--exec` to print the launch command; add `--json` for machine-readable output). By default it creates and verifies an owner-only `0700` per-user profile directory (`$XDG_RUNTIME_DIR/last30days-x-chrome`, `$XDG_CACHE_HOME/last30days/x-chrome`, or `~/.cache/last30days/x-chrome`) and confirms that the profile directory and every ancestor in its resolved path are trusted non-symlink directories that other local users cannot replace. Pass `--profile-dir <dir>` (and optionally `--url <url>`) to override the default profile path — for example when `~/.cache` is a symlink or group/world-writable — using a private `0700` directory under a trusted non-symlink path.
 
 CDP reads require `BROWSER_CONSENT=true`, or an explicit Chromium browser / `auto` selection in `FROM_BROWSER` when no consent marker exists. A running debugging browser or `BROWSER_CDP_URL` alone grants no access. `BROWSER_CONSENT=false` and `FROM_BROWSER=off` each block CDP before endpoint discovery. Both refusal settings also block the `agentcookie` sidecar, even with `AGENTCOOKIE=on`.
 
@@ -409,11 +409,10 @@ CT0=<your-ct0-token>
 # OR cookie-jar (free; logs in via your browser session).
 # Unset = no browser-cookie reads. FROM_BROWSER=auto tries Firefox/Zen/Safari and
 # the Chromium family (Chrome, Brave, Edge, Vivaldi, Opera, Arc, Dia, Ardia,
-# Chromium); it
-# only prompts for macOS Keychain access on the browser that actually holds your
-# X cookies. Or name a single browser, e.g. zen/brave/edge. FROM_BROWSER=zen uses
-# the local Zen profile without enabling live Chrome access. On Windows only
-# Firefox and Zen are supported.
+# ego lite, Chromium). It may prompt for macOS Keychain access for X cookies.
+# Pin a browser with FROM_BROWSER, for example zen or egolite. These pins use
+# native profiles unless chrome or chromium is also selected. Windows supports
+# Firefox and Zen.
 # FROM_BROWSER=firefox
 # Logged-in Reddit session (own consent; prefer setup --reddit-session)
 # REDDIT_BROWSER_CONSENT=true

@@ -567,9 +567,9 @@ def _reddit_cookie_from_cookies(cookies: List[Dict[str, Any]]) -> Optional[tuple
 
 
 def browser_pin_blocks_cdp(selection: Optional[str]) -> bool:
-    """Keep an explicit Zen selection native unless Chrome is also selected."""
+    """Require a Chrome selection before CDP for an explicit Zen or ego lite pin."""
     requested = {browser.strip().lower() for browser in (selection or "").split(",")}
-    return "zen" in requested and requested.isdisjoint({"chrome", "chromium"})
+    return not requested.isdisjoint({"zen", "egolite"}) and requested.isdisjoint({"chrome", "chromium"})
 
 
 def cookie_access_allowed(config: Optional[Dict[str, Any]] = None) -> bool:
