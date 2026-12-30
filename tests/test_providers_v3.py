@@ -55,6 +55,49 @@ class ProvidersV3Tests(unittest.TestCase):
                 self.assertEqual(providers.OPENROUTER_URL, post.call_args.args[0])
                 self.assertEqual(expected, post.call_args.args[1]["model"])
 
+    def test_http_200_error_takes_precedence_over_partial_provider_text(self):
+        for client, stale in (
+            (providers.OpenAIClient("dummy"), {"output_text": '{"queries":["stale"]}'}),
+            (
+                providers.OpenRouterClient("dummy"),
+                {"choices": [{"message": {"content": "stale"}}]},
+            ),
+            (providers.AtlasCloudClient("dummy"), {}),
+        ):
+            with self.subTest(provider=client.name):
+                response = io.BytesIO(
+                    json.dumps(
+                        {"error": {"message": "private detail"}, **stale}
+                    ).encode()
+                )
+                response.status = 200
+                with (
+                    mock.patch.object(
+                        providers.http, "_open_request", return_value=response
+                    ) as send,
+                    self.assertRaises(providers.http.HTTPError) as failure,
+                ):
+                    client.generate_text("model", "topic")
+                self.assertNotIn("private detail", str(failure.exception))
+                self.assertEqual(1, send.call_count)
+
+    def test_provider_error_invalidates_token_totals_but_null_error_is_success(self):
+        client = providers.OpenAIClient("dummy")
+        good = {
+            "error": None,
+            "output_text": "ok",
+            "usage": {"input_tokens": 5, "output_tokens": 3, "total_tokens": 8},
+        }
+        with mock.patch.object(
+            providers.http, "post", side_effect=[good, {"error": "denied"}, good]
+        ):
+            self.assertEqual("ok", client.generate_text("model", "topic"))
+            self.assertEqual(8, client.total_usage["totalTokens"])
+            with self.assertRaises(providers.http.HTTPError):
+                client.generate_text("model", "topic")
+            self.assertEqual("ok", client.generate_text("model", "topic"))
+        self.assertIsNone(client.total_usage)
+
     def test_atlascloud_default_reaches_chat_completions(self):
         config = {"ATLASCLOUD_API_KEY": "test-key", "LAST30DAYS_REASONING_PROVIDER": "atlascloud"}
         with mock.patch.dict(os.environ, {"ATLASCLOUD_BASE_URL": ""}):

@@ -221,7 +221,14 @@ class ReasoningClient:
             kwargs["retries"] = self._request_attempts
             kwargs["retry_dns"] = False
         try:
-            return http.post(url, payload, on_retry=self._mark_usage_incomplete, **kwargs)
+            response = http.post(
+                url, payload, on_retry=self._mark_usage_incomplete, **kwargs
+            )
+            # A gateway can return HTTP 200 with both an error and stale output.
+            # Keep the provider's message (which can echo the prompt) out of logs.
+            if response.get("error") is not None:
+                raise http.HTTPError(f"{self.name} returned a reasoning error")
+            return response
         except Exception:
             self._mark_usage_incomplete()
             raise
