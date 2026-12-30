@@ -631,16 +631,14 @@ def _entry_date(node: ElementTree.Element) -> str:
     rfc = _child_text(node, "pubdate")
     if rfc:
         try:
-            parsed = parsedate_to_datetime(rfc)
-        except (TypeError, ValueError, IndexError):
-            parsed = None
-        if parsed is not None:
-            return _utc_day(parsed)
+            return _utc_day(parsedate_to_datetime(rfc))
+        except (TypeError, ValueError, IndexError, OverflowError):
+            pass
     iso = _child_text(node, "published") or _child_text(node, "date") or _child_text(node, "updated")
     if iso:
         try:
             return _utc_day(datetime.fromisoformat(iso))
-        except ValueError:
+        except (ValueError, OverflowError):
             pass
     return ""
 
