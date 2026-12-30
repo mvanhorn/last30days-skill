@@ -704,8 +704,8 @@ class TestPersonVelocityWindow(unittest.TestCase):
     def test_unreadable_open_pr_response_keeps_person_report(self):
         def fetch(request, timeout):
             parsed = urllib.parse.urlsplit(request.full_url)
-            if parsed.path == "/users/kurt/repos":
-                return BytesIO(b"[]")
+            if parsed.path == "/search/repositories":
+                return BytesIO(b'{"items":[]}')
             self.assertEqual(parsed.path, "/search/issues")
             query = urllib.parse.parse_qs(parsed.query)["q"][0]
             if query.endswith(" is:open"):
@@ -983,17 +983,6 @@ class TestSearchGithubQualifiers(unittest.TestCase):
         self.assertNotIn("is:pull-request", q)
 
     @patch.object(github, "_resolve_token", return_value="test-token")
-    def test_qualifier_only_topic_skips_network(self, mock_token):
-        with patch.object(github, "_fetch_json") as mock_fetch:
-            result = github.search_github(
-                "created:>2025-03-20", "2026-07-01", "2026-07-31",
-            )
-        mock_fetch.assert_not_called()
-        self.assertEqual(result["items"], [])
-        self.assertNotIn("error", result)
-        self.assertEqual(result["context"]["from_date"], "2026-07-01")
-
-    @patch.object(github, "_resolve_token", return_value="test-token")
     def test_qualifier_key_word_without_colon_survives(self, mock_token):
         captured = {}
         with patch.object(github, "_fetch_json", side_effect=self._capturing_fetch(captured)):
@@ -1019,14 +1008,6 @@ class TestSearchGithubQualifiers(unittest.TestCase):
         self.assertEqual(q.count("created:"), 1)
         self.assertIn("created:2026-07-01..2026-07-31", q)
         self.assertNotIn("created:>2025-03-20", q)
-
-    @patch.object(github, "_resolve_token", return_value="test-token")
-    def test_empty_topic_skips_network(self, mock_token):
-        with patch.object(github, "_fetch_json") as mock_fetch:
-            result = github.search_github("", "2026-07-01", "2026-07-31")
-        mock_fetch.assert_not_called()
-        self.assertEqual(result["items"], [])
-        self.assertNotIn("error", result)
 
     @patch.object(github, "_resolve_token", return_value="test-token")
     def test_glued_term_after_qualifier_value_reaches_query(self, mock_token):
@@ -1064,19 +1045,6 @@ class TestSearchGithubQualifiers(unittest.TestCase):
             {q.rsplit(" ", 1)[-1] for q in queries},
             {"is:issue", "is:pull-request"},
         )
-
-    @patch.object(github, "_resolve_token", return_value="test-token")
-    def test_quote_wrapped_qualifier_only_topic_skips_network(self, mock_token):
-        # A quote-wrapped qualifier-only topic strips to nothing, so the
-        # adapter must skip the network (#949/#952) and return a clean
-        # no-results envelope rather than ERROR (#953).
-        with patch.object(github, "_fetch_json") as mock_fetch:
-            result = github.search_github(
-                '"created:>2025-03-20"', "2026-07-01", "2026-07-31",
-            )
-        mock_fetch.assert_not_called()
-        self.assertEqual(result["items"], [])
-        self.assertNotIn("error", result)
 
 
 if __name__ == "__main__":

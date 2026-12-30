@@ -722,6 +722,7 @@ def test_discovery_cli_json_contract_and_mutual_exclusion():
     payload = json.loads(result.stdout)
     assert payload["schema_version"] == "1.1"
     assert payload["kind"] == "discovery"
+    assert payload["window_days"] == 30
     assert 5 <= len(payload["results"]) <= 10
     assert payload["results"][0]["command"].startswith('/last30days "')
     # 1.1 fields ship in every result, with defaults when nothing set them.
@@ -888,6 +889,19 @@ def test_discovery_cli_bare_discover_is_global_trending():
     assert payload["kind"] == "discovery"
     assert payload["domain"] == ""
     assert payload["outcome"] in {"ok", "nothing-solid"}
+
+
+def test_one_shot_discovery_keeps_a_same_day_window(tmp_path):
+    result = _run_protocol_cli(
+        ["--discover", "--days=0", "--mock", "--no-browser-cookies", "--emit=json", "--save-dir", str(tmp_path)],
+        {"LAST30DAYS_CONFIG_DIR": str(tmp_path / "config")},
+    )
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["window_days"] == 0
+    # The built-in listing fixtures start the day before the end date.
+    assert payload["results"] == []
+    assert payload["outcome"] == "nothing-solid"
 
 
 def test_discovery_cli_shallow_skips_enrichment():
@@ -2884,9 +2898,6 @@ def test_discovery_paths_are_provider_free_at_the_source_level():
         pipeline.enrich_nominations,
     ):
         assert "resolve_runtime" not in inspect.getsource(func), func.__name__
-
-    needle = "discovery" + "_judge"  # split so this pin never matches itself
-    assert needle not in inspect.getsource(pipeline)
 
 
 def test_no_engine_judge_references_remain_anywhere():

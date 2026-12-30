@@ -1,0 +1,48 @@
+{
+  "output": {
+    "posts": [
+      {
+        "url": "https://www.linkedin.com/posts/priya-halvorsen-example_figma-variables-activity-7600000000000000001-AbCd",
+        "text": "Our design team moved every component library into Figma variables this quarter. Figma dev mode handoff now takes minutes, not days.",
+        "author_name": "Priya Halvorsen",
+        "author_url": "https://www.linkedin.com/in/priya-halvorsen-example",
+        "posted_at": "2026-12-02T15:00:00Z",
+        "reactions": 1667,
+        "comments": 100
+      },
+      {
+        "url": "https://www.linkedin.com/pulse/figma-design-systems-five-lessons-tomas-ekwueme-example",
+        "text": "Figma for design systems: five lessons from migrating a 400-screen product to Figma components.",
+        "author_name": "Tomas Ekwueme",
+        "author_url": "https://www.linkedin.com/in/tomas-ekwueme-example",
+        "posted_at": "2026-11-20T15:00:00Z",
+        "reactions": 240,
+        "comments": 12
+      },
+      {
+        "url": "https://www.linkedin.com/posts/lena-marchetti-example_sales-kickoff-activity-7600000000000000003-EfGh",
+        "text": "Quarterly sales kickoff recap: our regional pipeline grew and the hiring plan for account executives is set.",
+        "author_name": "Lena Marchetti",
+        "author_url": "https://www.linkedin.com/in/lena-marchetti-example",
+        "posted_at": "2026-11-28T15:00:00Z",
+        "reactions": 18,
+        "comments": 3
+      },
+      {
+        "url": "https://www.linkedin.com/posts/rafael-osei-example_figma-plugins-activity-7600000000000000004-IjKl",
+        "text": "Figma plugin tips from last summer: auto layout shortcuts I use every day.",
+        "author_name": "Rafael Osei",
+        "author_url": "https://www.linkedin.com/in/rafael-osei-example",
+        "posted_at": "2026-06-15T15:00:00Z",
+        "reactions": 55,
+        "comments": 7
+      }
+    ],
+    "next_cursor": "cur_fixture"
+  },
+  "raw": {},
+  "_treg": {
+    "provider": "anyapi",
+    "charged_micro": 1200
+  }
+}

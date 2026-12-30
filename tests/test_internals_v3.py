@@ -109,10 +109,10 @@ class TestAssessDataFreshness(unittest.TestCase):
         self.assertIsNotNone(result)
 
     def test_many_recent_items_returns_none(self):
-        from datetime import date
-        today = date.today().isoformat()
-        items = [_item(published_at=today) for _ in range(10)]
-        report = self._report({"reddit": items})
+        report = self._report({})
+        report.items_by_source["reddit"] = [
+            _item(published_at=report.range_to) for _ in range(10)
+        ]
         result = render._assess_data_freshness(report)
         self.assertIsNone(result)
 

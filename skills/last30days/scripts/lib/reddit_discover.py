@@ -45,7 +45,6 @@ _TITLE_SUFFIX = re.compile(r"(?:\s*:\s*r/[A-Za-z0-9_]+)?(?:\s+-\s+Reddit)?\s*$",
 SearchFn = Callable[..., tuple[list[dict], dict]]
 
 
-# The only SearXNG states that become a note. Anything else is ignored.
 _SEARXNG_FAILURE_STATES = (
     web_search_keyless.BLOCKED, web_search_keyless.THROTTLED,
     web_search_keyless.ERROR, health.TIMEOUT,
@@ -61,8 +60,6 @@ class WebFloor:
     queries: list[str] = field(default_factory=list)
     rungs: dict[str, str] = field(default_factory=dict)
     timed_out: bool = False
-    # Failures the optional SearXNG fallback showed on any query, in order, once each. The
-    # rung map keeps only its latest state, so a later clean query would otherwise hide them.
     searxng_failures: list[str] = field(default_factory=list)
     _lock: threading.Lock = field(
         default_factory=threading.Lock, init=False, repr=False, compare=False,
@@ -84,7 +81,6 @@ class WebFloor:
             if searxng in _SEARXNG_FAILURE_STATES and searxng not in self.searxng_failures:
                 self.searxng_failures.append(searxng)
             for rung, state in (rungs or {}).items():
-                # A rung skipped on a later query keeps the state that took it out.
                 if state != web_search_keyless.SKIPPED or rung not in self.rungs:
                     self.rungs[rung] = state
             if refs is not None:
@@ -141,12 +137,7 @@ class _QueryAttempt:
     timed_out: bool = False
 
 
-# Per-run memo: topic key -> {query: attempt or None for a retryable miss}.
-# Waiters keep the attempt they joined, even if the slot becomes retryable.
-# Direct callers that omit ``config`` read the approved SearXNG URL once per run.
 _LOCK = threading.Lock()
-# Held while the standalone config is read. Each run gets its own, so a read that is still
-# blocked when a run is reset can neither stall the next run nor seed it.
 _CONFIG_LOAD_LOCK = threading.Lock()
 _ASKED: dict[str, dict[str, Optional[_QueryAttempt]]] = {}
 _SEARXNG_URL: Optional[str] = None
@@ -296,15 +287,15 @@ def _ask(
             if generation != _RUN_GENERATION:
                 return None, {}, False
         search_config = {"LAST30DAYS_SEARXNG_URL": url} if url else {}
+        if url and config and config.get("LAST30DAYS_SEARXNG_FIRST"):
+            search_config["LAST30DAYS_SEARXNG_FIRST"] = config["LAST30DAYS_SEARXNG_FIRST"]
         extra = {"deadline_monotonic": deadline} if deadline is not None else {}
-        # The web rungs' failures are the floor's own health, not the Reddit
-        # source's: keep them out of the stream's failure sink.
         with http.capture_failures():
             items, artifact = search(
                 query, date_range, search_config,
                 count=RESULTS_PER_QUERY, freshness=freshness, **extra,
             )
-    except Exception as exc:  # the floor must never break the lane
+    except Exception as exc:
         _log(f"web search failed: {type(exc).__name__}: {exc}")
     finally:
         timed_out = ((artifact or {}).get("_source_outcome") or {}).get("state") == health.TIMEOUT
@@ -313,7 +304,6 @@ def _ask(
                 attempt.items = list(items or [])
                 attempt.timed_out = timed_out
                 if not items and (url is None or timed_out):
-                    # Let this query try again without freeing its slot for a new hint.
                     asked[query] = None
             attempt.done.set()
     return list(items or []), artifact or {}, timed_out

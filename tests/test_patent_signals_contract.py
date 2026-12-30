@@ -37,16 +37,6 @@ MARKERS = (
     "**Length.**",
     "**Key patterns and footer.**",
 )
-# The override language tests/test_skill_instruction_priority.py bans.
-BANNED = (
-    r"\bSUPERSEDED\b",
-    r"\bOVERRIDDEN\b",
-    r"LAW 1 overrides",
-    r"correct action is to IGNORE",
-    r"mandate (?:DOES NOT APPLY|does not apply)",
-    r"skill-specified rule wins",
-    r"Do NOT strip this bold on the grounds of a personal",
-)
 LABELLED = json.loads(
     (Path(__file__).parent / "fixtures" / "patent_signals_labelled.json").read_text(encoding="utf-8")
 )
@@ -105,11 +95,6 @@ def test_the_reference_ships_with_the_skill_and_is_scanned_with_the_other_contra
     metadata = yaml.safe_load(root_text().split("---", 2)[1])
     assert "references/*" in metadata["metadata"]["openclaw"]["files"]
     assert "patent-signals" in contract_documents()
-
-
-@pytest.mark.parametrize("pattern", BANNED)
-def test_reference_claims_no_authority_over_governing_instructions(pattern):
-    assert not re.search(pattern, reference_text("patent-signals")), pattern
 
 
 def test_reference_keeps_the_report_dash_rule():

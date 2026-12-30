@@ -1,0 +1,48 @@
+{
+  "format": "person-fixture/v1",
+  "treg": {
+    "people_company": [
+      {
+        "profile_url": "https://www.linkedin.com/in/oskar-brennan-halvard",
+        "name": "Oskar Brennan",
+        "headline": "Firmware Lead at Halvard Robotics"
+      }
+    ],
+    "people_name": [],
+    "profiles": {
+      "oskar-brennan-halvard": {
+        "publicIdentifier": "oskar-brennan-halvard",
+        "linkedinUrl": "https://www.linkedin.com/in/oskar-brennan-halvard",
+        "firstName": "Oskar",
+        "lastName": "Brennan",
+        "headline": "Firmware Lead at Halvard Robotics",
+        "currentPosition": [
+          {
+            "position": "Firmware Lead",
+            "companyName": "Halvard Robotics",
+            "startDate": {
+              "text": "Feb 2021"
+            },
+            "endDate": {
+              "text": "Present"
+            }
+          }
+        ],
+        "experience": [
+          {
+            "position": "Firmware Lead",
+            "companyName": "Halvard Robotics",
+            "startDate": {
+              "text": "Feb 2021"
+            },
+            "endDate": {
+              "text": "Present"
+            }
+          }
+        ],
+        "education": [],
+        "websites": []
+      }
+    }
+  }
+}

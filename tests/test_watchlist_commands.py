@@ -447,6 +447,51 @@ def test_run_topic_timeout(mock_subprocess, temp_db):
     assert result["status"] == "failed"
     assert result["error"] == "timeout"
 
+
+def test_run_all_continues_after_subprocess_launch_failure(temp_db, monkeypatch, capsys):
+    store.add_topic("A")
+    store.add_topic("B")
+    report = {
+        "topic": "B",
+        "range_from": "2026-11-01",
+        "range_to": "2026-12-01",
+        "generated_at": "2026-12-01T12:00:00Z",
+        "provider_runtime": {
+            "reasoning_provider": "mock", "planner_model": "mock", "rerank_model": "mock",
+        },
+        "query_plan": {
+            "intent": "test", "freshness_mode": "recent",
+            "cluster_mode": "standard", "raw_topic": "B",
+        },
+    }
+    run = Mock(side_effect=[
+        FileNotFoundError("synthetic launch failure"),
+        subprocess.CompletedProcess([], 0, json.dumps(report), ""),
+    ])
+    monkeypatch.setattr(watchlist.subprocess, "run", run)
+
+    watchlist.cmd_run_all(Mock())
+
+    results = json.loads(capsys.readouterr().out)["results"]
+    assert [(item["topic"], item["status"]) for item in results] == [
+        ("A", "failed"), ("B", "completed"),
+    ]
+    assert [topic["last_status"] for topic in store.list_topics()] == ["failed", "completed"]
+    assert store.get_daily_usage() == (0.0, 0)
+
+
+def test_undecodable_child_output_leaves_failed_run_with_unknown_cost(temp_db, monkeypatch):
+    topic = store.add_topic("A")
+    run = Mock(side_effect=UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid byte"))
+    monkeypatch.setattr(watchlist.subprocess, "run", run)
+
+    result = watchlist._run_topic(topic)
+
+    assert result["status"] == "failed"
+    assert "UnicodeDecodeError" in result["error"]
+    assert store.list_topics()[0]["last_status"] == "failed"
+    assert store.get_daily_usage() == (0.0, 1)
+
 @patch('watchlist.subprocess.run')
 @patch('watchlist._deliver_findings')
 

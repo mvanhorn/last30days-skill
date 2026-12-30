@@ -19,10 +19,11 @@ PROSE_LABELS = [
     ("KEY PATTERNS from the research:", "Key patterns from the research"),
 ]
 
-# The invitation closes a report, so it runs to the end of the text. Reports
-# saved before the closing "Just ask." line was dropped stop at that line.
+REPO_URL = "https://github.com/mvanhorn/last30days-skill"
+
 INVITATION_PATTERN = re.compile(
-    r"^(?:---\nI'm now an expert|I've compared ).*?(?:Just ask\.$|\Z)",
+    r"^(?:---\nI'm now an expert|I've compared [^\n]*\. Some things you could ask:)"
+    r".*?(?:Just ask\.$|\Z)",
     re.MULTILINE | re.DOTALL,
 )
 EVIDENCE_BLOCK_PATTERN = re.compile(r"<!-- EVIDENCE FOR SYNTHESIS.*?<!-- END EVIDENCE FOR SYNTHESIS -->", re.DOTALL)
@@ -32,9 +33,6 @@ PASS_THROUGH_FOOTER_PATTERN = re.compile(
 )
 _PASS_THROUGH_FOOTER_START = re.compile(r"^<!-- PASS-THROUGH FOOTER[^\n]*-->[ \t]*$")
 _PASS_THROUGH_FOOTER_END = re.compile(r"^<!-- END PASS-THROUGH FOOTER -->[ \t]*$")
-# Line-by-line on purpose: no row inside the match may itself open or close a
-# fence, so an earlier ordinary ```text block cannot be stitched to the real
-# footer with the prose between them swallowed into the footer box.
 _FOOTER_ROWS = r"(?:(?!```)[^\n]*\n)*?"
 FENCED_ENGINE_FOOTER_PATTERN = re.compile(
     r"^```text\n(---\n"
@@ -45,9 +43,6 @@ FENCED_ENGINE_FOOTER_PATTERN = re.compile(
     re.MULTILINE,
 )
 CANONICAL_BOUNDARY_PATTERN = re.compile(r"\n?---\n# END OF last30days CANONICAL OUTPUT.*$", re.DOTALL)
-# render_for_html emits metadata as <!-- META: ... --> so it survives the
-# markdown converter (which escapes raw HTML inside paragraphs). Promoted to
-# a styled <div class="meta"> at the block level.
 META_MARKER_PATTERN = re.compile(r"<!--\s*META:((?:(?!-->).)*?)-->")
 _STANDALONE_META_RAW_PATTERN = re.compile(r"<!--\s*META:((?:(?!-->).)*?)-->")
 _STANDALONE_META_PROMOTE_PATTERNS = (
@@ -485,14 +480,13 @@ def render_library_brief(entry: LibraryEntry, *, include_private: bool = True) -
     colophon = (
         '<footer class="colophon">'
         f"Saved research · {html.escape(entry.published_date.isoformat())} · "
-        f"{html.escape(entry.topic)}"
+        f"{html.escape(entry.topic)} · "
+        f'<a href="{REPO_URL}" rel="noopener noreferrer" target="_blank">/last30days</a>'
         "</footer>"
     )
     rendered = scrub_publishable_digit_runs(
         _wrap_in_template(body, colophon, entry.headline)
     )
-    # Ownership marker consumed by the library-feed prune: a generated-looking
-    # filename alone must never be grounds for deletion.
     head, sep, tail = rendered.rpartition("</body>")
     if sep:
         return f"{head}{LIBRARY_BRIEF_MARKER}\n{sep}{tail}"
@@ -555,7 +549,11 @@ def render_library_index(
                 '</article>',
             ])
         parts.append('</section>')
-    colophon = '<footer class="colophon">Generated locally by <strong>last30days</strong>.</footer>'
+    colophon = (
+        '<footer class="colophon">'
+        'Generated locally by <strong>last30days</strong> · github.com/mvanhorn/last30days-skill.'
+        "</footer>"
+    )
     rendered = _wrap_in_template("\n".join(parts), colophon, "Research library")
     return scrub_publishable_digit_runs(rendered)
 
@@ -626,7 +624,6 @@ def _strip_canonical_boundary(md: str) -> str:
 def _promote_prose_labels(md: str) -> str:
     for source, normalized in PROSE_LABELS:
         md = re.sub(
-            # The terminal report ends the label line with a `\` hard break.
             rf"^{re.escape(source)}[ \t]*\\?[ \t]*$",
             f"## {normalized}",
             md,
@@ -657,11 +654,29 @@ def _strip_non_meta_comments(text: str) -> str:
     return "".join(out)
 
 
+_FENCE_PATTERN = re.compile(r"(`{3,}|~{3,})(.*)")
+
+
+def _opening_fence(line: str) -> str | None:
+    match = _FENCE_PATTERN.fullmatch(line.strip())
+    if match is None:
+        return None
+    marker, info = match.groups()
+    if marker[0] == "`" and "`" in info:
+        return None
+    return marker
+
+
+def _closes_fence(line: str, marker: str) -> bool:
+    stripped = line.strip()
+    return stripped.startswith(marker) and not stripped.strip(marker[0])
+
+
 def _strip_html_comments_outside_code(md: str) -> str:
     lines = md.splitlines(keepends=True)
     out: list[str] = []
     prose_chunk: list[str] = []
-    in_code = False
+    fence = None
 
     def flush_prose() -> None:
         if prose_chunk:
@@ -669,16 +684,14 @@ def _strip_html_comments_outside_code(md: str) -> str:
             prose_chunk.clear()
 
     for line in lines:
-        if line.strip().startswith("```"):
-            if not in_code:
-                flush_prose()
-                in_code = True
-                out.append(line)
-            else:
-                out.append(line)
-                in_code = False
+        if fence is not None:
+            out.append(line)
+            if _closes_fence(line, fence):
+                fence = None
             continue
-        if in_code:
+        fence = _opening_fence(line)
+        if fence is not None:
+            flush_prose()
             out.append(line)
         else:
             prose_chunk.append(line)
@@ -701,7 +714,7 @@ def _markdown_to_html(
     out: list[str] = []
     paragraph: list[str] = []
     list_type: str | None = None
-    in_code = False
+    fence = None
     code_lines: list[str] = []
     index = 0
 
@@ -723,26 +736,24 @@ def _markdown_to_html(
         line = lines[index]
         stripped = line.strip()
 
-        if in_code:
-            if stripped.startswith("```"):
+        if fence is not None:
+            if _closes_fence(line, fence):
                 out.append(f"<pre><code>{html.escape(chr(10).join(code_lines))}</code></pre>")
                 code_lines = []
-                in_code = False
+                fence = None
             else:
                 code_lines.append(line)
             index += 1
             continue
 
-        # A single trailing backslash is a markdown hard break: the Claude Code
-        # terminal report ends each pseudo-list line but the last with one.
         if stripped.endswith("\\") and not stripped.endswith("\\\\"):
             stripped = stripped[:-1].rstrip()
             line = stripped
 
-        if stripped.startswith("```"):
+        fence = _opening_fence(line)
+        if fence is not None:
             flush_paragraph()
             close_list()
-            in_code = True
             code_lines = []
             index += 1
             continue
@@ -807,18 +818,17 @@ def _markdown_to_html(
             out.append(f"<blockquote>{_inline_markdown(' '.join(quote_lines))}</blockquote>")
             continue
 
-        # `•` and an escaped `1\.` are the list-free markers the skill writes
-        # in chat on Claude Code; an export copies that text and wants lists.
         unordered = re.match(r"^[-*•]\s+(.+)$", stripped)
-        ordered = re.match(r"^\d+(?:[.)]|\\\.)\s+(.+)$", stripped)
+        ordered = re.match(r"^(\d+)(?:[.)]|\\\.)\s+(.+)$", stripped)
         if unordered or ordered:
             flush_paragraph()
             next_type = "ul" if unordered else "ol"
             if list_type != next_type:
                 close_list()
-                out.append(f"<{next_type}>")
+                start = int(ordered.group(1)) if ordered and len(ordered.group(1)) <= 9 else 1
+                out.append(f'<ol start="{start}">' if start != 1 else f"<{next_type}>")
                 list_type = next_type
-            item = unordered.group(1) if unordered else ordered.group(1)
+            item = unordered.group(1) if unordered else ordered.group(2)
             out.append(f"<li>{_inline_markdown(item)}</li>")
             index += 1
             continue
@@ -831,10 +841,11 @@ def _markdown_to_html(
             index += 1
             continue
 
+        close_list()
         paragraph.append(line)
         index += 1
 
-    if in_code:
+    if fence is not None:
         out.append(f"<pre><code>{html.escape(chr(10).join(code_lines))}</code></pre>")
     flush_paragraph()
     close_list()
@@ -851,7 +862,7 @@ def _protect_engine_footers(
     lines = md.splitlines()
     out: list[str] = []
     index = 0
-    in_code = False
+    fence = None
     in_untrusted = False
     start_marker, end_marker = untrusted_bounds if untrusted_bounds is not None else (None, None)
 
@@ -870,31 +881,22 @@ def _protect_engine_footers(
             continue
         if end_marker is not None and stripped == end_marker:
             in_untrusted = False
-            if in_code:
-                # Close any unclosed code fence left inside untrusted synthesis
-                # so it cannot swallow the real engine footer appended after it.
-                out.append("```")
-                in_code = False
+            if fence is not None:
+                out.append(fence)
+                fence = None
             index += 1
             continue
 
-        if in_untrusted:
-            if stripped.startswith("```"):
-                in_code = not in_code
+        if fence is not None:
             out.append(line)
+            if _closes_fence(line, fence):
+                fence = None
             index += 1
             continue
 
-        if in_code:
-            out.append(line)
-            if stripped.startswith("```"):
-                in_code = False
-            index += 1
-            continue
-
-        if stripped == "```text":
+        if not in_untrusted and stripped == "```text":
             end_index = index + 1
-            while end_index < len(lines) and not lines[end_index].strip().startswith("```"):
+            while end_index < len(lines) and not _closes_fence(lines[end_index], "```"):
                 end_index += 1
             if end_index < len(lines) and lines[end_index].strip() == "```":
                 block = "\n".join(lines[index : end_index + 1])
@@ -905,18 +907,13 @@ def _protect_engine_footers(
                     out.append("")
                     index = end_index + 1
                     continue
+        fence = _opening_fence(line)
+        if fence is not None:
             out.append(line)
-            in_code = True
             index += 1
             continue
 
-        if stripped.startswith("```"):
-            out.append(line)
-            in_code = True
-            index += 1
-            continue
-
-        if _PASS_THROUGH_FOOTER_START.fullmatch(line):
+        if not in_untrusted and _PASS_THROUGH_FOOTER_START.fullmatch(line):
             end_index = index + 1
             while end_index < len(lines) and not _PASS_THROUGH_FOOTER_END.fullmatch(lines[end_index]):
                 end_index += 1
@@ -939,11 +936,6 @@ def _update_pre_code_depth(line: str, pre_depth: int, code_depth: int) -> tuple[
     pre_depth = max(0, pre_depth + len(_OPEN_PRE_RE.findall(line)) - len(_CLOSE_PRE_RE.findall(line)))
     code_depth = max(0, code_depth + len(_OPEN_CODE_RE.findall(line)) - len(_CLOSE_CODE_RE.findall(line)))
     return pre_depth, code_depth
-
-
-def _wrap_engine_footer(body: str) -> str:
-    """Compatibility shim: ``_markdown_to_html`` now renders protected footers inline."""
-    return body
 
 
 def _promote_meta_marker(body: str) -> str:
@@ -973,13 +965,6 @@ def _promote_meta_marker(body: str) -> str:
         pre_depth, code_depth = _update_pre_code_depth(line, pre_depth, code_depth)
     return "\n".join(out)
 
-# Schemes allowed in synthesized markdown links. The HTML artifact is opened in
-# a browser, so a permissive link parser exposes a stored-XSS vector: a
-# `[label](javascript:...)` or `[label](data:text/html,...)` link surviving the
-# LLM synthesis would render as a clickable script payload in the saved file.
-# Restrict link URLs to a small allowlist of schemes and accept relative URLs
-# (no scheme, no `:` before the first `/` or `?`, and no protocol-relative `//`).
-# Anything else is rendered as plain bracketed text so the label remains readable.
 _SAFE_LINK_SCHEMES = frozenset({"http", "https", "mailto"})
 _SAFE_LIBRARY_LINK_SCHEMES = frozenset({"http", "https"})
 _INVALID_HOSTNAME_CHARS = frozenset(' "\'<>\\&;')
@@ -989,26 +974,19 @@ def _is_safe_url_candidate(
     url: str,
     allowed_schemes: frozenset[str],
 ) -> bool:
-    # Reject any control characters (e.g. `java\x0Dscript:` or leading `\t`
-    # stripped by browser URL parsers before scheme detection).
     if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
         return False
     stripped = url.strip()
     if not stripped:
         return False
-    # Reject protocol-relative (`//evil.example`) and backslash-led URLs (`\\`,
-    # `\/`, `/\`) that browsers can resolve against an external host.
     if stripped.startswith(("//", "\\", "/\\")):
         return False
-    # No scheme — relative URL or fragment. Allow.
     colon = stripped.find(":")
     if colon == -1:
         return True
     slash = stripped.find("/")
     question = stripped.find("?")
     hash_ = stripped.find("#")
-    # The first `:` that comes after a `/`, `?`, or `#` is path/query/fragment,
-    # not a scheme separator. e.g. `/path:with:colons` is a relative URL.
     earlier = [pos for pos in (slash, question, hash_) if 0 <= pos < colon]
     if earlier:
         return True
@@ -1078,6 +1056,41 @@ def _safe_library_href(url: str) -> str | None:
     return escaped
 
 
+def _render_inline_links(escaped: str, code_prefix: str) -> str:
+    if "](" not in escaped:
+        return escaped
+
+    closing_parens: dict[int, int] = {}
+    open_parens: list[int] = []
+    for delimiter in re.finditer(r"[()]|\s+", escaped):
+        if delimiter[0] == "(":
+            open_parens.append(delimiter.start())
+        elif delimiter[0] == ")":
+            if open_parens:
+                closing_parens[open_parens.pop()] = delimiter.start()
+        else:
+            open_parens.clear()
+
+    link_start = re.compile(r"\[([^\]]+)\]\(")
+    parts: list[str] = []
+    copied_until = search_from = 0
+    while match := link_start.search(escaped, search_from):
+        start = match.end()
+        search_from = start
+        end = closing_parens.get(start - 1)
+        if end is None or end == start:
+            continue
+        search_from = end + 1
+        url = escaped[start:end]
+        if code_prefix in url or not _is_safe_link_url(url):
+            continue
+        parts.append(escaped[copied_until:match.start()])
+        parts.append(f'<a href="{url}" rel="noopener noreferrer">{match[1]}</a>')
+        copied_until = search_from
+    parts.append(escaped[copied_until:])
+    return "".join(parts)
+
+
 def _inline_markdown(text: str) -> str:
     escaped = html.escape(text, quote=True)
     nonce = secrets.token_hex(12)
@@ -1091,17 +1104,7 @@ def _inline_markdown(text: str) -> str:
 
     escaped = re.sub(r"`([^`]+)`", code_replace, escaped)
     escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
-
-    def link_replace(match: re.Match[str]) -> str:
-        label = match.group(1)
-        url = match.group(2)
-        # Never allow an inline code span inside a link destination to expand
-        # into `<code>...</code>` inside `href="..."`.
-        if code_prefix in url or not _is_safe_link_url(url):
-            return f"[{label}]({url})"
-        return f'<a href="{url}" rel="noopener noreferrer">{label}</a>'
-
-    escaped = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", link_replace, escaped)
+    escaped = _render_inline_links(escaped, code_prefix)
     if code_tokens:
         token_re = re.compile(rf"{re.escape(code_prefix)}\d+__")
         escaped = token_re.sub(
@@ -1174,7 +1177,8 @@ def _build_colophon(report: schema.Report, *, topic: str | None = None) -> str:
     rerun = html.escape(f"/last30days {display_topic}")
     return (
         '<div class="colophon">\n'
-        f"  Generated {generated} by /last30days v{html.escape(version)} · topic: {escaped_topic}<br>\n"
+        f"  Generated {generated} by /last30days v{html.escape(version)} · topic: {escaped_topic} · "
+        f'<a href="{REPO_URL}" rel="noopener noreferrer" target="_blank">github.com/mvanhorn/last30days-skill</a><br>\n'
         f'  Re-run for fresh data: <span class="rerun">{rerun}</span>\n'
         "</div>"
     )

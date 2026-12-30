@@ -47,7 +47,7 @@ def standalone_browsers(monkeypatch):
     """Replace every browser boundary, including Firefox's source label."""
     calls = []
     results = {}
-    order = ["chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "chromium", "firefox", "safari"]
+    order = ["chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium", "firefox", "safari"]
     monkeypatch.setattr(cookie_extract.platform, "system", lambda: "Darwin")
 
     def extractor(name):

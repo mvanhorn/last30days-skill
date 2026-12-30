@@ -9,8 +9,6 @@ from datetime import datetime, timezone
 
 from . import cjk, dates, reddit_refs, relevance, rust_accel, schema
 
-# Editorial signal-to-noise scores. Grounding (Google Search) is 1.0 baseline;
-# social platforms discounted for noise.
 SOURCE_QUALITY = {
     "xiaohongshu": 0.7,
     "hackernews": 0.8,
@@ -18,16 +16,16 @@ SOURCE_QUALITY = {
     "v2ex": 0.72,
     "juejin": 0.75,
     "youtube": 0.85,
+    "podcasts": 0.88,
     "digg": 0.85,
     "arxiv": 0.9,
+    # Official statistics and central-bank releases, cited to the publisher.
+    "fxmacrodata": 0.9,
     "techmeme": 0.85,
+    "trendshift": 0.7,
+    "news_rss": 0.55,
     "trustpilot": 0.78,
-    # Verified-purchase reviews on a live aggregate rating: high-quality
-    # buyer evidence, a notch above Trustpilot's open review model.
     "amazon": 0.8,
-    # Paid creative is first-party marketing copy: a reliable statement of
-    # what the brand is pushing, but not independent evidence about it, so it
-    # sits below the review-backed sources and above open social.
     "meta_ads": 0.72,
     "reddit": 0.6,
     "x": 0.68,
@@ -38,11 +36,22 @@ SOURCE_QUALITY = {
     "tiktok": 0.58,
     "jobs": 0.72,
     "corpus": 0.75,
+    # New Chinese platforms:
+    "bilibili": 0.7,
+    "douyin": 0.58,
+    "weibo": 0.55,
+    "zhihu": 0.68,
 }
 
 
 def source_quality(source: str) -> float:
     return SOURCE_QUALITY.get(source, 0.6)
+
+
+_YOUTUBE_HIGH_VIEW_THRESHOLD = 100_000
+_YOUTUBE_HIGH_VIEW_RELEVANCE_FLOOR = 0.3
+_PRE_GATED_RELEVANCE_FLOOR = 0.8
+_SNAPSHOT_MIDPOINT_FRESHNESS = 50
 
 
 def local_relevance(
@@ -57,31 +66,15 @@ def local_relevance(
     hashtags = item.metadata.get("hashtags") if isinstance(item.metadata, dict) else None
     score = relevance.token_overlap_relevance(ranking_query, text, hashtags=hashtags)
 
-    # High-engagement YouTube floor: official videos with millions of views
-    # often have titles that don't keyword-match the query (e.g., "YE - FATHER
-    # (feat. TRAVIS SCOTT)" doesn't match "kanye west"). The engagement signals
-    # say "this is important" even when text overlap is weak.
-    if item.source == "youtube" and (item.engagement.get("views") or 0) > 100_000:
-        score = max(score, 0.3)
+    if item.source == "youtube" and (item.engagement.get("views") or 0) > _YOUTUBE_HIGH_VIEW_THRESHOLD:
+        score = max(score, _YOUTUBE_HIGH_VIEW_RELEVANCE_FLOOR)
 
-    # Project-mode GitHub floor: items fetched via --github-repo are explicitly
-    # requested by the user and relevant by construction. Without this floor,
-    # repos with low token diversity (e.g., "openclaw/openclaw" -> 1 unique token)
-    # get pruned despite being the primary search target.
     labels = item.metadata.get("labels", []) if isinstance(item.metadata, dict) else []
     if "project-mode" in labels:
-        score = max(score, 0.8)
+        score = max(score, _PRE_GATED_RELEVANCE_FLOOR)
 
-    # Grounding-exempt floor (currently Amazon): the adapter already gated
-    # these against the model-supplied product keyword before creating them,
-    # so they are relevant by construction. Their text is marketing copy plus
-    # buyer reviews, which rarely repeats the topic phrasing -- a "Weber
-    # Grills" run surfaces a product named "Spirit E-325" whose reviews talk
-    # about searing, not about Weber. Without the floor, correctly-retrieved
-    # evidence gets pruned for failing a keyword match it was never going to
-    # win. Mirrors the project-mode GitHub floor above.
     if isinstance(item.metadata, dict) and item.metadata.get("grounding_exempt"):
-        score = max(score, 0.8)
+        score = max(score, _PRE_GATED_RELEVANCE_FLOOR)
 
     return score
 
@@ -93,11 +86,8 @@ def freshness(
     reference_date: str | None = None,
     max_days: int = 30,
 ) -> int:
-    # A live repo snapshot dated to the window end (no in-window release) has a
-    # read time, not an event date: rank it at the scale's midpoint instead of
-    # maximum freshness, or every pinned repo card sorts to #1.
     if isinstance(item.metadata, dict) and item.metadata.get("date_is_snapshot"):
-        return 50
+        return _SNAPSHOT_MIDPOINT_FRESHNESS
     score = dates.recency_score(
         item.published_at,
         max_days=max_days,
@@ -131,22 +121,16 @@ def _top_comment_score(item: schema.SourceItem) -> float:
     return log1p_safe(comments[0].get("score"))
 
 
-# Per-platform log-reference for normalizing a top comment's vote count into a
-# [0,1] signal. Reddit upvotes run in the hundreds-to-thousands; YouTube/TikTok
-# likes run 10-600x higher (and the top end is display-abbreviated: "39K" is
-# stored as 39000). A raw or single-scale log compare would let YouTube/TikTok
-# dominate purely by platform scale, not by being funnier. Each value is the
-# log1p of a "very high" top-comment count for that platform, so dividing a
-# comment's log1p(score) by it yields a comparable cross-platform strength.
 _VOTE_LOG_REFERENCE: dict[str, float] = {
-    "reddit":     7.6,   # ~log1p(2000)
-    "hackernews": 6.2,   # ~log1p(500)
+    "reddit":     7.6,
+    "hackernews": 6.2,
     "devto":      3.0,   # ~log1p(20) direct replies; the API has no comment likes
-    "youtube":    10.3,  # ~log1p(30000)
-    "tiktok":     10.3,  # ~log1p(30000)
-    "instagram":  9.2,   # ~log1p(10000)
-    "x":          9.2,   # ~log1p(10000)
-    "bluesky":    9.2,   # ~log1p(10000); like X/IG, not the Reddit default
+    "youtube":    10.3,
+    "podcasts":   10.3,
+    "tiktok":     10.3,
+    "instagram":  9.2,
+    "x":          9.2,
+    "bluesky":    9.2,
 }
 _VOTE_LOG_REFERENCE_DEFAULT = 7.6
 
@@ -190,11 +174,6 @@ def top_comment_vote_signal(candidate: schema.Candidate) -> float:
     return max(0.0, min(1.0, best_log / ref))
 
 
-# Per-source engagement weights: list of (field_name, weight) tuples.
-# Reddit, YouTube, and TikTok use custom functions because they include
-# a dedicated 10% top-comment-score slot (see _reddit_engagement,
-# _youtube_engagement, _tiktok_engagement). Digg uses these weights only when
-# the story carries a Digg Score (see _digg_engagement).
 ENGAGEMENT_WEIGHTS: dict[str, list[tuple[str, float]]] = {
     "x":                [("likes", 0.55), ("reposts", 0.25), ("replies", 0.15), ("quotes", 0.05)],
     "threads":          [("likes", 0.55), ("reposts", 0.25), ("replies", 0.15), ("quotes", 0.05)],
@@ -214,11 +193,15 @@ ENGAGEMENT_WEIGHTS: dict[str, list[tuple[str, float]]] = {
     "digg":             [("digg_score", 0.50), ("postCount", 0.30), ("uniqueAuthors", 0.20)],
     "trustpilot":       [("reviews", 1.0)],
     "amazon":           [("ratings", 1.0)],
-    # Meta publishes reach and spend only for political and issue ads, so a
-    # commercial creative has no audience signal at all. How many variants a
-    # brand cut of one creative is the closest honest proxy for how hard it is
-    # pushing that message.
     "meta_ads":         [("variants", 1.0)],
+    # Bilibili: likes, comments, views, favorites
+    "bilibili":         [("likes", 0.40), ("comments", 0.30), ("views", 0.20), ("favorites", 0.10)],
+    # Douyin/TikTok: likes, comments, views
+    "douyin":           [("likes", 0.45), ("comments", 0.25), ("views", 0.30)],
+    # Weibo: likes, comments, views
+    "weibo":            [("likes", 0.40), ("comments", 0.30), ("views", 0.30)],
+    # Zhihu: likes, comments, views, favorites
+    "zhihu":            [("likes", 0.40), ("comments", 0.30), ("views", 0.20), ("favorites", 0.10)],
 }
 
 
@@ -229,12 +212,8 @@ def _weighted_engagement(item: schema.SourceItem, weights: list[tuple[str, float
     return sum(v * w for v, w in values)
 
 
-# Digg stories from a CLI that reports no Digg Score: the two counts carry the
-# whole signal, in the same 3:2 proportion they have beside a score.
 _DIGG_COUNT_WEIGHTS: list[tuple[str, float]] = [("postCount", 0.60), ("uniqueAuthors", 0.40)]
 
-# GitHub person-mode contribution velocity summaries report merged_prs and
-# total_prs rather than issue/PR reactions and comments.
 _GITHUB_VELOCITY_WEIGHTS: list[tuple[str, float]] = [("merged_prs", 0.70), ("total_prs", 0.30)]
 
 
@@ -269,9 +248,6 @@ def _youtube_engagement(item: schema.SourceItem) -> float | None:
     top_comment = _top_comment_score(item)
     if not any([views, likes, comments, top_comment]):
         return None
-    # Mirrors Reddit: carve out 10% for top-comment signal, keep view-weight
-    # dominant. Without comments, the pre-change weights (0.50/0.35/0.15)
-    # still govern relative ordering.
     return (0.45 * views) + (0.32 * likes) + (0.13 * comments) + (0.10 * top_comment)
 
 
@@ -286,9 +262,6 @@ def _tiktok_engagement(item: schema.SourceItem) -> float | None:
 
 
 def _instagram_engagement(item: schema.SourceItem) -> float | None:
-    # Mirrors _tiktok_engagement: reels are video-shaped, and a highly-liked top
-    # comment carves out 10% of the signal (via comment_like_count -> score) so
-    # crowd-loved IG comments lift their post's ranking like YouTube/TikTok.
     views = log1p_safe(item.engagement.get("views"))
     likes = log1p_safe(item.engagement.get("likes"))
     comments = log1p_safe(item.engagement.get("comments"))
@@ -301,8 +274,6 @@ def _instagram_engagement(item: schema.SourceItem) -> float | None:
 def _generic_engagement(item: schema.SourceItem) -> float | None:
     if not item.engagement:
         return None
-    # Key-count-invariant peak + secondary bonus: adding optional keys (0, None,
-    # or positive) to a sparse dict is always non-decreasing.
     pos = [logged for v in item.engagement.values() if (logged := log1p_safe(v)) > 0]
     if not pos:
         return None
@@ -313,12 +284,14 @@ def _generic_engagement(item: schema.SourceItem) -> float | None:
 def engagement_raw(item: schema.SourceItem) -> float | None:
     if item.source == "reddit":
         return _reddit_engagement(item)
-    if item.source == "youtube":
+    if item.source in ("youtube", "podcasts"):
         return _youtube_engagement(item)
     if item.source == "tiktok":
         return _tiktok_engagement(item)
     if item.source == "instagram":
         return _instagram_engagement(item)
+    if item.source == "trendshift":
+        return None  # Rank is a discovery signal, not engagement.
     if item.source == "digg":
         return _digg_engagement(item)
     if item.source == "github":
@@ -329,83 +302,34 @@ def engagement_raw(item: schema.SourceItem) -> float | None:
     return _generic_engagement(item)
 
 
-# Per-source log reference for engagement_score, in each source's own units.
-# Same convention as _VOTE_LOG_REFERENCE (which it extends): the value is
-# engagement_raw for a "very high" item, so that item scores 100 and, the scale
-# being logarithmic, roughly its square root scores 50. Every source that can
-# reach engagement_raw is listed here or in _NO_ENGAGEMENT_SCORE_SOURCES; an
-# unlisted source gets no score rather than an assumed Reddit-vote scale.
 _ENGAGEMENT_LOG_REFERENCE: dict[str, float] = {
     **_VOTE_LOG_REFERENCE,
-    # Microblog likes/reposts/replies run on X's scale (~10k likes is very high).
-    "truthsocial": 9.2,  # ~log1p(10000)
-    "threads":     9.2,  # ~log1p(10000)
-    # Likes/comments/favorites on an Instagram-like feed.
-    "xiaohongshu": 9.2,  # ~log1p(10000)
-    # Topic reply counts. The V2EX hot list on 2026-11-26 ran 130, 97, 81 at
-    # the top and 57 at the median, so ~150 replies is a very busy topic.
-    "v2ex":        5.0,  # ~log1p(150)
-    # Likes, comments, saves and views on the ENGAGEMENT_WEIGHTS mix. 467
-    # in-window articles across 8 topics on 2026-11-27 ran a weighted log
-    # mix of 0.76 at the median (no likes, ~35 views), 1.44 at p90, 2.86 at
-    # p99 (e.g. 8 likes, 3 comments, 4 saves, 1.2k views) and 4.08 at most,
-    # so the median article scores ~23 and the top percentile ~87.
+    "truthsocial": 9.2,
+    "threads":     9.2,
+    "xiaohongshu": 9.2,
+    "v2ex":        5.0,
     "juejin":      3.3,
-    # Saves on a viral pin reach ~10k.
-    "pinterest":   9.2,  # ~log1p(10000)
-    # Reactions run like Reddit upvotes: a viral post has ~2k.
-    "linkedin":    7.6,  # ~log1p(2000)
-    "linkedin_profile": 7.6,  # the person's own posts, same scale
-    # Per-issue/PR reactions and comments (repo snapshot cards, whose counts
-    # are lifetime stars, get no score: see is_repo_snapshot). A
-    # ~100-reaction thread lands near 50.
-    "github":      9.2,  # ~log1p(10000)
-    # Dollars, not votes. polymarket.py's own saturation anchors: $9M volume
-    # (log1p 16) and $1.2M liquidity (log1p 14), weighted 0.6/0.4 as in
-    # ENGAGEMENT_WEIGHTS: 0.6*16 + 0.4*14 = 15.2.
+    "pinterest":   9.2,
+    "linkedin":    7.6,
+    "linkedin_profile": 7.6,
+    "github":      9.2,
     "polymarket": 15.2,
-    # Digg Score, source count (stored as postCount) and unique authors.
-    # Calibrated on a 30-day search for "OpenAI" (99 stories, 2026-11-11):
-    # Digg Scores ran 1286, 473, 239, 227, 226, 218, 180, 169, 163, 150 across
-    # the top decile, ~38 at the median and 5 at the bottom; the two largest
-    # stories had 121-127 sources, the rest of the top decile 22-59. The
-    # reference is the middle of that decile (score 226, 44 sources, 30
-    # authors): 0.5*log1p(226) + 0.3*log1p(44) + 0.2*log1p(30) = 4.5. The
-    # decile then scores 92-100 (its tenth story, 150/27/22, scores 92), the
-    # median story ~61 and the smallest (5/2/2) 32. A story with no score,
-    # weighted on counts alone, saturates at ~100 sources from ~100 authors
-    # (log1p(100) = 4.6).
     "digg":        4.5,
-    # Lifetime totals for a whole company or product, not one post: big
-    # consumer brands and best-sellers carry ~100k, so ~300 lands near 50.
-    "trustpilot": 11.5,  # ~log1p(100000) reviews
-    "amazon":     11.5,  # ~log1p(100000) ratings
+    "trustpilot": 11.5,
+    "amazon":     11.5,
+    "bilibili":   12.0,
+    "douyin":     13.0,
+    "weibo":      13.0,
+    "zhihu":      12.0,
 }
 
-# Sources whose engagement fields are not an audience response, so no
-# engagement score is comparable with votes or likes:
-#   jobs       - a constant open_roles=1 per posting
-#   meta_ads   - variant count measures the advertiser's push, not reach
-#   grounding, perplexity - web results; counts are citations, not readers
-#   stocktwits - the author's follower count dominates sparse likes/reshares
-#   telegram   - the channel's subscriber count dominates per-post views
-#   arxiv, techmeme, dripstack, corpus - no engagement fields at all
 _NO_ENGAGEMENT_SCORE_SOURCES = frozenset({
     "jobs", "meta_ads", "grounding", "perplexity", "stocktwits", "telegram",
-    "arxiv", "techmeme", "dripstack", "corpus",
+    "arxiv", "techmeme", "news_rss", "dripstack", "trendshift", "fxmacrodata", "corpus",
 })
 
 
-# YouTube, TikTok, and Instagram weight log1p(views) at 0.45 in
-# engagement_raw, and views run orders of magnitude above votes: any upload
-# collects ~100 passive feed views, so a 117-view, 1-like video already had raw
-# 2.4 (23 on the vote-style 10.3 reference, three times a 3-like X post).
-# These sources map raw linearly from a floor (an upload with ~100 views and no
-# reactions: 0.45*log1p(100) = 2.1) to a "very high" month-window post (~2-3M
-# views, ~100k likes, ~3k comments: 0.45*14.9 + 0.32*11.5 + 0.13*8.0 = 11.4).
-# Resulting scores: 117 views/1 like ~3, 655 views/17 likes ~17, 133k views/
-# 8.4k likes ~70, 726k views/13k likes ~85, 1M+ views ~90-100.
-_VIEW_ENGAGEMENT_SOURCES = frozenset({"youtube", "tiktok", "instagram"})
+_VIEW_ENGAGEMENT_SOURCES = frozenset({"youtube", "podcasts", "tiktok", "instagram"})
 _VIEW_ENGAGEMENT_LOG_FLOOR = 2.1
 _VIEW_ENGAGEMENT_LOG_REFERENCE = 11.5
 
@@ -417,11 +341,10 @@ def is_repo_snapshot(item: schema.SourceItem) -> bool:
     of the repo's whole history rather than an audience response inside the
     window. Issues and PRs carry reactions/comments, never stars.
     """
-    return (
-        item.source == "github"
-        and "stars" in (item.engagement or {})
-        and not (item.metadata or {}).get("is_pr")
-    )
+    repo_page = schema.github_repository_page(item)
+    if repo_page is not None:
+        return repo_page
+    return "stars" in (item.engagement or {})
 
 
 def engagement_score(item: schema.SourceItem) -> int | None:
@@ -501,7 +424,7 @@ def _item_to_rust_signal(item: schema.SourceItem) -> dict[str, object]:
         "title": item.title or "",
         "body": item.body or "",
         "snippet": item.snippet or "",
-        "published_at": item.published_at if isinstance(item.published_at, str) else None,
+        "published_at": dates.iso_day(item.published_at),
         "date_kind": "snapshot" if meta.get("date_is_snapshot") else "event",
         "hashtags": hashtags,
         "labels": labels,
@@ -584,8 +507,6 @@ def annotate_stream(
 
 _SOCIAL_SOURCES = {"reddit", "x", "tiktok", "instagram", "bluesky", "truthsocial"}
 
-# Minimum view count for short-video platforms. Items below this floor
-# are typically spam reposts or low-effort clips that add no unique signal.
 _VIDEO_ENGAGEMENT_FLOOR_SOURCES = {"tiktok", "instagram"}
 _VIDEO_ENGAGEMENT_FLOOR_VIEWS = 1000
 
@@ -683,29 +604,15 @@ def prune_low_relevance(
         return author in scoped_first_party.get(item.source, frozenset())
 
     def passes_relevance(item: schema.SourceItem) -> bool:
-        # YouTube items with successfully extracted transcripts should not
-        # be pruned by title-only relevance scoring — the transcript content
-        # already proves substantive topical coverage.
         if item.source == "youtube" and item.snippet:
             return True
-        # Posts by an account this run is explicitly searching are evidence by
-        # provenance, not by lexical overlap with the topic.
         if _is_first_party(item):
             return True
-        # A Polymarket market the entity matcher kept names the subject (or a
-        # related name the host supplied), judged on the stable research
-        # topic. Its token overlap with the planner's ranking query says
-        # nothing more: "Vikings vs. 49ers" scored 0.15-0.21 by phrasing.
         if item.source == "polymarket" and item.metadata.get("matched_market"):
             return True
         rel = item.local_relevance if item.local_relevance is not None else 0.0
         if rel < minimum:
             return False
-        # Key the stricter social gate on genuinely absent engagement (no
-        # counts at all), not on a rounded score: a handful of likes is still
-        # engagement even where the 0-100 scale rounds it low.
-        # A Reddit thread whose score is pending has unknown engagement, not
-        # absent engagement.
         if (
             item.source in _SOCIAL_SOURCES
             and not engagement_raw(item)

@@ -13,8 +13,8 @@ from urllib.request import Request
 
 
 DEFAULT_ENDPOINT = "https://api.ht-ml.app/v1/sites"
-_MAX_RESPONSE_BYTES = 1024 * 1024  # 1 MiB
-_MAX_ERROR_BYTES = 64 * 1024  # 64 KiB
+_MAX_RESPONSE_BYTES = 1024 * 1024
+_MAX_ERROR_BYTES = 64 * 1024
 _DEFAULT_URLOPEN = urllib.request.urlopen
 urlopen = _DEFAULT_URLOPEN
 

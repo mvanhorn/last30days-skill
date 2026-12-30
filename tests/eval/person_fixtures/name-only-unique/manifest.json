@@ -1,0 +1,67 @@
+{
+  "name": "name-only-unique",
+  "description": "A bare name marked as a person. The name-only search finds one exact-name profile and a near-miss; the exact one is read, used like a confirmed profile (its posts are read), and reported as a likely match. Everything here is hand-written and fictional. A name search finds one X profile and one GitHub profile titled with the exact name (and a near-miss name); both are used and labeled likely matches.",
+  "topic": "Wendell Strand",
+  "as_of_date": "2026-07-10",
+  "lookback_days": 30,
+  "depth": "quick",
+  "fixture_sources": [
+    "grounding",
+    "linkedin_profile"
+  ],
+  "web_backend": "brave",
+  "config": {
+    "BRAVE_API_KEY": "fixture-key",
+    "TREG_API_KEY": "fixture-treg-key",
+    "INCLUDE_SOURCES": "linkedin"
+  },
+  "person": {
+    "person": true
+  },
+  "public_hosts": [],
+  "plan": {
+    "intent": "general",
+    "freshness_mode": "balanced_recent",
+    "cluster_mode": "none",
+    "raw_topic": "Wendell Strand",
+    "subqueries": [
+      {
+        "label": "primary",
+        "search_query": "Wendell Strand",
+        "ranking_query": "What has Wendell Strand done lately?",
+        "sources": [
+          "grounding"
+        ],
+        "weight": 1
+      }
+    ],
+    "source_weights": {
+      "grounding": 1
+    },
+    "notes": [
+      "person-fixture-plan"
+    ]
+  },
+  "expect": {
+    "identity_status": "hedged",
+    "linkedin_status": "checked",
+    "profile_contains": [
+      "- Identity: not verified, matched on name only;",
+      "Head of Partnerships at Saltmarsh Ferries",
+      "LinkedIn: checked, posts read.",
+      "X @wstrand_fx (likely match, found by name search)",
+      "GitHub wstrand-fixture (likely match, found by name search)"
+    ],
+    "profile_excludes": [
+      "profile only; its posts were not read"
+    ],
+    "forbidden": [
+      "Wendell Strandberg",
+      "Port of Eastwick"
+    ],
+    "derived_handles": {
+      "x": "wstrand_fx",
+      "github": "wstrand-fixture"
+    }
+  }
+}

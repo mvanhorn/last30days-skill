@@ -322,26 +322,3 @@ class TestMissingSubreddit:
 
         results = reddit_public.search("test", subreddit="nonexistent")
         assert results == []
-
-# ---------------------------------------------------------------------------
-# search_reddit_public is now a thin shim over the keyless pipeline.
-# Full discovery + enrichment behavior is covered in test_reddit_keyless.py.
-# ---------------------------------------------------------------------------
-
-
-class TestSearchRedditPublicDelegatesToKeyless:
-    """search_reddit_public delegates to reddit_keyless.search_and_enrich."""
-
-    def test_delegates_with_all_args(self):
-        with mock.patch("lib.reddit_keyless.search_and_enrich") as mock_keyless:
-            mock_keyless.return_value = [{"id": "R1", "title": "x"}]
-            results = reddit_public.search_reddit_public(
-                "test", "2024-03-01", "2024-03-31",
-                depth="quick", subreddits=["ClaudeAI"],
-            )
-
-        assert results == [{"id": "R1", "title": "x"}]
-        mock_keyless.assert_called_once_with(
-            "test", "2024-03-01", "2024-03-31",
-            depth="quick", subreddits=["ClaudeAI"], dedicated_subreddits=None,
-        )

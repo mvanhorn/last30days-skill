@@ -9,7 +9,9 @@ fabrication as it is parsing.
 import json
 import os
 import re
+import socket
 import subprocess
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -86,6 +88,40 @@ def test_uniform_id_sequence_is_rejected():
 def test_placeholder_handle_is_rejected():
     text = _block("2087568620465607078", handle="unknown", likes=0)
     assert grok_x.parse_x_response({"text": text}, "steipete", *WINDOW) == []
+
+
+def test_handleless_i_status_url_is_not_credited_to_i():
+    """x.com/i/status/<id> names no author. Its `i` path segment must not
+    become the post's handle, or the post is cited as @i, a real account."""
+    text = json.dumps([
+        {
+            "url": "https://x.com/i/status/2087568620465607078",
+            "text": "cli was a year ago.",
+            "likes": 5,
+        }
+    ])
+    assert grok_x.parse_x_response({"text": text}, "steipete", *WINDOW) == []
+
+
+def test_explicit_i_handle_in_block_is_kept():
+    text = _block("2087568620465607078", handle="i")
+    items = grok_x.parse_x_response({"text": text}, "steipete", *WINDOW)
+    assert len(items) == 1
+    assert items[0]["author_handle"] == "i"
+
+
+def test_i_status_url_keeps_explicit_handle():
+    text = json.dumps([
+        {
+            "url": "https://x.com/i/status/2087568620465607078",
+            "handle": "steipete",
+            "text": "cli was a year ago.",
+        }
+    ])
+    items = grok_x.parse_x_response({"text": text}, "steipete", *WINDOW)
+    assert len(items) == 1
+    assert items[0]["author_handle"] == "steipete"
+    assert items[0]["url"] == "https://x.com/steipete/status/2087568620465607078"
 
 
 def test_self_reported_non_execution_is_rejected():
@@ -246,11 +282,12 @@ def test_subprocess_environment_is_minimal(monkeypatch):
     assert "PATH" in seen["env"]
 
 
-def test_resolved_binary_path_is_used_not_bare_name(monkeypatch):
+def test_resolved_binary_path_is_used_not_bare_name(monkeypatch, tmp_path):
     """shutil.which and subprocess.run resolve a bare name differently on
     Windows, so the resolved path must be passed."""
     seen = {}
-    monkeypatch.setattr(grok_x, "binary_path", lambda: "/opt/custom/grok")
+    binary = str(tmp_path.resolve() / "custom" / "grok")
+    monkeypatch.setattr(grok_x, "binary_path", lambda: binary)
 
     def fake_run(cmd, **kwargs):
         seen["cmd"] = cmd
@@ -258,7 +295,7 @@ def test_resolved_binary_path_is_used_not_bare_name(monkeypatch):
 
     monkeypatch.setattr(grok_x.subproc, "run_with_timeout", fake_run)
     grok_x.search_x("steipete", *WINDOW)
-    assert seen["cmd"][0] == "/opt/custom/grok"
+    assert seen["cmd"][0] == binary
 
 
 def test_subprocess_decodes_stdout_as_utf8_not_locale(monkeypatch):
@@ -331,15 +368,21 @@ def test_non_execution_is_retried(monkeypatch):
 
 # --- auth surfaces ---------------------------------------------------------
 
-def test_stored_auth_status_makes_no_subprocess_or_network(monkeypatch):
-    """This is the doctor path; the whole-doctor test patches these to raise."""
+def test_stored_auth_status_makes_no_subprocess_or_network(monkeypatch, tmp_path):
+    """This is the doctor path; neither subprocess nor network APIs may fire."""
     def boom(*a, **k):
         raise AssertionError("doctor path must not spawn a process or hit the network")
 
+    monkeypatch.setattr(grok_x, "token_store_path", lambda: tmp_path / "missing.json")
     monkeypatch.setattr(grok_x.subprocess, "run", boom)
     monkeypatch.setattr(grok_x.subproc, "run_with_timeout", boom)
     monkeypatch.setattr(grok_x.subprocess, "Popen", boom)
-    grok_x.stored_auth_status()
+    monkeypatch.setattr(socket, "create_connection", boom)
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    status, detail, expires_at = grok_x.stored_auth_status()
+    assert status == grok_x.AUTH_MISSING
+    assert "missing.json" in detail
+    assert expires_at is None
 
 
 def test_stored_auth_status_reports_missing_store(monkeypatch, tmp_path):
@@ -914,17 +957,19 @@ def test_grok_cli_registers_with_subproc_for_direct_sigterm_cleanup(monkeypatch,
     try:
         deadline = time.monotonic() + 5.0
         child_pid = 0
+        registered = False
         while time.monotonic() < deadline:
             if pid_file.exists():
                 raw = pid_file.read_text(encoding="utf-8").strip()
                 if raw.isdigit():
                     child_pid = int(raw)
-                    break
+                    # The child can write its PID before Popen returns in the parent.
+                    with subproc._child_pids_lock:
+                        registered = child_pid in subproc._child_pids
+                    if registered:
+                        break
             time.sleep(0.02)
         assert child_pid > 0, "fake grok CLI did not start"
-
-        with subproc._child_pids_lock:
-            registered = child_pid in subproc._child_pids
         assert registered, f"grok CLI pid {child_pid} was not registered with subproc"
 
         subproc.cleanup_children(grace=0.5)

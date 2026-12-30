@@ -1,0 +1,62 @@
+{
+  "name": "quiet-background",
+  "description": "A confirmed editor with no posts in the window. The background lane keeps a talk page naming him and his employer, and drops a namesake page and a people-search page. Everything here is hand-written and fictional.",
+  "topic": "Bastian Oyelaran",
+  "as_of_date": "2026-07-10",
+  "lookback_days": 30,
+  "depth": "quick",
+  "fixture_sources": [
+    "grounding",
+    "linkedin_profile"
+  ],
+  "web_backend": "brave",
+  "config": {
+    "BRAVE_API_KEY": "fixture-key",
+    "TREG_API_KEY": "fixture-treg-key",
+    "INCLUDE_SOURCES": "linkedin"
+  },
+  "person": {
+    "employer": "Quillfeather Press:quillfeather.example"
+  },
+  "public_hosts": [],
+  "plan": {
+    "intent": "general",
+    "freshness_mode": "balanced_recent",
+    "cluster_mode": "none",
+    "raw_topic": "Bastian Oyelaran",
+    "subqueries": [
+      {
+        "label": "primary",
+        "search_query": "Bastian Oyelaran",
+        "ranking_query": "What has Bastian Oyelaran done lately?",
+        "sources": [
+          "grounding"
+        ],
+        "weight": 1
+      }
+    ],
+    "source_weights": {
+      "grounding": 1
+    },
+    "notes": [
+      "person-fixture-plan"
+    ]
+  },
+  "expect": {
+    "identity_status": "confirmed",
+    "linkedin_status": "checked",
+    "profile_contains": [
+      "- LinkedIn: checked, posts read",
+      "- LinkedIn posts in the window: 0.",
+      "- Older background, dated",
+      "2025-03-14",
+      "https://talks.example.org/small-presses-translation"
+    ],
+    "forbidden": [
+      "Smile Row Clinic",
+      "news.example.net",
+      "spokeo.com",
+      "dentist"
+    ]
+  }
+}

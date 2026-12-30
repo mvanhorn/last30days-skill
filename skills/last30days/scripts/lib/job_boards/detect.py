@@ -534,7 +534,6 @@ def _eightfold(html: str, host: str) -> dict[str, Any] | None:
     group = _EIGHTFOLD_GROUP.search(html)
     if not group:
         return None
-    # The API generation is found by the reader: ``pcsx`` first, then ``v2``.
     return {"board": host, "domain": group.group(1).lower()}
 
 
@@ -580,7 +579,6 @@ def _talentbrew(html: str, host: str) -> dict[str, Any] | None:
     if not host or not is_safe_public_url(f"https://{host}/") or "tbcdn.talentbrew.com" not in html:
         return None
     if "/search-jobs" not in html:
-        # A TalentBrew asset on a page that is not the job search itself.
         return None
     return {"board": host}
 

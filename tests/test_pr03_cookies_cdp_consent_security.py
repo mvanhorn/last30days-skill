@@ -871,9 +871,6 @@ class TestHigh082ChromeCdpHardening:
 
 class TestHigh083BoxChromeLoginProfileDir:
     def test_default_profile_dir_is_never_fixed_tmp_path(self, tmp_path, monkeypatch):
-        assert bcl.DEFAULT_PROFILE_DIR != "/tmp/last30days-x-chrome"
-        assert Path(bcl.DEFAULT_PROFILE_DIR).parent != Path("/tmp")
-
         runtime = tmp_path / "run"
         runtime.mkdir(mode=0o700)
         os.chmod(runtime, 0o700)

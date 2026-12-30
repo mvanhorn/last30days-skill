@@ -1,0 +1,61 @@
+{
+  "name": "linkedin-candidate",
+  "description": "The host found her profile by search and passed it as a candidate. Its name and current employer match, so it is confirmed without being treated as user-supplied. Everything here is hand-written and fictional.",
+  "topic": "Saoirse Talbot",
+  "as_of_date": "2026-07-10",
+  "lookback_days": 30,
+  "depth": "quick",
+  "fixture_sources": [
+    "grounding",
+    "linkedin_profile"
+  ],
+  "web_backend": "brave",
+  "config": {
+    "BRAVE_API_KEY": "fixture-key",
+    "TREG_API_KEY": "fixture-treg-key",
+    "INCLUDE_SOURCES": "linkedin"
+  },
+  "person": {
+    "employer": "Marrowgate Health:marrowgate.example",
+    "linkedin_candidate": "https://www.linkedin.com/in/saoirse-talbot-mh"
+  },
+  "public_hosts": [],
+  "plan": {
+    "intent": "general",
+    "freshness_mode": "balanced_recent",
+    "cluster_mode": "none",
+    "raw_topic": "Saoirse Talbot",
+    "subqueries": [
+      {
+        "label": "primary",
+        "search_query": "Saoirse Talbot",
+        "ranking_query": "What has Saoirse Talbot done lately?",
+        "sources": [
+          "grounding"
+        ],
+        "weight": 1
+      }
+    ],
+    "source_weights": {
+      "grounding": 1
+    },
+    "notes": [
+      "person-fixture-plan"
+    ]
+  },
+  "expect": {
+    "identity_status": "confirmed",
+    "linkedin_status": "checked",
+    "profile_contains": [
+      "LinkedIn URL found by search, verified",
+      "- Current role: Director of Clinical Data at Marrowgate Health, since May 2021 (LinkedIn)",
+      "- LinkedIn: checked, posts read",
+      "- LinkedIn posts in the window: 1."
+    ],
+    "profile_excludes": [
+      "given by the user",
+      "supplied by user"
+    ],
+    "forbidden": []
+  }
+}

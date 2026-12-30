@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import stat
 import subprocess
+import sys
 from pathlib import Path
 from unittest import mock
 
@@ -127,8 +128,8 @@ class TestBroken:
         assert "install digg --cli-only" in probe.prescription
 
     def test_real_stale_shim_on_disk(self, tmp_path, monkeypatch):
-        """Integration: a real file whose shebang interpreter is gone (#692)."""
-        shim = tmp_path / "fake-pp-cli"
+        """A launcher is discoverable on PATH but cannot execute (#692)."""
+        shim = tmp_path / ("fake-pp-cli.exe" if os.name == "nt" else "fake-pp-cli")
         shim.write_text("#!/nonexistent-interpreter/python3\nprint('hi')\n")
         shim.chmod(shim.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         monkeypatch.setenv("PATH", str(tmp_path))
@@ -170,15 +171,13 @@ class TestOk:
         assert probe.prescription == ""
         assert "2026.06.09" in probe.detail
 
-    def test_real_healthy_binary_end_to_end(self, tmp_path, monkeypatch):
+    def test_real_healthy_binary_end_to_end(self, monkeypatch):
         """Integration: a real executable on a real PATH, no mocks."""
-        binary = tmp_path / "fake-pp-cli"
-        binary.write_text("#!/bin/sh\necho 1.2.3\n")
-        binary.chmod(binary.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-        monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}/bin{os.pathsep}/usr/bin")
-        probe = health.probe_dependency("fake-pp-cli")
+        binary = Path(sys.executable)
+        monkeypatch.setenv("PATH", str(binary.parent))
+        probe = health.probe_dependency(binary.name)
         assert probe.status == health.OK
-        assert "1.2.3" in probe.detail
+        assert f"Python {sys.version_info.major}.{sys.version_info.minor}." in probe.detail
         assert probe.prescription == ""
 
 
@@ -297,7 +296,9 @@ class TestWindowsPrintingPressCandidates:
             assert health.windows_printing_press_bin_dir() is None
 
     def test_posix_has_no_windows_dir(self, tmp_path):
-        with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(tmp_path)}):
+        with mock.patch.object(health, "os") as host:
+            host.name = "posix"
+            host.environ = {"LOCALAPPDATA": str(tmp_path)}
             assert health.windows_printing_press_bin_dir() is None
 
     def test_windows_off_path_digg_reports_path_fix(self, tmp_path):
@@ -322,22 +323,38 @@ class TestWindowsPrintingPressCandidates:
         assert "PATH" in probe.prescription
         assert str(pp_dir) in probe.prescription or str(pp_dir) in probe.detail
 
-    def test_setup_wizard_digg_candidates_derive_from_shared_dirs(self, tmp_path):
-        # setup_wizard appends the Digg filename variants to the SAME shared
-        # dir list health owns — including the .exe in the Windows managed dir.
+    @pytest.mark.parametrize("layout", ["local", "go", "gopath", "managed"])
+    def test_setup_recognizes_windows_pp_binaries_before_installing(self, tmp_path, monkeypatch, layout):
         from lib import setup_wizard
 
-        with self._nt(), \
-             mock.patch.dict(os.environ, {"LOCALAPPDATA": str(tmp_path)}):
-            shared = health.installer_bin_dirs()
-            candidates = setup_wizard._digg_bin_candidate_paths()
-        pp_dir = tmp_path / "Programs" / "PrintingPress" / "bin"
-        assert pp_dir in shared
-        assert [c.parent for c in candidates] == shared
-        assert pp_dir / "digg-pp-cli.exe" in candidates
-        for candidate in candidates:
-            if candidate.parent != pp_dir:
-                assert candidate.name == "digg-pp-cli"
+        home = tmp_path / "home"
+        gopath = tmp_path / "custom go"
+        appdata = tmp_path / "LocalAppData"
+        directory = {
+            "local": home / ".local" / "bin",
+            "go": home / "go" / "bin",
+            "gopath": gopath / "bin",
+            "managed": appdata / "Programs" / "PrintingPress" / "bin",
+        }[layout]
+        directory.mkdir(parents=True)
+        for name in [setup_wizard.DIGG_CLI_BIN, *(item[2] for item in setup_wizard.PP_DEFAULT_SOURCES)]:
+            binary = directory / f"{name}.exe"
+            binary.touch()
+            binary.chmod(0o755)
+        monkeypatch.setenv("GOPATH", str(gopath))
+        monkeypatch.setenv("LOCALAPPDATA", str(appdata))
+        monkeypatch.setattr(Path, "home", lambda: home)
+        monkeypatch.setattr(setup_wizard.shutil, "which", lambda name: None)
+        with self._nt(), mock.patch.object(setup_wizard, "_run_npx_install") as install:
+            installed, action, _, path = setup_wizard._install_digg_cli()
+            sources = setup_wizard.install_default_pp_sources()
+        assert not installed and action == "installed_off_path"
+        assert Path(path) == directory / "digg-pp-cli.exe"
+        for source, _, name in setup_wizard.PP_DEFAULT_SOURCES:
+            assert sources[source] == {
+                "installed": False, "action": "installed_off_path", "path": str(directory / f"{name}.exe"),
+            }
+        install.assert_not_called()
 
 
 class TestHelperMinimumVersion:

@@ -12,22 +12,13 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import relevance
 
-# Minimum on-topic ratio for the overall corpus. Below this, the engine should
-# retry with a wider keyword query. Rome measured ~0.2 (8/40 on-topic).
 CORPUS_ON_TOPIC_FLOOR = 0.4
 
-# Minimum on-topic ratio for a handle's posts to qualify for FROM promotion.
 HANDLE_ON_TOPIC_FLOOR = 0.5
 
-# Minimum on-topic keyword hits before a handle can be promoted to FROM lane.
-# Prevents promoting handles that appeared in thin phrase hits with only 1 match.
 MIN_ON_TOPIC_HITS = 2
 
 
-# Ambiguous short tokens that require case-sensitive matching to avoid
-# pronoun/acronym collisions. E.g., "US" (country) vs "us" (pronoun).
-# For these tokens, require the text to contain the uppercase form (acronym)
-# rather than just the lowercase form (common word).
 _CASE_SENSITIVE_ACRONYMS = frozenset({'us'})
 
 
@@ -50,30 +41,21 @@ def _compute_relevance(query: str, text: str) -> float:
 
     q_tokens = relevance.tokenize(query)
     if not q_tokens:
-        return 0.0  # All query tokens were stopwords
+        return 0.0
 
     informative = {t for t in q_tokens if t not in relevance.LOW_SIGNAL_QUERY_TOKENS}
     effective_q_tokens = informative or set(q_tokens)
 
-    # Check for ambiguous acronyms that need case-sensitive handling
     t_tokens = relevance.tokenize(text)
     filtered_q_tokens = set(effective_q_tokens)
     for acronym in _CASE_SENSITIVE_ACRONYMS:
         if acronym in effective_q_tokens and acronym in t_tokens:
-            # Text has the token, but we need to check if it's the acronym (US)
-            # or the common word (us). If text only has lowercase, don't count it.
             has_uppercase = bool(re.search(rf'\b{acronym.upper()}\b', text))
             has_lowercase = bool(re.search(rf'\b{acronym}\b', text))
             if has_lowercase and not has_uppercase:
-                # Text only has lowercase version (pronoun) - don't count this
-                # token in query overlap. This effectively removes "us" from
-                # contributing to the score when text has only the pronoun.
                 t_tokens = t_tokens - {acronym}
-                # Also remove from query for this calculation to avoid
-                # penalizing the overall coverage ratio
                 filtered_q_tokens = filtered_q_tokens - {acronym}
 
-    # If filtering removed all query tokens, fall back to 0
     if not filtered_q_tokens:
         return 0.0
 
@@ -81,9 +63,6 @@ def _compute_relevance(query: str, text: str) -> float:
     if not overlap_tokens:
         return 0.0
 
-    # Compute simplified relevance: coverage ratio
-    # This is a simpler version of token_overlap_relevance that uses
-    # the filtered tokens rather than re-tokenizing the original text
     coverage = len(overlap_tokens) / len(filtered_q_tokens)
     return coverage
 
@@ -118,7 +97,6 @@ def judge_x_corpus(
             "handle_stats": {},
         }
 
-    # Use ranking_query if provided, otherwise topic
     query = ranking_query or topic
 
     on_topic_items = []
@@ -130,7 +108,6 @@ def judge_x_corpus(
         text = item.get("text") or ""
         score = _compute_relevance(query, text)
 
-        # On-topic threshold: relevance.RELEVANCE_FLOOR is 0.1
         is_on_topic = score >= relevance.RELEVANCE_FLOOR
 
         if is_on_topic:
@@ -147,7 +124,6 @@ def judge_x_corpus(
 
     on_topic_ratio = len(on_topic_items) / len(items) if items else 1.0
 
-    # Check if top-3 frequency authors have poor on-topic ratio
     top_handles = sorted(
         handle_stats.items(),
         key=lambda x: x[1]["total"],
@@ -208,7 +184,6 @@ def promotable_handles(
         if h and h.strip()
     }
 
-    # Judge corpus to get handle stats
     judgment = judge_x_corpus(items, topic, ranking_query=ranking_query)
     handle_stats = judgment["handle_stats"]
 
@@ -218,25 +193,20 @@ def promotable_handles(
     for handle in extracted_handles:
         handle_lower = handle.lower().lstrip("@")
 
-        # Explicit handles always promoted (no AND topic)
         if handle_lower in explicit_set:
             explicit_promotable.append(handle)
             continue
 
-        # Check if handle qualifies for extracted promotion
         stats = handle_stats.get(handle_lower, {"on_topic": 0, "total": 0})
 
-        # Need ≥MIN_ON_TOPIC_HITS on-topic posts
         if stats["on_topic"] < MIN_ON_TOPIC_HITS:
             continue
 
-        # Need ≥HANDLE_ON_TOPIC_FLOOR ratio
         if stats["total"] > 0:
             ratio = stats["on_topic"] / stats["total"]
             if ratio >= HANDLE_ON_TOPIC_FLOOR:
                 extracted_promotable.append(handle)
 
-    # Also check explicit handles not in extracted list
     for handle in (explicit_handles or []):
         handle_lower = handle.lower().lstrip("@")
         if handle_lower not in [h.lower() for h in explicit_promotable]:
@@ -270,30 +240,7 @@ def should_retry_x_search(
         return False
 
     if not items:
-        return False  # Nothing to judge, no retry
+        return False
 
     judgment = judge_x_corpus(items, topic, ranking_query=ranking_query)
     return judgment["is_off_topic_flood"]
-
-
-def prune_off_topic_items(
-    items: List[Dict[str, Any]],
-    topic: str,
-    *,
-    ranking_query: str = "",
-) -> List[Dict[str, Any]]:
-    """Prune off-topic items before the pool.
-
-    Eight on-topic items with 32 pruned → ok with 8.
-    Zero on-topic → no-results, not ok with 40 junk.
-
-    Args:
-        items: Retrieved X items
-        topic: The user topic
-        ranking_query: Optional ranking query
-
-    Returns:
-        Only on-topic items
-    """
-    judgment = judge_x_corpus(items, topic, ranking_query=ranking_query)
-    return judgment["on_topic_items"]

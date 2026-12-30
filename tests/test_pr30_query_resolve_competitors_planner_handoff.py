@@ -868,29 +868,6 @@ def test_greptile_f2_query_still_strips_prompt_filler_and_keeps_brand_comparison
         ("The Best VPN for travel", "vpn travel"),
         ("New VPN for travel", "vpn travel"),
         ("How to Install Docker", "install docker"),
-    ],
-)
-def test_greptile_r2_f1_recommendation_prompts_never_quote_prompt_filler(
-    topic: str, expected_search: str,
-):
-    core = query.extract_core_subject(topic, max_words=6, strip_suffixes=True)
-    kw = planner._keyword_query(topic, core)
-    assert '"' not in kw
-    assert kw == expected_search
-
-    plan = planner._fallback_plan(
-        topic=topic,
-        available_sources=["reddit", "x"],
-        requested_sources=None,
-        depth="default",
-    )
-    assert plan.subqueries
-    assert plan.subqueries[0].search_query == expected_search
-
-
-@pytest.mark.parametrize(
-    "topic,expected_search",
-    [
         ("New Balance", '"New Balance"'),
         ("On Running", '"On Running"'),
         ("Best Buy", '"Best Buy"'),
@@ -910,11 +887,13 @@ def test_greptile_r2_f1_recommendation_prompts_never_quote_prompt_filler(
         ("The Verge review", '"The Verge"'),
     ],
 )
-def test_greptile_f2_planner_keeps_full_brand_intact_in_fallback_queries(
+def test_greptile_planner_quoting_for_prompt_filler_and_brands(
     topic: str, expected_search: str,
 ):
     core = query.extract_core_subject(topic, max_words=6, strip_suffixes=True)
     kw = planner._keyword_query(topic, core)
+    if '"' not in expected_search:
+        assert '"' not in kw
     assert kw == expected_search
 
     plan = planner._fallback_plan(

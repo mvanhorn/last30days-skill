@@ -23,12 +23,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import health, http, log, private_files, usage
 from . import x_api
-# One X API v2 depth table and one parser: xurl_x re-imports both.
 from .x_api import DEPTH_CONFIG
 
-# xurl auth status marks a configured app-only bearer as "bearer: ✓".
-# Search uses --auth app, so availability must require this — oauth1 alone
-# is not enough.
 _BEARER_CONFIGURED_RE = re.compile(r"bearer:\s*✓")
 
 
@@ -37,12 +33,6 @@ def _log(msg: str) -> None:
 
 
 
-# Memoized availability, mirroring health.py's per-process dependency-probe
-# cache: each uncached is_available() check spawns an `xurl auth status`
-# subprocess (local credential status; no network). The doctor/safe-diagnose
-# path never uses it — see stored_auth_status()/has_stored_auth() below —
-# but research-time callers may consult it more than once per process.
-# None means "not yet probed".
 _availability_cache: Optional[bool] = None
 
 
@@ -87,26 +77,10 @@ def _is_available_uncached() -> bool:
         return False
 
 
-# ---------------------------------------------------------------------------
-# Local auth evidence (doctor / safe-diagnose path — no subprocess, no
-# network).
-#
-# xurl persists OAuth credentials to an on-disk token store at ~/.xurl
-# (YAML in current releases; legacy versions wrote JSON — see the upstream
-# store package at github.com/xdevplatform/xurl). A populated store is the
-# strongest LOCAL evidence of authentication obtainable without spending a
-# network call, so doctor keys on it and reports "auth not live-verified"
-# instead of running `xurl whoami` (a real, authenticated X API request
-# that would violate doctor's no-network guarantee).
-# ---------------------------------------------------------------------------
+AUTH_OK = "ok"
+AUTH_MISSING = "missing"
+AUTH_ERROR = "error"
 
-AUTH_OK = "ok"            # token store present with stored credentials
-AUTH_MISSING = "missing"  # no token store, or no credentials stored in it
-AUTH_ERROR = "error"      # token store exists but could not be read
-
-# Substrings a populated store carries in both YAML and legacy JSON formats.
-# Runtime search pins ``--auth app`` (app-only bearer), so only a non-empty
-# ``bearer_token`` satisfies AUTH_OK; OAuth1/OAuth2 user tokens alone do not.
 _TOKEN_STORE_MARKERS = (
     "bearer_token",
 )
@@ -266,26 +240,14 @@ def stored_auth_status() -> Tuple[str, str]:
     ``bearer_token``), or AUTH_ERROR (store exists but cannot be read —
     surfaced as a typed error, not as "unconfigured").
     """
-    # Resolve the actual credential file across layouts. Current xurl keeps
-    # ~/.xurl/auth.yml inside the ~/.xurl directory; legacy installs wrote a
-    # flat ~/.xurl file. Honor whatever token_store_path() resolves to and
-    # check both shapes so a valid directory layout is never misread as a
-    # missing token store. Path stubs that cannot combine (e.g. an unreadable
-    # store stub without / support) still reach the typed error path below.
     path = token_store_path()
     try:
         base = path.parent if path.name == "auth.yml" else path
     except (AttributeError, TypeError):
-        # A path stub with no parent/name support: treat it as the file itself.
         base = path
     try:
-        # Use stat rather than is_file()/is_dir(): pathlib swallows OSError
-        # into False, which would silently turn a permission-denied store into
-        # "no token store" instead of the typed AUTH_ERROR.
         candidates = [base / "auth.yml", base] if _is_dir(base) else [base, base / "auth.yml"]
     except (TypeError, AttributeError):
-        # A path stub that cannot combine (no __truediv__): the path itself is
-        # the only candidate.
         candidates = [path]
     except OSError as exc:
         return (
@@ -330,16 +292,11 @@ def has_stored_auth() -> bool:
     return shutil.which("xurl") is not None and stored_auth_status()[0] == AUTH_OK
 
 
-# Engine-authored fixed error strings (the same rule as x_api): xurl's
-# stderr can echo the request, the bearer, or an account id, so it never
-# reaches the outcome detail. Each string carries a marker that
-# http.classify_failure recognizes.
 ERR_PAYMENT_REQUIRED = "xurl: payment required (X API credits exhausted)"
 ERR_UNAUTHORIZED = "xurl: unauthorized (bearer token rejected)"
 ERR_FORBIDDEN = "xurl: forbidden (bearer token lacks access)"
 ERR_RATE_LIMITED = "xurl: rate limit exceeded (X API)"
 ERR_FAILED = "xurl: search failed"
-# HTTP 400 from X's query grammar (for example a bare lowercase "and").
 ERR_INVALID_REQUEST = "xurl: X rejected the query (invalid request)"
 ERR_EMPTY_QUERY = "xurl: no searchable keywords left after removing X search operators"
 ERR_INVALID_JSON = "xurl: invalid JSON from xurl"
@@ -354,7 +311,6 @@ def _classify_cli_failure(output: str) -> str:
     if state == health.PAYMENT_REQUIRED:
         return ERR_PAYMENT_REQUIRED
     if state == health.AUTH_FAILED:
-        # The shared vocabulary has one auth state; split the wording only.
         lowered = text.lower()
         if "401" in lowered or "unauthorized" in lowered:
             return ERR_UNAUTHORIZED
@@ -427,8 +383,6 @@ def search_x(
         if result.returncode != 0:
             error_text = result.stderr.strip() or result.stdout.strip()
             classified = _classify_cli_failure(error_text)
-            # The raw CLI output can echo the bearer; only the fixed string
-            # and its size reach the debug log.
             log.debug(f"xurl exit {result.returncode}: {classified} ({len(error_text)} chars)")
             return {"error": classified}
 

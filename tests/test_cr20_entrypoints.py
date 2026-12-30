@@ -305,7 +305,7 @@ def test_relative_corpus_cache_cannot_cross_project_directories(corpus_cache_cli
     assert run("project-b", synthesize=True, **scope) == 0
     research.assert_called_once()
     assert research.call_args.kwargs["config"]["_CORPUS_DIRS"] == [str(projects["project-b"] / "notes")]
-    stored = json.loads((cli.env.CONFIG_DIR / "last-report.json").read_text())
+    stored = json.loads((cli.env.CONFIG_DIR / "mock-last-report.json").read_text())
     assert "project-b" in stored["reports"][0]["report"]["items_by_source"]["corpus"][0]["body"]
 
 

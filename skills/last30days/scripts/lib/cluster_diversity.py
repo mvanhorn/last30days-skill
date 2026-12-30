@@ -42,9 +42,7 @@ from . import cjk, dedupe, rerank, schema
 
 HEAD_SIZE = 8
 STORY_CAP = 3
-# Title similarity at or above this marks two clusters as the same story.
 NEAR_DUPLICATE_SIMILARITY = 0.4
-# MMR weight: a near-duplicate's score is scaled by (1 - weight * similarity).
 DUPLICATE_PENALTY = 0.6
 
 
@@ -205,22 +203,15 @@ def diversify_clusters(
         title_terms = frozenset().union(*(p.tokens for p in prepared))
         angle = _cluster_angle(title_terms, carried, angles)
         angle_of.append(angle)
-        # A subquery with its own terms is represented only by a cluster on
-        # its angle; one whose search terms are just the topic is represented
-        # by any cluster it retrieved.
-        # A cluster holding only out-of-window evidence never fills a
-        # subquery's reserved slot: it stays behind current clusters.
         covers.append(
             set()
             if stale[len(covers)]
             else ({angle} if angle else set())
             | {label for label in carried if not angles[label]}
         )
-    # Only labels some solid cluster represents can be reserved.
     uncovered = set().union(*covers)
 
     remaining = list(range(len(solid)))
-    # Picked cluster indices in head order, each mapped to its current story.
     story_of: dict[int, int] = {}
 
     def story_matches(index: int) -> tuple[float, frozenset[int]]:
@@ -248,13 +239,9 @@ def diversify_clusters(
         if not options:
             break
 
-        # A label whose clusters are all story-capped cannot be reserved.
         uncovered &= set().union(*(covers[opt.index] for opt in options))
         if uncovered and slots_left <= len(uncovered):
             options = [opt for opt in options if covers[opt.index] & uncovered]
-        # Out-of-window clusters are never promoted: one is eligible only
-        # while no unplaced current cluster comes before it in the incoming
-        # order, including one the story cap just skipped.
         first_current = min(
             (index for index in remaining if not stale[index]), default=None,
         )
@@ -283,7 +270,7 @@ def diversify_clusters(
 class _Option(NamedTuple):
     index: int
     similarity: float
-    duplicate: bool  # a title near-duplicate of a picked cluster
+    duplicate: bool
     stories: frozenset[int]
 
 

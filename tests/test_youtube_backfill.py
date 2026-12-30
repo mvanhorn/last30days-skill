@@ -9,7 +9,7 @@ tests pin the second-pass backfill that runs from _finalize_items_by_source().
 import unittest
 from unittest import mock
 
-from lib import schema, youtube_yt
+from lib import normalize, schema, youtube_yt
 
 
 def _item(item_id, **metadata):
@@ -64,6 +64,28 @@ class TestBackfillTranscripts(unittest.TestCase):
         with mock.patch.object(youtube_yt, "fetch_transcripts_parallel") as fetch:
             youtube_yt.backfill_transcripts(items, depth="default")
         fetch.assert_not_called()
+
+    def test_backfill_skips_first_pass_transcripts_without_highlights(self):
+        speech = "The grinder costs nineteen dollars."
+        rows = [
+            {"video_id": "spoken", "transcript_snippet": speech, "transcript_highlights": []},
+            {"video_id": "description", "description": "Written product description."},
+            {"video_id": "blank", "transcript_snippet": "   "},
+            {"video_id": "malformed", "transcript_snippet": {"error": "unavailable"}},
+        ]
+        items = normalize.normalize_source_items(
+            "youtube", [dict(row, date="2026-04-15") for row in rows],
+            "2026-04-01", "2026-04-30",
+        )
+
+        with mock.patch.object(youtube_yt, "fetch_transcripts_parallel", return_value={}) as fetch:
+            youtube_yt.backfill_transcripts(items, depth="deep")
+
+        self.assertEqual(fetch.call_args.args[0], ["description", "blank", "malformed"])
+        self.assertEqual(items[0].metadata["transcript_snippet"], speech)
+        self.assertNotIn("transcript_highlights", items[0].metadata)
+        for item in items[1:]:
+            self.assertNotIn("transcript_snippet", item.metadata)
 
     def test_partial_budget_fetches_only_the_gap(self):
         """One transcript present at default depth (limit 2) -> need is 1."""

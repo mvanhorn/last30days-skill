@@ -27,12 +27,8 @@ def read_secret_env(name: str, default: str | None = None) -> str | None:
     return os.environ.get(name, default)
 
 
-# Allow override via environment variable for testing
-# Set LAST30DAYS_CONFIG_DIR="" for clean/no-config mode
-# Set LAST30DAYS_CONFIG_DIR="/path/to/dir" for custom config location
 _config_override = os.environ.get('LAST30DAYS_CONFIG_DIR')
 if _config_override == "":
-    # Empty string = no config file (clean mode)
     CONFIG_DIR = None
     CONFIG_FILE = None
 elif _config_override:
@@ -42,33 +38,29 @@ else:
     CONFIG_DIR = Path.home() / ".config" / "last30days"
     CONFIG_FILE = CONFIG_DIR / ".env"
 
-# macOS Keychain integration: items stored with this service prefix are picked
-# up automatically on Darwin as the lowest-priority credential source.
-# Example: `security add-generic-password -a "$USER" -s last30days-XAI_API_KEY -w "xai-..."`.
+
+def disable_config_files() -> None:
+    """Disable reading or writing the module-level config directory and file."""
+    global CONFIG_DIR, CONFIG_FILE
+    CONFIG_DIR = None
+    CONFIG_FILE = None
+
 KEYCHAIN_SERVICE_PREFIX = "last30days-"
 
-# Optional non-secret aliases for users who already store API keys under a
-# different Keychain naming convention. Configure as JSON in
-# LAST30DAYS_KEYCHAIN_ALIASES, for example:
-# {"XAI_API_KEY":{"account":"keychain-user","service":"existing-xai-api-key"}}
-# A string value is shorthand for {"service": "..."} with the current user.
 KEYCHAIN_ALIASES_ENV = "LAST30DAYS_KEYCHAIN_ALIASES"
 
-# Opt-out switch for the Keychain source. Set truthy to make _load_keychain a
-# no-op on Darwin too. Tests that assert on "no credentials configured"
-# behaviour need this: stripping os.environ and pointing LAST30DAYS_CONFIG_DIR
-# at nothing still leaves Keychain as a third source, so on a contributor's Mac
-# a stored key can silently satisfy a lookup the test meant to see fail.
 KEYCHAIN_DISABLE_ENV = "LAST30DAYS_SKIP_KEYCHAIN"
+
+_PERSISTED_EMPTY_DISABLE_KEYS = frozenset({
+    "LAST30DAYS_YT_PLAYER_CLIENT",
+    "LAST30DAYS_MEMORY_DIR",
+})
 
 X_COOKIE_ACCESS_FIX = (
     "Check the browser-data permissions for the terminal or agent host and retry setup. "
     "If access remains blocked, set AUTH_TOKEN and CT0 manually or use XAI_API_KEY."
 )
 
-# Single source of truth for which credentials the Keychain loader looks up.
-# The setup-keychain.sh helper mirrors this list and is held in sync via
-# tests/test_env_keychain.py::test_keychain_keys_match_setup_script.
 KEYCHAIN_KEYS = (
     "OPENAI_API_KEY", "XAI_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY",
     "GOOGLE_GENAI_API_KEY", "SCRAPECREATORS_API_KEY", "APIFY_API_TOKEN",
@@ -76,16 +68,10 @@ KEYCHAIN_KEYS = (
     "TRUTHSOCIAL_TOKEN", "BRAVE_API_KEY", "EXA_API_KEY", "SERPER_API_KEY",
     "OPENROUTER_API_KEY", "PERPLEXITY_API_KEY", "PARALLEL_API_KEY", "XQUIK_API_KEY",
     "XIAOHONGSHU_API_BASE", "GITHUB_TOKEN", "BRIGHTDATA_API_KEY",
-    "X_BEARER_TOKEN", "DEEPLINE_API_KEY",
+    "X_BEARER_TOKEN", "DEEPLINE_API_KEY", "TREG_API_KEY", "DATAFORTOK_API_KEY",
+    "THREADS_ACCESS_TOKEN", "THREADS_APP_TOKEN",
 )
 
-# pass(1) integration: Linux/Unix analog of the Keychain source. Each key in
-# KEYCHAIN_KEYS is looked up at pass path f"{prefix}{KEY}", the direct analog of
-# Keychain's "last30days-<KEY>" service-name convention, so any user stores keys
-# under one namespace without editing code. The prefix is resolved at call time
-# (in get_config) from LAST30DAYS_PASS_PREFIX in the process env or a config
-# file, falling back to this default; included verbatim, so keep the trailing
-# separator. Honors PASSWORD_STORE_DIR.
 DEFAULT_PASS_PATH_PREFIX = "last30days/"
 
 AuthSource = Literal["api_key", "none"]
@@ -151,8 +137,6 @@ def _truthy(value: Any) -> bool:
 # #1081's own suggested fix names, is rejected.
 _UNSUBSTITUTED_TEMPLATE = re.compile(r"^\$\{user_config\.[A-Za-z0-9_]+\}$")
 
-# Config-record key holding the names of values rejected above, so diagnostics
-# report the templated state instead of silently counting the key absent.
 TEMPLATE_CONFIG_KEYS = "_TEMPLATE_CONFIG_KEYS"
 
 
@@ -251,7 +235,6 @@ def _check_file_permissions(path: Path) -> None:
 
     try:
         mode = path.stat().st_mode
-        # Check if group or other can read (bits 0o044)
         if mode & 0o044:
             sys.stderr.write(
                 f"[last30days] WARNING: {path} is readable by other users. "
@@ -288,9 +271,6 @@ def _strip_inline_comment(value: str) -> str:
     return value
 
 
-# ``export KEY=value`` is the shell spelling people paste into .env files, and
-# python-dotenv and docker compose accept it too. The prefix only counts when
-# whitespace and a key follow it, so a key literally named ``export`` is kept.
 _EXPORT_PREFIX = re.compile(r'export\s+')
 
 
@@ -320,8 +300,6 @@ class ConfigReadError(OSError):
     """A config file that exists could not be read right now (the cause is chained)."""
 
 
-# A missing file, a path that is not a file, or a refused symlink is an ordinary
-# absent or unsafe config. Any other read failure may pass on a later attempt.
 _ABSENT_OR_UNSAFE_ERRNOS = frozenset({
     errno.ENOENT, errno.ENOTDIR, errno.ELOOP, errno.EMLINK, errno.EISDIR,
 })
@@ -429,12 +407,9 @@ def load_env_file(
             if strict_keys and not _ENV_IDENT_RE.fullmatch(key):
                 continue
             value = _strip_inline_comment(value).strip()
-            # Remove quotes if present
             if value and value[0] in ('"', "'") and value[-1] == value[0]:
                 value = value[1:-1]
-            # These settings use empty as a persisted disable; secrets still
-            # drop blanks instead of overriding a configured credential.
-            if key and (value or key in {'LAST30DAYS_YT_PLAYER_CLIENT', 'LAST30DAYS_MEMORY_DIR'}):
+            if key and (value or key in _PERSISTED_EMPTY_DISABLE_KEYS):
                 env.update({key: value})
     return env
 
@@ -647,7 +622,6 @@ def _find_project_env() -> Path | None:
                 return candidate
         if (parent / ".git").exists():
             break
-        # Stop at filesystem root or home
         if parent == Path.home() or parent == parent.parent:
             break
     return None
@@ -675,8 +649,6 @@ def resolve_searxng_url() -> str | None:
     value = os.environ.get(key)
     if value and not is_unsubstituted_template(value):
         return value
-    # A read failure that may pass raises ConfigReadError, so a caller can retry instead of
-    # remembering "no URL". A missing or unsafe file is still just absent.
     file_env, project_env, _ = _load_config_files(ConfigLoadPolicy(), raise_read_errors=True)
     for layer in (project_env, file_env):
         value = layer.get(key)
@@ -741,8 +713,6 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
     policy = policy or ConfigLoadPolicy()
 
     keys = [
-        # Debug flag; also exported to os.environ below so log.py's lazy
-        # os.environ.get() picks up .env values after get_config() runs.
         ('LAST30DAYS_DEBUG', None),
         ('XAI_API_KEY', None),
         ('GOOGLE_API_KEY', None),
@@ -754,50 +724,29 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         ('LAST30DAYS_RERANK_MODEL', None),
         ('LAST30DAYS_X_MODEL', None),
         ('LAST30DAYS_X_BACKEND', None),
-        # Wall-clock budget (seconds) for the X backend chain. Default 90; a
-        # grok call on a subscription account measured 150-170s, so pinning
-        # grok needs a larger budget to return the first call's posts. Read
-        # from the resolved config only (pipeline._x_chain_budget_seconds);
-        # blank/invalid/non-finite/non-positive falls back to 90, values above
-        # 240 clamp to 240 (the default-depth grok per-call ceiling).
         ('LAST30DAYS_X_BUDGET_SECONDS', None),
         ('LAST30DAYS_REDDIT_BACKEND', None),
         ('LAST30DAYS_YOUTUBE_BACKEND', None),
-        # Jobs lane: skip a job listing its site's robots.txt disallows.
-        # job_boards.robots reads os.environ, so .env values are exported below.
+        ('LAST30DAYS_WEB_BACKEND', None),
         ('LAST30DAYS_JOBS_RESPECT_ROBOTS', None),
-        # Keyless reddit.com token-bucket rate (req/sec). http.py reads it
-        # from os.environ on each acquire, so .env values are exported below.
         ('LAST30DAYS_REDDIT_KEYLESS_RATE', None),
-        # Doctor cache freshness window in seconds (doctor --cached).
+        ('LAST30DAYS_REDDIT_CURL_FALLBACK', None),
         ('LAST30DAYS_DOCTOR_TTL', None),
-        # Per-source deadline (seconds) for doctor --probe live checks.
         ('LAST30DAYS_DOCTOR_PROBE_TIMEOUT', None),
         ('LAST30DAYS_REDDIT_SC_MIN_ITEMS', None),
         ('LAST30DAYS_YT_SC_MIN_ITEMS', None),
         ('LAST30DAYS_STORE', None),
-        # Discovery topic queue (podcast/X-article pipeline memory). Default
-        # ON; the literal value "off" disables queue writes and annotations.
         ('LAST30DAYS_DISCOVERY_QUEUE', None),
-        # Wall-clock budget (seconds) for the deep-tier enrichment batch on
-        # the discovery resume leg (--discover --judgments). Read from the
-        # resolved config only (pipeline._resume_enrich_budget_seconds);
-        # unset/invalid falls back to 450s. The one-shot --discover path
-        # keeps its fixed 240s quick budget regardless.
         ('LAST30DAYS_ENRICH_BUDGET_SECONDS', None),
-        # Opt-in strict exit: truthy -> CLI exits 3 when any source outcome is
-        # degraded (neither ok, no-results, nor skipped-unconfigured). #384.
         ('LAST30DAYS_STRICT_EXIT', None),
         ('LAST30DAYS_MEMORY_DIR', None),
-        # Optional local-only evidence source. Paths are separated with the
-        # platform path separator (":" on macOS/Linux, ";" on Windows).
         ('LAST30DAYS_CORPUS_DIRS', None),
-        # Corpus evidence is omitted from the stable agent JSON export unless
-        # this explicit privacy opt-in is truthy.
         ('LAST30DAYS_CORPUS_IN_EXPORT', None),
         ('LAST30DAYS_LIBRARY_OWNER', None),
         ('LAST30DAYS_LIBRARY_CONTEXT', 'on'),
         ('LAST30DAYS_AUTO_CAPTURE', 'on'),
+        (NO_STAR_PROMPT_VAR, None),
+        ('DO_NOT_TRACK', None),
         ('LAST30DAYS_HOOK_DEBUG', None),
         ('LAST30DAYS_PUBLISH_PASSWORD', None),
         ('OPENAI_MODEL_PIN', None),
@@ -817,11 +766,11 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         ('BRAVE_API_KEY', None),
         ('EXA_API_KEY', None),
         ('SERPER_API_KEY', None),
+        # FXMacroData: USD works without it; other currencies need it.
+        ('FXMACRODATA_API_KEY', None),
         ('OPENROUTER_API_KEY', None),
         ('PERPLEXITY_API_KEY', None),
         ('LAST30DAYS_PERPLEXITY_MODE', 'agent'),
-        # Legacy Sonar setting. Retain it during migration so existing env
-        # files load, but the Agent adapter does not map it to a dynamic preset.
         ('LAST30DAYS_PERPLEXITY_MODEL', None),
         ('LAST30DAYS_PERPLEXITY_AGENT_MODEL', None),
         ('LAST30DAYS_PERPLEXITY_AGENT_PRESET', None),
@@ -840,76 +789,51 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         ('LAST30DAYS_PERPLEXITY_DEEP_TIMEOUT_SECONDS', '600'),
         ('PARALLEL_API_KEY', None),
         ('XQUIK_API_KEY', None),
-        # Deepline: one key for the person-run lanes (LinkedIn profile and
-        # posts, name-to-profile lookup). Called directly, never proxied.
         ('DEEPLINE_API_KEY', None),
-        # Bright Data CLI. Optional: the CLI normally owns its own auth via
-        # `brightdata login`, so this only matters for users who prefer an
-        # explicit key in a `.env` file or the keychain. Registered here so
-        # those layers reach the gate and the subprocess environment alike.
+        ('TREG_API_KEY', None),
+        ('TREG_DISCLOSURE', None),
         ('BRIGHTDATA_API_KEY', None),
-        # Amazon marketplace the amazon source searches. Non-US users point
-        # this at their own storefront (e.g. https://www.amazon.co.uk).
+        ('DATAFORTOK_API_KEY', None),
         ('LAST30DAYS_AMAZON_DOMAIN', 'https://www.amazon.com'),
-        # Ad Library country for the meta_ads source, as a two-letter code. The
-        # endpoint takes exactly one country per call. There is deliberately no
-        # durable env form of the advertiser-page override: a page id is
-        # per-topic state, and env keys ride through the competitor runner's
-        # config copy, which would attach one brand's ads to every peer.
         ('LAST30DAYS_META_ADS_COUNTRY', 'US'),
-        # Host-native search signal: set by the SKILL.md agent-host path when the
-        # invoking runtime has its own (better) web-search tool, so the engine's
-        # keyless search floor stays off there. Defaults unset -> floor allowed.
         ('LAST30DAYS_NATIVE_SEARCH', None),
-        # Optional SearXNG instance for the keyless-search fallback rung.
         ('LAST30DAYS_SEARXNG_URL', None),
-        # Keyless TikTok/Instagram lane switches (lib/shortform_oss.py):
-        # discovery freshness (on/off/backend list) and TikTok creator expansion.
+        ('LAST30DAYS_SEARXNG_FIRST', None),
         ('LAST30DAYS_SHORTFORM_FRESHNESS', None),
         ('LAST30DAYS_SHORTFORM_CREATOR_EXPANSION', None),
-        # TikTok top comments from TikTok's public web endpoint (free, no key):
-        # on (default) or off. Off puts comment calls back on ScrapeCreators.
         ('LAST30DAYS_TIKTOK_PUBLIC_COMMENTS', None),
-        # Truthy -> disable Trustpilot's headless-Chrome WAF-cookie harvest in
-        # automated contexts (cron/CI/eval). Read by trustpilot._harvest_allowed.
+        ('LAST30DAYS_NEWS_RSS_SOURCES', None),
+        ('LAST30DAYS_NEWS_RSS_DB', None),
         ('LAST30DAYS_TRUSTPILOT_NO_BROWSER', None),
+        # Keyless Threads browser search (lib/threads.py): "off" disables it;
+        # THREADS_PYTHON names an interpreter that has Playwright installed.
+        ('LAST30DAYS_THREADS_BROWSER', None),
+        ('LAST30DAYS_THREADS_PYTHON', None),
+        # Optional official Threads API (lib/threads.py): a user token
+        # adds keyword_search, an app token (TH|id|secret) adds trending topics.
+        ('THREADS_ACCESS_TOKEN', None),
+        ('THREADS_APP_TOKEN', None),
+        ('LAST30DAYS_THREADS_TRENDS_COUNTRY', None),
         ('FROM_BROWSER', None),
         ('BROWSER_CONSENT', None),
-        # Opt-in logged-in Reddit session (lib/reddit_session.py). Its own
-        # consent, separate from BROWSER_CONSENT (which can only veto it),
-        # and its own browser, recorded by `setup --reddit-session`.
         (REDDIT_CONSENT_VAR, None),
         (REDDIT_FROM_BROWSER_VAR, None),
         (REDDIT_OFFERED_VAR, None),
         (REDDIT_SESSION_SCHEDULED_VAR, None),
-        # Process env only (see the loop below): a .env line must not make
-        # every run look scheduled.
         (SCHEDULED_RUN_VAR, None),
         ('LAST30DAYS_X_COOKIE_ACCESS_DENIED', None),
-        # agentcookie sidecar: soft-dep X cookie source (lib/agentcookie.py),
-        # active only on extra hosts (Linux / Mac mini / Darwin sink) or when
-        # set to "on". "off" disables the sidecar reader.
         ('AGENTCOOKIE', None),
-        # Explicit Chrome DevTools endpoint for the extra-host CDP cookie
-        # lookup (lib/chrome_cdp.py), e.g. http://127.0.0.1:18800. Preferred
-        # over the 18800 / 9222+$DISPLAY defaults when set.
         ('BROWSER_CDP_URL', None),
         ('LAST30DAYS_TRUST_PROJECT_CONFIG', None),
         ('SETUP_COMPLETE', None),
         ('INCLUDE_SOURCES', ''),
         ('EXCLUDE_SOURCES', ''),
+        ('TELEGRAM_SOURCES', ''),
         ('LAST30DAYS_DEFAULT_SEARCH', ''),
-        # Resolve the user-facing default in last30days.py so an absent value
-        # stays distinguishable from an explicit `default`. That distinction
-        # lets the new key override legacy ELI5_MODE=true configurations.
         ('LAST30DAYS_REGISTER', None),
         ('FUN_LEVEL', 'medium'),
-        # Backward compatibility for configs written by the original `eli5 on`
-        # follow-up command. New writes use LAST30DAYS_REGISTER=eli5.
         ('ELI5_MODE', None),
         ('LAST30DAYS_YOUTUBE_SSH_HOST', None),
-        # Proxy for yt-dlp; YT_PROXY is the short alias. Only routes yt-dlp
-        # traffic — does not affect other HTTP calls the skill makes.
         ('YOUTUBE_PROXY', None),
         ('YT_PROXY', None),
         ('LAST30DAYS_REPORT_CACHE_TTL_SECONDS', None),
@@ -917,37 +841,18 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         ('LAST30DAYS_TRANSCRIPT_TIMEOUT', None),
         ('DEGRADED_TRANSCRIPT_THRESHOLD', None),
         (KEYCHAIN_ALIASES_ENV, None),
-        # Whisper transcription provider for caption-free audio/video. Groq's
-        # free tier is preferred; OPENAI_API_KEY is the paid backstop (already
-        # resolved above via openai_auth).
         ('GROQ_API_KEY', None),
         ('LAST30DAYS_YT_SUB_LANGS', 'en,es,pt'),
-        # youtube_yt reads this lazily from os.environ; default android is
-        # applied there when the key is absent. Empty disables.
         ('LAST30DAYS_YT_PLAYER_CLIENT', None),
         ('LAST30DAYS_YT_TRANSCRIPT_FAST_TIMEOUT', None),
         ('LAST30DAYS_YT_TRANSCRIPT_FAST_ATTEMPTS', None),
         ('LAST30DAYS_YT_SEARCH_TIMEOUT', None),
         ('GITHUB_TOKEN', None),
-        # Host self-identification. `grok-bot` switches the X policy
-        # to official-only (see x_policy); the engine never sniffs the host
-        # any other way. Persisted by first-run setup and exported per
-        # invocation by the SKILL.md rule.
         (X_HOST_VAR, None),
-        # App-only bearer token for the direct X API v2 backend (`xapi`).
         ('X_BEARER_TOKEN', None),
-        # Per-session X connector lane signal. Read from the process
-        # environment ONLY: a .env line is deliberately ignored (a removed
-        # connector must never leave a stale declaration), so it is handled
-        # in the loop below rather than via merged_env.
         (X_HOST_LANE_VAR, None),
     ]
 
-    # Strip unsubstituted ``${user_config.*}`` extension placeholders per source
-    # layer *before* trust checks, secret-store probing, layer merging, legacy
-    # alias lookup, lazy env exports, and browser-cookie preflight calculation.
-    # Bounded to registered keys so unregistered env vars (such as
-    # LAST30DAYS_API_KEY or an unused SCRAPE_CREATORS_API_KEY) remain untouched.
     legacy_alias_map = {
         'SCRAPE_CREATORS_API_KEY': 'SCRAPECREATORS_API_KEY',
         'SCRAPE_CREATORS_BASE_URL': 'SCRAPECREATORS_BASE_URL',
@@ -967,9 +872,6 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
             os.environ.pop(key, None)
             templated_seen.add(key)
 
-    # Load per-project config only when trust comes from process env, global
-    # user config, or an explicit policy. A project file cannot grant trust to
-    # itself because it is not parsed until after this decision.
     file_env, project_env, project_env_path = _load_config_files(policy)
     ignored_project_env_path = None
     ignored_project_keys: list[str] = []
@@ -991,12 +893,8 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         project_env, file_strip_keys, templated_seen, canonical_map=legacy_alias_map
     )
 
-    # Merge file sources: project > global
     merged_env = {**file_env, **project_env}
 
-    # Keychain and pass(1) are the lowest-priority credential stores. Skip both
-    # when the caller's ConfigLoadPolicy opts out (e.g. offline, mock, invalid,
-    # or hosted-API invocations) so users are never prompted for unused secrets.
     keychain_env: dict[str, str] = {}
     pass_env: dict[str, str] = {}
     if policy.load_secret_stores:
@@ -1008,14 +906,6 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
             templated_seen,
         )
         merged_env = {**keychain_env, **merged_env}
-        # pass(1) store: Linux/Unix analog of Keychain at convention path
-        # {prefix}<KEY>. Decrypts transiently so secrets stay encrypted at rest (no
-        # plaintext .env). Lowest priority: Keychain, the config files, and process
-        # env all win over it. Two efficiency guards so a user who merely has `pass`
-        # on PATH doesn't pay for it: resolve the prefix from the loaded config/env
-        # (not import time, so a .env-set LAST30DAYS_PASS_PREFIX is honored), and
-        # probe ONLY keys still unset after the higher-priority sources — an empty
-        # list short-circuits with no gpg/pinentry calls at all.
         env_pass_prefix = os.environ.get("LAST30DAYS_PASS_PREFIX")
         if is_unsubstituted_template(env_pass_prefix):
             env_pass_prefix = None
@@ -1046,7 +936,6 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
 
     openai_auth = get_openai_auth(merged_env)
 
-    # Build config: Codex/OpenAI auth + process.env > project .env > global .env
     config = {
         'OPENAI_API_KEY': openai_auth.token,
         'OPENAI_AUTH_SOURCE': openai_auth.source,
@@ -1055,11 +944,9 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
 
     for key, default in keys:
         if key in process_only_keys:
-            # Process env only; the .env value never reaches config.
             config[key] = os.environ.get(key) or default
             continue
-        if key in {'LAST30DAYS_YT_PLAYER_CLIENT', 'LAST30DAYS_MEMORY_DIR'}:
-            # Empty string is a valid disable; `or` would treat it as unset.
+        if key in _PERSISTED_EMPTY_DISABLE_KEYS:
             if key in os.environ:
                 config[key] = os.environ.get(key)
             elif key in merged_env:
@@ -1070,6 +957,11 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
                 config[key] = default
         else:
             config[key] = os.environ.get(key) or merged_env.get(key, default)
+
+    # Global star-prompt opt-out cannot be undone by a project .env file.
+    for opt_out_key in (NO_STAR_PROMPT_VAR, 'DO_NOT_TRACK'):
+        if _truthy(file_env.get(opt_out_key)) and not os.environ.get(opt_out_key):
+            config[opt_out_key] = file_env.get(opt_out_key)
 
     # Backward-compat: ScrapeCreators' own examples and tutorials use the
     # SCRAPE_CREATORS_API_KEY spelling (with underscore between SCRAPE and
@@ -1094,44 +986,32 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         if legacy_base:
             config['SCRAPECREATORS_BASE_URL'] = legacy_base
 
-    # Multi-key rotation: comma-separated SCRAPECREATORS_API_KEY round-robins
-    # via random.choice per run. Originally added in #268, accidentally dropped
-    # in v3.0.6, restored here.
     _rotate_scrapecreators_key(config)
     if is_unsubstituted_template(config.get('SCRAPECREATORS_API_KEY')):
         templated_seen.add('SCRAPECREATORS_API_KEY')
         config['SCRAPECREATORS_API_KEY'] = None
 
-    # Export debug flag to os.environ so log.py's lazy os.environ.get()
-    # picks up .env values. setdefault ensures a shell-exported value is
-    # never overwritten by the (lower-priority) .env value.
     if config.get('LAST30DAYS_DEBUG'):
         os.environ.setdefault('LAST30DAYS_DEBUG', config['LAST30DAYS_DEBUG'])
 
-    # youtube_yt reads these tuning knobs lazily from os.environ, so values
-    # loaded from .env (including fallbacks restored after stripping a
-    # placeholder) must be exported into the current engine process.
     for key in (
         'LAST30DAYS_YT_SUB_LANGS',
         'LAST30DAYS_YT_TRANSCRIPT_FAST_TIMEOUT',
         'LAST30DAYS_YT_TRANSCRIPT_FAST_ATTEMPTS',
         'LAST30DAYS_YT_SEARCH_TIMEOUT',
         'LAST30DAYS_REDDIT_KEYLESS_RATE',
+        'LAST30DAYS_REDDIT_CURL_FALLBACK',
         'LAST30DAYS_YT_PLAYER_CLIENT',
         'LAST30DAYS_JOBS_RESPECT_ROBOTS',
         'SCRAPECREATORS_BASE_URL',
     ):
         value = config.get(key)
-        # Empty LAST30DAYS_YT_PLAYER_CLIENT is a valid disable; other knobs
-        # treat empty as unset and keep their code defaults.
         if key == 'LAST30DAYS_YT_PLAYER_CLIENT':
             if value is not None:
                 os.environ.setdefault(key, value)
         elif value:
             os.environ.setdefault(key, value)
 
-    # Track which config source was used (highest-priority file source wins
-    # the label; keychain is only reported when nothing else is configured).
     if project_env_path:
         config['_CONFIG_SOURCE'] = f'project:{project_env_path}'
     elif CONFIG_FILE and CONFIG_FILE.exists():
@@ -1146,23 +1026,16 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         config['_IGNORED_PROJECT_CONFIG'] = str(ignored_project_env_path)
         config['_IGNORED_PROJECT_CONFIG_KEYS'] = ignored_project_keys
     config['_BROWSER_COOKIE_MODE'] = policy.browser_cookies
-    # A LAST30DAYS_X_HOST_LANE line in a config file is ignored;
-    # remember that it was there so doctor can say so.
     config['_X_HOST_LANE_FILE_IGNORED'] = bool(merged_env.get(X_HOST_LANE_VAR))
-    # Evaluated after placeholder stripping and fallback restoration so preflight
-    # and runtime agree on browser-cookie reads.
     config['_BROWSER_COOKIE_BROWSERS'] = cookie_extraction_browsers(config)
 
-    # Report only the keys still leaving the setting unset. Preserve None for
-    # keys where None != "" (BROWSER_CONSENT, LAST30DAYS_MEMORY_DIR, and
-    # process-env-only keys), while keeping "" for ordinary unset templated keys.
     templated_keys = sorted(templated_seen)
     config[TEMPLATE_CONFIG_KEYS] = [
         key
         for key in templated_keys
         if (
             config.get(key) is None
-            if key in {'LAST30DAYS_MEMORY_DIR', 'LAST30DAYS_YT_PLAYER_CLIENT'}
+            if key in _PERSISTED_EMPTY_DISABLE_KEYS
             else not config.get(key)
         )
     ]
@@ -1170,7 +1043,6 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         if config.get(key) is None and key not in preserve_none_keys:
             config[key] = ''
     if 'OPENAI_API_KEY' in templated_keys and not config.get('OPENAI_API_KEY'):
-        # Keep the derived auth record consistent with the token it describes.
         config['OPENAI_AUTH_SOURCE'] = AUTH_SOURCE_NONE
         config['OPENAI_AUTH_STATUS'] = AUTH_STATUS_MISSING
 
@@ -1180,24 +1052,13 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         else:
             _discover_and_apply_x_credentials(config)
 
-    # Proxy mode (LAST30DAYS_API_MODE=proxy): each paid lane the user has no
-    # key for is served through the metered proxy. Filled last, so a user's
-    # own key from any source always wins for its provider.
     from . import proxy as _proxy
     _proxy.fill_config(config)
 
-    # Fixture recording (--record-fixtures) must redact a credential that
-    # came from a file, Keychain, or pass, not only one exported in the
-    # shell. No-op outside a recording session.
     from . import http as _http
     _http.add_fixture_redactions(_http.config_secret_values(config))
 
     return config
-
-
-# ---------------------------------------------------------------------------
-# Extra-host X cookie discovery (Linux, Mac mini, Darwin agentcookie sink)
-# ---------------------------------------------------------------------------
 
 
 def _mac_model() -> str:
@@ -1319,33 +1180,25 @@ def _discover_and_apply_x_credentials(config: dict[str, Any]) -> None:
 
     extras = x_extras_enabled(config)
 
-    # (2) agentcookie sidecar — extras only, complete pair only.
     if extras and not have_pair():
         pair = agentcookie.read_x_cookies(config)
         if pair:
             _apply_x_pair(config, pair["auth_token"], pair["ct0"], "agentcookie")
 
-    # Mac mini + browser opted in: native extract before CDP (R19).
     mini_extract_first = (
         extras and _is_mac_mini() and bool(cookie_extraction_browsers(config))
     )
     if mini_extract_first and not have_pair():
         _apply_browser_extract(config)
 
-    # (3) live Chrome CDP — extras only, after browser-cookie consent.
     if extras and not have_pair() and chrome_cdp.cookie_access_allowed(config):
         pair = chrome_cdp.read_x_cookies(config)
         if pair:
             _apply_x_pair(config, pair["auth_token"], pair["ct0"], "chrome cdp")
 
-    # (4) mainline browser extract (unless already run above for the mini case).
     if not mini_extract_first:
         _apply_browser_extract(config)
 
-
-# ---------------------------------------------------------------------------
-# Browser cookie extraction
-# ---------------------------------------------------------------------------
 
 COOKIE_DOMAINS: dict[str, dict[str, Any]] = {
     "x": {
@@ -1358,10 +1211,6 @@ COOKIE_DOMAINS: dict[str, dict[str, Any]] = {
         "cookies": ["_session_id"],
         "mapping": {"_session_id": "TRUTHSOCIAL_TOKEN"},
     },
-    # The logged-in Reddit session. Its own consent gates it, and it is read
-    # from its own recorded browser, so the generic browser extract and the
-    # X-consent setup scan always skip it (``consent_key``); only
-    # read_reddit_session_cookie reads it, after reddit_session_gate passes.
     "reddit": {
         "domain": ".reddit.com",
         "cookies": ["reddit_session"],
@@ -1370,34 +1219,19 @@ COOKIE_DOMAINS: dict[str, dict[str, Any]] = {
     },
 }
 
-# --- Opt-in logged-in Reddit session ----------------------------------------
-#
-# Reading the reddit.com login cookie needs its own affirmative consent,
-# separate from the X browser consent: a user may want one without the other.
-# Every global refusal still vetoes it. The cookie lives only in process
-# memory; nothing persists it.
 REDDIT_CONSENT_VAR = "REDDIT_BROWSER_CONSENT"
 REDDIT_FROM_BROWSER_VAR = "REDDIT_FROM_BROWSER"
-# Written once the returning-user offer was made, whatever the answer.
 REDDIT_OFFERED_VAR = "REDDIT_SESSION_OFFERED"
-# In-memory key for the session cookie (never a .env key). The _COOKIE
-# suffix is what fixture recording redacts.
 REDDIT_SESSION_COOKIE_VAR = "REDDIT_SESSION_COOKIE"
-# Scheduled runs (cron, watchlist, briefing) export this; process env only.
 SCHEDULED_RUN_VAR = "LAST30DAYS_SCHEDULED_RUN"
-# Lets a scheduled run use the session anyway (its Keychain prompt cannot be
-# answered unattended, so this is off by default).
 REDDIT_SESSION_SCHEDULED_VAR = "LAST30DAYS_REDDIT_SESSION_SCHEDULED"
 REDDIT_COOKIE_DOMAIN = ".reddit.com"
 REDDIT_COOKIE_NAMES = ("reddit_session",)
-# Setup's scan order for the Reddit login: Chrome first, then the rest.
 REDDIT_SETUP_BROWSERS = (
-    "chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "chromium", "firefox", "safari",
+    "chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium", "firefox", "safari",
 )
 
 
-# Placeholder for a provider key served by the API-key proxy (lib/proxy.py
-# owns the routing; it is defined here because proxy imports this module).
 PROXY_SENTINEL = "last30days-proxy-lane"
 
 
@@ -1513,7 +1347,7 @@ def read_reddit_session_cookie(
     return value, "ok"
 
 COOKIE_BROWSER_NAMES = (
-    "firefox", "safari", "chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "chromium"
+    "firefox", "safari", "chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium"
 )
 
 
@@ -1584,9 +1418,6 @@ def cookie_extraction_browsers(config: dict[str, Any]) -> list[str]:
         return resolved
     if from_browser in known_browsers:
         return [from_browser]
-    # Non-empty, not off/auto, not a known browser, not a list: unrecognized.
-    # Warn rather than fail silently so a typo (FROM_BROWSER=chrme) is visible
-    # instead of looking like "no cookies found".
     sys.stderr.write(
         f"[last30days] WARNING: FROM_BROWSER='{from_browser}' is not a recognized "
         f"browser; no cookies will be read (known: {', '.join(known_browsers)}, "
@@ -1614,16 +1445,12 @@ def extract_browser_credentials(config: dict[str, Any]) -> dict[str, str]:
     extracted: dict[str, str] = {}
     for _service, spec in COOKIE_DOMAINS.items():
         if spec.get("consent_key"):
-            # Its own gate and its own browser (read_reddit_session_cookie).
             continue
         missing_cookies = [
             name for name in spec["cookies"] if not config.get(spec["mapping"][name])
         ]
         if not missing_cookies:
             continue
-        # Cookies from different browsers can belong to different sessions,
-        # so values are never combined across browsers: a complete set from
-        # one browser wins, else the first browser's partial set is kept.
         chosen: dict[str, str] | None = None
         chosen_index: int | None = None
         fallback: dict[str, str] | None = None
@@ -1635,7 +1462,6 @@ def extract_browser_credentials(config: dict[str, Any]) -> dict[str, str]:
                 denied_browsers.append(browser)
                 if len(missing_cookies) == len(spec["cookies"]):
                     continue
-                # Keep full-pair profile preference unless a denied profile blocks it.
                 try:
                     cookies = cookie_extract.extract_cookies(
                         browser, spec["domain"], missing_cookies
@@ -1666,10 +1492,6 @@ def extract_browser_credentials(config: dict[str, Any]) -> dict[str, str]:
             and chosen_index is not None
             and len(missing_cookies) == len(spec["cookies"])
         ):
-            # Remember where the X session came from and which browsers are
-            # left, so bird can move to the next browser's session if X
-            # rejects this one (an expired session in an earlier browser
-            # would otherwise shadow a live one in a later browser).
             config[X_SESSION_STATE_KEY] = {
                 "browser": browsers[chosen_index],
                 "remaining": list(browsers[chosen_index + 1:]),
@@ -1683,10 +1505,6 @@ def extract_browser_credentials(config: dict[str, Any]) -> dict[str, str]:
     return extracted
 
 
-# In-memory X browser-session failover state (never persisted). One mutable
-# dict per run: ``pipeline.run`` and its phases work on shallow config copies,
-# so keeping the live session here (not in AUTH_TOKEN/CT0) lets every copy see
-# a switch made by any other.
 X_SESSION_STATE_KEY = "_X_SESSION_STATE"
 
 
@@ -1737,13 +1555,10 @@ def next_x_browser_pair(
         budget = None if deadline is None else deadline - _time.monotonic() - 1
         cookies = _bounded_cookie_read(cookie_extract, browser, spec, budget)
         if cookies is _READ_TIMED_OUT:
-            # A Keychain lookup is still waiting; leave the rest for later
-            # rather than overrunning this search's budget.
             return None
         if not cookie_extract.has_complete_pair(cookies, spec["cookies"]):
             continue
         if cookies["auth_token"] in state["rejected"]:
-            # A session already rejected this run (e.g. a shared profile).
             continue
         state.update(browser=browser, auth_token=cookies["auth_token"], ct0=cookies["ct0"])
         _apply_x_pair(config, cookies["auth_token"], cookies["ct0"], "browser")
@@ -1801,49 +1616,12 @@ def _inject_bird_credentials(config: dict[str, Any]) -> None:
     bird_x.set_credentials(config.get('AUTH_TOKEN'), config.get('CT0'))
 
 
-# Auth-origin label per X backend for ``get_x_source_with_method`` (bird's
-# label is the cookie source recorded in ``_AUTH_TOKEN_SOURCE``).
 _X_METHOD_LABELS = {
     "xai": "xai",
-    "xurl": "bearer",  # xurl CLI (official X API v2, app-only bearer, free developer app)
+    "xurl": "bearer",
     "xapi": "bearer",
     "xquik": "api_key",
 }
-
-
-def get_x_source_with_method(config: dict[str, Any]) -> tuple[str | None, str]:
-    """Return (source, method) for X search, where method describes the auth origin.
-
-    Walks the policy's unpinned auto chain (``x_auto_chain``): on a default
-    host bird first (cookies beat XAI_API_KEY when both are present), then
-    xai, xurl, xquik; on an official-only host xapi, xai, xurl. Opt-in
-    backends (grok, and xapi off Grok Bot) are never auto-selected here.
-    """
-    has_bird_creds = bool(config.get("AUTH_TOKEN") and config.get("CT0"))
-    for backend in x_auto_chain(config):
-        if backend == "bird":
-            # Cookie presence only: the scraper install is not consulted
-            # here (unlike ``x_backend_chain``), so a fresh cookie-bearing
-            # config reports bird before the binary is checked.
-            if not has_bird_creds:
-                continue
-        elif not _x_backend_available(backend, config, has_bird_creds):
-            continue
-        if backend == "bird":
-            return "bird", config.get("_AUTH_TOKEN_SOURCE", "env")
-        return backend, _X_METHOD_LABELS.get(backend, "none")
-    return None, "none"
-
-
-def config_exists(policy: ConfigLoadPolicy | None = None) -> bool:
-    """Check if any configuration source exists."""
-    policy = policy or ConfigLoadPolicy()
-    file_env = load_env_file(CONFIG_FILE) if CONFIG_FILE and CONFIG_FILE.exists() else {}
-    if _project_config_trusted(policy, file_env) and _find_project_env():
-        return True
-    if CONFIG_FILE:
-        return CONFIG_FILE.exists()
-    return False
 
 
 def get_reddit_source(config: dict[str, Any]) -> str | None:
@@ -1856,56 +1634,26 @@ def get_reddit_source(config: dict[str, Any]) -> str | None:
     return None
 
 
-# Default X backend priority. The first available backend is the primary X
-# source; the rest are ordered failover backups, tried only if the one before
-# returns nothing or errors. There is one X source ("x"); these are its
-# interchangeable backends, never run in parallel.
-#   bird  — X GraphQL scrape via the user's browser cookies (AUTH_TOKEN/CT0)
-#   xai   — xAI/Grok live search (XAI_API_KEY)
-#   xurl  — official X API v2 (xurl CLI, OAuth2)
-#   xquik — key-based REST X search (XQUIK_API_KEY)
 _X_BACKEND_ORDER = ("bird", "xai", "xurl", "xquik")
 
-# Opt-in backends: never in the default unpinned auto chain; require an
-# explicit pin. grok is here because a leftover ~/.grok/auth.json must never
-# steal the X lane. xapi (direct X API v2 with X_BEARER_TOKEN) is here so an
-# ambient bearer exported for some other tool never spends X API credits
-# every time the cookie scraper comes back empty; on an official-only
-# host it is the first rung of the auto chain instead (see _X_OFFICIAL).
 _X_BACKEND_OPT_IN = ("grok", "xapi")
 
-# All known backends (auto chain + opt-in): valid values for the pin var.
 _X_BACKEND_KNOWN = _X_BACKEND_ORDER + _X_BACKEND_OPT_IN
 
-# Licensed / official backends: the unpinned auto chain on an official-only
-# host. xapi = X API v2 with an app-only bearer, xai = xAI's licensed
-# X search, xurl = the X API through X's own CLI.
 _X_OFFICIAL = ("xapi", "xai", "xurl")
 
-# Host self-identification key and the one value that switches the X
-# policy. The engine trusts this key alone: it never infers the host from
-# the home directory, PATH, platform, or agent env vars.
 X_HOST_VAR = 'LAST30DAYS_HOST'
 GROK_BOT_HOST = 'grok-bot'
-# Per-session X connector lane signal: process env only.
 X_HOST_LANE_VAR = 'LAST30DAYS_X_HOST_LANE'
 
-# Agent-hosted run detection, used only to enforce SKILL.md LAW 7 (the host
-# model writes the query plan and passes --plan). This is separate from the
-# X policy above, which trusts LAST30DAYS_HOST alone. Here the engine reads
-# the markers agent runtimes export into the shells they spawn, because the
-# failure it guards against is a host that forgot to plan. Process
-# environment only: a .env line never makes a cron run look agent-hosted.
 AGENT_HOST_ENV_VARS = (
-    'CLAUDECODE',              # Claude Code
-    'CLAUDE_CODE_ENTRYPOINT',  # Claude Code / Claude Agent SDK
-    'CODEX_THREAD_ID',         # Codex
+    'CLAUDECODE',
+    'CLAUDE_CODE_ENTRYPOINT',
+    'CODEX_THREAD_ID',
     'CODEX_SESSION_ID',
     'CODEX_SANDBOX',
 )
-# Explicit self-identification for any other agent runtime.
 HOST_AGENT_VAR = 'LAST30DAYS_HOST_AGENT'
-# Headless/cron escape hatch under an agent: let the engine plan internally.
 ALLOW_ENGINE_PLAN_VAR = 'LAST30DAYS_ALLOW_ENGINE_PLAN'
 
 
@@ -1926,19 +1674,12 @@ def agent_host_signal(environ: Any = None) -> str:
     return ''
 
 
-def agent_hosted_run(environ: Any = None) -> bool:
-    """True when an agent runtime appears to be hosting this engine process."""
-    return bool(agent_host_signal(environ))
-
-
 def engine_plan_allowed(environ: Any = None) -> bool:
     """True when ``LAST30DAYS_ALLOW_ENGINE_PLAN`` opts back into engine planning."""
     source = os.environ if environ is None else environ
     return _truthy(source.get(ALLOW_ENGINE_PLAN_VAR))
 
 
-# A caller whose reader never sees the skill's instruction files (the MCP
-# `research` tool) asks for output with no Jobs Digest section.
 NO_JOBS_DIGEST_VAR = 'LAST30DAYS_NO_JOBS_DIGEST'
 
 
@@ -1948,8 +1689,6 @@ def jobs_digest_disabled(environ: Any = None) -> bool:
     return _truthy(source.get(NO_JOBS_DIGEST_VAR))
 
 
-# The same kind of caller asks for a run that does not search a company's
-# patent filings at all: the fetch is skipped, not just its section.
 NO_PATENT_DIGEST_VAR = 'LAST30DAYS_NO_PATENT_DIGEST'
 
 
@@ -1959,8 +1698,6 @@ def patent_digest_disabled(environ: Any = None) -> bool:
     return _truthy(source.get(NO_PATENT_DIGEST_VAR))
 
 
-# The same kind of caller asks for compact stdout that ends at the canonical
-# boundary, with no report-format checklist after it.
 NO_REPORT_CHECKLIST_VAR = 'LAST30DAYS_NO_REPORT_CHECKLIST'
 
 
@@ -1970,10 +1707,26 @@ def report_checklist_disabled(environ: Any = None) -> bool:
     return _truthy(source.get(NO_REPORT_CHECKLIST_VAR))
 
 
-# Set by the MCP wrapper when X_BEARER_TOKEN was explicitly configured in MCP
-# host config so xapi activates automatically when unpinned and no higher-
-# priority X backend (from env, .env, Keychain, or pass) is available.
-# Process environment only so a .env line cannot opt ambient tokens in.
+NO_STAR_PROMPT_VAR = 'LAST30DAYS_NO_STAR_PROMPT'
+
+
+def star_prompt_disabled(config: dict[str, Any] | None = None, environ: Any = None) -> bool:
+    """True when the one-time GitHub star prompt is disabled by env, config, or DO_NOT_TRACK."""
+    source = os.environ if environ is None else environ
+    if _truthy(source.get(NO_STAR_PROMPT_VAR)) or _truthy(source.get('DO_NOT_TRACK')):
+        return True
+    if config and (_truthy(config.get(NO_STAR_PROMPT_VAR)) or _truthy(config.get('DO_NOT_TRACK'))):
+        return True
+    return False
+
+
+def is_grok_bot_host(config: dict[str, Any] | None = None, environ: Any = None) -> bool:
+    """True when LAST30DAYS_HOST identifies a hosted Grok Bot surface."""
+    source = os.environ if environ is None else environ
+    host = (source.get(X_HOST_VAR) or (config or {}).get(X_HOST_VAR) or '').strip().lower()
+    return host == GROK_BOT_HOST
+
+
 X_API_OPT_IN_VAR = 'LAST30DAYS_X_API_OPT_IN'
 
 
@@ -1982,24 +1735,30 @@ def x_api_opt_in(environ: Any = None) -> bool:
     source = os.environ if environ is None else environ
     return _truthy(source.get(X_API_OPT_IN_VAR))
 
-# Public routing definitions for the doctor/backend-descriptor layer
-# (lib/backends.py). These are aliases for knowledge this module already
-# owns — the declared X chain order and the pin/floor env var names — so
-# descriptors import one source of truth instead of restating it.
 X_BACKEND_ORDER = _X_BACKEND_ORDER
 X_BACKEND_OPT_IN = _X_BACKEND_OPT_IN
 X_BACKEND_KNOWN = _X_BACKEND_KNOWN
 X_OFFICIAL = _X_OFFICIAL
 X_BACKEND_PIN_VAR = 'LAST30DAYS_X_BACKEND'
+WEB_BACKEND_PIN_VAR = 'LAST30DAYS_WEB_BACKEND'
+WEB_BACKEND_VALUES = ('auto', 'brave', 'exa', 'serper', 'parallel', 'parallel-mcp', 'keyless', 'none')
+
+
+def web_backend(config: dict[str, Any], requested: str | None = None) -> str:
+    """Resolve a per-run choice over the persistent web backend setting."""
+    raw = requested if requested is not None else config.get('_web_backend_override')
+    if raw is None:
+        raw = config.get(WEB_BACKEND_PIN_VAR) or 'auto'
+    value = raw.strip().lower() if isinstance(raw, str) else ''
+    if value not in WEB_BACKEND_VALUES:
+        raise ValueError(f"Invalid {WEB_BACKEND_PIN_VAR}: {raw!r}; expected one of {', '.join(WEB_BACKEND_VALUES)}")
+    return value
+
+
 REDDIT_BACKEND_PIN_VAR = 'LAST30DAYS_REDDIT_BACKEND'
-# `yt-dlp` keeps YouTube off ScrapeCreators while the key still serves other
-# sources (#1316). It is the only pin value; anything else means auto.
 YOUTUBE_BACKEND_PIN_VAR = 'LAST30DAYS_YOUTUBE_BACKEND'
 YOUTUBE_BACKEND_PIN_VALUES = ('yt-dlp',)
 REDDIT_SC_MIN_ITEMS_VAR = 'LAST30DAYS_REDDIT_SC_MIN_ITEMS'
-# Keyed runs backfill Reddit from ScrapeCreators when the free path returns
-# fewer than this many items. Thin topics yield 2-3 free results; healthy
-# topics many more, so 5 spends credits only where it adds coverage.
 REDDIT_SC_MIN_ITEMS_DEFAULT = 5
 YOUTUBE_SC_MIN_ITEMS_VAR = 'LAST30DAYS_YT_SC_MIN_ITEMS'
 YOUTUBE_SC_MIN_ITEMS_DEFAULT = 3
@@ -2111,9 +1870,6 @@ def _x_backend_available(
     if backend == 'xai':
         return bool(config.get('XAI_API_KEY'))
     if backend == 'grok':
-        # Keyless relative to X: needs only an installed, signed-in grok CLI.
-        # Both surfaces are filesystem-only (PATH lookup + credential store),
-        # so local_only needs no separate branch.
         from . import grok_x
         return grok_x.has_stored_auth()
     if backend == 'bird':
@@ -2122,14 +1878,11 @@ def _x_backend_available(
     if backend == 'xurl':
         from . import xurl_x
         if local_only:
-            # Doctor/safe-diagnose path: local evidence only (PATH lookup +
-            # token store) — never the live `xurl whoami` network call.
             return xurl_x.has_stored_auth()
         return xurl_x.is_available()
     if backend == 'xquik':
         return is_xquik_available(config)
     if backend == 'xapi':
-        # Key presence only (no network); local_only needs no branch.
         return bool(config.get('X_BEARER_TOKEN'))
     return False
 
@@ -2165,21 +1918,16 @@ def x_backend_chain(config: dict[str, Any], local_only: bool = False) -> list[st
     has_bird_creds = bool(config.get('AUTH_TOKEN') and config.get('CT0'))
 
     preferred = x_backend_pin(config)
-    # Pin accepted from _X_BACKEND_KNOWN (auto chain + opt-in like grok).
     if preferred in _X_BACKEND_KNOWN:
         if _x_backend_available(preferred, config, has_bird_creds, local_only):
             chain = [preferred]
         else:
             chain = []
     else:
-        # Unpinned: walk the policy's auto chain. Opt-in backends (grok, and
-        # xapi off an official-only host) are never auto-selected.
         chain = [
             b for b in x_policy(config).auto_chain
             if _x_backend_available(b, config, has_bird_creds, local_only)
         ]
-        # An xAI lane served by the API-key proxy (lib/proxy.py) is paid per
-        # call, so every backend the user set up themselves goes first.
         if 'xai' in chain and config.get('XAI_API_KEY') == PROXY_SENTINEL:
             chain = [b for b in chain if b != 'xai'] + ['xai']
 
@@ -2222,22 +1970,13 @@ def x_pending_browser_auth(config: dict[str, Any], local_only: bool = False) -> 
     or xAI/xurl/xquik backend), and in ``read`` mode (a real run has already
     extracted creds, so its status must be unchanged — never "pending").
     """
-    # Already available via a static backend (bird creds, xAI, xurl, xquik).
-    # local_only (doctor/safe-diagnose) answers the xurl leg from the token
-    # store instead of the live `xurl whoami` network call.
     if get_x_source(config, local_only=local_only):
         return False
-    # An explicit pin to any backend other than bird forbids browser-cookie
-    # fallback: runtime x_backend_chain() will never select bird.
     preferred = x_backend_pin(config)
     if preferred in _X_BACKEND_KNOWN and preferred != 'bird':
         return False
-    # Only meaningful in inspection modes that skip extraction; a real ``read``
-    # run has already attempted extraction and must report its true state.
     if config.get('_BROWSER_COOKIE_MODE') in {'read', 'off'}:
         return False
-    # Cookie-only predicate: on an official-only host no run-time cookie
-    # source exists unless bird is pinned (x_policy), so nothing is pending.
     if not x_policy(config).cookie_discovery:
         return False
     if 'x' not in COOKIE_DOMAINS:
@@ -2245,18 +1984,18 @@ def x_pending_browser_auth(config: dict[str, Any], local_only: bool = False) -> 
     from . import bird_x
     if not bird_x.is_bird_installed():
         return False
-    # A FROM_BROWSER browser is a run-time cookie source on any host.
     if cookie_extraction_browsers(config):
         return True
-    # The agentcookie sidecar is a run-time cookie source ONLY on extra hosts
-    # (Linux / Mac mini / Darwin sink / AGENTCOOKIE=on). Gating this keeps a
-    # plain MacBook from predicting bird off a stray agentcookie binary (R18).
-    # Admission precedes host classification so a refused sidecar never reads
-    # its role file or probes the hardware model merely to predict availability.
     from . import agentcookie
     if agentcookie.is_available(config) and x_extras_enabled(config):
         return True
     return False
+
+
+def youtube_ssh_host(config: dict[str, Any]) -> str | None:
+    from . import youtube_yt
+    with youtube_yt.ssh_host_scope(config.get("LAST30DAYS_YOUTUBE_SSH_HOST")):
+        return youtube_yt._ytdlp_ssh_host()
 
 
 def is_ytdlp_available() -> bool:
@@ -2427,6 +2166,15 @@ def shortform_discovery_sources(
     why the keyless floor is off there.
     """
     cfg = config or {}
+    selected = web_backend(cfg)
+    if selected == 'none':
+        return []
+    if selected != 'auto':
+        key = {'brave': 'BRAVE_API_KEY', 'exa': 'EXA_API_KEY',
+               'serper': 'SERPER_API_KEY', 'parallel': 'PARALLEL_API_KEY'}.get(selected)
+        if key and not cfg.get(key):
+            return []
+        return [selected]
     armed: list[str] = []
     if (cfg.get('LAST30DAYS_SEARXNG_URL') or '').strip():
         armed.append("SearXNG")
@@ -2454,10 +2202,10 @@ def is_shortform_oss_available(
     a discovery source: the keyless floor, or on a native-search host the
     host's own search through --shortform-urls.
     """
-    from . import youtube_yt
+    from . import shortform_envelope, youtube_yt
     if not youtube_yt.is_ytdlp_installed():
         return False
-    return bool(shortform_discovery_sources(config, kind))
+    return bool(shortform_envelope.from_config(config) or shortform_discovery_sources(config, kind))
 
 
 def is_tiktok_available(config: dict[str, Any]) -> bool:
@@ -2485,6 +2233,8 @@ def _parse_include_sources(config: dict[str, Any]) -> set[str]:
 _EXCLUDE_SOURCE_ALIASES: dict[str, tuple[str, ...]] = {
     'web': ('grounding',),
     'grounding': ('web',),
+    'podcast': ('podcasts',),
+    'podcasts': ('podcast',),
 }
 
 
@@ -2541,14 +2291,9 @@ def is_setup_complete(config: dict[str, Any]) -> bool:
 
 
 def is_threads_available(config: dict[str, Any]) -> bool:
-    """Check if the Threads credential is available.
-
-    Returns True when SCRAPECREATORS_API_KEY is set. This is an availability
-    predicate only: whether Threads is actually *scheduled* is gated in the
-    pipeline's ``available_sources`` by an ``INCLUDE_SOURCES=threads`` opt-in
-    (the onboarding "Everything" tier), so a key alone no longer runs Threads.
-    """
-    return bool(config.get('SCRAPECREATORS_API_KEY'))
+    """Check configured providers separately from opt-in scheduling."""
+    from . import threads
+    return threads.is_available(config)
 
 
 def is_instagram_available(config: dict[str, Any]) -> bool:
@@ -2643,15 +2388,12 @@ def _xiaohongshu_base_logged_in(base: str, http_module: Any) -> bool:
     except ValueError:
         return False
 
-    # Keep the health probe snappy, but allow one retry for transient hiccups.
     health = http_module.get(f"{normalized}/health", timeout=3, retries=2, **req_kwargs)
     if not isinstance(health, dict):
         return False
     if not health.get("success"):
         return False
 
-    # Login checks can be slower because some services consult the browser
-    # profile/session, so use a slightly longer timeout than the health probe.
     login = http_module.get(
         f"{normalized}/api/v1/login/status", timeout=8, retries=2, **req_kwargs
     )
@@ -2665,7 +2407,6 @@ def _xiaohongshu_base_logged_in(base: str, http_module: Any) -> bool:
 
 def is_xiaohongshu_available(config: dict[str, Any]) -> bool:
     """Check whether Xiaohongshu HTTP API is reachable and logged in."""
-    # Import here to avoid heavy imports at module load.
     from . import http, xiaohongshu_api
 
     for base in _xiaohongshu_api_base_candidates(config):
@@ -2688,10 +2429,6 @@ def is_xiaohongshu_available(config: dict[str, Any]) -> bool:
     return False
 
 
-# Backward compat alias
-is_apify_available = is_tiktok_available
-
-
 def get_x_source_status(config: dict[str, Any], probe: bool = False) -> dict[str, Any]:
     """Get detailed X source status for UI decisions.
 
@@ -2711,10 +2448,6 @@ def get_x_source_status(config: dict[str, Any], probe: bool = False) -> dict[str
     """
     from . import bird_x
 
-    # Backends this host may run: the policy's auto chain plus a known pin.
-    # Bird is primed/probed and xquik is probed only when they are in that
-    # set, so an official-only host never touches the scraper or the
-    # third-party API unless the backend is pinned.
     policy = x_policy(config)
     pin = x_backend_pin(config)
     considered = set(policy.auto_chain)
@@ -2725,27 +2458,19 @@ def get_x_source_status(config: dict[str, Any], probe: bool = False) -> dict[str
         _inject_bird_credentials(config)
     bird_status = dict(bird_x.get_bird_status())
     if 'bird' not in considered:
-        # Never report the scraper as usable where the policy forbids it.
         bird_status["authenticated"] = False
     xai_available = bool(config.get('XAI_API_KEY'))
     xapi_available = bool(config.get('X_BEARER_TOKEN'))
 
-    # Report the TRUE auth lane (browser / env / keychain) rather than the static
-    # "env AUTH_TOKEN" label — tokens usually come from live browser cookies, and
-    # mislabeling the lane sent past debugging down a 30-minute wrong path.
     if bird_status["authenticated"]:
         lane = config.get('_AUTH_TOKEN_SOURCE') or 'env'
         bird_status["username"] = f"{lane} AUTH_TOKEN"
 
-    # Optional runtime probe: don't show X green when it's effectively dead.
     if probe and bird_status["authenticated"]:
         if bird_x.probe_works() is False:
             bird_status["authenticated"] = False
             bird_status["username"] = "probe failed (no working X auth)"
 
-    # Xquik: the key-based X source used when bird's cookie auth isn't available.
-    # Probe so --diagnose reports the true state — funded, or configured-but-
-    # unpaid (402) — instead of false-green on mere key presence.
     xquik_available = is_xquik_available(config)
     xquik_working: bool | None = None
     xquik_status = ""
@@ -2757,27 +2482,12 @@ def get_x_source_status(config: dict[str, Any], probe: bool = False) -> dict[str
         else:
             xquik_status = "configured (not probed)"
 
-    # Xurl availability, computed ONCE. probe=True (a live diagnose) may run
-    # the real `xurl whoami`; probe=False is the safe path (doctor,
-    # --diagnose, --preflight) and must stay local-only — the live check is
-    # an authenticated X API network call.
     from . import xurl_x as _xurl_x
     xurl_available = _xurl_x.is_available() if probe else _xurl_x.has_stored_auth()
 
-    # Grok availability is filesystem-only on both paths (PATH lookup plus the
-    # credential store), so it is safe to compute here regardless of `probe`.
-    # Grok is opt-in only: it appears in grok_available but never wins the
-    # unpinned source selection.
     from . import grok_x as _grok_x
     grok_available = _grok_x.has_stored_auth()
 
-    # Determine active source. A pin forces a single backend (R4): ANY known
-    # pin is exclusive, mirroring x_backend_chain's [] semantics. Pinned
-    # backend available -> that source. Pinned backend unavailable -> None.
-    # Otherwise walk the policy's auto chain (default: bird first, cookies
-    # beat XAI_API_KEY when both are present, then xai, xurl, xquik;
-    # official-only: xapi, xai, xurl). Opt-in backends are never
-    # auto-selected; a leftover ~/.grok/auth.json must not steal the X lane.
     usable = {
         'bird': bird_status["authenticated"],
         'xai': xai_available,
@@ -2787,7 +2497,6 @@ def get_x_source_status(config: dict[str, Any], probe: bool = False) -> dict[str
         'xapi': xapi_available,
     }
     if pin in _X_BACKEND_KNOWN:
-        # Pin is exclusive: pinned backend if available, else None (no fallback).
         source = pin if usable.get(pin) else None
     else:
         source = next((b for b in policy.auto_chain if usable.get(b)), None)
@@ -2808,7 +2517,6 @@ def get_x_source_status(config: dict[str, Any], probe: bool = False) -> dict[str
     }
 
 
-# Pinterest
 def is_pinterest_available(config: dict[str, Any]) -> bool:
     """Check if Pinterest source is available.
 
@@ -2824,7 +2532,6 @@ def get_pinterest_token(config: dict[str, Any]) -> str:
     return config.get('SCRAPECREATORS_API_KEY') or ''
 
 
-# Xquik
 def is_xquik_available(config: dict[str, Any]) -> bool:
     """Check if Xquik X search source is available.
 

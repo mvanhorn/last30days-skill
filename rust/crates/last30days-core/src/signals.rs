@@ -120,16 +120,18 @@ const VIEW_ENGAGEMENT_LOG_REFERENCE: f64 = 11.5;
 /// Returns the editorial signal-to-noise quality score for `source`.
 pub fn source_quality(source: &str) -> f64 {
     match source {
-        "arxiv" => 0.9,
+        "arxiv" | "fxmacrodata" => 0.9,
+        "podcasts" => 0.88,
         "youtube" | "digg" | "techmeme" => 0.85,
         "hackernews" | "amazon" => 0.8,
         "devto" | "trustpilot" => 0.78,
         "corpus" | "juejin" => 0.75,
         "meta_ads" | "jobs" | "v2ex" => 0.72,
-        "xiaohongshu" => 0.7,
-        "x" => 0.68,
+        "xiaohongshu" | "bilibili" | "trendshift" => 0.7,
+        "x" | "zhihu" => 0.68,
         "bluesky" => 0.66,
-        "instagram" | "tiktok" => 0.58,
+        "instagram" | "tiktok" | "douyin" => 0.58,
+        "news_rss" | "weibo" => 0.55,
         "polymarket" => 0.5,
         _ => 0.6,
     }
@@ -154,14 +156,17 @@ fn is_no_engagement_score_source(source: &str) -> bool {
             | "stocktwits"
             | "telegram"
             | "arxiv"
+            | "fxmacrodata"
             | "techmeme"
+            | "news_rss"
             | "dripstack"
+            | "trendshift"
             | "corpus"
     )
 }
 
 fn is_view_engagement_source(source: &str) -> bool {
-    matches!(source, "youtube" | "tiktok" | "instagram")
+    matches!(source, "youtube" | "podcasts" | "tiktok" | "instagram")
 }
 
 fn engagement_log_reference(source: &str) -> Option<f64> {
@@ -169,13 +174,15 @@ fn engagement_log_reference(source: &str) -> Option<f64> {
         "reddit" | "linkedin" | "linkedin_profile" => Some(7.6),
         "hackernews" => Some(6.2),
         "devto" => Some(3.0),
-        "youtube" | "tiktok" => Some(10.3),
+        "youtube" | "podcasts" | "tiktok" => Some(10.3),
         "instagram" | "x" | "bluesky" | "truthsocial" | "threads" | "xiaohongshu" | "pinterest"
         | "github" => Some(9.2),
         "polymarket" => Some(15.2),
         "digg" => Some(4.5),
         "v2ex" => Some(5.0),
         "juejin" => Some(3.3),
+        "bilibili" | "zhihu" => Some(12.0),
+        "douyin" | "weibo" => Some(13.0),
         "trustpilot" | "amazon" => Some(11.5),
         _ => None,
     }
@@ -211,6 +218,14 @@ fn source_engagement_weights(source: &str) -> Option<&'static [(&'static str, f6
             ("saves", 0.15),
             ("views", 0.20),
         ]),
+        "bilibili" | "zhihu" => Some(&[
+            ("likes", 0.40),
+            ("comments", 0.30),
+            ("views", 0.20),
+            ("favorites", 0.10),
+        ]),
+        "douyin" => Some(&[("likes", 0.45), ("comments", 0.25), ("views", 0.30)]),
+        "weibo" => Some(&[("likes", 0.40), ("comments", 0.30), ("views", 0.30)]),
         "bluesky" => Some(&[
             ("likes", 0.40),
             ("reposts", 0.30),
@@ -254,6 +269,7 @@ fn generic_engagement(engagement: &BTreeMap<String, f64>) -> Option<f64> {
 pub fn engagement_raw(item: &SignalItem) -> Option<f64> {
     let top_comment = log1p_safe(item.top_comment_score);
     match item.source.as_str() {
+        "trendshift" => None,
         "reddit" => {
             let score = log1p_safe(item.engagement.get("score").copied());
             let comments = log1p_safe(item.engagement.get("num_comments").copied());
@@ -268,7 +284,7 @@ pub fn engagement_raw(item: &SignalItem) -> Option<f64> {
             }
             Some(0.50 * score + 0.35 * comments + 0.05 * (ratio * 10.0) + 0.10 * top_comment)
         }
-        "youtube" => {
+        "youtube" | "podcasts" => {
             let views = log1p_safe(item.engagement.get("views").copied());
             let likes = log1p_safe(item.engagement.get("likes").copied());
             let comments = log1p_safe(item.engagement.get("comments").copied());
@@ -373,6 +389,14 @@ pub fn parse_ymd_days(date_str: &str) -> Result<i64, CoreError> {
             input: date_str.to_owned(),
         });
     }
+    if !bytes[0..4].iter().all(u8::is_ascii_digit)
+        || !bytes[5..7].iter().all(u8::is_ascii_digit)
+        || !bytes[8..10].iter().all(u8::is_ascii_digit)
+    {
+        return Err(CoreError::InvalidDate {
+            input: date_str.to_owned(),
+        });
+    }
     let year: i64 = date_str[0..4].parse().map_err(|_| CoreError::InvalidDate {
         input: date_str.to_owned(),
     })?;
@@ -384,7 +408,7 @@ pub fn parse_ymd_days(date_str: &str) -> Result<i64, CoreError> {
         .map_err(|_| CoreError::InvalidDate {
             input: date_str.to_owned(),
         })?;
-    if !(1..=12).contains(&month) || day == 0 {
+    if year < 1 || !(1..=12).contains(&month) || day == 0 {
         return Err(CoreError::InvalidDate {
             input: date_str.to_owned(),
         });
@@ -419,6 +443,11 @@ pub fn parse_ymd_days(date_str: &str) -> Result<i64, CoreError> {
 }
 
 /// Calculates recency score (`0..=100`) relative to `reference_days`.
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "the integer division bounds the result to 0..=100"
+)]
 pub fn recency_score_from_days(
     published_at: Option<&str>,
     max_days: i64,
@@ -431,19 +460,13 @@ pub fn recency_score_from_days(
         return 0;
     };
     let age = reference_days - pub_days;
-    if age < 0 {
+    if age < 0 || (age == 0 && max_days == 0) {
         return 100;
     }
     if max_days <= 0 || age >= max_days {
         return 0;
     }
-    #[expect(
-        clippy::as_conversions,
-        clippy::cast_precision_loss,
-        reason = "age and max_days are small day counts"
-    )]
-    let fraction = 1.0 - (age as f64) / (max_days as f64);
-    f64_to_i32_trunc(100.0 * fraction)
+    (100 * i128::from(max_days - age) / i128::from(max_days)) as i32
 }
 
 /// Computes freshness score (`0..=100`) for `item`.

@@ -536,6 +536,10 @@ class IntentModifierBreadthTests(unittest.TestCase):
         self.assertFalse(planner._has_intent_modifier("Kanye West"))
         self.assertFalse(planner._has_intent_modifier("hermes agent"))
 
+    def test_has_intent_modifier_does_not_match_substring_preview(self):
+        self.assertFalse(planner._has_intent_modifier("Claude Code preview"))
+        self.assertFalse(planner._has_intent_modifier("Figma preview"))
+
     def test_fallback_fans_out_when_intent_modifier_present(self):
         plan = planner.plan_query(
             topic="Hermes Agent use cases",
@@ -579,6 +583,16 @@ class IntentModifierBreadthTests(unittest.TestCase):
         self.assertIn("INTENT-MODIFIER HANDLING", prompt)
         self.assertIn("use cases", prompt)
         self.assertIn("STRIP that phrase", prompt)
+
+    def test_prompt_includes_no_search_smuggling_rule(self):
+        prompt = planner._build_prompt(
+            topic="Seattle therapist hourly rates",
+            available_sources=["reddit", "x", "youtube"],
+            requested_sources=None,
+            depth="default",
+        )
+        self.assertIn("NO SEARCH SMUGGLING", prompt)
+        self.assertIn("unless the topic states it", prompt)
 
 
 class FallbackDefaultsTests(unittest.TestCase):

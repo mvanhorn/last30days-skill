@@ -1,5 +1,6 @@
 import threading
 import unittest
+from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import MagicMock, patch
 
@@ -432,6 +433,99 @@ class TestTikTokBudget(unittest.TestCase):
                 tiktok.enrich_with_comments(items, token="dummy-key", **budget)
             get.assert_not_called()
             self.assertNotIn("top_comments", items[0])
+
+
+class TestTikTokEnrichmentWindow(unittest.TestCase):
+    old = int(datetime(2022, 1, 1, tzinfo=timezone.utc).timestamp())
+    recent = int(datetime(2026, 12, 10, tzinfo=timezone.utc).timestamp())
+
+    def video(self, vid, views, timestamp=None):
+        raw = {"aweme_id": vid, "share_url": f"https://www.tiktok.com/@u/video/{vid}",
+               "statistics": {"play_count": views}}
+        if timestamp is not None:
+            raw["create_time"] = timestamp
+        return raw
+
+    def search(self, hashtag=(), creator=(), keyword=()):
+        transcripts = []
+
+        def fake(url, *, params, **kwargs):
+            if url.endswith("/search/hashtag"):
+                return {"aweme_list": hashtag}
+            if url.endswith("/v3/tiktok/profile/videos"):
+                return {"aweme_list": creator}
+            if url.endswith("/search/keyword"):
+                return {"search_item_list": [{"aweme_info": video} for video in keyword]}
+            if url.endswith("/video/transcript"):
+                transcripts.append(params["url"])
+                return {"transcript": "spoken words"}
+            self.fail(f"Unexpected URL {url}")
+
+        with patch.object(tiktok.http, "get", side_effect=fake):
+            result = tiktok.search_and_enrich(
+                "topic", "2026-11-15", "2026-12-15", depth="quick", token="dummy-key",
+                hashtags=["topic"], creators=["u"],
+            )
+        return result["items"], transcripts
+
+    def test_old_hashtag_hits_do_not_take_keyword_transcript_slots(self):
+        old = [self.video(str(i), 5_000_000, self.old) for i in range(5)]
+        # ID 4 also appears with an in-window date in the keyword response.
+        recent = [self.video(str(i), 20_000, self.recent) for i in range(4, 9)]
+        items, transcripts = self.search(hashtag=old, keyword=recent)
+        self.assertEqual(len(transcripts), 3)
+        self.assertTrue(set(transcripts) <= {video["share_url"] for video in recent})
+        self.assertEqual({item["video_id"] for item in items}, {v["aweme_id"] for v in recent})
+        self.assertTrue(all(item["date"] == "2026-12-10" for item in items))
+
+    def test_old_keyword_hits_do_not_take_hashtag_transcript_slots(self):
+        recent = self.video("4", 100, self.recent)
+        old = [self.video(str(i), 5_000_000, self.old) for i in (1, 2, 3)]
+        items, transcripts = self.search(hashtag=[recent], keyword=old)
+        self.assertEqual(transcripts, [recent["share_url"]])
+        self.assertEqual([item["video_id"] for item in items], ["4"])
+
+    def test_undated_keyword_video_is_kept_as_a_fallback(self):
+        undated = self.video("undated", 10)
+        for keyword in ([undated], [self.video("old", 5000, self.old), undated]):
+            with self.subTest(keyword=keyword):
+                items, transcripts = self.search(keyword=keyword)
+                self.assertEqual(transcripts, [undated["share_url"]])
+                self.assertEqual([item["video_id"] for item in items], ["undated"])
+
+    def test_in_window_keyword_hit_takes_precedence_over_undated_hits(self):
+        recent = self.video("recent", 10, self.recent)
+        items, transcripts = self.search(keyword=[self.video("undated", 5000), recent])
+        self.assertEqual(transcripts, [recent["share_url"]])
+        self.assertEqual([item["video_id"] for item in items], ["recent"])
+
+    def test_creator_videos_are_filtered_by_date(self):
+        items, _ = self.search(creator=[
+            self.video("old", 5000, self.old), self.video("recent", 10, self.recent),
+        ])
+        self.assertEqual([item["video_id"] for item in items], ["recent"])
+
+    def test_undated_hashtag_video_is_kept(self):
+        items, _ = self.search(hashtag=[self.video("undated", 10)])
+        self.assertEqual([item["video_id"] for item in items], ["undated"])
+
+    def test_fetch_captions_isolates_http_400_from_outer_capture_failures(self):
+        from lib import http
+
+        def bad_request(*_args, **_kwargs):
+            http._raise(http.HTTPError("HTTP 400", status_code=400))
+
+        items = [{
+            "video_id": "v1",
+            "url": "https://www.tiktok.com/@u/video/1",
+            "text": "baseline caption",
+        }]
+        with http.capture_failures() as outer_failures, \
+             patch.object(tiktok.http, "get", side_effect=bad_request):
+            captions = tiktok.fetch_captions(items, token="dummy-key", depth="quick")
+
+        self.assertEqual(captions, {"v1": "baseline caption"})
+        self.assertEqual(outer_failures, [])
 
 
 if __name__ == "__main__":

@@ -1,8 +1,11 @@
 """Juejin source: paged search, window and relevance gating, comments."""
 
 import datetime
+import time
 
-from lib import normalize, pipeline, juejin
+import pytest
+
+from lib import health, juejin, normalize, pipeline
 
 UTC = datetime.timezone.utc
 
@@ -147,6 +150,19 @@ def test_paging_stops_when_a_whole_page_predates_the_window(monkeypatch):
     assert [r["article_id"] for r in result["articles"]] == ["1"]
 
 
+def test_paging_does_not_treat_an_unknown_date_as_old(monkeypatch):
+    undated = _row(2, "Claude Code two", day="2026-07-01")
+    undated["result_model"]["article_info"]["ctime"] = "unknown"
+    pages = [
+        [_row(1, "Claude Code one", day="2026-07-01"), undated],
+        [_row(3, "Claude Code three", day="2026-11-21")],
+    ]
+    api = _install(monkeypatch, FakeApi(pages=pages))
+    result = juejin.search_juejin("claude code", "2026-10-28", "2026-11-27", depth="deep")
+    assert [b["cursor"] for b in _search_calls(api)] == ["0", "1"]
+    assert [r["article_id"] for r in result["articles"]] == ["3"]
+
+
 def test_window_relevance_dedupe_and_engagement_ranking(monkeypatch):
     pages = [
         [
@@ -216,6 +232,37 @@ def test_later_page_failure_keeps_the_pages_fetched(monkeypatch):
     assert "error" not in result
 
 
+@pytest.mark.parametrize(("title", "expected_urls", "expected_state"), [
+    ("Claude Code one", ["https://juejin.cn/post/1"], health.PARTIAL),
+    ("Weekend hiking trails", [], health.ERROR),
+])
+def test_malformed_later_page_reports_outcome_for_retained_items(
+    monkeypatch, title, expected_urls, expected_state,
+):
+    from lib import schema
+
+    def request(method, url, headers=None, json_data=None, **kwargs):
+        assert url == juejin.SEARCH_URL
+        if json_data["cursor"] == "0":
+            return {"err_no": 0, "data": [_row(1, title)],
+                    "has_more": True, "cursor": "1"}
+        return {"err_no": 0, "data": {"items": []}}
+
+    monkeypatch.setattr(juejin.http, "request", request)
+    subquery = schema.SubQuery(label="primary", search_query="claude code",
+                               ranking_query="q", sources=["juejin"], weight=1.0)
+    items, artifact = pipeline._retrieve_stream_impl(
+        topic="claude code", subquery=subquery, source="juejin", config={},
+        depth="default", date_range=("2026-10-28", "2026-11-27"),
+        runtime=None, mock=False,
+    )
+    assert [item["url"] for item in items] == expected_urls
+    outcome = artifact["_source_outcome"]
+    assert outcome["state"] == expected_state
+    assert "page 2" in outcome["detail"]
+    assert outcome["attempted"] is True
+
+
 def test_empty_query_makes_no_request(monkeypatch):
     api = _install(monkeypatch, FakeApi())
     assert juejin.search_juejin("", "2026-10-28", "2026-11-27") == {"articles": []}
@@ -223,10 +270,28 @@ def test_empty_query_makes_no_request(monkeypatch):
 
 
 def test_requests_carry_a_total_deadline(monkeypatch):
-    api = _install(monkeypatch, FakeApi())
-    juejin.search_juejin("claude code", "2026-10-28", "2026-11-27")
+    api = _install(monkeypatch, FakeApi(pages=[
+        [_row(1, "Claude Code one")],
+        [_row(2, "Claude Code two")],
+    ]))
+    before = time.monotonic()
+    juejin.search_juejin("claude code", "2026-10-28", "2026-11-27", depth="default")
+    after = time.monotonic()
     _url, _body, kwargs = api.calls[0]
-    assert kwargs["deadline_monotonic"] is not None
+    deadline = kwargs["deadline_monotonic"]
+    assert isinstance(deadline, float)
+    assert before < deadline <= after + juejin.REQUEST_DEADLINE_SECONDS
+
+    page2_calls = []
+
+    def stop_at_budget(url, body, **kwargs):
+        page2_calls.append((url, body, kwargs))
+        return {"err_no": 0, "data": [_row(1, "Claude Code one")], "has_more": True, "cursor": "20"}
+
+    monkeypatch.setattr(juejin.http, "request", lambda method, url, json_data=None, **kw: stop_at_budget(url, json_data, **kw))
+    monkeypatch.setattr(juejin, "SEARCH_BUDGET_SECONDS", 0.0)
+    juejin.search_juejin("claude code", "2026-10-28", "2026-11-27", depth="default")
+    assert len(page2_calls) == 1
 
 
 def test_parse_maps_article_fields():
@@ -337,6 +402,23 @@ def test_enrichment_targets_top_items_with_comments(monkeypatch):
     assert not items[1].metadata.get("top_comments")
 
 
+def test_malformed_comment_records_do_not_abort_enrichment(monkeypatch):
+    malformed_info = {"comment_info": "unexpected", "user_info": {"user_name": "bob"}}
+    malformed_user = _comment("carol", "这条评论不应丢失正文")
+    malformed_user["user_info"] = ["unexpected"]
+    _install(monkeypatch, FakeApi(comments={"1": [
+        malformed_info,
+        malformed_user,
+        _comment("dave", "claude code 好用", likes=3),
+    ]}))
+    items = _source_items([_row(1, "Claude Code one", comments=3)])
+    juejin.enrich_source_items(items)
+    assert items[0].title == "Claude Code one"
+    assert [(c["author"], c["excerpt"]) for c in items[0].metadata["top_comments"]] == [
+        ("dave", "claude code 好用"),
+    ]
+
+
 def test_failed_comment_fetch_keeps_the_item(monkeypatch):
     _install(monkeypatch, FakeApi(fail={"comments"}))
     items = _source_items([_row(1, "Claude Code one", comments=4)])
@@ -387,27 +469,6 @@ def test_doctor_reports_juejin_as_opt_in_until_enabled():
     assert doctor._juejin_record({})["status"] == "opt-in"
     assert doctor._juejin_record({"INCLUDE_SOURCES": "juejin"})["status"] == "ok"
     assert "juejin" not in doctor._probeable_sources()
-
-
-def _plan(sources):
-    from lib import schema
-
-    return schema.QueryPlan(
-        intent="concept",
-        freshness_mode="balanced_recent",
-        cluster_mode="none",
-        raw_topic="claude code",
-        subqueries=[schema.SubQuery(label="primary", search_query="claude code",
-                                    ranking_query="q", sources=list(sources), weight=1.0)],
-        source_weights={source: 1.0 for source in sources},
-    )
-
-
-def test_activated_juejin_joins_a_plan_that_omits_it():
-    plan = _plan(["hackernews"])
-    pipeline._ensure_opt_in_source_in_plan(plan, ["hackernews", "juejin"], "juejin")
-    assert "juejin" in plan.subqueries[0].sources
-    assert "juejin" in plan.source_weights
 
 
 def test_retrieve_stream_runs_search_and_parse(monkeypatch):

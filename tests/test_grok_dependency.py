@@ -49,7 +49,8 @@ def test_broken_binary_yields_a_reinstall_prescription(monkeypatch):
 
 def test_fallback_prescription_names_the_official_installer():
     install, reinstall = health._FALLBACK_PRESCRIPTIONS["grok"]
-    assert "x.ai/cli/install.sh" in install
+    assert "@xai-official/grok" in install
+    assert "docs.grok.com" in install
     assert "grok login" in install
     assert "reinstall" in reinstall.lower()
 

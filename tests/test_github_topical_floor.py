@@ -140,7 +140,7 @@ def test_hyphenated_repo_name_matches_a_multi_word_topic():
 
 # ---- the pipeline stream ----
 
-def _github_stream(topic, search_query, raw_items):
+def _github_stream(topic, search_query, raw_items, pull_requests=()):
     subquery = schema.SubQuery(
         label="primary", search_query=search_query,
         ranking_query=topic, sources=["github"], weight=1.0,
@@ -150,7 +150,7 @@ def _github_stream(topic, search_query, raw_items):
             mock.patch.object(
                 github, "_fetch_json",
                 side_effect=lambda url, **kw: (
-                    {"items": raw_items} if "is%3Aissue" in url else {"items": []}
+                    {"items": raw_items if "is%3Aissue" in url else pull_requests}
                 ),
             ), \
             mock.patch.object(
@@ -178,6 +178,30 @@ def test_stream_judges_against_the_research_topic_not_the_narrowed_subquery():
         "Claude Code", "claude code hooks subagents worktrees release", raw,
     )
     assert [i["url"] for i in items] == ["https://github.com/microsoft/vscode/issues/881"]
+    assert artifact == {}
+
+
+def test_stream_fills_the_depth_limit_with_eligible_issues_and_prs():
+    limit = github.DEPTH_LIMITS["quick"]
+    issues = [
+        _raw("media/player", n, "Update player dependencies", reactions=20)
+        for n in range(1, limit - 1)
+    ]
+    stale = _raw("media/player", 100, "FFmpeg player build failure", reactions=20)
+    stale["created_at"] = "2026-10-10T23:59:59Z"
+    current = _raw("media/player", 101, "FFmpeg player subtitle encoding", reactions=20)
+    issues.extend([stale, current])
+    prs = [
+        _raw("media/codecs", n, "Fix FFmpeg player track selection", pr=True)
+        for n in range(1, limit + 1)
+    ]
+    prs[-1]["comments"] = 200  # Higher relevance, but outside the eligible quota.
+
+    items, artifact = _github_stream("FFmpeg", "player", issues, prs)
+
+    expected = [current, *prs[:-1]]
+    assert {item["url"] for item in items} == {row["html_url"] for row in expected}
+    assert len(items) == limit
     assert artifact == {}
 
 

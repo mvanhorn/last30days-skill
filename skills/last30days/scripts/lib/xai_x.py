@@ -28,10 +28,8 @@ def _log(msg: str):
 def _log_error(msg: str):
     log.source_log("xAI ERROR", msg, tty_only=False)
 
-# xAI uses responses endpoint with Agent Tools API
 XAI_RESPONSES_URL = "https://api.x.ai/v1/responses"
 
-# Depth configurations: (min, max) posts to request
 DEPTH_CONFIG = {
     "quick": (8, 12),
     "default": (20, 30),
@@ -50,8 +48,6 @@ _STATUS_URL_RE = re.compile(
 )
 _SNOWFLAKE_FLOOR = datetime(2010, 11, 4, tzinfo=timezone.utc)
 _CLAIMED_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
-# Matches x_envelope.MAX_ENGAGEMENT_COUNT so huge JSON integers cannot overflow
-# float conversion during downstream ranking (signals.log1p_safe / schema).
 MAX_ENGAGEMENT_COUNT = 1_000_000_000_000
 _PLACEHOLDER_HANDLES = frozenset({
     "i", "unknown", "n/a", "na", "none", "null", "user", "example",
@@ -222,10 +218,8 @@ def search_x(
         "Content-Type": "application/json",
     }
 
-    # Adjust timeout based on depth (generous for API response time)
     timeout = 90 if depth == "quick" else 120 if depth == "default" else 180
 
-    # Use Agent Tools API with x_search tool (native date filtering)
     payload = {
         "model": model,
         "tools": [
@@ -245,14 +239,7 @@ def search_x(
         ],
     }
 
-    # Honor XAI_BASE_URL like the planner/rerank client does (providers.py), so
-    # an override redirects every request that carries the xAI key, not only some.
     url = providers.resolve_endpoint("XAI_BASE_URL", XAI_RESPONSES_URL)
-    # A single non-DNS attempt: the per-call timeout already spans the model's
-    # full live-search latency, and the inherited http default (retries=5)
-    # would turn one 90-180s call into a 10-15 minute stall. The shared chain
-    # deadline bounds the wait wall-clock; failover to the next X backend
-    # covers the miss.
     return http.post(
         url, payload, headers=headers, timeout=timeout,
         retries=1, deadline_monotonic=deadline_monotonic,
@@ -281,7 +268,6 @@ def parse_x_response(
     if not isinstance(response, dict):
         return items
 
-    # Check for API errors first
     if "error" in response and response["error"]:
         error = response["error"]
         err_msg = error.get("message", str(error)) if isinstance(error, dict) else str(error)
@@ -308,7 +294,6 @@ def parse_x_response(
         _log("rejected xAI response: inverted date window")
         return items
 
-    # Try to find the output text
     output_text = ""
     if "output" in response:
         output = response["output"]
@@ -335,7 +320,6 @@ def parse_x_response(
                 if output_text:
                     break
 
-    # Also check for choices (older format)
     if not output_text and isinstance(response.get("choices"), list):
         for choice in response["choices"]:
             if not isinstance(choice, dict):
@@ -353,7 +337,6 @@ def parse_x_response(
             outcome_state=health.SCHEMA_DRIFT,
         )
 
-    # Extract JSON from the response
     json_match = re.search(r'\{[\s\S]*"items"[\s\S]*\}', output_text)
     if not json_match:
         raise http.HTTPError(
@@ -374,7 +357,6 @@ def parse_x_response(
             outcome_state=health.SCHEMA_DRIFT,
         )
 
-    # Validate and clean items
     clean_items: List[Dict[str, Any]] = []
     seen_ids: set[str] = set()
     kept_ids: List[str] = []
@@ -400,9 +382,6 @@ def parse_x_response(
             continue
 
         if is_anonymous_url:
-            # /i/status/<id> and /i/web/status/<id> do not identify the author;
-            # keep the ID-only URL and leave author_handle unknown so an
-            # unverified model-supplied handle cannot miscredit another account.
             handle = ""
             canonical_url = f"https://x.com/i/status/{post_id}"
         else:
@@ -448,7 +427,6 @@ def parse_x_response(
             if claimed_date is not None and abs((claimed_date - snowflake_date).days) > 1:
                 continue
 
-        # Parse engagement
         engagement = None
         eng_raw = item.get("engagement")
         if isinstance(eng_raw, dict):

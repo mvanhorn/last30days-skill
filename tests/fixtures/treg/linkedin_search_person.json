@@ -1,0 +1,21 @@
+{
+  "output": {
+    "posts": [
+      {
+        "url": "https://www.linkedin.com/posts/noor-castellanos-example_platform-activity-7600000000000000011-MnOp",
+        "text": "Shipping notes from the platform team this week.",
+        "author_name": "Noor Castellanos",
+        "author_url": "https://www.linkedin.com/in/noor-castellanos-example",
+        "posted_at": "2026-12-01T15:00:00Z",
+        "reactions": 512,
+        "comments": 40
+      }
+    ],
+    "next_cursor": "cur_fixture"
+  },
+  "raw": {},
+  "_treg": {
+    "provider": "anyapi",
+    "charged_micro": 1200
+  }
+}

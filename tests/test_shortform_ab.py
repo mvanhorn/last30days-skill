@@ -1,10 +1,11 @@
-"""Metric math for scripts/shortform_ab.py (offline, no engine runs)."""
+"""Offline tests for scripts/shortform_ab.py (no engine runs)."""
 
 from __future__ import annotations
 
 import importlib.util
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 _PATH = Path(__file__).resolve().parent.parent / "scripts" / "shortform_ab.py"
 _SPEC = importlib.util.spec_from_file_location("shortform_ab", _PATH)
@@ -118,6 +119,24 @@ def test_strip_sc_keys_drops_only_scrapecreators_lines():
 def test_slugify():
     assert ab.slugify("Claude Code") == "claude-code"
     assert ab.slugify("  Dubai chocolate!! ") == "dubai-chocolate"
+
+
+def test_arm_d_relative_fixture_is_readable_from_engine_workdir(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    fixture = tmp_path / "fixtures" / "claude-code.json"
+    fixture.parent.mkdir()
+    fixture.write_text("{}")
+    workdir = tmp_path / "engine"
+    workdir.mkdir()
+
+    with patch.object(ab.subprocess, "run") as run:
+        run.return_value = ab.subprocess.CompletedProcess([], 0, "{}", "")
+        ab.run_arm("Claude Code", "D", keyless_dir=None, skip_keychain=True,
+                   fixtures_dir=Path("fixtures"), workdir=str(workdir))
+
+    cmd = run.call_args.args[0]
+    assert run.call_args.kwargs["cwd"] == str(workdir)
+    assert (workdir / cmd[cmd.index("--shortform-urls") + 1]).samefile(fixture)
 
 
 def test_host_flags_reach_the_host_arms_only(tmp_path):

@@ -8,6 +8,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -90,7 +91,11 @@ def _load_prepare_release():
     spec = importlib.util.spec_from_file_location("prepare_release", path)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    sys.path.insert(0, str(path.parent))
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.pop(0)
     return module
 
 
@@ -242,6 +247,8 @@ class TestChangelogWorkflow(unittest.TestCase):
         references = (
             "skills/last30days/references/setup-wizard.md",
             "skills/last30days/references/comparison.md",
+            "rust/crates/last30days-core/src/lib.rs",
+            "scripts/build_skill.py",
         )
         for reference in references:
             cases = (
@@ -253,8 +260,18 @@ class TestChangelogWorkflow(unittest.TestCase):
             for changed, skip, expected in cases:
                 with self.subTest(changed=changed, skip=skip):
                     setup = "CHANGED=(" + " ".join(shlex.quote(path) for path in changed) + ")\n"
+                    setup += r"""
+BASE_SHA=base
+HEAD_SHA=head
+git() {
+    for path in "${CHANGED[@]}"; do
+        printf ':000000 100644 0000000 1111111 A\0%s\0' "$path"
+    done
+}
+"""
                     result = subprocess.run(
-                        ["bash", "-euc", setup + gate], text=True, capture_output=True,
+                        ["bash", "-eu", "-o", "pipefail", "-c", setup + gate], text=True, capture_output=True,
+                        cwd=ROOT,
                         env={**os.environ, "SKIP_CHANGELOG": skip},
                     )
                     self.assertEqual(expected, result.returncode, result.stdout + result.stderr)
@@ -271,9 +288,11 @@ class TestChangelogWorkflow(unittest.TestCase):
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         self.assertEqual(
-            mod.version_from("pyproject.toml", 'version = "3.18.1"\n'),
+            mod.version_from("pyproject.toml", '[project]\nversion = "3.18.1"\n'),
             "3.18.1",
         )
+        with self.assertRaises(SystemExit):
+            mod.version_from("pyproject.toml", 'version = "3.18.1"\n')
         self.assertEqual(
             mod.version_from("skills/last30days/SKILL.md", 'version: "3.18.1"\n'),
             "3.18.1",
@@ -343,8 +362,26 @@ class TestChangelogWorkflow(unittest.TestCase):
         mod = _load_prepare_release()
         self.assertIn(ROOT / "mcp" / "manifest.json", mod.JSON_VERSION_FILES)
 
+    def test_project_version_preserves_comments_and_other_tables(self):
+        mod = _load_prepare_release()
+        with tempfile.TemporaryDirectory() as tmp:
+            mod.PYPROJECT = Path(tmp) / "pyproject.toml"
+            for quote in ("'", '"'):
+                original = (
+                    '[tool.example]\nversion = "1.2.3"\n'
+                    f'[project]\n  version = {quote}1.2.3{quote} # stable\n'
+                )
+                mod.PYPROJECT.write_text(original, encoding="utf-8")
+                self.assertEqual(mod.read_current_version(), "1.2.3")
+                mod.bump_pyproject("1.2.4")
+                self.assertEqual(mod.read_current_version(), "1.2.4")
+                self.assertEqual(
+                    mod.PYPROJECT.read_text(encoding="utf-8"),
+                    original.replace(f"1.2.3{quote} # stable", f"1.2.4{quote} # stable"),
+                )
+
     def test_changelog_guard_version_paths_match_release_bump_set(self) -> None:
-        """Every path prepare_release.py bumps must be guarded, and vice versa."""
+        """Every path prepare_release.py bumps must come from the shared helper."""
         mod = _load_prepare_release()
         bump_set = {
             str(path.relative_to(ROOT))
@@ -356,44 +393,148 @@ class TestChangelogWorkflow(unittest.TestCase):
                 *mod.MARKETPLACE_FILES,
             )
         }
+        listed = subprocess.run(
+            [
+                os.environ.get("PYTHON", "python3"),
+                str(ROOT / ".github" / "scripts" / "read_manifest_version.py"),
+                "--list-paths",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        helper_paths = {line.strip() for line in listed.stdout.splitlines() if line.strip()}
+        self.assertIn("mcp/manifest.json", helper_paths)
+        self.assertEqual(bump_set, helper_paths)
+
         text = (ROOT / ".github" / "workflows" / "changelog-guard.yml").read_text(
             encoding="utf-8"
         )
-        match = re.search(r"VERSION_PATHS=\(\n(.*?)\n\s*\)", text, re.DOTALL)
-        if not match:
-            raise AssertionError("VERSION_PATHS=( ... ) not found in changelog-guard.yml")
-        guarded = {line.strip() for line in match.group(1).splitlines() if line.strip()}
-        self.assertIn("mcp/manifest.json", guarded)
-        self.assertEqual(bump_set, guarded)
+        self.assertIn(
+            "mapfile -t VERSION_PATHS < <(python3 .github/scripts/read_manifest_version.py --list-paths)",
+            text,
+        )
+        self.assertNotIn("towncrier release notes start", text)
 
     def test_prepare_release_workflow_stages_every_bumped_file(self) -> None:
-        """A file prepare_release.py rewrites but the workflow never stages is
-        silently dropped from the release commit, so the bump is lost and any
-        test waiting on the new value keeps skipping."""
-        mod = _load_prepare_release()
-        bump_set = {
-            str(path.relative_to(ROOT))
-            for path in (
-                mod.PYPROJECT,
-                mod.UV_LOCK,
-                mod.SKILL_MD,
-                *mod.JSON_VERSION_FILES,
-                *mod.MARKETPLACE_FILES,
-            )
-        }
+        """prepare-release.yml must stage CHANGELOG.md, changelog.d, and every
+        path reported by read_manifest_version.py --list-paths."""
         text = (ROOT / ".github" / "workflows" / "prepare-release.yml").read_text(
             encoding="utf-8"
         )
-        match = re.search(r"\n\s*git add \\\n(.*?)\n\s*git status", text, re.DOTALL)
-        if not match:
-            raise AssertionError("git add ... block not found in prepare-release.yml")
-        staged = {
-            line.strip().rstrip("\\").strip()
-            for line in match.group(1).splitlines()
-            if line.strip()
-        }
-        self.assertIn("mcp/manifest.json", staged)
-        self.assertEqual(set(), bump_set - staged)
+        self.assertIn(
+            "mapfile -t LOCKSTEP_PATHS < <(python3 .github/scripts/read_manifest_version.py --list-paths)",
+            text,
+        )
+        self.assertIn(
+            'git add -- CHANGELOG.md changelog.d "${LOCKSTEP_PATHS[@]}"',
+            text,
+        )
+
+    def test_prepare_release_and_tag_release_workflows_are_valid_and_safe(self) -> None:
+        for name in ("prepare-release.yml", "tag-release.yml"):
+            path = ROOT / ".github" / "workflows" / name
+            text = path.read_text(encoding="utf-8")
+            _assert_run_blocks_indented(text, label=str(path))
+            workflow = yaml.safe_load(text)
+            self.assertEqual(workflow.get("permissions"), {})
+            for job_name, job in workflow["jobs"].items():
+                for step in job.get("steps", []):
+                    if "run" in step:
+                        self.assertNotIn(
+                            "${{",
+                            step["run"],
+                            msg=f"{name}/{job_name}/{step.get('name')}: inline expression in run:",
+                        )
+
+        prep = yaml.safe_load(
+            (ROOT / ".github" / "workflows" / "prepare-release.yml").read_text(
+                encoding="utf-8"
+            )
+        )
+        inputs = prep[True]["workflow_dispatch"]["inputs"] if True in prep else prep["on"]["workflow_dispatch"]["inputs"]
+        self.assertIn("dry_run", inputs)
+        self.assertIn("allow_empty", inputs)
+        self.assertEqual(prep["concurrency"]["group"], "prepare-release")
+        self.assertIs(prep["concurrency"]["cancel-in-progress"], False)
+
+        tag_wf = yaml.safe_load(_tag_release_workflow_text())
+        self.assertNotIn("actions", tag_wf["jobs"]["tag"].get("permissions", {}))
+        self.assertEqual(tag_wf["jobs"]["release"]["uses"], "./.github/workflows/release.yml")
+        self.assertEqual(tag_wf["jobs"]["release"]["if"], "needs.tag.outputs.created == 'true'")
+
+    def test_prepare_release_empty_and_unrecognized_changelog_guards(self) -> None:
+        mod = _load_prepare_release()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            (tmp_path / "pyproject.toml").write_text(
+                '[project]\nname = "last30days-skill"\nversion = "5.0.1"\n',
+                encoding="utf-8",
+            )
+            changelog_d = tmp_path / "changelog.d"
+            changelog_d.mkdir()
+            (changelog_d / ".gitkeep").write_text("", encoding="utf-8")
+            (changelog_d / "README.md").write_text("# README\n", encoding="utf-8")
+            mod.ROOT = tmp_path
+            mod.PYPROJECT = tmp_path / "pyproject.toml"
+
+            # Empty changelog.d/ fails outside dry-run unless --allow-empty is passed.
+            with self.assertRaises(SystemExit) as ctx:
+                mod.main(["--bump", "patch"])
+            self.assertIn("No pending changelog.d/ fragments", str(ctx.exception))
+
+            # Dry-run warns instead of failing, and does not invoke towncrier.
+            orig_run_towncrier = mod.run_towncrier
+            calls: list[tuple[str, bool]] = []
+            mod.run_towncrier = lambda version, *, dry_run: calls.append((version, dry_run))
+            try:
+                self.assertEqual(mod.main(["--bump", "patch", "--dry-run"]), 0)
+                self.assertEqual(calls, [("5.0.2", True)])
+
+                # --allow-empty bypasses the empty guard.
+                calls.clear()
+                orig_bump_all = mod.bump_all
+                bumped: list[str] = []
+                mod.bump_all = lambda version: (bumped.append(version) or [])
+                try:
+                    self.assertEqual(mod.main(["--bump", "patch", "--allow-empty"]), 0)
+                finally:
+                    mod.bump_all = orig_bump_all
+                self.assertEqual(calls, [("5.0.2", False)])
+                self.assertEqual(bumped, ["5.0.2"])
+
+                # Unrecognized fragment file fails even with --allow-empty.
+                (changelog_d / "1234.fix.md").write_text("Bad suffix.\n", encoding="utf-8")
+                with self.assertRaises(SystemExit) as bad_ctx:
+                    mod.main(["--bump", "patch", "--allow-empty"])
+                self.assertIn("1234.fix.md", str(bad_ctx.exception))
+            finally:
+                mod.run_towncrier = orig_run_towncrier
+
+    def test_extract_changelog_section(self) -> None:
+        mod = _load_prepare_release()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            changelog = tmp_path / "CHANGELOG.md"
+            changelog.write_text(
+                "# Changelog\n\n"
+                "<!-- towncrier release notes start -->\n\n"
+                "## [5.0.2] - 2026-12-19\n\n"
+                "### Fixed\n\n- Latest fix.\n\n\n"
+                "## [5.0.1] - 2026-12-18\n\n"
+                "### Added\n\n- Middle addition.\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                mod.extract_changelog_section("5.0.2", changelog),
+                "### Fixed\n\n- Latest fix.",
+            )
+            self.assertEqual(
+                mod.extract_changelog_section("5.0.1", changelog),
+                "### Added\n\n- Middle addition.",
+            )
+            with self.assertRaises(SystemExit):
+                mod.extract_changelog_section("9.9.9", changelog)
 
     def test_bump_all_updates_lockstep_surfaces(self) -> None:
         mod = _load_prepare_release()

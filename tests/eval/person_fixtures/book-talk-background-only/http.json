@@ -1,0 +1,25 @@
+{
+  "format": "person-fixture/v1",
+  "brave": {
+    "\"Lenora Quist\" talk OR interview OR podcast OR keynote": [
+      {
+        "title": "Mapping tidal channels: Lenora Quist at Coastline Conf",
+        "url": "https://conf.example.org/2025/lenora-quist",
+        "description": "Lenora Quist of Tidewater Atlas on mapping tidal channels. Hand-written fixture content.",
+        "page_age": "2025-09-12T00:00:00Z"
+      }
+    ],
+    "\"Lenora Quist\" book OR author OR wrote OR writing": [
+      {
+        "title": "Harbor Maps, by Lenora Quist",
+        "url": "https://books.example.org/harbor-maps",
+        "description": "Harbor Maps, a book by Lenora Quist. Hand-written fixture content.",
+        "page_age": "2024-04-01T00:00:00Z"
+      }
+    ]
+  },
+  "pages": {
+    "https://conf.example.org/2025/lenora-quist": "<html><head><title>Mapping tidal channels</title><meta name=\"date\" content=\"2025-09-12\"></head><body><main><p>Lenora Quist, lead cartographer at Tidewater Atlas, showed how the team maps tidal channels from survey data. Hand-written fixture content.</p></main></body></html>",
+    "https://books.example.org/harbor-maps": "<html><head><title>Harbor Maps</title></head><body><main><p>Harbor Maps is the first book by Lenora Quist, a cartographer at Tidewater Atlas, about how ports are charted. Hand-written fixture content.</p></main></body></html>"
+  }
+}

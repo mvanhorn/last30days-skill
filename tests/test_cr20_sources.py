@@ -231,7 +231,7 @@ def test_startpage_titleless_result_still_bounds_the_previous_snippet(monkeypatc
         <p class="description">Third snippet</p>
     '''
     monkeypatch.setattr(web_search_keyless.http, "get_text", lambda *args, **kwargs: page)
-    items = web_search_keyless._search_startpage("example", 3)
+    items = web_search_keyless._startpage_rung("example", 3)[0]
     assert [(item["url"], item["snippet"]) for item in items] == [
         ("https://first.example", ""),
         ("https://third.example", "Third snippet"),

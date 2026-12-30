@@ -41,16 +41,12 @@ from urllib.parse import urlsplit, urlunsplit
 from . import env, http, library, providers, usage
 from .log import source_log
 
-# Distinct exit code for the clarify gate so the invoking model can tell
-# "re-run with a chosen angle" apart from a plain failure (1).
 EXIT_CLARIFY = 3
 
 POLL_INITIAL_DELAY = 3.0
 POLL_MAX_DELAY = 10.0
 POLL_TIMEOUT_SECONDS = 15 * 60
-# GET is idempotent: retry a few times across network blips before giving up.
 POLL_NETWORK_RETRIES = 3
-# Cadence for the compact elapsed/eta progress line (seconds).
 PROGRESS_LINE_INTERVAL = 15.0
 
 NARRATE_PREFIX = "[narrate] step="
@@ -87,9 +83,6 @@ def _scrub_error_text(text: str) -> str:
 
 
 def _api_base() -> str:
-    # Endpoint comes only from the environment - no built-in default. Hosted
-    # mode is gated on this being set (see last30days.py), so by the time this
-    # is called it is populated; an empty value means "not configured".
     raw = (os.environ.get("LAST30DAYS_API_BASE") or "").strip()
     if any(ord(ch) < 0x20 or ord(ch) == 0x7F or ch.isspace() for ch in raw):
         raise ValueError(
@@ -130,8 +123,6 @@ def _billing_url() -> str:
 
 
 def _auth_headers() -> dict[str, str]:
-    # Key is read at call time and placed only in the request header;
-    # it must never be interpolated into any log or output line.
     raw = env.read_secret_env("LAST30DAYS_API_KEY") or ""
     key = raw.strip()
     if not key:
@@ -245,6 +236,24 @@ def _handle_clarify(resp: dict) -> int:
     question = resp.get("question") or "The API needs a clarification before searching."
     options = resp.get("options") or []
     queries = _angle_queries(resp)
+    if os.environ.get("LAST30DAYS_MCP_CLARIFY") == "1":
+        choices = []
+        labels = options if isinstance(options, list) else []
+        for index, label in enumerate(labels, 1):
+            choice = {"label": label if isinstance(label, str) else json.dumps(label)}
+            if index in queries:
+                choice["clarify_angle"] = queries[index]
+            choices.append(choice)
+        for index, query in queries.items():
+            if index > len(labels):
+                choices.append({"label": query, "clarify_angle": query})
+        print(json.dumps({
+            "status": "needs_clarification",
+            "question": str(question),
+            "options": choices,
+            "clarify_broadly": True,
+        }))
+        return EXIT_CLARIFY
     _err(f"Clarification needed before this search runs: {question}")
     for index, option in enumerate(options, 1):
         label = option if isinstance(option, str) else json.dumps(option)
@@ -333,7 +342,6 @@ def _poll_with_retry(search_id: str) -> dict | None:
             if exc.status_code is not None and 400 <= exc.status_code < 500 and exc.status_code != 429:
                 _handle_http_error(exc)
                 return None
-            # Network blip / timeout / 5xx / 429: GET is idempotent, retry.
             last_error = exc
             if attempt < POLL_NETWORK_RETRIES - 1:
                 time.sleep(POLL_INITIAL_DELAY)
@@ -383,7 +391,6 @@ def _save_output(topic: str, content: str, emit: str, save_dir: str, suffix: str
         with os.fdopen(fd, "wb") as f:
             f.write(encoded)
         return candidate
-    # Fallback: all 101 candidates existed (extremely unlikely).
     raise RuntimeError(
         f"_save_output: could not find a unique filename after 101 attempts in {path}"
     )
@@ -401,8 +408,6 @@ def _render_complete(row: dict, topic: str, emit: str, save_dir, save_suffix: st
         rendered = json.dumps(payload, indent=2, sort_keys=True)
         save_content = rendered
     else:
-        # The server report is the content source; it already synthesized.
-        # All markdown-ish emit modes print the synthesis text as-is.
         rendered = synthesis or raw_markdown
         save_content = raw_markdown or synthesis
     if save_dir:
@@ -484,4 +489,3 @@ def run_hosted(
         if status == "complete":
             _err(f"Search complete in {int(elapsed)}s.")
             return _render_complete(row, topic, emit, save_dir, save_suffix)
-        # pending | running -> keep polling

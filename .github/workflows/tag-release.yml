@@ -1,7 +1,7 @@
 name: Tag release
 
 # After a prepare-release PR merges to main, create the vX.Y.Z tag and
-# dispatch release.yml (GITHUB_TOKEN tag pushes do not start other workflows).
+# invoke release.yml directly via workflow_call.
 
 on:
   push:
@@ -22,8 +22,10 @@ jobs:
     if: "contains(github.event.head_commit.message, 'chore(release): bump version to ')"
     permissions:
       contents: write
-      actions: write
       pull-requests: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      created: ${{ steps.tag.outputs.created }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,7 +33,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Create annotated tag and dispatch Release
+      - name: Create annotated tag
+        id: tag
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_MSG: ${{ github.event.head_commit.message }}
@@ -48,7 +51,7 @@ jobs:
           fi
           TAG="v${VERSION}"
 
-          PY_VERSION="$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")"
+          PY_VERSION="$(python3 .github/scripts/read_manifest_version.py pyproject.toml < pyproject.toml)"
           if [ "${PY_VERSION}" != "${VERSION}" ]; then
             echo "Commit message version (${VERSION}) does not match pyproject.toml (${PY_VERSION})"
             exit 1
@@ -70,10 +73,14 @@ jobs:
 
           if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
             echo "Tag ${TAG} already exists locally — nothing to do."
+            echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+            echo "created=false" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
           if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
             echo "Tag ${TAG} already exists on origin — nothing to do."
+            echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+            echo "created=false" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
 
@@ -83,9 +90,17 @@ jobs:
           git tag -a "${TAG}" -m "Release ${TAG}"
           git push origin "refs/tags/${TAG}"
           echo "Created and pushed ${TAG}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "created=true" >> "${GITHUB_OUTPUT}"
 
-          # GITHUB_TOKEN tag pushes do not trigger release.yml; dispatch it.
-          gh workflow run release.yml \
-            --ref "${DEFAULT_BRANCH}" \
-            -f "tag=${TAG}"
-          echo "Dispatched release.yml for ${TAG}"
+  release:
+    needs: [tag]
+    if: needs.tag.outputs.created == 'true'
+    permissions:
+      actions: read
+      attestations: write
+      contents: write
+      id-token: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}

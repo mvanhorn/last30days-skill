@@ -146,6 +146,30 @@ class HtmlRenderSnapshotTests(unittest.TestCase):
 
 
 class HtmlRenderBehaviorTests(unittest.TestCase):
+    def test_html_keeps_inner_fences_and_comments_inside_longer_code_blocks(self):
+        report = _report("fenced examples", ["Example"])
+        for fence in ("````", "~~~"):
+            with self.subTest(fence=fence):
+                synthesis = (
+                    f"{fence}markdown\n"
+                    "```python\n# Example\n<!-- This line is part of the example. -->\n"
+                    f"```\n{fence}\n\n## After the example"
+                )
+                rendered = html_render.render_html(report, synthesis_md=synthesis)
+                self.assertIn(
+                    "<pre><code>```python\n# Example\n"
+                    "&lt;!-- This line is part of the example. --&gt;\n```</code></pre>",
+                    rendered,
+                )
+                self.assertIn("<h2>After the example</h2>", rendered)
+                self.assertIn('<div class="engine-footer">', rendered)
+
+    def test_html_closes_an_unfinished_long_fence_before_the_engine_footer(self):
+        report = _report("fenced examples", ["Example"])
+        rendered = html_render.render_html(report, synthesis_md="````text\n```\nExample")
+        self.assertIn("<pre><code>```\nExample</code></pre>", rendered)
+        self.assertIn('<div class="engine-footer">', rendered)
+
     def test_prose_label_promotion(self):
         md = html_render._promote_prose_labels("What I learned:")
         rendered = html_render._markdown_to_html(md)
@@ -239,6 +263,31 @@ class HtmlRenderBehaviorTests(unittest.TestCase):
         for tag in ("<a ", "<em>", "<table", "<script>"):
             self.assertNotIn(tag, rendered)
 
+    def test_reopened_ordered_lists_keep_numbering(self):
+        for separator in ("\n\n", "\n   - detail\n"):
+            with self.subTest(separator=separator):
+                md = separator.join(("1. First", "2. Second", "3. Third"))
+                rendered = html_render._markdown_to_html(md)
+                self.assertIn("<ol>\n<li>First</li>", rendered)
+                self.assertIn('<ol start="2">\n<li>Second</li>', rendered)
+                self.assertIn('<ol start="3">\n<li>Third</li>', rendered)
+
+    def test_escaped_ordered_marker_keeps_numbering(self):
+        rendered = html_render._markdown_to_html("1\\. First\n\n2\\. Second")
+        self.assertIn('<ol start="2">\n<li>Second</li>', rendered)
+
+    def test_ordered_list_start_normalization_and_length_limit(self):
+        for digits, tag in (
+            ("0", '<ol start="0">'),
+            ("٠٠٧", '<ol start="7">'),
+            ("9" * 9, '<ol start="999999999">'),
+            ("9" * 10, "<ol>"),
+            ("9" * 5000, "<ol>"),
+        ):
+            with self.subTest(length=len(digits)):
+                rendered = html_render._markdown_to_html(f"{digits}. item")
+                self.assertEqual(rendered, f"{tag}\n<li>item</li>\n</ol>")
+
     def test_list_free_markers_inside_code_are_left_alone(self):
         rendered = html_render._markdown_to_html("```\n• keep\n1\\. keep\n```")
         self.assertIn("• keep", rendered)
@@ -263,7 +312,7 @@ class HtmlRenderBehaviorTests(unittest.TestCase):
             "└─ 🌐 Web: 1 result\n"
             "<!-- END PASS-THROUGH FOOTER -->"
         )
-        body = html_render._wrap_engine_footer(html_render._markdown_to_html(md))
+        body = html_render._markdown_to_html(md)
         self.assertIn('<div class="engine-footer"><pre>✅ All agents reported back!', body)
         self.assertIn("├─ 🔵 X: 2 posts", body)
         self.assertIn("└─ 🌐 Web: 1 result", body)
@@ -278,7 +327,7 @@ class HtmlRenderBehaviorTests(unittest.TestCase):
             "---\n"
             "```"
         )
-        body = html_render._wrap_engine_footer(html_render._markdown_to_html(md))
+        body = html_render._markdown_to_html(md)
         self.assertIn('<div class="engine-footer"><pre>---\n✅ All agents reported back!', body)
         self.assertIn("├─ 🔵 X: 2 posts", body)
         self.assertIn("└─ 🌐 Web: 1 result", body)
@@ -302,6 +351,14 @@ class HtmlRenderBehaviorTests(unittest.TestCase):
         rendered = html_render.render_html(_report("AI agent frameworks", []))
         self.assertIn("topic: AI agent frameworks", rendered)
         self.assertIn("/last30days AI agent frameworks", rendered)
+        self.assertIn('href="https://github.com/mvanhorn/last30days-skill"', rendered)
+        # Ensure publishable digit scrubbing leaves the static attribution link intact
+        # while still scrubbing long social post IDs in body content.
+        scrubbed = html_render.scrub_publishable_digit_runs(
+            rendered + '<a href="https://x.com/user/status/1234567890123456789">post</a>'
+        )
+        self.assertIn('href="https://github.com/mvanhorn/last30days-skill"', scrubbed)
+        self.assertNotIn("1234567890123456789", scrubbed)
 
     def test_parseability(self):
         _assert_parses(self, html_render.render_html(_report("parse me", ["One"])))
@@ -371,7 +428,6 @@ class HtmlRenderBehaviorTests(unittest.TestCase):
         """
         md = "intro\n\n<!-- META: <img src=x onerror=alert(1)> -->\n\nmore"
         body = html_render._markdown_to_html(md)
-        body = html_render._wrap_engine_footer(body)
         body = html_render._promote_meta_marker(body)
         self.assertNotIn("<img", body)
         self.assertIn("&lt;img src=x onerror=alert(1)&gt;", body)
@@ -488,7 +544,56 @@ REPORT_BODY = (
 )
 
 
+def test_citation_url_keeps_balanced_parentheses():
+    text = html_render._markdown_to_html(
+        "[Paper](https://example.test/wiki/Article_(journal)?lang=en&view=full)."
+    )
+    assert 'href="https://example.test/wiki/Article_(journal)?lang=en&amp;view=full"' in text
+    assert "</a>.</p>" in text
+
+
+def test_nested_citation_keeps_full_destination_and_following_link():
+    rendered = html_render.render_html(
+        _report("Paper search", ["One"]),
+        synthesis_md=(
+            "See [Paper](https://example.test/search?filter=(and(type:paper,year:2026))&view=full). "
+            "Then [Index](https://example.test/index)."
+        ),
+    )
+    assert (
+        '<p>See <a href="https://example.test/search?filter=(and(type:paper,year:2026))&amp;view=full"'
+        ' rel="noopener noreferrer">Paper</a>. '
+        'Then <a href="https://example.test/index" rel="noopener noreferrer">Index</a>.</p>'
+    ) in rendered
+
+
+def test_unclosed_citation_leaves_following_link_intact():
+    text = html_render._markdown_to_html(
+        "[Draft](https://example.test/search?filter=(alpha) then [Index](https://example.test/index)."
+    )
+    assert (
+        "<p>[Draft](https://example.test/search?filter=(alpha) then "
+        '<a href="https://example.test/index" rel="noopener noreferrer">Index</a>.</p>'
+    ) in text
+
+
 class InvitationStripTests(unittest.TestCase):
+    def test_comparison_invitation_does_not_discard_synthesis_prose(self):
+        synthesis = (
+            "I've compared the changelogs across both projects.\n\n"
+            "## Compatibility details\n\n"
+            "Both retain the old API.\n\n"
+            + COMPARISON_INVITATION
+        )
+        rendered = html_render.render_html_comparison(
+            [("App A", _report("App A", ["One"])), ("App B", _report("App B", ["Two"]))],
+            synthesis_md=synthesis,
+        )
+        self.assertIn("I&#x27;ve compared the changelogs across both projects.", rendered)
+        self.assertIn("<h2>Compatibility details</h2>", rendered)
+        self.assertIn("Both retain the old API.", rendered)
+        self.assertNotIn("Some things you could ask", rendered)
+
     def test_old_reports_lose_each_expert_invitation(self):
         for name, invitation in EXPERT_INVITATIONS.items():
             with self.subTest(shape=name):
@@ -551,6 +656,14 @@ class InvitationStripTests(unittest.TestCase):
         self.assertIn("<strong>The apology letter</strong>", rendered)
         self.assertIn("Closing pattern stays in the brief", rendered)
         self.assertIn('<div class="engine-footer">', rendered)
+
+
+def test_report_blocks_after_a_list_render_outside_the_list():
+    result = html_render._markdown_to_html(
+        "- First item\nFollow-up prose\n\n1. Ranked result\n🌐 last30days · today"
+    )
+    assert "</ul>\n<p>Follow-up prose</p>" in result
+    assert '</ol>\n<div class="badge">' in result
 
 
 class HtmlCliIntegrationTests(unittest.TestCase):

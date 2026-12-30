@@ -70,6 +70,7 @@ _REGISTERS = {
             "polymarket": 1.50,
             "jobs": 1.30,
             "github": 1.20,
+            "podcasts": 1.15,
             "grounding": 1.10,
         },
     ),
@@ -92,6 +93,8 @@ _REGISTERS = {
             "devto": 1.25,
             "v2ex": 1.15,
             "juejin": 1.15,
+            "bilibili": 1.15,
+            "zhihu": 1.15,
             "grounding": 1.10,
         },
     ),
@@ -111,12 +114,11 @@ _REGISTERS = {
             "tiktok": 1.60,
             "instagram": 1.50,
             "youtube": 1.40,
+            "podcasts": 1.40,
             "x": 1.20,
             "reddit": 1.10,
         },
     ),
-    # ELI5 historically changed only the agent's prose. Keep the renderer
-    # descriptor identical to default and express its voice in SKILL.md.
     "eli5": _preset("eli5"),
 }
 

@@ -17,7 +17,7 @@ Vendor-neutral rungs, all stdlib-only via :mod:`http`:
   2. Startpage HTML results, tried when DuckDuckGo yields nothing — notably
      when DuckDuckGo anomaly-blocks a datacenter IP with a 202 challenge page.
   3. A configurable SearXNG instance returning JSON (``LAST30DAYS_SEARXNG_URL``),
-     tried when the HTML rungs yield nothing.
+     tried after the HTML rungs unless ``LAST30DAYS_SEARXNG_FIRST`` is enabled.
 
 Each HTML rung keeps a health state for the run (:class:`RungHealth`). A 403
 marks a rung ``blocked`` and a 429 that survived its one retry (or a known
@@ -40,24 +40,21 @@ import ipaddress
 import re
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from html.parser import HTMLParser
 from typing import Any, Callable, Mapping, Optional
 from urllib.parse import parse_qs, urlencode, urlparse, urlsplit, urlunsplit
 
-from . import health, http, log, public_host
+from . import dates, health, http, log, public_host
 
 KEYLESS_BACKEND = "keyless"
 
 _DDG_HTML_URL = "https://html.duckduckgo.com/html/"
 
-# Floor-tier relevance: below the paid backends' 0.8 so fusion prefers paid/native
-# results when both are present.
 _KEYLESS_RELEVANCE = 0.6
 
 _MAX_SERP_BYTES = 2 * 1024 * 1024
 _MAX_SEARXNG_BYTES = 2 * 1024 * 1024
-# With a result filter, how many rows are looked at before giving up.
 _MAX_SEARXNG_SCANNED = 100
 
 _BLOCKED_SEARXNG_HOSTS = frozenset({
@@ -98,7 +95,6 @@ _RELATIVE_AGE_RE = re.compile(
 _UNIT_DAYS = {"minute": 0, "hour": 0, "day": 1, "week": 7, "month": 30, "year": 365}
 _ABSOLUTE_DATE_FORMATS = ("%b %d, %Y", "%B %d, %Y")
 
-# Freshness filters per rung: Brave ``tf``, DuckDuckGo ``df``, Startpage ``with_date``.
 _FRESHNESS = {
     "day": ("pd", "d", "d"),
     "week": ("pw", "w", "w"),
@@ -120,7 +116,6 @@ ERROR = "error"
 THROTTLED = "throttled"
 BLOCKED = "blocked"
 SKIPPED = "skipped"
-# States that take a rung out of the run.
 _DOWN = frozenset({THROTTLED, BLOCKED})
 
 
@@ -138,7 +133,6 @@ class RungHealth:
 
     def record(self, rung: str, state: str) -> None:
         with self._lock:
-            # A rung already down stays down for the run.
             if self._states.get(rung) not in _DOWN:
                 self._states[rung] = state
 
@@ -183,8 +177,6 @@ def reset_rung_health() -> None:
 
 
 def _domain(url: str) -> str:
-    # Normalize identically to grounding._domain (strip + lowercase) so keyless
-    # and paid results dedupe/group consistently by source_domain.
     try:
         return urlparse(url).netloc.strip().lower()
     except (ValueError, AttributeError):
@@ -409,12 +401,16 @@ def keyless_search(
     deadline_monotonic: Optional[float] = None,
     cancel: Optional[threading.Event] = None,
     accept_result: Optional[Callable[[dict], bool]] = None,
+    select_searxng: Optional[Callable[[list[dict], int], list[dict]]] = None,
 ) -> tuple[list[dict], dict]:
     """Run keyless web search; returns (items, artifact). Never raises.
 
     ``deadline_monotonic`` bounds every page fetch, and no further rung starts
     once it passes or ``cancel`` is set.
     ``accept_result`` filters each rung before deciding whether it served.
+    Grounding uses ``select_searxng`` to check dates before the cap and
+    before accepting historical HTML hits ahead of the SearXNG fallback.
+    URL discovery dates the destination itself.
 
     ``freshness`` (``day``/``week``/``month``/``year``) asks each HTML rung for
     results from that recent period only. The artifact's ``keyless_rungs``
@@ -426,6 +422,11 @@ def keyless_search(
     used = "ddg"
     ladder = (("brave", _brave_rung),) if _is_reddit_query(query) else ()
     ladder += (("ddg", _ddg_rung), ("startpage", _startpage_rung))
+    searxng_url = (config.get("LAST30DAYS_SEARXNG_URL") or "").strip()
+    if searxng_url:
+        first = str(config.get("LAST30DAYS_SEARXNG_FIRST") or "").strip().lower()
+        searxng = (("searxng", None),)
+        ladder = searxng + ladder if first in ("1", "true", "yes", "on") else ladder + searxng
     bound: dict[str, Any] = {}
     if deadline_monotonic is not None:
         bound["deadline_monotonic"] = deadline_monotonic
@@ -437,21 +438,41 @@ def keyless_search(
             return True
         return deadline_monotonic is not None and time.monotonic() >= deadline_monotonic
 
+    current = date_range[1] >= datetime.now(timezone.utc).date().isoformat()
+
     searxng_attempted = False
     searxng_state: Optional[str] = None
     with http.tee_failures() as run_failures:
         for rung, search in ladder:
+            if search is None:
+                if stopped():
+                    continue
+                searxng_attempted = True
+                searxng_outcome: dict[str, str] = {}
+                items = _search_searxng(
+                    query, count, searxng_url,
+                    accept_result=accept_result, select_results=select_searxng,
+                    time_range=_searxng_time_range(date_range),
+                    outcome=searxng_outcome, **bound,
+                )
+                searxng_state = searxng_outcome.get("state")
+                used = rung
+                if items:
+                    break
+                continue
             if stopped():
                 tried[rung] = SKIPPED
                 continue
             if not RUNG_HEALTH.usable(rung):
                 tried[rung] = SKIPPED
                 continue
-            # A DuckDuckGo anomaly block (202 challenge page on a datacenter IP)
-            # falls through to Startpage, which still serves organic results there.
             items, state = search(query, count, freshness, **bound)
             if accept_result is not None and items:
                 items = [item for item in items if accept_result(item)]
+                if not items and state == OK:
+                    state = EMPTY
+            if items and not current and searxng_url and not searxng_attempted and select_searxng is not None:
+                items = select_searxng(items, count)
                 if not items and state == OK:
                     state = EMPTY
             tried[rung] = state
@@ -459,23 +480,7 @@ def keyless_search(
             used = rung
             if items:
                 break
-        if not items:
-            searxng_url = (config.get("LAST30DAYS_SEARXNG_URL") or "").strip()
-            if searxng_url and not stopped():
-                searxng_attempted = True
-                searxng_outcome: dict[str, str] = {}
-                items = _search_searxng(
-                    query, count, searxng_url, accept_result=accept_result,
-                    outcome=searxng_outcome, **bound,
-                )
-                # Reported on its own key so that ``keyless_rungs`` and the shared rung
-                # health stay the HTML rungs only.
-                searxng_state = searxng_outcome.get("state")
-                used = "searxng"
-    # These backends never return a publish date, so normalize's grounding
-    # require_date would drop every result. Keep undated links only when the
-    # window reaches today; a historical window can't vouch for them.
-    if date_range[1] >= datetime.now(timezone.utc).date().isoformat():
+    if current:
         for item in items:
             item["metadata"] = {"date_window_basis": "keyless_current"}
     artifact = {
@@ -744,10 +749,6 @@ def parse_ddg(text: str, count: int) -> list[dict]:
     return items
 
 
-def _search_startpage(query: str, count: int, freshness: Optional[str] = None) -> list[dict]:
-    return _startpage_rung(query, count, freshness)[0]
-
-
 def _startpage_rung(
     query: str, count: int, freshness: Optional[str] = None,
     deadline_monotonic: Optional[float] = None,
@@ -863,12 +864,31 @@ def _searxng_failure_state(exc: http.HTTPError) -> str:
     return ERROR
 
 
+def _searxng_time_range(date_range: tuple[str, str] | None) -> str | None:
+    """Hint only for current windows. A rolling month can be as short as 28 days."""
+    today = datetime.now(timezone.utc).date()
+    if not date_range or date_range[1] != today.isoformat():
+        return None
+    try:
+        age = (today - date.fromisoformat(date_range[0])).days
+    except (TypeError, ValueError):
+        return None
+    if age == 0:
+        return "day"
+    if 0 < age < 28:
+        return "month"
+    if 28 <= age < 365:
+        return "year"
+    return None
+
+
 def _search_searxng(
     query: str, count: int, instance_url: str, time_range: str | None = None,
     deadline_monotonic: float | None = None,
     cancel: Optional[threading.Event] = None,
     accept_result: Optional[Callable[[dict], bool]] = None,
     outcome: Optional[dict[str, str]] = None,
+    select_results: Optional[Callable[[list[dict], int], list[dict]]] = None,
 ) -> list[dict]:
     """SearXNG results, up to ``count`` that ``accept_result`` keeps.
 
@@ -922,11 +942,11 @@ def _search_searxng(
     if not isinstance(raw_results, list):
         record(ERROR)
         return []
-    if accept_result is not None:
+    if accept_result is not None or select_results is not None:
         raw_results = raw_results[:_MAX_SEARXNG_SCANNED]
     items: list[dict] = []
-    for i, r in enumerate(raw_results):
-        if len(items) >= count:
+    for r in raw_results:
+        if select_results is None and len(items) >= count:
             break
         if not isinstance(r, dict):
             continue
@@ -936,14 +956,19 @@ def _search_searxng(
         title = r.get("title")
         content = r.get("content")
         item = _to_item(
-            i,
+            len(items),
             title if isinstance(title, str) else str(title or ""),
             target,
             content if isinstance(content, str) else str(content or ""),
         )
+        item["date"] = dates.iso_day(r.get("publishedDate"))
         if accept_result is not None and not accept_result(item):
             continue
         items.append(item)
+    if select_results is not None:
+        items = select_results(items, count)
+        for index, item in enumerate(items, 1):
+            item["id"] = f"WK{index}"
     record(OK if items else EMPTY)
     return items
 

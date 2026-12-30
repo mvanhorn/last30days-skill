@@ -2,6 +2,8 @@
 
 import json
 import subprocess
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
+from threading import Barrier, Event
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,6 +21,36 @@ def isolated_store(tmp_path, monkeypatch):
     store.set_setting("daily_budget", "1.00")
     for name in ("First", "Second", "Third"):
         store.add_topic(name)
+
+
+def test_concurrent_topics_reserve_budget_before_launch(isolated_store, monkeypatch):
+    ready = Barrier(2, timeout=5)
+    release = Event()
+    launched = []
+    create = usage.create_journal
+
+    def setup(path):
+        create(path)
+        ready.wait()
+
+    def run(topic, *args, **kwargs):
+        launched.append(topic["name"])
+        assert release.wait(10)
+        return {"status": "completed"}
+
+    monkeypatch.setattr(usage, "create_journal", setup)
+    monkeypatch.setattr(watchlist, "_research_topic", run)
+    with ThreadPoolExecutor(2) as pool:
+        tasks = [pool.submit(watchlist._run_topic, store.get_topic(name)) for name in ("First", "Second")]
+        try:
+            done, _ = wait(tasks, timeout=5, return_when=FIRST_COMPLETED)
+            assert len(done) == 1
+            assert "Budget unknown" in done.pop().result()["reason"]
+            assert store.get_daily_usage() == (0, 1)
+        finally:
+            release.set()
+        assert sorted(t.result()["status"] for t in tasks) == ["completed", "skipped"]
+    assert len(launched) == 1
 
 
 def install_child(tmp_path, monkeypatch, *, cost=0.6, fail=False, free=False, after=""):
@@ -148,7 +180,7 @@ def test_late_usage_for_removed_run_does_not_overwrite_a_new_run(isolated_store)
     removed_run = store.record_run(third["id"], status="running")
     store.update_run(removed_run, status="completed")
     assert store.remove_topic("Third")
-    assert store.get_daily_unknown_cost_runs() == 1
+    assert store.get_daily_usage()[1] == 1
 
     replacement = store.add_topic("Replacement")
     assert replacement["id"] == third["id"]
@@ -159,7 +191,7 @@ def test_late_usage_for_removed_run_does_not_overwrite_a_new_run(isolated_store)
     ) == {"new": 0, "updated": 0}
     store.update_run(removed_run, token_cost=1.25, cost_unknown=0)
     assert store.get_daily_cost() == pytest.approx(1.50)
-    assert store.get_daily_unknown_cost_runs() == 0
+    assert store.get_daily_usage()[1] == 0
     assert store.get_latest_completed_runs(replacement["id"])[0]["token_cost"] == 0.25
     assert store.get_stats()["runs_7d"] == 1
     assert not store.search_findings("discarded")
@@ -188,7 +220,7 @@ def test_prelaunch_setup_failure_does_not_block_later_research(
         with pytest.raises(OSError):
             watchlist._run_topic(topic)
 
-    assert store.get_daily_unknown_cost_runs() == 0
+    assert store.get_daily_usage()[1] == 0
     assert store.get_daily_cost() == 0
     watchlist.cmd_run_one(SimpleNamespace(topic="First"))
     output = json.loads(capsys.readouterr().out)

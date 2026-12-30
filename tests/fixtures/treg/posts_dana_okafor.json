@@ -1,0 +1,574 @@
+{
+ "output": {
+  "posts": [
+   {
+    "id": "7400000000000000000",
+    "linkedinUrl": "https://www.linkedin.com/posts/dana-okafor-nwf_post-0-activity-7400000000000000000-AbCd",
+    "content": "Our cold-chain lanes cut dwell time by a third this quarter. Proud of the dispatch team."
+   },
+   {
+    "id": "7400000000000000001",
+    "linkedinUrl": "https://www.linkedin.com/posts/lee-marsh-podcasts_episode-12-activity-7400000000000000001-EfGh",
+    "content": "Episode 12 is out: Dana Okafor on running a cross-dock through peak season."
+   }
+  ]
+ },
+ "raw": {
+  "pagination": {
+   "totalElements": 0,
+   "totalPages": 0,
+   "pageNumber": 1,
+   "previousElements": 0,
+   "pageSize": 50,
+   "paginationToken": "ZHVtbXktcGFnaW5hdGlvbi10b2tlbg=="
+  },
+  "elements": [
+   {
+    "id": "7400000000000000000",
+    "linkedinUrl": "https://www.linkedin.com/posts/dana-okafor-nwf_post-0-activity-7400000000000000000-AbCd",
+    "content": "Our cold-chain lanes cut dwell time by a third this quarter. Proud of the dispatch team.",
+    "author": {
+     "id": "ACoAAA0000000000000000000000000000000001",
+     "universalName": null,
+     "publicIdentifier": "dana-okafor-nwf",
+     "type": "profile",
+     "name": "Dana Okafor",
+     "linkedinUrl": "https://www.linkedin.com/in/dana-okafor-nwf?miniProfileUrn=urn%3Ali%3Afsd_profile%3AACoAAA01",
+     "info": "VP Operations at Northwind Freight"
+    },
+    "postedAt": {
+     "timestamp": 1795000000000,
+     "date": "2026-11-18T11:06:40.000Z",
+     "postedAgoShort": "",
+     "postedAgoText": "Visible to anyone on or off LinkedIn"
+    },
+    "postImages": [],
+    "socialContent": {
+     "hideCommentsCount": false,
+     "hideReactionsCount": false
+    },
+    "comments": [],
+    "header": null,
+    "entityId": "7400000000000000000",
+    "shareUrn": "urn:li:share:7400000000000000000",
+    "isCollaborative": false,
+    "collaborators": [],
+    "engagement": {
+     "id": "7400000000000000000",
+     "likes": 40,
+     "comments": 3,
+     "shares": 1,
+     "reactions": [
+      {
+       "type": "LIKE",
+       "count": 30
+      },
+      {
+       "type": "PRAISE",
+       "count": 10
+      }
+     ]
+    }
+   },
+   {
+    "id": "7400000000000000001",
+    "linkedinUrl": "https://www.linkedin.com/posts/lee-marsh-podcasts_episode-12-activity-7400000000000000001-EfGh",
+    "content": "Episode 12 is out: Dana Okafor on running a cross-dock through peak season.",
+    "author": {
+     "id": "ACoAAA0000000000000000000000000000000002",
+     "universalName": null,
+     "publicIdentifier": "lee-marsh-podcasts",
+     "type": "profile",
+     "name": "Lee Marsh",
+     "linkedinUrl": "https://www.linkedin.com/in/lee-marsh-podcasts?miniProfileUrn=urn%3Ali%3Afsd_profile%3AACoAAA02",
+     "info": "Host of a freight podcast"
+    },
+    "postedAt": {
+     "timestamp": 1793272000000,
+     "date": "2026-10-29T11:06:40.000Z",
+     "postedAgoShort": "",
+     "postedAgoText": "Visible to anyone on or off LinkedIn"
+    },
+    "postImages": [],
+    "socialContent": {
+     "hideCommentsCount": false,
+     "hideReactionsCount": false
+    },
+    "comments": [],
+    "header": null,
+    "entityId": "7400000000000000001",
+    "shareUrn": "urn:li:share:7400000000000000001",
+    "isCollaborative": false,
+    "collaborators": [],
+    "engagement": {
+     "id": "7400000000000000001",
+     "likes": 41,
+     "comments": 4,
+     "shares": 2,
+     "reactions": [
+      {
+       "type": "LIKE",
+       "count": 31
+      },
+      {
+       "type": "PRAISE",
+       "count": 10
+      }
+     ]
+    },
+    "repostedBy": {
+     "name": "Dana Okafor",
+     "publicIdentifier": "dana-okafor-nwf",
+     "universalName": null,
+     "linkedinUrl": "https://www.linkedin.com/in/dana-okafor-nwf"
+    },
+    "repostedAt": {
+     "timestamp": 1793272000000,
+     "date": "2026-10-29T11:06:40.000Z"
+    }
+   },
+   {
+    "id": "7400000000000000002",
+    "linkedinUrl": "https://www.linkedin.com/posts/dana-okafor-nwf_post-2-activity-7400000000000000002-AbCd",
+    "content": "Hiring two planners for the Rotterdam hub this month. DM me if you know someone great.",
+    "author": {
+     "id": "ACoAAA0000000000000000000000000000000001",
+     "universalName": null,
+     "publicIdentifier": "dana-okafor-nwf",
+     "type": "profile",
+     "name": "Dana Okafor",
+     "linkedinUrl": "https://www.linkedin.com/in/dana-okafor-nwf?miniProfileUrn=urn%3Ali%3Afsd_profile%3AACoAAA01",
+     "info": "VP Operations at Northwind Freight"
+    },
+    "postedAt": {
+     "timestamp": 1791544000000,
+     "date": "2026-10-09T11:06:40.000Z",
+     "postedAgoShort": "",
+     "postedAgoText": "Visible to anyone on or off LinkedIn"
+    },
+    "postImages": [],
+    "socialContent": {
+     "hideCommentsCount": false,
+     "hideReactionsCount": false
+    },
+    "comments": [],
+    "header": null,
+    "entityId": "7400000000000000002",
+    "shareUrn": "urn:li:share:7400000000000000002",
+    "isCollaborative": false,
+    "collaborators": [],
+    "engagement": {
+     "id": "7400000000000000002",
+     "likes": 42,
+     "comments": 5,
+     "shares": 3,
+     "reactions": [
+      {
+       "type": "LIKE",
+       "count": 32
+      },
+      {
+       "type": "PRAISE",
+       "count": 10
+      }
+     ]
+    }
+   },
+   {
+    "id": "7400000000000000003",
+    "linkedinUrl": "https://www.linkedin.com/posts/dana-okafor-nwf_post-3-activity-7400000000000000003-AbCd",
+    "content": "Notes from the regional logistics meetup: everyone is short on reefer capacity.",
+    "author": {
+     "id": "ACoAAA0000000000000000000000000000000001",
+     "universalName": null,
+     "publicIdentifier": "dana-okafor-nwf",
+     "type": "profile",
+     "name": "Dana Okafor",
+     "linkedinUrl": "https://www.linkedin.com/in/dana-okafor-nwf?miniProfileUrn=urn%3Ali%3Afsd_profile%3AACoAAA01",
+     "info": "VP Operations at Northwind Freight"
+    },
+    "postedAt": {
+     "timestamp": 1789816000000,
+     "date": "2026-09-19T11:06:40.000Z",
+     "postedAgoShort": "",
+     "postedAgoText": "Visible to anyone on or off LinkedIn"
+    },
+    "postImages": [],
+    "socialContent": {
+     "hideCommentsCount": false,
+     "hideReactionsCount": false
+    },
+    "comments": [],
+    "header": null,
+    "entityId": "7400000000000000003",
+    "shareUrn": "urn:li:share:7400000000000000003",
+    "isCollaborative": false,
+    "collaborators": [],
+    "engagement": {
+     "id": "7400000000000000003",
+     "likes": 43,
+     "comments": 6,
+     "shares": 1,
+     "reactions": [
+      {
+       "type": "LIKE",
+       "count": 33
+      },
+      {
+       "type": "PRAISE",
+       "count": 10
+      }
+     ]
+    }
+   },
+   {
+    "id": "7400000000000000004",
+    "linkedinUrl": "https://www.linkedin.com/posts/dana-okafor-nwf_post-4-activity-7400000000000000004-AbCd",
+    "content": "Three lessons from moving our yard management system to the cloud.",
+    "author": {
+     "id": "ACoAAA0000000000000000000000000000000001",
+     "universalName": null,
+     "publicIdentifier": "dana-okafor-nwf",
+     "type": "profile",
+     "name": "Dana Okafor",
+     "linkedinUrl": "https://www.linkedin.com/in/dana-okafor-nwf?miniProfileUrn=urn%3Ali%3Afsd_profile%3AACoAAA01",
+     "info": "VP Operations at Northwind Freight"
+    },
+    "postedAt": {
+     "timestamp": 1788088000000,
+     "date": "2026-08-30T11:06:40.000Z",
+     "postedAgoShort": "",
+     "postedAgoText": "Visible to anyone on or off LinkedIn"
+    },
+    "postImages": [],
+    "socialContent": {
+     "hideCommentsCount": false,
+     "hideReactionsCount": false
+    },
+    "comments": [],
+    "header": null,
+    "entityId": "7400000000000000004",
+    "shareUrn": "urn:li:share:7400000000000000004",
+    "isCollaborative": false,
+    "collaborators": [],
+    "engagement": {
+     "id": "7400000000000000004",
+     "likes": 44,
+     "comments": 3,
+     "shares": 2,
+     "reactions": [
+      {
+       "type": "LIKE",
+       "count": 34
+      },
+      {
+       "type": "PRAISE",
+       "count": 10
+      }
+     ]
+    }
+   },
+   {
+    "id": "7400000000000000005",
+    "linkedinUrl": "https://www.linkedin.com/posts/dana-okafor-nwf_post-5-activity-7400000000000000005-AbCd",
+    "content": "Summer recap from the freight desk: on-time rate up four points.",
+    "author": {
+     "id": "ACoAAA0000000000000000000000000000000001",
+     "universalName": null,
+     "publicIdentifier": "dana-okafor-nwf",
+     "type": "profile",
+     "name": "Dana Okafor",
+     "linkedinUrl": "https://www.linkedin.com/in/dana-okafor-nwf?miniProfileUrn=urn%3Ali%3Afsd_profile%3AACoAAA01",
+     "info": "VP Operations at Northwind Freight"
+    },
+    "postedAt": {
+     "timestamp": 1786360000000,
+     "date": "2026-08-10T11:06:40.000Z",
+     "postedAgoShort": "",
+     "postedAgoText": "Visible to anyone on or off LinkedIn"
+    },
+    "postImages": [],
+    "socialContent": {
+     "hideCommentsCount": false,
+     "hideReactionsCount": false
+    },
+    "comments": [],
+    "header": null,
+    "entityId": "7400000000000000005",
+    "shareUrn": "urn:li:share:7400000000000000005",
+    "isCollaborative": false,
+    "collaborators": [],
+    "engagement": {
+     "id": "7400000000000000005",
+     "likes": 45,
+     "comments": 4,
+     "shares": 3,
+     "reactions": [
+      {
+       "type": "LIKE",
+       "count": 35
+      },
+      {
+       "type": "PRAISE",
+       "count": 10
+      }
+     ]
+    }
+   },
+   {
+    "id": "7400000000000000006",
+    "linkedinUrl": "https://www.linkedin.com/posts/dana-okafor-nwf_post-6-activity-7400000000000000006-AbCd",
+    "content": "We opened the Rotterdam cross-dock. Thank you to every crew that made it happen.",
+    "author": {
+     "id": "ACoAAA0000000000000000000000000000000001",
+     "universalName": null,
+     "publicIdentifier": "dana-okafor-nwf",
+     "type": "profile",
+     "name": "Dana Okafor",
+     "linkedinUrl": "https://www.linkedin.com/in/dana-okafor-nwf?miniProfileUrn=urn%3Ali%3Afsd_profile%3AACoAAA01",
+     "info": "VP Operations at Northwind Freight"
+    },
+    "postedAt": {
+     "timestamp": 1784632000000,
+     "date": "2026-07-21T11:06:40.000Z",
+     "postedAgoShort": "",
+     "postedAgoText": "Visible to anyone on or off LinkedIn"
+    },
+    "postImages": [],
+    "socialContent": {
+     "hideCommentsCount": false,
+     "hideReactionsCount": false
+    },
+    "comments": [],
+    "header": null,
+    "entityId": "7400000000000000006",
+    "shareUrn": "urn:li:share:7400000000000000006",
+    "isCollaborative": false,
+    "collaborators": [],
+    "engagement": {
+     "id": "7400000000000000006",
+     "likes": 46,
+     "comments": 5,
+     "shares": 1,
+     "reactions": [
+      {
+       "type": "LIKE",
+       "count": 36
+      },
+      {
+       "type": "PRAISE",
+       "count": 10
+      }
+     ]
+    }
+   },
+   {
+    "id": "7400000000000000007",
+    "linkedinUrl": "https://www.linkedin.com/posts/dana-okafor-nwf_post-7-activity-7400000000000000007-AbCd",
+    "content": "Why we stopped measuring dispatchers on calls per hour.",
+    "author": {
+     "id": "ACoAAA0000000000000000000000000000000001",
+     "universalName": null,
+     "publicIdentifier": "dana-okafor-nwf",
+     "type": "profile",
+     "name": "Dana Okafor",
+     "linkedinUrl": "https://www.linkedin.com/in/dana-okafor-nwf?miniProfileUrn=urn%3Ali%3Afsd_profile%3AACoAAA01",
+     "info": "VP Operations at Northwind Freight"
+    },
+    "postedAt": {
+     "timestamp": 1782904000000,
+     "date": "2026-07-01T11:06:40.000Z",
+     "postedAgoShort": "",
+     "postedAgoText": "Visible to anyone on or off LinkedIn"
+    },
+    "postImages": [],
+    "socialContent": {
+     "hideCommentsCount": false,
+     "hideReactionsCount": false
+    },
+    "comments": [],
+    "header": null,
+    "entityId": "7400000000000000007",
+    "shareUrn": "urn:li:share:7400000000000000007",
+    "isCollaborative": false,
+    "collaborators": [],
+    "engagement": {
+     "id": "7400000000000000007",
+     "likes": 47,
+     "comments": 6,
+     "shares": 2,
+     "reactions": [
+      {
+       "type": "LIKE",
+       "count": 37
+      },
+      {
+       "type": "PRAISE",
+       "count": 10
+      }
+     ]
+    }
+   },
+   {
+    "id": "7400000000000000008",
+    "linkedinUrl": "https://www.linkedin.com/posts/dana-okafor-nwf_post-8-activity-7400000000000000008-AbCd",
+    "content": "A short thread on pallet pooling and why it finally pencils out.",
+    "author": {
+     "id": "ACoAAA0000000000000000000000000000000001",
+     "universalName": null,
+     "publicIdentifier": "dana-okafor-nwf",
+     "type": "profile",
+     "name": "Dana Okafor",
+     "linkedinUrl": "https://www.linkedin.com/in/dana-okafor-nwf?miniProfileUrn=urn%3Ali%3Afsd_profile%3AACoAAA01",
+     "info": "VP Operations at Northwind Freight"
+    },
+    "postedAt": {
+     "timestamp": 1781176000000,
+     "date": "2026-06-11T11:06:40.000Z",
+     "postedAgoShort": "",
+     "postedAgoText": "Visible to anyone on or off LinkedIn"
+    },
+    "postImages": [],
+    "socialContent": {
+     "hideCommentsCount": false,
+     "hideReactionsCount": false
+    },
+    "comments": [],
+    "header": null,
+    "entityId": "7400000000000000008",
+    "shareUrn": "urn:li:share:7400000000000000008",
+    "isCollaborative": false,
+    "collaborators": [],
+    "engagement": {
+     "id": "7400000000000000008",
+     "likes": 48,
+     "comments": 3,
+     "shares": 3,
+     "reactions": [
+      {
+       "type": "LIKE",
+       "count": 38
+      },
+      {
+       "type": "PRAISE",
+       "count": 10
+      }
+     ]
+    }
+   },
+   {
+    "id": "7400000000000000009",
+    "linkedinUrl": "https://www.linkedin.com/posts/dana-okafor-nwf_post-9-activity-7400000000000000009-AbCd",
+    "content": "Spring planning offsite: the questions we could not answer yet.",
+    "author": {
+     "id": "ACoAAA0000000000000000000000000000000001",
+     "universalName": null,
+     "publicIdentifier": "dana-okafor-nwf",
+     "type": "profile",
+     "name": "Dana Okafor",
+     "linkedinUrl": "https://www.linkedin.com/in/dana-okafor-nwf?miniProfileUrn=urn%3Ali%3Afsd_profile%3AACoAAA01",
+     "info": "VP Operations at Northwind Freight"
+    },
+    "postedAt": {
+     "timestamp": 1779448000000,
+     "date": "2026-05-22T11:06:40.000Z",
+     "postedAgoShort": "",
+     "postedAgoText": "Visible to anyone on or off LinkedIn"
+    },
+    "postImages": [],
+    "socialContent": {
+     "hideCommentsCount": false,
+     "hideReactionsCount": false
+    },
+    "comments": [],
+    "header": null,
+    "entityId": "7400000000000000009",
+    "shareUrn": "urn:li:share:7400000000000000009",
+    "isCollaborative": false,
+    "collaborators": [],
+    "engagement": {
+     "id": "7400000000000000009",
+     "likes": 49,
+     "comments": 4,
+     "shares": 1,
+     "reactions": [
+      {
+       "type": "LIKE",
+       "count": 39
+      },
+      {
+       "type": "PRAISE",
+       "count": 10
+      }
+     ]
+    }
+   },
+   {
+    "id": "7400000000000000010",
+    "linkedinUrl": "https://www.linkedin.com/posts/dana-okafor-nwf_post-10-activity-7400000000000000010-AbCd",
+    "content": "An old post about my first week at Northwind Freight.",
+    "author": {
+     "id": "ACoAAA0000000000000000000000000000000001",
+     "universalName": null,
+     "publicIdentifier": "dana-okafor-nwf",
+     "type": "profile",
+     "name": "Dana Okafor",
+     "linkedinUrl": "https://www.linkedin.com/in/dana-okafor-nwf?miniProfileUrn=urn%3Ali%3Afsd_profile%3AACoAAA01",
+     "info": "VP Operations at Northwind Freight"
+    },
+    "postedAt": {
+     "timestamp": 1777720000000,
+     "date": "2026-05-02T11:06:40.000Z",
+     "postedAgoShort": "",
+     "postedAgoText": "Visible to anyone on or off LinkedIn"
+    },
+    "postImages": [],
+    "socialContent": {
+     "hideCommentsCount": false,
+     "hideReactionsCount": false
+    },
+    "comments": [],
+    "header": null,
+    "entityId": "7400000000000000010",
+    "shareUrn": "urn:li:share:7400000000000000010",
+    "isCollaborative": false,
+    "collaborators": [],
+    "engagement": {
+     "id": "7400000000000000010",
+     "likes": 50,
+     "comments": 5,
+     "shares": 2,
+     "reactions": [
+      {
+       "type": "LIKE",
+       "count": 40
+      },
+      {
+       "type": "PRAISE",
+       "count": 10
+      }
+     ]
+    }
+   }
+  ],
+  "query": {
+   "profile": "dana-okafor-nwf"
+  },
+  "status": 200,
+  "retries": 0,
+  "cost": 0.001,
+  "requestId": "00000000-0000-0000-0000-000000000002"
+ },
+ "_treg": {
+  "served_by": "harvestapi.linkedin.user.posts",
+  "provider": "harvestapi",
+  "tier": "platform",
+  "outcome": "hit",
+  "charged_micro": 1000,
+  "limit_exceeded": {
+   "asked": 20,
+   "returned": 11,
+   "why": "harvestapi.linkedin.user.posts does not accept limit"
+  }
+ }
+}

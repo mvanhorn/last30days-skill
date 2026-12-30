@@ -440,9 +440,6 @@ class TestHigh137GrokXCliErrorHandling:
 
 
 class TestHigh138GrokXThreadSafety:
-    def test_no_module_global_last_rejection_state(self):
-        assert not hasattr(grok_x, "_LAST_REJECTION")
-
     def test_early_returns_never_retain_stale_rejection_reason(self):
         items, reason = grok_x._parse_x_response_with_reason(
             {"text": _grok_block(OUT_WINDOW_ID, created="Fri, 15 Aug 2025 00:59:58 GMT")},

@@ -44,12 +44,9 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 from lib import chrome_cdp, env  # noqa: E402
 
-# The last30days extras NUX port — single source of truth is chrome_cdp.
 EXTRAS_CDP_PORT = chrome_cdp._BOX_CHROME_PORT
 LOGIN_URL = "https://x.com/login"
 BOX_CHROME_BIN = "box-chrome"
-# Printed on an official-only host instead of the MacBook note. Names no
-# cookie mechanism: this host searches X through official access only.
 OFFICIAL_HOST_NOTE = (
     "No launch needed: this host searches X through official access and "
     "does not use a browser login window."
@@ -65,7 +62,6 @@ def _check_trusted_ancestor(anc: Path, *, is_immediate_parent: bool, uid: int) -
     """Verify an existing ancestor directory cannot be tampered with by another local user."""
     st = os.lstat(anc)
     if stat.S_ISLNK(st.st_mode):
-        # Never allow a symlink at the immediate parent or owned by a non-root user.
         if is_immediate_parent or os.name == "nt" or st.st_uid != 0:
             raise OSError(f"Refusing symlink in profile path: {anc}")
         # Allow root-owned system symlinks strictly above the immediate parent
@@ -146,9 +142,6 @@ def _default_profile_dir() -> str:
     return str(Path.home() / ".cache" / "last30days" / "x-chrome")
 
 
-DEFAULT_PROFILE_DIR = _default_profile_dir()
-
-
 def _harden_owned_dir_0700(path: Path, uid: int) -> tuple[int, int]:
     """Verify non-symlink ownership and enforce mode 0700 on ``path``, returning ``(st_dev, st_ino)``."""
     st = os.lstat(path)
@@ -206,9 +199,6 @@ def _ensure_private_profile_dir(profile_dir: str) -> str:
     if not ancestors:
         raise OSError(f"Refusing root as profile directory: {profile_dir}")
 
-    # Phase 1 (read-only): validate every existing unresolved ancestor AND the
-    # full resolved ancestor chain of the deepest existing ancestor BEFORE
-    # creating any directories or changing any permissions.
     deepest_existing: Optional[Path] = None
     deepest_idx = -1
     for idx, anc in enumerate(ancestors):
@@ -235,8 +225,6 @@ def _ensure_private_profile_dir(profile_dir: str) -> str:
             uid=uid,
         )
 
-    # Phase 2: create any missing per-user intermediate directories beneath the
-    # verified existing prefix with explicit 0700 mode.
     for idx in range(deepest_idx + 1, len(ancestors)):
         anc = ancestors[idx]
         is_immediate = idx == len(ancestors) - 1
@@ -251,9 +239,6 @@ def _ensure_private_profile_dir(profile_dir: str) -> str:
 
     verified_id = _harden_owned_dir_0700(target, uid)
 
-    # Resolve the full canonical path (expanding any root-owned system symlinks
-    # like macOS /var -> /private/var), validate every resolved ancestor from /
-    # downward, and confirm canonical still refers to the exact verified inode.
     canonical = target.resolve(strict=True)
     canonical_ancestors = _ancestor_chain(canonical)
     if not canonical_ancestors:
@@ -294,11 +279,6 @@ def build_recipe(
     ``command`` (argv or None), ``note`` (human guidance).
     """
     profile_dir = _default_profile_dir() if profile_dir is None else profile_dir
-    # Official-only host (LAST30DAYS_HOST=grok-bot): the same no-launch
-    # recipe as a MacBook, checked BEFORE the extras signals so a Linux or
-    # Mac mini Grok Bot computer never gets a launch command. The note is
-    # neutral on purpose. A LAST30DAYS_X_BACKEND=bird pin re-enables
-    # discovery through env.x_policy, and with it this helper.
     if not env.x_policy(config).cookie_discovery:
         return {
             "applies": False,
@@ -424,7 +404,7 @@ def _parse_args(argv: List[str]) -> argparse.Namespace:
 def main(argv: Optional[List[str]] = None) -> int:
     args = _parse_args(list(sys.argv[1:] if argv is None else argv))
 
-    config = env.get_config()  # default policy: no cookie reads, no discovery
+    config = env.get_config()
     recipe = build_recipe(config, profile_dir=args.profile_dir, url=args.url)
 
     if args.as_json:
@@ -435,7 +415,6 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(render_recipe(recipe))
 
     if args.do_exec:
-        # Refuse to spawn on a non-extras host, or when box-chrome is missing.
         if not recipe["applies"] or not recipe["command"]:
             return 0
         try:

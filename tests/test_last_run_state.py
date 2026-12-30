@@ -161,11 +161,11 @@ class LastRunStateTests(unittest.TestCase):
             result = run_last30days("custom config query", env)
 
             self.assertEqual(result.returncode, 0, result.stderr)
-            payload = json.loads((config_dir / "last-run.json").read_text())
+            payload = json.loads((config_dir / "mock-last-run.json").read_text())
             self.assertEqual(payload["topic"], "custom config query")
             self.assertGreaterEqual(payload["total"], 0)
-            self.assertEqual(str(config_dir / "last-report.json"), payload["report_cache"])
-            report = json.loads((config_dir / "last-report.json").read_text(encoding="utf-8"))
+            self.assertEqual(str(config_dir / "mock-last-report.json"), payload["report_cache"])
+            report = json.loads((config_dir / "mock-last-report.json").read_text(encoding="utf-8"))
             self.assertIn(f"[last30days] Follow-up cache ID: {report['run_id']}\n", result.stderr)
 
     def test_last_report_cache_round_trips_single_report(self):

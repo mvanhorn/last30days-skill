@@ -98,32 +98,6 @@ def _extract_dict_list(
     return valid
 
 
-def _is_finite_int(value: int) -> bool:
-    try:
-        return math.isfinite(float(value))
-    except OverflowError:
-        return False
-
-
-def _coerce_int_or_none(value: Any) -> Optional[int]:
-    if value is None or isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value if _is_finite_int(value) else None
-    if isinstance(value, float):
-        return int(value) if math.isfinite(value) else None
-    if isinstance(value, str):
-        text = value.strip()
-        if not text:
-            return None
-        try:
-            parsed = int(text)
-        except ValueError:
-            return None
-        return parsed if _is_finite_int(parsed) else None
-    return None
-
-
 def _coerce_int(value: Any, default: int = 0) -> int:
     coerced = _coerce_int_or_none(value)
     return default if coerced is None else coerced
@@ -164,6 +138,7 @@ def _coerce_text(value: Any) -> str:
     return value if isinstance(value, str) else str(value)
 
 from . import dates, health, http, log, snippet
+from .reddit_enrich import _coerce_int_or_none
 
 SCRAPECREATORS_BASE = "https://api.scrapecreators.com/v1/reddit"
 
@@ -174,14 +149,6 @@ def _sc_base() -> str:
     from . import env
     return f"{env.get_scrapecreators_base_url()}/v1/reddit"
 
-# Reddit's highest-upvote content (relationship drama, AITA, viral news) often
-# has near-zero topic overlap. Engagement-only ranking floats it above on-topic
-# posts, especially on bare global searches where no subreddits were resolved
-# upstream. A relevance floor + relevance-first ranking (see _relevance_rank_key
-# below and RELEVANCE_FLOOR / MIN_ON_TOPIC in relevance.py) keeps an off-topic
-# viral post from ever outranking an on-topic one.
-
-# Depth configurations: how many API calls per phase
 DEPTH_CONFIG = {
     "quick": {
         "global_searches": 1,
@@ -204,7 +171,6 @@ from .query import extract_core_subject as _query_extract, infer_query_intent
 from .relevance import token_overlap_relevance, RELEVANCE_FLOOR, MIN_ON_TOPIC
 
 
-# Reddit-specific noise words (preserves original smaller set)
 NOISE_WORDS = frozenset({
     'best', 'top', 'good', 'great', 'awesome', 'killer',
     'latest', 'new', 'news', 'update', 'updates',
@@ -223,9 +189,6 @@ def _log(msg: str):
     log.source_log("Reddit", msg, tty_only=False)
 
 
-# Run-scoped spend bound for ScrapeCreators Reddit calls. Pool workers inherit
-# it via http.submit_with_context so an abandoned backfill thread stops before
-# starting additional paid subreddit/global searches or comment fetches.
 @dataclass(frozen=True)
 class _SCSpendLimit:
     deadline: Optional[float] = None
@@ -236,11 +199,12 @@ _sc_spend_limit: contextvars.ContextVar[Optional[_SCSpendLimit]] = (
     contextvars.ContextVar("reddit_sc_spend_limit", default=None)
 )
 
-# Shared mutable [bool] flag owned by search_and_enrich_memo and inherited by
-# pool workers via http.submit_with_context. Flipped to True right before any
-# paid ScrapeCreators HTTP request so mid-spend timeouts are cached and never
-# paid for twice, while pre-spend cancellations stay uncached.
-_sc_paid_started: contextvars.ContextVar[Optional[list[bool]]] = (
+@dataclass
+class _SpendFlag:
+    started: bool = False
+
+
+_sc_paid_started: contextvars.ContextVar[Optional[_SpendFlag]] = (
     contextvars.ContextVar("reddit_sc_paid_started", default=None)
 )
 
@@ -252,7 +216,7 @@ _SC_SEARCH_INCOMPLETE_NOTE = "Reddit subreddit drill-down incomplete (deadline r
 def _mark_sc_paid_started() -> None:
     flag = _sc_paid_started.get()
     if flag is not None:
-        flag[0] = True
+        flag.started = True
 
 
 @contextlib.contextmanager
@@ -366,8 +330,6 @@ def _collect_bounded(
     incomplete = False
     try:
         while pending:
-            # Always harvest already-finished futures before checking the
-            # cutoff so sibling posts that arrived in time are never discarded.
             finished = {f for f in pending if f.done() and not f.cancelled()}
             if finished:
                 pending -= finished
@@ -434,35 +396,27 @@ def expand_reddit_queries(topic: str, depth: str) -> List[str]:
     core = _extract_core_subject(topic)
     queries = [core]
 
-    # Broader variant: include more context from original topic
     original_clean = topic.strip().rstrip('?!.')
     if core.lower() != original_clean.lower() and len(original_clean.split()) <= 8:
         queries.append(original_clean)
 
     qtype = infer_query_intent(topic)
 
-    # Product queries: always include review-oriented variant to bias toward
-    # review communities instead of keyword-matching unrelated subreddits.
     if qtype == "product":
         queries.append(f"{core} review OR recommendation OR best")
 
-    # Comparison queries: include head-to-head discussion variant.
     if qtype == "comparison":
         queries.append(f"{core} worth it OR vs OR compared")
 
-    # Opinion/review variants for default/deep depth.
     if depth in ("default", "deep") and qtype in ("product", "opinion"):
         queries.append(f"{core} worth it OR thoughts OR review")
 
-    # Problem/bug variants are useful for tool workflows, not generic news.
     if depth == "deep" and qtype in ("product", "opinion", "how_to"):
         queries.append(f"{core} issues OR problems OR bug OR broken")
 
     return queries
 
 
-# Known utility/meta subreddits that match queries but aren't discussion subs.
-# These get a 0.3x penalty (not banned) in subreddit discovery scoring.
 UTILITY_SUBS = frozenset({
     'namethatsong', 'findthatsong', 'tipofmytongue',
     'whatisthissong', 'helpmefind', 'whatisthisthing',
@@ -499,19 +453,15 @@ def discover_subreddits(
         if not sub:
             continue
 
-        # Base: frequency count
         base = 1.0
 
-        # Bonus: subreddit name contains a core topic word
         sub_lower = sub.lower()
         if core_words and any(w in sub_lower for w in core_words if len(w) > 2):
             base += 2.0
 
-        # Penalty: known utility/meta subreddits
         if sub_lower in UTILITY_SUBS:
             base *= 0.3
 
-        # Bonus: post engagement (high-engagement posts = better sub)
         ups = _first_int(post.get("ups"), post.get("score"), post.get("votes"), default=0)
         if ups > 100:
             base += 0.5
@@ -618,20 +568,18 @@ def _normalize_post(post: Dict[str, Any], idx: int, source_label: str = "global"
     raw_url = post.get("url")
     url = f"https://www.reddit.com{permalink}" if permalink else (raw_url if isinstance(raw_url, str) else "")
 
-    # Ensure URL looks like a Reddit thread
     if url and "reddit.com" not in url:
         url = ""
 
     title = _coerce_text(post.get("title")).strip()
     selftext = _coerce_text(post.get("selftext"))
 
-    # Score the title first, then let the body provide limited support.
-    # This keeps long selftexts from overpowering the visible topic signal.
     relevance = _compute_post_relevance(query, title, selftext) if query else 0.7
 
     return {
         "id": f"R{idx}",
         "reddit_id": _normalize_reddit_id(post.get("id", "")),
+        "author": _coerce_text(post.get("author")).strip(),
         "title": title,
         "url": url,
         "subreddit": _extract_subreddit_name(post.get("subreddit", "")),
@@ -938,7 +886,6 @@ def search_reddit(
         timeframe = _window_to_time_filter(from_date, to_date)
         intent = infer_query_intent(topic)
 
-        # === Phase 1: Query Expansion ===
         queries = expand_reddit_queries(topic, depth)
         _log(f"Expanded '{topic}' into {len(queries)} queries: {queries}")
 
@@ -946,7 +893,6 @@ def search_reddit(
 
         outer_deadline, _ = _effective_spend_limit()
 
-        # === Phase 1.5: Pre-resolved subreddit search (high-signal) ===
         all_raw_posts: List[Dict[str, Any]] = []
         all_items: List[Dict[str, Any]] = []
         search_incomplete = False
@@ -989,7 +935,6 @@ def search_reddit(
         if _sc_cancelled():
             raise TimeoutError(_SC_STOPPED_MSG)
 
-        # === Phase 2: Global Discovery ===
         if not search_incomplete and _sc_spend_stopped():
             search_incomplete = True
         if not search_incomplete:
@@ -1009,8 +954,6 @@ def search_reddit(
                         if _sc_spend_stopped():
                             search_incomplete = True
                             break
-                        # Product/comparison queries: sort=top surfaces high-engagement posts
-                        # from relevant communities instead of keyword-matched noise.
                         sort = "top" if intent in ("product", "comparison") else ("relevance" if i == 0 else "top")
                         _log(f"Global search {i+1}/{max_global}: '{query}' (sort={sort})")
                         futures[http.submit_with_context(
@@ -1029,7 +972,6 @@ def search_reddit(
                 finally:
                     executor.shutdown(wait=completed_cleanly, cancel_futures=not completed_cleanly)
 
-            # Normalize all posts (with query for relevance scoring)
             for i, post in enumerate(all_raw_posts):
                 item = _normalize_post(post, i + 1, "global", query=core)
                 all_items.append(item)
@@ -1037,7 +979,6 @@ def search_reddit(
         if _sc_cancelled():
             raise TimeoutError(_SC_STOPPED_MSG)
 
-        # === Phase 3: Subreddit Discovery + Targeted Search ===
         subreddit_budget = 0 if intent == "how_to" else config["subreddit_searches"]
         discovered_subs = discover_subreddits(all_raw_posts, topic=topic, max_subs=subreddit_budget)
         _log(f"Discovered subreddits: {discovered_subs}")
@@ -1086,18 +1027,16 @@ def search_reddit(
         if search_incomplete and not collected_any:
             raise TimeoutError(_SC_STOPPED_MSG)
 
-        # === Phase 4: Deduplicate ===
         all_items = _dedupe_posts(all_items)
         _log(f"After dedup: {len(all_items)} unique posts")
 
-        # === Phase 5: Date filter ===
         in_range = []
         out_of_range = 0
         for item in all_items:
             if item["date"] and from_date <= item["date"] <= to_date:
                 in_range.append(item)
             elif item["date"] is None:
-                in_range.append(item)  # Keep unknown dates
+                in_range.append(item)
             else:
                 out_of_range += 1
 
@@ -1105,12 +1044,6 @@ def search_reddit(
         if out_of_range:
             _log(f"Filtered {out_of_range} posts outside date range")
 
-        # === Phase 6: Relevance floor + relevance-weighted ranking ===
-        # Drop the off-topic tail when enough on-topic posts remain. When too few clear
-        # the soft floor, still strip zero-overlap posts (relevance exactly 0 = no
-        # title/body token match at all, never on-topic) whenever anything relevant
-        # remains, so viral high-upvote junk can't fill the section. Then rank by
-        # relevance with a bounded engagement bonus (see RELEVANCE_FLOOR note above).
         before = len(all_items)
         on_topic = [it for it in all_items if (it.get("relevance") or 0) >= RELEVANCE_FLOOR]
         if len(on_topic) >= MIN_ON_TOPIC:
@@ -1123,7 +1056,6 @@ def search_reddit(
             _log(f"Relevance floor dropped {before - len(all_items)} off-topic posts")
         all_items.sort(key=_relevance_rank_key, reverse=True)
 
-        # Re-index IDs
         for i, item in enumerate(all_items):
             item["id"] = f"R{i+1}"
 
@@ -1176,9 +1108,6 @@ def enrich_with_comments(
             _log("Comment enrichment skipped: deadline reached or cancelled")
             return items
 
-        # Select the top threads by total engagement (upvotes + comment count),
-        # not by list position. This ensures high-comment threads like [FRESH ALBUM]
-        # always get enriched even if their upvote score is low.
         ranked = sorted(items, key=_total_engagement, reverse=True)
         top_items = ranked[:max_comments]
         _log(f"Enriching comments for {len(top_items)} posts (by total engagement)")
@@ -1272,7 +1201,6 @@ def enrich_with_comments(
                             "author": author,
                             "excerpt": snippet.cut_quote(body),
                             "url": comment_url,
-                            # The thread's own poster, when the payload says so.
                             **(
                                 {"is_uploader": c["is_submitter"]}
                                 if isinstance(c.get("is_submitter"), bool)
@@ -1348,8 +1276,6 @@ def search_and_enrich(
             comment_deadline: float | None = None
             skip_comments = bool(result.get("incomplete")) or _sc_spend_stopped()
             if not skip_comments and eff_deadline is not None:
-                # Reserve a return margin so already-paid posts make it back
-                # before the outer backfill wait gives up on the worker.
                 rem = eff_deadline - time.monotonic()
                 reserve = min(2.0, max(0.0, rem * 0.2))
                 comment_deadline = eff_deadline - reserve
@@ -1383,11 +1309,6 @@ def search_and_enrich(
         return result
 
 
-# Run-scoped memo for the paid ScrapeCreators Reddit call (R9). All subquery
-# streams share the raw topic, and the thin-source retry repeats it, so without
-# this one run could pay for the same query five times. Concurrent callers for
-# one key wait on the first call; results AND failures are kept until the
-# per-command reset, so a failed backfill is never retried within the run.
 _SC_MEMO: Dict[tuple, tuple] = {}
 _SC_INFLIGHT: Dict[tuple, threading.Event] = {}
 _SC_MEMO_LOCK = threading.Lock()
@@ -1403,14 +1324,10 @@ def reset_scrapecreators_memo() -> None:
 def _sc_memo_outcome(entry: tuple, replay_failures: bool = True) -> Dict[str, Any]:
     ok, value, failures = entry
     if replay_failures:
-        # search_and_enrich swallows ScrapeCreators HTTP errors into the
-        # caller's failure sink; a later caller must see them too, or an
-        # empty cached result reads as a clean no-results.
         for failure in failures:
             http._record_failure(failure)
     if not ok:
         raise value
-    # Each caller gets its own copy so one stream cannot mutate another's items.
     return copy.deepcopy(value)
 
 
@@ -1457,9 +1374,7 @@ def search_and_enrich_memo(
             else:
                 while not gate.wait(timeout=0.1):
                     _check_sc_spend()
-            # Loop: read the owner's cached outcome, or re-elect if it was
-            # interrupted before caching one (e.g. KeyboardInterrupt or cancel).
-        paid_flag = [False]
+        paid_flag = _SpendFlag()
         paid_token = _sc_paid_started.set(paid_flag)
         cancelled_before_spend = False
         try:
@@ -1471,11 +1386,11 @@ def search_and_enrich_memo(
                     )
                     outcome = (True, result)
                 except TimeoutError as exc:
-                    if not paid_flag[0]:
+                    if not paid_flag.started:
                         cancelled_before_spend = True
                     outcome = (False, exc)
                 except Exception as exc:
-                    if _sc_spend_stopped() and not paid_flag[0]:
+                    if _sc_spend_stopped() and not paid_flag.started:
                         cancelled_before_spend = True
                     outcome = (False, exc)
             entry = (*outcome, list(recorded))
@@ -1487,7 +1402,6 @@ def search_and_enrich_memo(
             with _SC_MEMO_LOCK:
                 _SC_INFLIGHT.pop(key, None)
             gate.set()
-        # The owner's failures already reached its own sink through tee_failures.
         return _sc_memo_outcome(entry, replay_failures=False)
 
 

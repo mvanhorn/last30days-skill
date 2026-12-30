@@ -4,6 +4,7 @@ import errno
 import os
 import secrets
 import stat
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -182,6 +183,78 @@ def _resolve_parent_only(path: Path, *, allow_root_owner: bool = False) -> Path:
     return resolved
 
 
+def _copy_windows_dacl(source: Path, target: Path) -> None:
+    """Apply the old file's discretionary access list before publishing the new file."""
+    import ctypes
+    from ctypes import wintypes
+
+    security = ctypes.WinDLL("advapi32", use_last_error=True)
+    get = security.GetFileSecurityW
+    get.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p,
+                    wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+    put = security.SetFileSecurityW
+    put.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p)
+    DACL_SECURITY_INFORMATION = 0x00000004
+    size = wintypes.DWORD()
+    get(str(source), DACL_SECURITY_INFORMATION, None, 0, ctypes.byref(size))
+    if not size.value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    descriptor = ctypes.create_string_buffer(size.value)
+    if not get(str(source), DACL_SECURITY_INFORMATION, descriptor, size, ctypes.byref(size)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    if not put(str(target), DACL_SECURITY_INFORMATION, descriptor):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
+def preserve_report_access(source: Path, target: Path, original: os.stat_result) -> None:
+    """Preserve sharing on a non-private report or fail before replacing it."""
+    if sys.platform == "win32":
+        _copy_windows_dacl(source, target)
+        return
+
+    staged = target.stat()
+    if (staged.st_uid, staged.st_gid) != (original.st_uid, original.st_gid):
+        os.chown(target, original.st_uid, original.st_gid)
+    target.chmod(stat.S_IMODE(original.st_mode))
+    if sys.platform == "darwin":
+        import ctypes
+
+        copyfile = ctypes.CDLL(None, use_errno=True).copyfile
+        copyfile.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_uint)
+        COPYFILE_ACL = 1
+        if copyfile(os.fsencode(source), os.fsencode(target), None, COPYFILE_ACL):
+            code = ctypes.get_errno()
+            raise OSError(code, os.strerror(code), str(source))
+    elif sys.platform == "linux":
+        key = "system.posix_acl_access"
+        try:
+            acl = os.getxattr(source, key)
+        except OSError as exc:
+            if exc.errno not in (errno.ENODATA, errno.ENOTSUP):
+                raise
+            # A directory default ACL can grant access absent on the original.
+            if key in os.listxattr(target):
+                os.removexattr(target, key)
+        else:
+            os.setxattr(target, key, acl)
+
+
+def replace_staged_file(source: str | Path, destination: Path) -> None:
+    """Retry only when a Windows reader briefly blocks atomic replacement."""
+    for retries_left in range(3, -1, -1):
+        try:
+            os.replace(source, destination)
+            return
+        except OSError as exc:
+            if (
+                not retries_left
+                or os.name != "nt"
+                or getattr(exc, "winerror", None) != _WINDOWS_SHARING_VIOLATION
+            ):
+                raise
+            time.sleep(0.05)
+
+
 def replace_private_text(path: Path, content: str) -> None:
     """Publish UTF-8 text atomically from an owner-only temporary file."""
     if os.name == "posix":
@@ -197,19 +270,7 @@ def replace_private_text(path: Path, content: str) -> None:
                 os.fchmod(staged.fileno(), 0o600)
             staged.write(content)
         _reject_symlink_or_nonregular(path)
-        # On Windows, a reader without delete sharing can briefly block atomic replacement.
-        for retries_left in range(3, -1, -1):
-            try:
-                os.replace(staged.name, path)
-                break
-            except OSError as exc:
-                if (
-                    not retries_left
-                    or os.name != "nt"
-                    or getattr(exc, "winerror", None) != _WINDOWS_SHARING_VIOLATION
-                ):
-                    raise
-                time.sleep(0.05)
+        replace_staged_file(staged.name, path)
     finally:
         Path(staged.name).unlink(missing_ok=True)
 

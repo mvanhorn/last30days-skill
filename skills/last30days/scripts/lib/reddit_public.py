@@ -36,7 +36,6 @@ USER_AGENT = (
     "Chrome/124.0.0.0 Safari/537.36"
 )
 
-# Depth-aware limits for thread counts
 DEPTH_LIMITS = {
     "quick": 10,
     "default": 25,
@@ -44,7 +43,7 @@ DEPTH_LIMITS = {
 }
 
 MAX_RETRIES = 3
-BASE_BACKOFF = 2.0  # seconds
+BASE_BACKOFF = 2.0
 
 
 def _log(msg: str):
@@ -98,7 +97,6 @@ def _fetch_json(url: str, timeout: int = 15) -> Optional[Dict[str, Any]]:
                 if attempt < MAX_RETRIES - 1:
                     time.sleep(delay)
                     continue
-                # Last attempt exhausted
                 _log("429 retries exhausted")
                 return None
             elif e.code == 404:
@@ -144,7 +142,6 @@ def _parse_posts(data: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
         author = str(post.get("author", "[deleted]"))
         created_utc = post.get("created_utc")
 
-        # Parse date
         date_str = None
         if created_utc:
             try:
@@ -155,7 +152,7 @@ def _parse_posts(data: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 pass
 
         posts.append({
-            "id": "",  # Will be assigned after dedup
+            "id": "",
             "title": str(post.get("title", "")).strip(),
             "url": f"https://www.reddit.com{permalink}",
             "score": score,
@@ -164,7 +161,6 @@ def _parse_posts(data: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
             "created_utc": float(created_utc) if created_utc else None,
             "author": author if author not in ("[deleted]", "[removed]") else "[deleted]",
             "selftext": selftext[:500] if selftext else "",
-            # Normalized fields matching ScrapeCreators output
             "date": date_str,
             "engagement": {
                 "score": score,
@@ -235,7 +231,6 @@ def search(
     data = _fetch_json(url, timeout=timeout)
     posts = _parse_posts(data)
 
-    # Dedupe by URL and assign IDs
     seen_urls = set()
     unique = []
     for post in posts:
