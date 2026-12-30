@@ -510,6 +510,12 @@ def _pair_from_cookies(cookies: List[Dict[str, Any]]) -> Dict[str, str]:
     return {}
 
 
+def browser_pin_blocks_cdp(selection: Optional[str]) -> bool:
+    """Keep an explicit Zen selection native unless Chrome is also selected."""
+    requested = {browser.strip().lower() for browser in (selection or "").split(",")}
+    return "zen" in requested and requested.isdisjoint({"chrome", "chromium"})
+
+
 def cookie_access_allowed(config: Optional[Dict[str, Any]] = None) -> bool:
     from . import env
 
@@ -523,6 +529,8 @@ def cookie_access_allowed(config: Optional[Dict[str, Any]] = None) -> bool:
     if env.cookie_access_denied(config):
         return False
     from_browser = str(config.get("FROM_BROWSER") or "").strip().lower()
+    if browser_pin_blocks_cdp(from_browser or env_consent["FROM_BROWSER"]):
+        return False
     consent = config.get("BROWSER_CONSENT")
     if consent is not None:
         return str(consent).strip().lower() in {"1", "true", "yes", "on"}
