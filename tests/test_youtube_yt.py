@@ -676,6 +676,7 @@ class TestSearchAndTranscribe(unittest.TestCase):
 
     def test_transcript_limit_zero_skips_fetch(self):
         """When transcript_limit is 0 (quick depth), no transcripts are fetched."""
+        youtube_yt.reset_transcript_fetch_stats()
         items = [self._make_item("vid1", 1000)]
         with mock.patch.object(youtube_yt, "search_youtube", return_value={"items": items}), \
              mock.patch.object(youtube_yt, "fetch_transcripts_parallel") as ft_mock:
@@ -683,6 +684,7 @@ class TestSearchAndTranscribe(unittest.TestCase):
 
         ft_mock.assert_not_called()
         self.assertEqual(result["items"][0]["transcript_snippet"], "")
+        self.assertEqual(youtube_yt.get_transcript_fetch_stats()["skipped"], 1)
 
     def test_no_items_returns_early(self):
         """When search returns no items, returns without fetching transcripts."""
@@ -807,8 +809,39 @@ class TestTranscriptFetchStats(unittest.TestCase):
         stats = {"attempts": 6, "failures": 4, "target": 2, "blocked": 1, "sc_rescued": 2}
         results = last30days._quality_research_results(report, {}, stats)
         self.assertEqual(results["youtube_transcript_target"], 2)
+        self.assertEqual(results["youtube_transcript_skipped"], 0)
         self.assertEqual(results["youtube_bot_checked"], 1)
         self.assertEqual(results["youtube_sc_rescued"], 2)
+
+    def test_sc_quick_depth_records_a_skip(self):
+        raw = [{"id": "aaaaaaaaaaa", "title": "Quick", "viewCountInt": 3}]
+        with mock.patch.object(youtube_yt, "_sc_youtube_search", return_value=raw), \
+             mock.patch.object(youtube_yt, "_sc_fetch_transcript") as fetch:
+            result = youtube_yt.search_youtube_sc(
+                "topic", self.FROM_DATE, self.TO_DATE, depth="quick", token="k",
+            )
+        fetch.assert_not_called()
+        stats = youtube_yt.get_transcript_fetch_stats()
+        self.assertEqual(stats["skipped"], 1)
+        self.assertEqual(stats["attempts"], 0)
+        self.assertEqual(result["items"][0]["transcript_snippet"], "")
+
+    def test_sc_default_depth_failed_transcripts_are_not_a_skip(self):
+        raw = [{
+            "id": "aaaaaaaaaaa", "title": "Default", "viewCountInt": 3,
+            "date": "2026-03-15",
+        }]
+        with mock.patch.object(youtube_yt, "_sc_youtube_search", return_value=raw), \
+             mock.patch.object(youtube_yt, "_sc_fetch_transcript", return_value=None) as fetch:
+            result = youtube_yt.search_youtube_sc(
+                "topic", self.FROM_DATE, self.TO_DATE, depth="default", token="k",
+            )
+        fetch.assert_called()
+        stats = youtube_yt.get_transcript_fetch_stats()
+        self.assertEqual(stats["skipped"], 0)
+        self.assertEqual(stats["attempts"], 0)
+        self.assertEqual(stats["target"], 0)
+        self.assertEqual(result["items"][0]["transcript_snippet"], "")
 
 
 class TestYtdlpSSHRouting(unittest.TestCase):

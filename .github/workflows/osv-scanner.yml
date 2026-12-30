@@ -22,7 +22,7 @@ permissions: {}
 
 jobs:
   scan-scheduled:
-    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
     permissions:
       actions: read # Required by the pinned reusable workflow for SARIF upload.
       contents: read

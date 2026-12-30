@@ -1,3 +1,10 @@
+---
+type: Explanation
+title: "How Reddit and X search work in last30days"
+description: "Architecture and data flow for Reddit and X search."
+generated: { by: claude-code/claude-sonnet-4-6, at: "2026-10-16T00:36:10Z" }
+---
+
 # How Reddit & X Search Work in last30days
 
 ## Architecture Overview

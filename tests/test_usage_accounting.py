@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from lib import brightdata, grok_x, hosted, http, parallel_mcp, transcribe, usage, xurl_x
+from lib import brightdata, grok_x, hosted, http, parallel_mcp, providers, transcribe, usage, xurl_x
 
 
 @pytest.fixture
@@ -42,6 +42,47 @@ def test_datafortok_post_cost_is_unknown(journal, monkeypatch, times_out):
     assert usage.read_journal(journal)["cost_unknown"] == 1
     with sqlite3.connect(journal) as conn:
         assert conn.execute("SELECT provider FROM attempts").fetchall() == [("datafortok",)]
+
+
+@pytest.mark.parametrize(
+    "override,times_out",
+    [("", False), ("https://gateway.example/v1", True)],
+    ids=["default-success", "custom-endpoint-timeout"],
+)
+def test_atlascloud_attempt_cost_is_unknown(journal, monkeypatch, override, times_out):
+    monkeypatch.setenv("ATLASCLOUD_BASE_URL", override)
+    monkeypatch.setattr(http, "RETRY_DELAY", 0)
+    payload = {
+        "choices": [{"message": {"content": "ok"}}],
+        "usage": {"prompt_tokens": 11, "completion_tokens": 7},
+    }
+
+    class Response(io.BytesIO):
+        status = 200
+
+    attempts = []
+
+    def open_atlas(req, timeout):
+        attempts.append(req.full_url)
+        if times_out:
+            raise TimeoutError("response timeout")
+        return Response(json.dumps(payload).encode())
+
+    monkeypatch.setattr(http, "_open_request", open_atlas)
+    client = providers.AtlasCloudClient("dummy-atlas-key")
+    if times_out:
+        with pytest.raises(http.HTTPError):
+            client.generate_text(providers.ATLASCLOUD_DEFAULT, "example prompt")
+        assert attempts == ["https://gateway.example/v1/chat/completions"] * http.MAX_RETRIES
+    else:
+        assert client.generate_text(providers.ATLASCLOUD_DEFAULT, "example prompt") == "ok"
+        assert attempts == [providers.ATLASCLOUD_URL]
+
+    journal_totals = usage.read_journal(journal)
+    assert journal_totals["cost_unknown"] == 1
+    assert journal_totals["token_cost"] == 0
+    with sqlite3.connect(journal) as conn:
+        assert conn.execute("SELECT provider FROM attempts").fetchall() == [("atlascloud",)] * len(attempts)
 
 
 def test_perplexity_agent_records_usd_and_tokens(journal, monkeypatch):
@@ -106,6 +147,45 @@ def test_unscoped_calls_have_no_accounting_side_effects(tmp_path, monkeypatch):
     monkeypatch.delenv(usage.JOURNAL_ENV, raising=False)
     request(monkeypatch, "https://openrouter.ai/api/v1/chat/completions", {"usage": {"cost": 0.1}})
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("base_url", "call_url"),
+    [
+        ("https://GATEWAY.example.test/api/v1", "https://gateway.example.test/api/v1/chat/completions"),
+        ("https://gateway.example.test:443/api/v1", "https://gateway.example.test/api/v1/chat/completions"),
+        ("https://gateway.example.test:8443/api/v1", "https://gateway.example.test:8443/api/v1/chat/completions"),
+    ],
+    ids=["case-variant-host", "default-explicit-port", "matching-custom-port"],
+)
+def test_provider_base_url_override_matches_normalized_endpoints(
+    journal, monkeypatch, base_url, call_url,
+):
+    for name in ("OPENAI_BASE_URL", "XAI_BASE_URL", "OPENROUTER_BASE_URL", "SCRAPECREATORS_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OPENROUTER_BASE_URL", base_url)
+
+    request(monkeypatch, call_url, {"usage": {"cost": 0.25}})
+
+    assert usage.read_journal(journal) == {
+        "token_cost": 0.25, "cost_unknown": 0, "prompt_tokens": 0, "completion_tokens": 0,
+    }
+    with sqlite3.connect(journal) as conn:
+        assert conn.execute("SELECT provider FROM attempts").fetchall() == [("openrouter",)]
+
+
+def test_provider_base_url_override_requires_the_same_effective_port(journal, monkeypatch):
+    for name in ("OPENAI_BASE_URL", "XAI_BASE_URL", "OPENROUTER_BASE_URL", "SCRAPECREATORS_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OPENROUTER_BASE_URL", "https://gateway.example.test:8443/api/v1")
+
+    request(monkeypatch, "https://gateway.example.test/api/v1/chat/completions", {"usage": {"cost": 0.25}})
+
+    assert usage.read_journal(journal) == {
+        "token_cost": 0.0, "cost_unknown": 0, "prompt_tokens": 0, "completion_tokens": 0,
+    }
+    with sqlite3.connect(journal) as conn:
+        assert conn.execute("SELECT provider FROM attempts").fetchall() == []
 
 
 def test_broken_journal_remains_unknown(journal):

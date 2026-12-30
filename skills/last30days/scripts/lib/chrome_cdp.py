@@ -49,6 +49,14 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import log
 
 X_COOKIE_NAMES = ("auth_token", "ct0")
+_REDDIT_COOKIE_NAMES = ("token_v2", "reddit_session")
+# Unquoted RFC 6265 cookie-octet values also fit the curl fallback's quoted config.
+_REDDIT_COOKIE_VALUE = re.compile(r"[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]+")
+_ALLOWED_REDDIT_HOSTS = ("reddit.com", "www.reddit.com")
+_REDDIT_CDP_HOSTS = ("reddit.com", "www.reddit.com", "old.reddit.com")
+_CHROMIUM_BROWSERS = frozenset({
+    "auto", "chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium",
+})
 _BASE_DEBUG_PORT = 9222
 _BOX_CHROME_PORT = 18800
 
@@ -225,17 +233,27 @@ def _http_get_json(url: str) -> Optional[Any]:
         return None
 
 
-def _is_chrome_endpoint(base: str) -> bool:
-    """True when ``base``/json/version reports a Chrome/Chromium browser.
-
-    Rejects a Node ``--inspect`` endpoint (whose ``Browser`` is ``node.js/...``)
-    so we never mistake an inspector for a browser.
-    """
+def _browser_product(base: str) -> str:
     version = _http_get_json(f"{base}/json/version")
     if not isinstance(version, dict):
-        return False
-    browser = str(version.get("Browser") or "").lower()
-    return "chrome" in browser or "chromium" in browser
+        return ""
+    return str(version.get("Browser") or "").strip().lower()
+
+
+def _is_chrome_endpoint(base: str) -> bool:
+    """True when ``base``/json/version reports a Chrome/Chromium/Edge browser.
+
+    Rejects a Node ``--inspect`` endpoint (whose ``Browser`` is ``node.js/...``)
+    so we never mistake an inspector for a browser. Microsoft Edge reports
+    ``Edg/<version>`` rather than ``Chrome/<version>``.
+    """
+    browser = _browser_product(base)
+    return (
+        "chrome" in browser
+        or "chromium" in browser
+        or browser.startswith("edg/")
+        or "microsoft edge" in browser
+    )
 
 
 def _page_ws_url(base: str) -> Optional[str]:
@@ -400,18 +418,24 @@ class _WSConn:
             pass
 
 
-def _get_all_cookies(ws_url: str) -> Optional[List[Dict[str, Any]]]:
-    """Run Network.enable then Network.getAllCookies over one CDP websocket."""
+def _get_cookies(
+    ws_url: str, *, urls: tuple[str, ...] = (),
+) -> Optional[List[Dict[str, Any]]]:
+    """Read cookies for specific URLs, or preserve the X lane's existing request."""
     conn = _WSConn.connect(ws_url, _WS_TIMEOUT)
     if conn is None:
         return None
     try:
-        if not conn.send_text(json.dumps({"id": 1, "method": "Network.enable"}).encode("utf-8")):
+        if urls:
+            request = {"id": 2, "method": "Network.getCookies", "params": {"urls": urls}}
+        else:
+            if not conn.send_text(json.dumps({"id": 1, "method": "Network.enable"}).encode("utf-8")):
+                return None
+            request = {"id": 2, "method": "Network.getAllCookies"}
+        if not conn.send_text(json.dumps(request).encode("utf-8")):
             return None
-        if not conn.send_text(json.dumps({"id": 2, "method": "Network.getAllCookies"}).encode("utf-8")):
-            return None
-        # Read frames until the id=2 response arrives (skipping enable's ack and
-        # any Network.* events the browser pushes after enable).
+        # Skip frames unrelated to the cookie response, including the X lane's
+        # Network.enable acknowledgement and ensuing events.
         for _ in range(200):
             raw = conn.recv_message()
             if raw is None:
@@ -428,6 +452,11 @@ def _get_all_cookies(ws_url: str) -> Optional[List[Dict[str, Any]]]:
         return None
     finally:
         conn.close()
+
+
+def _get_all_cookies(ws_url: str) -> Optional[List[Dict[str, Any]]]:
+    """Run the unscoped cookie request used by the X login lane."""
+    return _get_cookies(ws_url)
 
 
 _ALLOWED_X_HOSTS = ("x.com", "twitter.com")
@@ -510,6 +539,39 @@ def _pair_from_cookies(cookies: List[Dict[str, Any]]) -> Dict[str, str]:
     return {}
 
 
+def _reddit_cookie_from_cookies(cookies: List[Dict[str, Any]]) -> Optional[tuple[str, str]]:
+    """Choose one root-path, unpartitioned Reddit login cookie."""
+    candidates: List[tuple[int, int, str, str]] = []
+    host_rank = {host: idx for idx, host in enumerate(_ALLOWED_REDDIT_HOSTS)}
+    name_rank = {name: idx for idx, name in enumerate(_REDDIT_COOKIE_NAMES)}
+    for cookie in cookies:
+        if not isinstance(cookie, dict):
+            continue
+        name = cookie.get("name")
+        if not isinstance(name, str) or name not in name_rank:
+            continue
+        value = cookie.get("value")
+        if not isinstance(value, str) or not _REDDIT_COOKIE_VALUE.fullmatch(value):
+            continue
+        host = str(cookie.get("domain") or "").removeprefix(".").lower()
+        if host not in host_rank:
+            continue
+        path = cookie.get("path")
+        if path != "/" or cookie.get("partitionKeyOpaque") or _canonical_partition(cookie.get("partitionKey")):
+            continue
+        candidates.append((name_rank[name], host_rank[host], name, value))
+    if not candidates:
+        return None
+    _, _, name, value = min(candidates, key=lambda item: item[:2])
+    return name, value
+
+
+def browser_pin_blocks_cdp(selection: Optional[str]) -> bool:
+    """Require a Chrome selection before CDP for an explicit Zen or ego lite pin."""
+    requested = {browser.strip().lower() for browser in (selection or "").split(",")}
+    return not requested.isdisjoint({"zen", "egolite"}) and requested.isdisjoint({"chrome", "chromium"})
+
+
 def cookie_access_allowed(config: Optional[Dict[str, Any]] = None) -> bool:
     from . import env
 
@@ -523,30 +585,40 @@ def cookie_access_allowed(config: Optional[Dict[str, Any]] = None) -> bool:
     if env.cookie_access_denied(config):
         return False
     from_browser = str(config.get("FROM_BROWSER") or "").strip().lower()
+    if browser_pin_blocks_cdp(from_browser or env_consent["FROM_BROWSER"]):
+        return False
     consent = config.get("BROWSER_CONSENT")
     if consent is not None:
         return str(consent).strip().lower() in {"1", "true", "yes", "on"}
     requested = {browser.strip() for browser in from_browser.split(",")}
-    return bool(requested & {"auto", "chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium"})
+    return bool(requested & _CHROMIUM_BROWSERS)
 
 
-def read_x_cookies(config: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, str]]:
-    """Return the complete X cookie pair from a live Chrome session, or None.
+def reddit_cdp_endpoint(config: Optional[Dict[str, Any]] = None) -> Optional[str]:
+    """The explicit Reddit profile endpoint, subject to the session consent and mode."""
+    from . import env
 
-    Resolves the debug endpoint (BROWSER_CDP_URL, else 18800 if Chrome, else
-    9222+$DISPLAY), requires a Chrome page target, and calls
-    ``Network.getAllCookies``. Returns ``{"auth_token", "ct0"}`` only when BOTH
-    cookies are found (no half-pair). Without explicit consent, returns None
-    before resolving endpoints or opening a socket. Any failure returns None
-    so the caller falls through.
-    Never raises.
-
-    Host gating (extras-only) lives in the caller (``env.x_extras_enabled``);
-    on a plain MacBook this function is never invoked, so no socket is opened.
-    """
-    if not cookie_access_allowed(config):
+    config = config or {}
+    if os.name == "nt":
         return None
+    if str(env.read_secret_env("FROM_BROWSER") or "").strip().lower() == "off":
+        return None
+    if env.global_cookie_refusal(config, reddit_consent=True):
+        return None
+    if not env._truthy(config.get(env.REDDIT_CONSENT_VAR)):
+        return None
+    browser = str(config.get(env.REDDIT_FROM_BROWSER_VAR) or "").strip().lower()
+    if browser != "edge":
+        return None
+    endpoint = str(config.get(env.REDDIT_CDP_URL_VAR) or "").strip()
+    base = _normalize_base(endpoint)
+    if not base or not base.startswith("http://"):
+        return None
+    return base
 
+
+def _iter_cdp_cookies(config: Optional[Dict[str, Any]] = None):
+    """Yield ``(base, cookies)`` from each reachable Chromium/Edge CDP endpoint."""
     for base in candidate_endpoints(config):
         parsed = _parse_cdp_url(
             base,
@@ -569,15 +641,51 @@ def read_x_cookies(config: Optional[Dict[str, Any]] = None) -> Optional[Dict[str
             if not ws_url:
                 continue
         cookies = _get_all_cookies(ws_url)
-        if not cookies:
-            continue
+        if cookies:
+            yield base, cookies
+
+
+def read_x_cookies(config: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, str]]:
+    """Return the complete X cookie pair from a live Chrome/Edge session, or None.
+
+    Resolves the debug endpoint (BROWSER_CDP_URL, else 18800 if Chrome/Edge, else
+    9222+$DISPLAY), requires a browser page target, and calls
+    ``Network.getAllCookies``. Returns ``{"auth_token", "ct0"}`` only when BOTH
+    cookies are found (no half-pair). Without explicit consent, returns None
+    before resolving endpoints or opening a socket. Any failure returns None
+    so the caller falls through.
+    Never raises.
+
+    Host gating (extras-only) lives in the caller (``env.x_extras_enabled``);
+    on a plain MacBook this function is never invoked, so no socket is opened.
+    """
+    if not cookie_access_allowed(config):
+        return None
+
+    for base, cookies in _iter_cdp_cookies(config):
         found = _pair_from_cookies(cookies)
         if all(name in found for name in X_COOKIE_NAMES):
-            _log(f"read a complete X cookie pair from a live Chrome session at {base}")
+            _log(f"read a complete X cookie pair from a live browser session at {base}")
             return {name: found[name] for name in X_COOKIE_NAMES}
         if found:
             _log(
-                f"live Chrome at {base} had an incomplete pair "
+                f"live browser at {base} had an incomplete pair "
                 f"({sorted(found)}); ignoring per no-half-pair rule"
             )
     return None
+
+
+def read_reddit_cookie(config: Optional[Dict[str, Any]] = None) -> Optional[tuple[str, str]]:
+    """Read the login only through the configured Reddit profile endpoint."""
+    base = reddit_cdp_endpoint(config)
+    if not base:
+        return None
+
+    if not _browser_product(base).startswith("edg/"):
+        return None
+    ws_url = _page_ws_url(base)
+    if not ws_url:
+        return None
+    urls = tuple(f"https://{host}/" for host in _REDDIT_CDP_HOSTS)
+    cookies = _get_cookies(ws_url, urls=urls)
+    return _reddit_cookie_from_cookies(cookies or [])

@@ -1,6 +1,6 @@
 # /last30days
 
-[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | Bahasa Indonesia | [한국어](README.ko.md)
+[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | Bahasa Indonesia | [한국어](README.ko.md)
 
 <p align="center">
   <img src="../media/pr-assets/last30days-ad.gif" width="720" alt="last30days - mesin pencari sosial agentik #1 yang mencari dari orang, bukan dari editor" />
@@ -316,7 +316,7 @@ Platform-platform ini tidak saling terhubung. X tidak tahu apa pendapat Reddit. 
 | Xiaohongshu (RED) | Jalankan plugin browser x-mcp yang sudah login atau layanan `xiaohongshu-mcp` dan opt-in dengan `--search xhs` per run atau `INCLUDE_SOURCES=xiaohongshu` di `.env`; last30days otomatis memeriksa `http://localhost:18060` lalu `http://host.docker.internal:18060`, atau gunakan `XIAOHONGSHU_API_BASE` untuk URL kustom | Tanpa API key last30days; bergantung pada layanan sesi browser lokal Anda |
 | DripStack (newsletter keuangan premium) | Opt-in: `--search dripstack` per run, atau `INCLUDE_SOURCES=dripstack` di `.env` | Tanpa key; API pencarian publik gratis |
 | Perplexity Agent API / Search API / Deep Research | Key Perplexity, atau key OpenRouter sebagai fallback Sonar | Bayar sesuai pemakaian; key langsung mengaktifkan Agent API dan Deep Research di latar belakang |
-| Pencarian web | Key Brave Search | 2.000 query gratis/bulan |
+| [Pencarian web](../CONFIGURATION.md#web-search-backend-priority) | Opsional: kunci API Brave, Exa, Serper, atau Parallel. Untuk mengaktifkan Parallel MCP, gunakan `--web-backend=parallel-mcp` | Ada opsi gratis tanpa kunci; tarif API bervariasi |
 
 ### macOS Keychain (opsional)
 

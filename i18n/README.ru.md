@@ -1,6 +1,6 @@
 # /last30days
 
-[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | Русский | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
+[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | Русский | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
 
 <p align="center">
   <img src="../media/pr-assets/last30days-ad.gif" width="720" alt="last30days: агентный социальный поисковик № 1, который ищет у людей, а не у редакторов" />
@@ -320,7 +320,7 @@ Reddit (с комментариями), Hacker News, Polymarket и GitHub раб
 | Xiaohongshu (RED) | Запустите залогиненный браузерный плагин x-mcp или сервис `xiaohongshu-mcp` и подключите источник флагом `--search xhs` на один запуск или `INCLUDE_SOURCES=xiaohongshu` в `.env`; last30days сам проверяет `http://localhost:18060`, затем `http://host.docker.internal:18060`, а для своего адреса есть `XIAOHONGSHU_API_BASE` | API-ключ last30days не нужен; зависит от вашего локального сервиса с сессией браузера |
 | DripStack (премиальные финансовые рассылки) | Подключается явно: `--search dripstack` на один запуск или `INCLUDE_SOURCES=dripstack` в `.env` | Без ключа; бесплатный открытый API поиска |
 | Perplexity Agent API / Search API / Deep Research | Ключ Perplexity или ключ OpenRouter как запасной вариант Sonar | Оплата по факту; прямой ключ включает Agent API и фоновый Deep Research |
-| Веб-поиск | Ключ Brave Search | 2000 бесплатных запросов в месяц |
+| [Веб-поиск](../CONFIGURATION.md#web-search-backend-priority) | По желанию: API-ключ Brave, Exa, Serper или Parallel. Чтобы включить Parallel MCP, используйте `--web-backend=parallel-mcp` | Есть бесплатные варианты без ключа; тарифы API различаются |
 
 ### Связка ключей macOS (необязательно)
 

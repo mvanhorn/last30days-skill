@@ -20,6 +20,8 @@ ENDPOINT_OVERRIDE_KEYS = {
     "LAST30DAYS_YOUTUBE_SSH_HOST",
     "OPENAI_BASE_URL",
     "OPENROUTER_BASE_URL",
+    "ATLASCLOUD_BASE_URL",
+    env.REDDIT_CDP_URL_VAR,
     "SCRAPECREATORS_BASE_URL",
     "XAI_BASE_URL",
     "XIAOHONGSHU_API_BASE",
@@ -34,6 +36,7 @@ PROVIDER_CREDENTIALS = {
     "openai": "OpenAI API key",
     "xai": "xAI API key",
     "openrouter": "OpenRouter API key",
+    "atlascloud": "Atlas Cloud API key",
     "perplexity": "Perplexity API key",
     "scrapecreators": "ScrapeCreators API key",
     "datafortok": "DataForTok API key",
@@ -191,6 +194,7 @@ def build(
     browser = dict(diagnose.get("browser_cookies") or {})
     browser_mode = str(browser.get("mode") or "off")
     browser_browsers = []
+    reddit_cdp_active = False
     if browser_mode in {"read", "plan_only"}:
         browser_browsers = list(browser.get("browsers") or [])
         if (
@@ -198,11 +202,17 @@ def build(
             and "reddit" not in env.exclude_sources(config)
             and not env.reddit_scrapecreators_primary(config)
         ):
-            allowed, _ = env.reddit_session_gate({**config, "_BROWSER_COOKIE_MODE": "read"})
+            reddit_config = {**config, "_BROWSER_COOKIE_MODE": "read"}
+            allowed, _ = env.reddit_session_gate(reddit_config)
             if allowed:
+                from . import chrome_cdp
+
                 reddit_browser = str(config[env.REDDIT_FROM_BROWSER_VAR]).strip().lower()
                 if reddit_browser not in browser_browsers:
                     browser_browsers.append(reddit_browser)
+                reddit_cdp_active = bool(chrome_cdp.reddit_cdp_endpoint(reddit_config))
+                if reddit_cdp_active:
+                    browser_browsers.append("Reddit CDP (if available)")
         browser_browsers.extend(_conditional_x_cookie_routes(config))
     browser_status = "enabled_by_config" if browser_browsers else "off"
 
@@ -271,6 +281,10 @@ def build(
             "label": PROVIDER_CREDENTIALS["xai"],
         },
         "openrouter": {"present": bool(providers.get("openrouter")), "label": PROVIDER_CREDENTIALS["openrouter"]},
+        "atlascloud": {
+            "present": _has_secret(config.get("ATLASCLOUD_API_KEY")),
+            "label": PROVIDER_CREDENTIALS["atlascloud"],
+        },
         "perplexity": {"present": bool(providers.get("perplexity")), "label": PROVIDER_CREDENTIALS["perplexity"]},
         "scrapecreators": {
             "present": (
@@ -330,6 +344,7 @@ def build(
 
     active_endpoint_overrides: list[str] = []
     rejected_provider_overrides: list[str] = []
+    ignored_overrides = set(diagnose.get("ignored_endpoint_overrides") or [])
     for key in sorted(ENDPOINT_OVERRIDE_KEYS):
         if key == "LAST30DAYS_API_BASE":
             value = api_base
@@ -345,6 +360,9 @@ def build(
             continue
         if key == "LAST30DAYS_AMAZON_DOMAIN" and value.rstrip("/").lower() == _DEFAULT_AMAZON_DOMAIN:
             continue
+        if key == env.REDDIT_CDP_URL_VAR and not reddit_cdp_active:
+            ignored_overrides.add(key)
+            continue
         if (
             key in provider_endpoints.PROVIDER_BASE_URL_KEYS
             and not provider_endpoints.allowed_base_url_override(value)
@@ -353,7 +371,7 @@ def build(
         else:
             active_endpoint_overrides.append(key)
     ignored_endpoint_overrides = sorted(
-        set(diagnose.get("ignored_endpoint_overrides") or []) | set(rejected_provider_overrides)
+        ignored_overrides | set(rejected_provider_overrides)
     )
     external_commands = {
         name: {"status": _status(bool(available))}
@@ -361,6 +379,12 @@ def build(
     }
 
     action_items: list[str] = []
+    if (
+        not hosted_mode
+        and diagnose.get("reasoning_provider") == "atlascloud"
+        and not credentials["atlascloud"]["present"]
+    ):
+        action_items.append("Atlas Cloud is selected. Set ATLASCLOUD_API_KEY or choose another reasoning provider.")
     if ignored_project_config:
         action_items.append("Project config was ignored; set LAST30DAYS_TRUST_PROJECT_CONFIG=1 to trust it.")
     templated_keys = env.templated_config_keys(config)

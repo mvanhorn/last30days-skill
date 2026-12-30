@@ -1,4 +1,7 @@
 ---
+type: Explanation
+description: "Persistent topic identity and status require coordinated queue and matching conventions."
+generated: { by: human:feiiiiii5, at: "2026-12-30T15:44:51Z" }
 title: "Persistent discovery topic queue: five interlocking design conventions"
 date: 2026-07-20
 category: architecture-patterns

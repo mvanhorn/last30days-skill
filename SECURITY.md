@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Security policy"
+description: "Private vulnerability reporting and security guidance for users and contributors."
+generated: { by: human:nhannht, at: "2026-12-30T16:23:15Z" }
+---
+
 # Security policy
 
 ## Report a vulnerability
@@ -58,7 +65,9 @@ This section describes the skill's default behavior so you can judge its access 
 
 If a Gemini, OpenAI, xAI, or OpenRouter key is configured, the engine sends your topic plus the shortlisted titles, snippets, and comments to that provider to rerank and score results. It does this on every run, even when the host passes its own plan with `--plan`. The engine picks the first provider whose key it finds, in this order: Gemini, OpenAI, xAI, then OpenRouter.
 
-This includes keys you configured for another purpose, such as `XAI_API_KEY` for X search or `OPENROUTER_API_KEY` for Perplexity. To keep reranking local, leave all four key families out of every config layer: the process environment, `.env` files, the macOS Keychain, and `pass`. Evidence from your local corpus (`--corpus` or `LAST30DAYS_CORPUS_DIRS`) is always scored locally and never sent to a provider.
+This includes keys you configured for another purpose, such as `XAI_API_KEY` for X search or `OPENROUTER_API_KEY` for Perplexity. To keep reranking local, set `LAST30DAYS_REASONING_PROVIDER=local` or `off`. Evidence from your local corpus (`--corpus` or `LAST30DAYS_CORPUS_DIRS`) is always scored locally and never sent to a provider.
+
+Atlas Cloud requires `LAST30DAYS_REASONING_PROVIDER=atlascloud` and `ATLASCLOUD_API_KEY`. Its planner receives the topic. Reranking and fun scoring can also send shortlisted titles, snippets, and comments. The request body and bearer key go to `api.atlascloud.ai` or the gateway you specify with `ATLASCLOUD_BASE_URL`. Atlas Cloud bills by model usage. Its standard service policy allows content retention for up to seven days unless service documentation or your agreement specifies otherwise. Enterprise zero retention requires a separate agreement, and downstream model providers may use different terms. [Atlas Cloud data retention policy](https://www.atlascloud.ai/data-retention)
 
 ### Credentials
 
@@ -70,10 +79,11 @@ This includes keys you configured for another purpose, such as `XAI_API_KEY` for
 
 ### Browser cookies
 
-- Direct reads from your browser's cookie store are off by default and require your consent during setup. To withdraw consent, set `BROWSER_CONSENT=false` or `FROM_BROWSER=off`. Either setting also disables the `agentcookie` sidecar, even with `AGENTCOOKIE=on`. Credentials supplied directly by the user remain usable.
-- The engine reads only `auth_token` and `ct0` for `.x.com`, and `_session_id` for `.truthsocial.com`. It filters by domain and cookie name before it decrypts anything.
+- Direct reads from your browser's cookie store are off by default and require your consent during setup. Set `BROWSER_CONSENT=false` to withdraw X browser consent or `REDDIT_BROWSER_CONSENT=false` to withdraw Reddit consent. `FROM_BROWSER=off` blocks both. Withdrawing X consent also disables the `agentcookie` sidecar. Directly supplied credentials remain usable.
+- Browser-store reads filter by domain and cookie name before decryption. They look for `auth_token` and `ct0` for `.x.com`, `_session_id` for `.truthsocial.com`, and the Reddit login cookie when Reddit has separate consent.
 - The Firefox and Chromium readers query a copy of the browser's whole cookie database, written to a temporary file with `0600` permissions and deleted afterward.
 - Cookie values stay in memory and pass to the X client through its environment. The engine doesn't save them to `.env` or any other file.
+- The Reddit session sends one login cookie to Reddit. Its optional DevTools fallback asks only the dedicated Edge endpoint configured by `REDDIT_CDP_URL` for Reddit site cookies. Use a dedicated debugging instance for the approved account. The endpoint's product identifies Edge, and the selected page target determines the account context.
 - On eligible hosts (Linux, Mac mini, Darwin agentcookie sink, or any host with `AGENTCOOKIE=on`), the engine asks the sidecar for `.x.com` cookies only after `AGENTCOOKIE=on` or affirmative `BROWSER_CONSENT`. An installed binary alone grants no access. Explicit refusal still wins; set `AGENTCOOKIE=off` to disable only the sidecar.
 - The MCP server disables browser cookies unless you set `LAST30DAYS_MCP_ALLOW_BROWSER_COOKIES`.
 

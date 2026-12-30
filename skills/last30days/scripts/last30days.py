@@ -3372,7 +3372,7 @@ def _propagate_config_to_environ(config: dict[str, object]) -> None:
     XAI_BASE_URL overrides are silently ignored. This is a no-op for
     keys that are already set in process env.
     """
-    for key in ("OPENAI_BASE_URL", "XAI_BASE_URL", "OPENROUTER_BASE_URL", "SCRAPECREATORS_BASE_URL"):
+    for key in ("OPENAI_BASE_URL", "XAI_BASE_URL", "OPENROUTER_BASE_URL", "ATLASCLOUD_BASE_URL", "SCRAPECREATORS_BASE_URL"):
         val = config.get(key)
         if val and not os.environ.get(key):
             os.environ[key] = val
@@ -4990,6 +4990,7 @@ def _quality_research_results(report, diag, yt_fetch_stats):
         "youtube_transcript_fetch_attempts": yt_fetch_stats["attempts"],
         "youtube_transcript_fetch_failures": yt_fetch_stats["failures"],
         "youtube_transcript_target": yt_fetch_stats.get("target", 0),
+        "youtube_transcript_skipped": yt_fetch_stats.get("skipped", 0),
         "youtube_bot_checked": yt_fetch_stats.get("blocked", 0),
         "youtube_sc_rescued": yt_fetch_stats.get("sc_rescued", 0),
         "instagram_items_count": len(instagram_items),

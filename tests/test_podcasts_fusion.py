@@ -110,6 +110,7 @@ class TestPodcastFusionAndSignals:
             "https://youtu.be/abc123XYZ01?si=track123",
             "https://m.youtube.com/watch?v=abc123XYZ01&feature=share",
             "https://www.youtube.com/live/abc123XYZ01",
+            "https://www.youtube.com/embed/abc123XYZ01?list=PLone",
             "https://www.youtube-nocookie.com/embed/abc123XYZ01?start=495",
             "https://youtube-nocookie.com/embed/abc123XYZ01",
         ]
@@ -140,6 +141,20 @@ class TestPodcastFusionAndSignals:
         assert len(merged.metadata["top_comments"]) == 1
         assert len(merged.metadata["chapters"]) == 1
         assert len(merged.metadata["timestamped_highlights"]) == 1
+
+    def test_non_video_embeds_keep_their_playlist_or_channel_identity(self):
+        for host in ("www.youtube.com", "www.youtube-nocookie.com"):
+            for player in ("videoseries?list=PL", "live_stream?channel=UC"):
+                items = [
+                    schema.SourceItem(
+                        item_id=suffix, source="youtube", title=suffix, body="",
+                        url=f"https://{host}/embed/{player}{suffix}",
+                    )
+                    for suffix in ("one", "two")
+                ]
+                assert len(fusion.collapse_duplicate_urls(items)) == 2
+                for item in items:
+                    assert fusion.youtube_video_id_from_url(item.url) is None
 
     def test_privacy_enhanced_player_only_matches_embed_urls(self):
         for url in (

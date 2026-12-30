@@ -89,7 +89,7 @@ Agents open most PRs. Follow this so `CHANGELOG.md` stops conflicting and versio
 
 ## Maintaining README translations
 
-`README.md` is the canonical English README. When changing it, reflect the same substantive updates in the 14 translated READMEs in `i18n/` (`i18n/README.*.md`), preserving commands, links, tables, and reciprocal language navigation.
+`README.md` is the canonical English README. When changing it, reflect the same substantive updates in the 15 translated READMEs in `i18n/` (`i18n/README.*.md`), preserving commands, links, tables, and reciprocal language navigation.
 
 ## Maintaining CONFIGURATION.md
 

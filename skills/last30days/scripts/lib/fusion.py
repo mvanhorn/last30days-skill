@@ -74,6 +74,9 @@ def youtube_video_id_from_url(url: str) -> str | None:
         if netloc.startswith(prefix):
             netloc = netloc[len(prefix):]
     path = parsed.path.rstrip("/")
+    # These players select a playlist or channel via the query string.
+    if path in ("/embed/videoseries", "/embed/live_stream"):
+        return None
     vid: str | None = None
     if netloc == "youtu.be":
         seg = path.lstrip("/").split("/", 1)[0]
@@ -105,6 +108,19 @@ def _canonical_youtube_url(url: str) -> str | None:
     return f"https://youtube.com/watch?v={vid}"
 
 
+_X_PERMALINK = re.compile(
+    r"https?://(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com/"
+    r"(?:(?:i/web|[a-z0-9_]+)/)?status(?:es)?/([0-9]+)(?:/(?:photo|video)/[0-9]+)?/?(?:[?#].*)?",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def x_status_id(url: str) -> str | None:
+    """A permalink identifies the post even when a source has no handle."""
+    match = _X_PERMALINK.fullmatch(url.strip())
+    return match[1] if match else None
+
+
 def candidate_key(
     item: schema.SourceItem,
     *,
@@ -124,6 +140,9 @@ def candidate_key(
             yt_key = _canonical_youtube_url(item.url)
             if yt_key is not None:
                 return yt_key
+        status_id = x_status_id(item.url)
+        if status_id:
+            return f"https://x.com/i/status/{status_id}"
         return reddit_refs.thread_key(item.url) or _normalize_url(item.url)
     return f"{item.source}:{item.item_id}"
 

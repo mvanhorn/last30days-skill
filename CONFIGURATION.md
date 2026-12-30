@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Configuration"
+description: "Lists per-run flags, environment settings, and host-specific installation options."
+generated: { by: human:jihun0801, at: "2026-12-30T16:31:23Z" }
+---
+
 # Configuration
 
 Everything you can tune in `/last30days` without editing the engine source.
@@ -102,7 +109,7 @@ When no credential source shows completed setup, the skill runs consent-driven o
 
 The Modal and Non-Modal flows share the same consent points:
 
-1. **Browser cookies** - the model asks before reading anything and explains that permission covers later research runs. On yes it runs `setup --allow-browser-cookies`. On macOS, the scan checks Chrome and other Chromium browsers first, then Firefox and Safari, unless you already configured `FROM_BROWSER`. On Windows and Linux, this native cookie scan supports Firefox only; under WSL2, it also falls back to Windows Firefox. Unless you already configured `FROM_BROWSER`, setup saves the browser names that supplied complete cookies in `FROM_BROWSER` so later research can read those signed-in sessions again; it never saves the cookie values. If different services use different browsers, it saves their comma-separated names. Chromium reads on macOS may prompt for Keychain access again on later runs; choose **Always Allow** if you want to grant continuing OS access. Setup also installs yt-dlp + the keyless Digg CLI. On no it runs setup without `--allow-browser-cookies` (or with `FROM_BROWSER=off`), which skips all cookie reads and still installs the tools. The engine saves the decision as `BROWSER_CONSENT=true` or `false`; refusal blocks native browser, CDP, and sidecar reads on later runs, even if an older `FROM_BROWSER` selection remains. To disable these reads later, set `BROWSER_CONSENT=false` or `FROM_BROWSER=off` in `~/.config/last30days/.env`. A later consented setup can replace the refusal. An explicit `FROM_BROWSER=off` remains a separate denial until you change it. `AGENTCOOKIE=off` disables only the sidecar; `AGENTCOOKIE=on` cannot override cookie refusal.
+1. **Browser cookies** - the model asks before reading anything and explains that permission covers later research runs. On yes it runs `setup --allow-browser-cookies`. On macOS, the scan checks Chrome and other Chromium browsers first, then Firefox, Zen, and Safari, unless you already configured `FROM_BROWSER`. On Windows and Linux, this native cookie scan supports Firefox and Zen only; under WSL2, it also falls back to Windows Firefox. Unless you already configured `FROM_BROWSER`, setup saves the browser names that supplied complete cookies in `FROM_BROWSER` so later research can read those signed-in sessions again; it never saves the cookie values. If different services use different browsers, it saves their comma-separated names. Chromium reads on macOS may prompt for Keychain access again on later runs; choose **Always Allow** if you want to grant continuing OS access. Setup also installs yt-dlp + the keyless Digg CLI. On no it runs setup without `--allow-browser-cookies` (or with `FROM_BROWSER=off`), which skips all cookie reads and still installs the tools. The engine saves the decision as `BROWSER_CONSENT=true` or `false`; refusal blocks native browser, CDP, and sidecar reads on later runs, even if an older `FROM_BROWSER` selection remains. To disable these reads later, set `BROWSER_CONSENT=false` or `FROM_BROWSER=off` in `~/.config/last30days/.env`. A later consented setup can replace the refusal. An explicit `FROM_BROWSER=off` remains a separate denial until you change it. `AGENTCOOKIE=off` disables only the sidecar; `AGENTCOOKIE=on` cannot override cookie refusal.
 2. **Reddit session** - a separate question asked after the browser-cookie question whatever the answer, never on a Grok Bot host. It explains that the engine would search Reddit as your own logged-in account and that automated use of a logged-in account may breach Reddit's terms. On yes the model runs `setup --reddit-session`, which records `REDDIT_BROWSER_CONSENT=true`, scans browsers (the recorded one, then Chrome, then the rest) for a Reddit login cookie and saves the name of the browser that has one as `REDDIT_FROM_BROWSER`; it never saves or prints the cookie. On no it runs `setup --no-reddit-session`, which records `REDDIT_BROWSER_CONSENT=false`. Both write `REDDIT_SESSION_OFFERED=true`. A returning user with `SETUP_COMPLETE=true` who was never asked gets the same question once: the root first-run gate prints `REDDIT_OFFER` until the marker or an answer is saved. A saved `FROM_BROWSER=off` suppresses the offer and blocks the read. A `BROWSER_CONSENT=false` saved by skipping X does not: a Reddit yes is its own consent. See [Logged-in Reddit session](#logged-in-reddit-session).
 3. **Browser-data permissions (macOS)** - if a consented cookie read is permission-denied, setup names the affected browser and explains that X cookies were unavailable. Check System Settings > Privacy & Security permissions for the terminal or agent host, then retry once. Full Disk Access can help with Safari and some host configurations, but it is not a guaranteed fix for another app's protected browser data. If access remains blocked, supply `AUTH_TOKEN` and `CT0` yourself or use a key-backed X source such as `XAI_API_KEY`. `doctor` reports a saved denial as a **last setup** observation without reading cookie values.
 4. **ScrapeCreators GitHub signup** - offered on every first run (10,000 free calls). On consent, setup uses ScrapeCreators' GitHub device-code flow: `setup --github-start` opens the browser and returns the code, then `setup --github-poll` waits for authorization. `setup --github` runs both steps for compatibility. This flow does not read or forward local `gh` CLI tokens. On success, it **persists `SCRAPECREATORS_API_KEY` automatically** (0o600, masked in output). The key enables TikTok and Instagram, Reddit search backfill below 5 free results, YouTube search backfill below 3 yt-dlp videos, and YouTube transcript rescue; these spend credits. Set `LAST30DAYS_YT_SC_MIN_ITEMS=0` for empty-only YouTube search backfill. Decline anytime; you can run it later by asking to set up ScrapeCreators. The Step 5 source preferences have two tiers, both comment-enabled: **Recommended** (TikTok + Instagram posts AND top comments, plus YouTube comments: `INCLUDE_SOURCES=tiktok,instagram,youtube_comments,tiktok_comments,instagram_comments`) and **Everything**, which also adds Threads + Pinterest. Comments are on by default; Threads and Pinterest are the only opt-in extras.
@@ -332,7 +339,7 @@ A host counts as an "extra host" when ANY of these hold: `AGENTCOOKIE=on` (expli
 
 CDP endpoint resolution (extra hosts only, no port scan): `BROWSER_CDP_URL` if set, else port `18800` when it answers as Chrome, else `9222` + the X display number. Port `18800` is the last30days extras **NUX convention** — the agent launches a throwaway login Chrome with `SAND_CHROME_REMOTE_DEBUG_PORT=18800` (see SKILL.md's "X on Linux / Mac mini"), so it is not confused with a daily Chrome profile on `9222`+display (box-chrome's own built-in default). `18800` is tried first but falls through when it yields no complete pair, so a logged-out Chrome there never shadows a logged-in profile; pin `BROWSER_CDP_URL` if a stale session answers there. A Node `--inspect` endpoint is rejected; a Chrome page target is required.
 
-**Throwaway login helper (`box_chrome_login.py`).** On extra hosts with `box-chrome` on PATH, launch the throwaway login Chrome via `python3 skills/last30days/scripts/box_chrome_login.py --exec` (omit `--exec` to print the launch command; add `--json` for machine-readable output). By default it creates and verifies an owner-only `0700` per-user profile directory (`$XDG_RUNTIME_DIR/last30days-x-chrome`, `$XDG_CACHE_HOME/last30days/x-chrome`, or `~/.cache/last30days/x-chrome`) and confirms that the profile directory and every ancestor in its resolved path are trusted non-symlink directories that other local users cannot replace. Pass `--profile-dir <dir>` (and optionally `--url <url>`) to override the default profile path — for example when `~/.cache` is a symlink or group/world-writable — using a private `0700` directory under a trusted non-symlink path.
+**Throwaway login helper (`box_chrome_login.py`).** When `FROM_BROWSER` selects `zen` or `egolite` without `chrome` or `chromium`, the helper skips the Chrome login. On other extra hosts with `box-chrome` on PATH, launch the throwaway login Chrome via `python3 skills/last30days/scripts/box_chrome_login.py --exec` (omit `--exec` to print the launch command; add `--json` for machine-readable output). By default it creates and verifies an owner-only `0700` per-user profile directory (`$XDG_RUNTIME_DIR/last30days-x-chrome`, `$XDG_CACHE_HOME/last30days/x-chrome`, or `~/.cache/last30days/x-chrome`) and confirms that the profile directory and every ancestor in its resolved path are trusted non-symlink directories that other local users cannot replace. Pass `--profile-dir <dir>` (and optionally `--url <url>`) to override the default profile path — for example when `~/.cache` is a symlink or group/world-writable — using a private `0700` directory under a trusted non-symlink path.
 
 CDP reads require `BROWSER_CONSENT=true`, or an explicit Chromium browser / `auto` selection in `FROM_BROWSER` when no consent marker exists. A running debugging browser or `BROWSER_CDP_URL` alone grants no access. `BROWSER_CONSENT=false` and `FROM_BROWSER=off` each block CDP before endpoint discovery. Both refusal settings also block the `agentcookie` sidecar, even with `AGENTCOOKIE=on`.
 
@@ -346,8 +353,12 @@ CDP reads require `BROWSER_CONSENT=true`, or an explicit Chromium browser / `aut
 # Reasoning + planning (one provider; see priority below)
 GOOGLE_API_KEY=<your-gemini-key>
 
-# Web search backend (one is enough; Brave is the cheapest)
-BRAVE_API_KEY=<your-brave-key>
+# Optional web search API (one key is enough)
+# BRAVE_API_KEY=<your-brave-key>
+# EXA_API_KEY=<your-exa-key>
+# SERPER_API_KEY=<your-serper-key>
+# PARALLEL_API_KEY=<your-parallel-key>
+# LAST30DAYS_WEB_BACKEND=parallel  # pin the engine to the Parallel API
 
 # Optional sources
 SCRAPECREATORS_API_KEY=<your-scrapecreators-key>
@@ -403,12 +414,12 @@ CT0=<your-ct0-token>
 # OR Xquik key-based X search
 # XQUIK_API_KEY=<your-xquik-key>
 # OR cookie-jar (free; logs in via your browser session).
-# Unset = no browser-cookie reads. FROM_BROWSER=auto tries Firefox/Safari and
+# Unset = no browser-cookie reads. FROM_BROWSER=auto tries Firefox/Zen/Safari and
 # the Chromium family (Chrome, Brave, Edge, Vivaldi, Opera, Arc, Dia, Ardia,
-# Chromium); it
-# only prompts for macOS Keychain access on the browser that actually holds your
-# X cookies. Or name a single browser, e.g. brave/edge. On Windows only Firefox
-# is supported.
+# ego lite, Chromium). It may prompt for macOS Keychain access for X cookies.
+# Pin a browser with FROM_BROWSER, for example zen or egolite. These pins use
+# native profiles unless chrome or chromium is also selected. Windows supports
+# Firefox and Zen.
 # FROM_BROWSER=firefox
 # Logged-in Reddit session (own consent; prefer setup --reddit-session)
 # REDDIT_BROWSER_CONSENT=true
@@ -433,6 +444,7 @@ The engine then acts as your account. Automated use of a logged-in account may b
 |---|---|---|
 | `REDDIT_BROWSER_CONSENT` | `.env` | `true` after a yes, `false` after a no. Anything else is no consent. `false` disables the session even when `AGENTCOOKIE=on`. |
 | `REDDIT_FROM_BROWSER` | `.env` | The browser `setup --reddit-session` found your Reddit login in (for example `chrome`). The session reads only this browser, independent of `FROM_BROWSER`, so X can use Firefox while Reddit uses Chrome. |
+| `REDDIT_CDP_URL` | `.env` or environment | Loopback HTTP DevTools endpoint for a dedicated Microsoft Edge instance on Linux or macOS. The fallback requires `REDDIT_FROM_BROWSER=edge` and separate Reddit consent, and runs when the native read misses the login. |
 | `REDDIT_SESSION_OFFERED` | `.env` | `true` once you have answered, so a returning user is asked once. |
 | `LAST30DAYS_SCHEDULED_RUN` | process environment only | `1` marks an unattended run. `watchlist.py` and `briefing.py` set it; set it yourself in cron jobs that call `last30days.py` directly. A scheduled run never uses the session unless `LAST30DAYS_REDDIT_SESSION_SCHEDULED=1`. A `.env` line is ignored. |
 | `LAST30DAYS_REDDIT_SESSION_SCHEDULED` | `.env` or environment | `1` lets a scheduled run use the session. Watchlist runs still never read a browser cookie, because they pass `--no-browser-cookies`. |
@@ -440,9 +452,11 @@ The engine then acts as your account. Automated use of a logged-in account may b
 
 `setup --reddit-session` records the yes and finds the login. It prints JSON with a `status`: `found` (with `browser`), `not-found` (with the browsers it `checked`; log in to reddit.com in one and run it again), `vetoed` (a saved refusal blocks every browser read) or `unavailable` (a Grok Bot host). `setup --no-reddit-session` records the no. Passing both is an error, and `--reddit-session` with `--no-browser-cookies` is refused.
 
+For the optional Edge fallback, use a dedicated debugging instance signed into the Reddit account you intend to authorize. The DevTools product check verifies Edge. In a browser with multiple contexts, the account depends on the page target. The endpoint named by `REDDIT_CDP_URL` is the one used for Reddit.
+
 What the session reads and sends:
 
-- The engine reads the Reddit login once per run from the recorded browser. It checks for `token_v2` and the legacy `reddit_session` cookie, and sends only one login cookie in a `Cookie` header to `https://www.reddit.com` (and `*.reddit.com`); a redirect anywhere else drops it. The value is never saved, logged, printed, cached or written to a report, and `doctor` shows consent and browser state without reading it.
+- The engine reads the Reddit login once per run from the recorded browser. Native reads and the optional Edge fallback both check for `token_v2` and the legacy `reddit_session` cookie. The Edge endpoint receives a request scoped to Reddit sites. The engine sends one login cookie only to Reddit, and a redirect outside Reddit drops it. The value is never saved, logged, printed, cached or written to a report, and `doctor` shows consent and browser state without reading it.
 - At most 60 reddit.com requests per run, paced at 1 request per second, shared across the entities of a comparison run. Identical requests in a run are fetched once.
 - Over-18 posts are always dropped. Posts from private or quarantined communities are dropped unless you named the community (`r/<name>` in the topic). A thread the session cannot open (HTTP 403) is dropped.
 - Comment matches older than the window are dropped; a match inside the window keeps its thread and shows the comment date.
@@ -630,9 +644,13 @@ An explicit `--register` wins over `LAST30DAYS_REGISTER`; the environment/config
 4. **OpenRouter** - `OPENROUTER_API_KEY` (reasoning provider and synchronous Sonar fallback for the Perplexity source)
 5. **Local / deterministic** - always available, lowest quality (set `LAST30DAYS_REASONING_PROVIDER=local` or `off` to force local scoring even when keys are configured)
 
+To use **Atlas Cloud**, set `LAST30DAYS_REASONING_PROVIDER=atlascloud` and `ATLASCLOUD_API_KEY` in the environment or `~/.config/last30days/.env`. A key on its own leaves automatic selection in effect. You can save the key with `setup --store-key ATLASCLOUD_API_KEY` passed to the engine with the key on stdin, then set the provider separately. The default model is `deepseek-ai/deepseek-v4-flash`. Set `LAST30DAYS_PLANNER_MODEL` or `LAST30DAYS_RERANK_MODEL` to use a different model. [Atlas Cloud API keys](https://console.atlascloud.ai/api-keys)
+
+Planning sends the topic to Atlas Cloud. Reranking and fun scoring can send the topic, shortlisted titles, snippets, and comments, including on runs with a host-supplied plan. The default endpoint is `https://api.atlascloud.ai/v1/chat/completions`. `ATLASCLOUD_BASE_URL` directs the API key and request body to the configured gateway. When watchlist records a request attempt, it treats the dollar cost as unknown. Check the model's current rates and the terms for your account and route. [Atlas Cloud model rates](https://www.atlascloud.ai/providers/deepseek-ai) · [Data retention policy](https://www.atlascloud.ai/data-retention)
+
 Entity and competitor auto-resolution requires a configured Brave, Exa, Serper, or Parallel search backend. OpenRouter and Perplexity credentials alone do not enable auto-resolution. Their Perplexity-source search routes retain their explicit opt-in behavior.
 
-When you invoke `/last30days` from Claude Code, Codex, or Gemini, the host model **is** the reasoning provider for plan + synthesis - you don't need any of the keys above unless you also run the script headlessly (cron, CI, watchlist). If one of them is configured anyway, for example `XAI_API_KEY` kept for X search or `OPENROUTER_API_KEY` kept for Perplexity, the engine still sends the topic and the shortlisted titles, snippets, and comments to that provider for reranking and fun scoring, even when you pass `--plan`. To keep that step local without unsetting keys, set `LAST30DAYS_REASONING_PROVIDER=local` (or `off`), or leave all four key families out of every config layer (environment, `.env`, Keychain, `pass`). Local corpus evidence is always scored locally.
+When you invoke `/last30days` from Claude Code, Codex, or Gemini, the host model **is** the reasoning provider for plan and synthesis. A headless engine run (cron, CI, or watchlist) can use a provider key to plan. If the engine selects a provider, even with a key kept for another purpose such as X search or Perplexity, the engine sends the topic and shortlisted titles, snippets, and comments for reranking and fun scoring. This also applies when you pass `--plan`. To keep that step local, set `LAST30DAYS_REASONING_PROVIDER=local` or `off`. Local corpus evidence is always scored locally.
 
 ### Agent-hosted runs must pass `--plan`
 
@@ -698,6 +716,7 @@ Point a provider at a gateway (LiteLLM, an enterprise proxy, a self-hosted OpenA
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1/responses` |
 | `XAI_BASE_URL` | `https://api.x.ai/v1/responses` |
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1/chat/completions` |
+| `ATLASCLOUD_BASE_URL` | `https://api.atlascloud.ai/v1/chat/completions` |
 | `SCRAPECREATORS_BASE_URL` | `https://api.scrapecreators.com` |
 
 These settings redirect the request that carries the provider credential, including Bearer authorization or ScrapeCreators' `X-api-key` header.
@@ -726,7 +745,7 @@ other independent source lanes can still use their own configured services.
 The search-source preference ladder, strict best-to-floor:
 
 1. **Host web search** - whatever web-search capability the agent session already has: built-in search, a deferred web-search tool that must be loaded first, or an installed connector such as Brave, Firecrawl, Exa, Serper, or another provider. Best results; used automatically on hosts that have it. A failed lookup for one specific tool name is not fatal when another web-search capability is available. Signalled to the engine via `LAST30DAYS_NATIVE_SEARCH=1` (the skill sets this for you when your agent session has web search) so the engine does not run a worse search underneath it.
-2. **Paid engine backend** - one of `BRAVE_API_KEY`, `EXA_API_KEY`, `SERPER_API_KEY`, `PARALLEL_API_KEY`, auto-detected in that order. Override per-run with `--web-backend=<name>`. Brave stays the default for generic last-30-days grounding when both Brave and Exa keys are set.
+2. **Paid engine backend** - one of `BRAVE_API_KEY`, `EXA_API_KEY`, `SERPER_API_KEY`, `PARALLEL_API_KEY`, auto-detected in that order. Your own keys take priority over access through the last30days proxy. Override per-run with `--web-backend=<name>`. Brave stays the default for generic last-30-days grounding when both Brave and Exa keys are set.
 3. **Explicit hosted MCP** - `--web-backend=parallel-mcp` sends the search objective and queries to `https://mcp.parallel.ai/mcp?tools=web_search`. Only `web_search` is available. The engine never selects this backend automatically. It sends `PARALLEL_API_KEY` as a bearer token when configured. Otherwise, requests are anonymous.
 4. **Keyless engine floor** - zero-key web search through DuckDuckGo, then Startpage if DuckDuckGo yields no results, then an optional SearXNG instance if both return nothing. Auto-selected only when the agent session has **no** host web search **and** no paid key is set, so headless/cron and hosts without a search tool still get general-web coverage. Force it explicitly with `--web-backend=keyless`.
 

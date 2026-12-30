@@ -140,6 +140,21 @@ def _get_firefox_profiles_dir() -> Optional[Path]:
     return None
 
 
+def _zen_profiles_dir_candidates() -> list[Path]:
+    system = platform.system()
+    home = Path.home()
+    if system == "Darwin":
+        return [home / "Library" / "Application Support" / "zen"]
+    if system == "Linux":
+        xdg_config = os.environ.get("XDG_CONFIG_HOME")
+        config_home = Path(xdg_config) if xdg_config and os.path.isabs(xdg_config) else home / ".config"
+        flatpak_root = home / ".var" / "app" / "app.zen_browser.zen"
+        return [home / ".zen", config_home / "zen", flatpak_root / "zen", flatpak_root / ".zen"]
+    appdata = os.environ.get("APPDATA")
+    roaming = Path(appdata) if appdata and os.path.isabs(appdata) else home / "AppData" / "Roaming"
+    return [roaming / "zen"]
+
+
 def _load_profiles_ini(ini_path: Path) -> configparser.ConfigParser:
     """Parse Firefox profiles.ini, retrying UTF-16 LE used on Windows (#1067)."""
     config = configparser.ConfigParser()
@@ -538,6 +553,32 @@ def extract_firefox_cookies(
     return result[0] if result is not None else None
 
 
+def extract_zen_cookies(
+    domain: str, cookie_names: List[str]
+) -> Optional[Dict[str, str]]:
+    """Search Zen's Firefox-format roots for one complete login."""
+    fallback = None
+    first_denial = None
+    for profiles_dir in dict.fromkeys(_zen_profiles_dir_candidates()):
+        try:
+            if not path_is_dir(profiles_dir):
+                continue
+            result = _try_firefox_dir(profiles_dir, domain, cookie_names)
+        except PermissionError as exc:
+            if first_denial is None:
+                first_denial = exc
+            continue
+        if has_complete_login(result, domain, cookie_names):
+            return result
+        if fallback is None and result is not None:
+            fallback = result
+    if fallback is not None:
+        return fallback
+    if first_denial is not None:
+        raise first_denial
+    return None
+
+
 def extract_chrome_cookies(
     domain: str, cookie_names: List[str]
 ) -> Optional[Dict[str, str]]:
@@ -639,6 +680,11 @@ def extract_ardia_cookies(domain: str, cookie_names: List[str]) -> Optional[Dict
     return _extract_chromium_family_cookies("ardia", domain, cookie_names)
 
 
+def extract_egolite_cookies(domain: str, cookie_names: List[str]) -> Optional[Dict[str, str]]:
+    """Extract cookies from ego lite (Chromium-based agent browser by Citro Labs)."""
+    return _extract_chromium_family_cookies("egolite", domain, cookie_names)
+
+
 def extract_chromium_cookies(domain: str, cookie_names: List[str]) -> Optional[Dict[str, str]]:
     """Extract cookies from open-source Chromium for the given domain (macOS only)."""
     return _extract_chromium_family_cookies("chromium", domain, cookie_names)
@@ -675,11 +721,11 @@ def extract_cookies(
     See extract_cookies_with_source() for selection and permission-error behavior.
 
     Args:
-        browser: One of 'firefox', 'chrome', 'brave', 'edge', 'vivaldi',
-            'opera', 'arc', 'dia', 'ardia', 'chromium', 'safari', or 'auto'.
+        browser: One of 'firefox', 'zen', 'chrome', 'brave', 'edge', 'vivaldi',
+            'opera', 'arc', 'dia', 'ardia', 'egolite', 'chromium', 'safari', or 'auto'.
             'auto' tries browsers in platform-appropriate order:
-            - macOS: Chrome -> Brave -> Edge -> Vivaldi -> Opera -> Arc -> Dia -> Ardia -> Chromium -> Firefox -> Safari
-            - Linux: Firefox only
+            - macOS: Chrome -> Brave -> Edge -> Vivaldi -> Opera -> Arc -> Dia -> Ardia -> ego lite -> Chromium -> Firefox -> Zen -> Safari
+            - Linux and Windows: Firefox -> Zen
         domain: The cookie domain to match (e.g. ".x.com").
         cookie_names: List of cookie names to extract.
 
@@ -759,8 +805,8 @@ def extract_cookies_with_source(
     access or database read error does not stop later candidates from being tried.
 
     Args:
-        browser: One of 'firefox', 'chrome', 'brave', 'edge', 'vivaldi',
-            'opera', 'arc', 'dia', 'ardia', 'chromium', 'safari', or 'auto'.
+        browser: One of 'firefox', 'zen', 'chrome', 'brave', 'edge', 'vivaldi',
+            'opera', 'arc', 'dia', 'ardia', 'egolite', 'chromium', 'safari', or 'auto'.
         domain: Bare or dot-prefixed cookie domain (e.g. "x.com" or ".x.com").
         cookie_names: List of cookie names to extract.
 
@@ -776,6 +822,7 @@ def extract_cookies_with_source(
     """
     extractors = {
         "firefox": extract_firefox_cookies,
+        "zen": extract_zen_cookies,
         "chrome": extract_chrome_cookies,
         "brave": extract_brave_cookies,
         "edge": extract_edge_cookies,
@@ -784,6 +831,7 @@ def extract_cookies_with_source(
         "arc": extract_arc_cookies,
         "dia": extract_dia_cookies,
         "ardia": extract_ardia_cookies,
+        "egolite": extract_egolite_cookies,
         "chromium": extract_chromium_cookies,
         "safari": extract_safari_cookies,
     }
@@ -800,11 +848,9 @@ def extract_cookies_with_source(
 
     system = platform.system()
     if system == "Darwin":
-        order = ["chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium", "firefox", "safari"]
-    elif system == "Linux":
-        order = ["firefox"]
+        order = ["chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "egolite", "chromium", "firefox", "zen", "safari"]
     else:
-        order = ["firefox"]
+        order = ["firefox", "zen"]
 
     fallback = None
     first_denial = None

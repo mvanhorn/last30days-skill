@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 import sys
+from contextlib import closing
 from datetime import date
 from pathlib import Path
 from typing import get_type_hints
@@ -71,6 +73,113 @@ def test_search_matches_accented_and_non_latin_words(tmp_path, headline, query):
     assert not library_index.search(
         query + " nonexistent", db_path=db_path, store_db_path=tmp_path / "store.db",
     )
+
+
+@pytest.mark.parametrize(("evidence", "query", "found"), [
+    ("사용자들은 금리가 낮고 송금은 빠르다고 말한다.", "금리", True),
+    ("사용자들은 금리가 낮고 송금은 빠르다고 말한다.", "금리가", True),
+    ("사용자들은 금리가 낮고 송금은 빠르다고 말한다.", "금리 송금", True),
+    ("사용자들은 금리가 낮고 송금은 빠르다고 말한다.", "국민은행", False),
+    ("입금 리스트를 확인한다.", "금리", False),
+    ("새 AI모델을 써 봤다.", "모델", True),
+    ("새 AI모델을 써 봤다.", "AI", True),
+    ("很多用户认为国产大模型的推理速度很快。", "大模型", True),
+    ("很多用户认为国产大模型的推理速度很快。", "推理速度", True),
+    ("很多用户认为国产大模型的推理速度很快。", "大量", False),
+    ("新しい検索エンジンを試した。", "エンジン", True),
+])
+def test_search_finds_words_inside_unspaced_cjk_text(tmp_path, evidence, query, found):
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    _write_report(
+        memory,
+        name="cjk.md",
+        topic="CJK report",
+        date="2026-07-01",
+        headline="Local users",
+        evidence=evidence,
+    )
+    db_path = tmp_path / "library.db"
+    library_index.sync_library(memory, tmp_path / "briefs", db_path=db_path)
+
+    matches = library_index.search(query, db_path=db_path, store_db_path=tmp_path / "store.db")
+    assert [match.topic for match in matches] == (["CJK report"] if found else [])
+    if found:
+        # The excerpt is the saved text itself, without index-only characters.
+        assert evidence in matches[0].snippet
+
+
+def _scan_like_older_core(requests):
+    """Answer as a last30days-core binary with the v3 fingerprint does."""
+    outcomes = []
+    for request in requests:
+        entry = library.parse_markdown_file(
+            Path(request["path"]), source_format=request["source_format"],
+        )
+        payload = f"last30days-library-index/v3\0{entry.content}"
+        outcomes.append({
+            "status": "ok",
+            "meta": {
+                "entry_id": entry.entry_id,
+                "slug": entry.slug,
+                "topic": entry.topic,
+                "published_date": entry.published_date.isoformat(),
+                "source_format": entry.source_format,
+                "unbounded_private": False,
+                "indexable_fingerprint": hashlib.sha256(payload.encode("utf-8")).hexdigest(),
+            },
+        })
+    return outcomes
+
+
+@pytest.mark.parametrize("engine", ["auto", "python"])
+def test_sync_rebuilds_index_written_before_cjk_split(tmp_path, monkeypatch, engine):
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    report = _write_report(
+        memory,
+        name="cjk.md",
+        topic="카카오뱅크 대출",
+        date="2026-07-01",
+        headline="Local users",
+        evidence="사용자들은 금리가 낮고 송금은 빠르다고 말한다.",
+    )
+    monkeypatch.setenv("LAST30DAYS_ENGINE", engine)
+    scan = mock.Mock(side_effect=_scan_like_older_core)
+    monkeypatch.setattr(library_index.rust_accel, "scan_markdown_files", scan)
+
+    # The file is unchanged since 5.1.2 indexed it: whole words, bare v3 fingerprint.
+    db_path = tmp_path / "library.db"
+    entry = library.parse_markdown_file(report)
+    [outcome] = _scan_like_older_core([{"path": str(report), "source_format": "markdown"}])
+    stat = report.stat()
+    with closing(library_index._connect(db_path)) as conn:
+        conn.execute(
+            "INSERT INTO library_documents VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                entry.entry_id, str(report.resolve()), stat.st_mtime_ns, stat.st_size,
+                outcome["meta"]["indexable_fingerprint"], entry.topic, "2026-07-01",
+                entry.headline, entry.summary, entry.source_format,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO library_fts VALUES (?, ?, ?, ?, ?)",
+            (entry.entry_id, entry.topic, entry.headline, entry.summary, entry.content),
+        )
+        conn.commit()
+
+    first = library_index.sync_library(memory, tmp_path / "briefs", db_path=db_path)
+    for query in ("금리가", "카카오뱅크", "대출", "금리"):
+        matches = library_index.search(
+            query, db_path=db_path, store_db_path=tmp_path / "store.db",
+        )
+        assert [match.topic for match in matches] == ["카카오뱅크 대출"], query
+    assert (first.indexed, first.unchanged) == (1, 0)
+
+    # Rebuilt once, not on every sync.
+    second = library_index.sync_library(memory, tmp_path / "briefs", db_path=db_path)
+    assert (second.indexed, second.unchanged) == (0, 1)
+    assert scan.called is (engine == "auto")
 
 
 def test_index_search_relevance_and_incremental_edit_delete_rename(tmp_path):
@@ -154,6 +263,35 @@ def test_search_keeps_same_day_briefs_with_the_same_headline(tmp_path):
     )
 
     assert sorted(match.source_path for match in matches) == sorted(map(str, paths))
+
+
+def test_reindexing_a_tied_brief_preserves_the_top_result(tmp_path):
+    for days in (7, 30):
+        _write_report(
+            tmp_path,
+            name=f"transit-raw-{days}d.md",
+            topic="Transit",
+            date="2026-07-01",
+            headline="Transit service expands",
+            evidence="The city added two new routes.",
+        )
+
+    def top_hit():
+        matches, _ = library_index.sync_and_search(
+            "Transit",
+            memory_dir=tmp_path,
+            briefs_dir=tmp_path / "briefs",
+            db_path=tmp_path / "library.db",
+            store_db_path=tmp_path / "missing-store.db",
+            limit=1,
+        )
+        return Path(matches[0].source_path)
+
+    first = top_hit()
+    hidden = first.rename(first.with_suffix(".bak"))
+    assert top_hit() != first
+    hidden.rename(first)
+    assert top_hit() == first
 
 
 def test_search_merges_dated_store_sightings(tmp_path, monkeypatch):
