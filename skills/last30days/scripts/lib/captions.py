@@ -10,10 +10,10 @@ from . import cjk
 _TIME = r"(?:[0-9]{2,}:)?[0-9]{2}:[0-9]{2}\.[0-9]{3}"
 _TIMING = re.compile(rf"^[ \t]*{_TIME}[ \t]+-->[ \t]+{_TIME}(?:[ \t].*)?$", re.MULTILINE)
 _NON_SPEECH_BLOCK = re.compile(r"^[ \t]*(?:NOTE(?:[ \t].*)?|STYLE[ \t]*|REGION[ \t]*)$", re.MULTILINE)
-# Space-only lines can be cue text. Treat them as separators before a
-# recognized block header or cue timing with an optional cue identifier.
+# Cue text can include space-only lines and words such as NOTE. A space-only
+# separator is tolerated before cue timing with an optional cue identifier.
 _CUE_SEPARATOR = re.compile(
-    rf"\n{{2,}}|\n[ \t]+\n(?={_NON_SPEECH_BLOCK.pattern}|(?:[^\n]+\n)?{_TIMING.pattern})",
+    rf"\n{{2,}}|\n[ \t]+\n(?=(?:[^\n]+\n)?{_TIMING.pattern})",
     re.MULTILINE,
 )
 _UNTIMED_BLOCK_SEPARATOR = re.compile(r"\n[ \t]*\n")

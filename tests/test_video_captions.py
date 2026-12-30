@@ -181,17 +181,34 @@ def test_youtube_recognizes_whitespace_separators_before_the_next_cue(next_cue_i
     assert youtube_yt._clean_vtt(vtt) == "we weigh the beans and water"
 
 
-@pytest.mark.parametrize("block", [
-    "NOTE editor\nSpelling checked.",
-    "STYLE\n::cue { color: lime; }",
-    "REGION\nid:bottom\nwidth:80%",
+@pytest.mark.parametrize(("before_cues", "between_cues"), [
+    ("", "NOTE editor\nSpelling checked.\n\n"),
+    ("STYLE\n::cue { color: lime; }\n\n", ""),
+    ("REGION\nid:bottom\nwidth:80%\n\n", ""),
 ])
-def test_youtube_ignores_non_speech_blocks_after_whitespace_separators(block):
+def test_youtube_ignores_non_speech_blocks_at_empty_line_boundaries(before_cues, between_cues):
     vtt = (
-        "WEBVTT\nKind: captions\nLanguage: en\n \n"
-        "first cue\n00:01.000 --> 00:03.000\nwe weigh\n \nthe beans\n \n"
-        f"{block}\n \t\n"
+        "WEBVTT\nKind: captions\nLanguage: en\n\n"
+        f"{before_cues}"
+        "first cue\n00:01.000 --> 00:03.000\nwe weigh\n \nthe beans\n\n"
+        f"{between_cues}"
         "second cue\n00:03.000 --> 00:04.000\nthe beans\nand water"
     )
 
     assert youtube_yt._clean_vtt(vtt) == "we weigh the beans and water"
+
+
+@pytest.mark.parametrize("speech", [
+    "NOTE the grind setting.",
+    "STYLE\nThat is the menu title.",
+    "REGION\nThat is the section heading.",
+])
+def test_caption_adapters_keep_spoken_block_keywords_after_a_space_only_line(monkeypatch, speech):
+    vtt = _vtt(
+        ("00:01.000", "00:03.000", f"Read the label.\n \n{speech}"),
+        ("00:03.000", "00:04.000", "Try the next setting."),
+    )
+    expected = f"Read the label. {' '.join(speech.split())} Try the next setting."
+
+    assert youtube_yt._clean_vtt(vtt) == expected
+    assert _tiktok(monkeypatch, {"transcript": vtt}) == (expected, True)
