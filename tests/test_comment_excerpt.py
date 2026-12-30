@@ -51,6 +51,36 @@ def test_sentence_end_far_from_the_limit_is_not_used():
     assert len(cut) > 300 and cut.split()[-1] == "supercalifragilistic"
 
 
+def test_long_cjk_text_ends_at_a_sentence_within_the_limit():
+    text = "第一句很短。" + "中间是一大段没有任何句子结束标点的中文内容，" * 4 + "这一句在窗口尾部结束。尾巴后面还有很长的一段内容继续说下去没有停"
+
+    cut = snippet.cut_quote(text, limit=120)
+
+    assert cut.endswith("结束。")
+    assert text.startswith(cut)
+    assert len(cut) <= 120
+
+
+def test_cjk_sentence_end_far_from_the_limit_is_not_used():
+    text = "开头一句。" + "没有标点的中文内容，" * 30
+
+    cut = snippet.cut_quote(text, limit=100)
+
+    # The only 。 sits near the start, outside the sentence zone; the hard
+    # cut at the limit still applies (CJK runs carry no spaces to cut at).
+    assert len(cut) == 100 and text.startswith(cut)
+
+
+def test_cjk_enders_without_trailing_space_cut_cleanly():
+    text = "开头一句。" + "没有标点的内容，" * 8 + "短句！然后继续还有更多内容没有结束"
+
+    cut = snippet.cut_quote(text, limit=80)
+
+    assert cut.endswith("短句！")
+    assert text.startswith(cut)
+    assert len(cut) <= 80
+
+
 def test_one_unbroken_token_is_cut_hard():
     assert snippet.cut_quote("x" * 900) == "x" * 400
 
