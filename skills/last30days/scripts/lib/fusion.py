@@ -74,6 +74,9 @@ def youtube_video_id_from_url(url: str) -> str | None:
         if netloc.startswith(prefix):
             netloc = netloc[len(prefix):]
     path = parsed.path.rstrip("/")
+    # These players select a playlist or channel via the query string.
+    if path in ("/embed/videoseries", "/embed/live_stream"):
+        return None
     vid: str | None = None
     if netloc == "youtu.be":
         seg = path.lstrip("/").split("/", 1)[0]
