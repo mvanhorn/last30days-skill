@@ -101,7 +101,14 @@ def _is_proper_name(topic: str) -> bool:
     )
 
 
-def _fanout_queries(topic: str, from_date: str, to_date: str, calls: int) -> List[str]:
+def _fanout_queries(
+    topic: str,
+    from_date: str,
+    to_date: str,
+    calls: int,
+    *,
+    min_likes: Optional[int] = None,
+) -> List[str]:
     """Distinct query formulations for one topic, widest signal first.
 
     Each returns at most 10 posts, and the formulations surface different
@@ -112,16 +119,25 @@ def _fanout_queries(topic: str, from_date: str, to_date: str, calls: int) -> Lis
     (person/product). "Rome Italy" → no phrase-quote (place/disambiguation).
     "Peter Steinberger" → phrase-quote in one variant (proper name).
     """
+    from . import bird_x
+
+    terms = bird_x._topic_query_terms(topic)
+    if not terms:
+        return []
+    safe_topic = " ".join(terms)
+    has_floor = min_likes is not None and not isinstance(min_likes, bool) and int(min_likes) > 0
+    likes_filter = f" min_faves:{int(min_likes)}" if has_floor else ""
     window = x_date_filters(from_date, to_date)
-    variants = [
-        f"{topic} {window}",
-        f"{topic} {window} min_faves:5",
-    ]
-    if " " in topic and _is_proper_name(topic):
-        variants.append(f'"{topic}" {window}')
+    variants = [f"{safe_topic} {window}{likes_filter}"]
+    if has_floor:
+        variants.append(f"{safe_topic} {window} min_faves:{int(min_likes) * 2}")
     else:
-        variants.append(f"{topic} {window} filter:links")
-    variants.append(f"{topic} {window} -filter:replies")
+        variants.append(f"{safe_topic} {window} min_faves:5")
+    if " " in safe_topic and not any(t.startswith('"') for t in terms) and _is_proper_name(safe_topic):
+        variants.append(f'"{safe_topic}" {window}{likes_filter}')
+    else:
+        variants.append(f"{safe_topic} {window} filter:links{likes_filter}")
+    variants.append(f"{safe_topic} {window} -filter:replies{likes_filter}")
     return variants[:calls]
 
 DEPTH_CONFIG = {
@@ -1200,6 +1216,8 @@ def search_x(
     depth: str = "default",
     deadline: Optional[float] = None,
     cancel: Optional[Any] = None,
+    *,
+    min_likes: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Search X for a topic, fanning out to reach the depth's target count.
 
@@ -1225,14 +1243,31 @@ def search_x(
     'auth_revoked': True is set so the pipeline can fall back without retrying
     grok and can surface the correct fix to the user.
     """
+    from . import bird_x
+
+    dropped = bird_x.dropped_topic_operators(topic)
+    operator_warning = bird_x._dropped_operators_warning(dropped)
+    if operator_warning:
+        _log(f"Warning: {operator_warning}")
+
+    def _with_warning(payload: Dict[str, Any]) -> Dict[str, Any]:
+        if not operator_warning or payload.get("warning"):
+            return payload
+        return {**payload, "warning": operator_warning}
+
     target = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["default"])
     calls = max(1, min(_MAX_FANOUT_CALLS, -(-target // _MAX_LIMIT_PER_CALL)))
+    queries = _fanout_queries(topic, from_date, to_date, calls, min_likes=min_likes)
+    if not queries:
+        return _with_warning(
+            {"error": "grok: no searchable keywords fit the topic query", "items": []}
+        )
     collected: List[Dict[str, Any]] = []
     seen: set = set()
     last_error = ""
     invocation_failed = False
     auth_revoked = False
-    for mode_query in _fanout_queries(topic, from_date, to_date, calls):
+    for mode_query in queries:
         if deadline is not None and time.monotonic() >= deadline:
             if not last_error:
                 last_error = "X lane budget exhausted"
@@ -1274,14 +1309,14 @@ def search_x(
             result["error"] = "X research cancelled or timed out"
         if auth_revoked:
             result["auth_revoked"] = True
-        return result
+        return _with_warning(result)
     if auth_revoked:
-        return {"items": [], "error": last_error, "auth_revoked": True}
+        return _with_warning({"items": [], "error": last_error, "auth_revoked": True})
     if (cancel is not None and cancel.is_set()) or (deadline is not None and time.monotonic() >= deadline):
-        return {"items": [], "error": "X research cancelled or timed out"}
+        return _with_warning({"items": [], "error": "X research cancelled or timed out"})
     if invocation_failed:
-        return {"items": [], "error": last_error}
-    return {"items": []}
+        return _with_warning({"items": [], "error": last_error})
+    return _with_warning({"items": []})
 
 
 def search_handles(

@@ -984,6 +984,22 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--store", action="store_true", help="Persist ranked findings to the SQLite research store")
     parser.add_argument("--x-handle", help="X handle for targeted supplemental search")
     parser.add_argument("--x-related", help="Comma-separated related X handles (searched with lower weight)")
+    def _non_negative_int(raw: str) -> int:
+        try:
+            value = int(raw)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(f"invalid non-negative integer value: {raw!r}") from exc
+        if value < 0:
+            raise argparse.ArgumentTypeError(f"must be >= 0 (got {value})")
+        return value
+
+    parser.add_argument(
+        "--min-likes",
+        dest="min_likes",
+        type=_non_negative_int,
+        default=None,
+        help="Minimum likes floor for X posts (non-negative integer; 0 disables)",
+    )
     parser.add_argument(
         "--ticker",
         metavar="SYMBOL:COMPANY[,SYMBOL:COMPANY]",
@@ -2085,7 +2101,7 @@ def _cache_research_options(
 ) -> dict[str, object]:
     names = (
         "search", "quick", "deep", "mock", "web_backend", "perplexity_search_type",
-        "hiring_signals", "x_handle", "x_related", "official_site", "no_x_handle",
+        "hiring_signals", "x_handle", "x_related", "min_likes", "official_site", "no_x_handle",
         "subreddits", "dedicated_subreddits", "devto_tags", "tiktok_hashtags",
         "tiktok_creators", "ig_creators", "ig_creator_feed", "podcast_channels",
         "max_results", "max_per_source",
@@ -2318,6 +2334,13 @@ def _run_drill(
 ) -> int:
     from lib import planner
 
+    if args.min_likes is not None:
+        sys.stderr.write(
+            "[last30days] --min-likes cannot be used with --drill; re-run the "
+            "topic with --min-likes so cached and fresh X posts share the same threshold.\n"
+        )
+        return 2
+
     cached = _load_followup_report(args, config)
     if cached is None:
         return 2
@@ -2410,6 +2433,7 @@ def _run_drill(
             internal_subrun=True,
             corpus_dirs=args.corpus,
             corpus_all_time=args.corpus_all_time,
+            min_likes=args.min_likes,
         )
     except Exception:
         progress.end_processing()
@@ -5005,6 +5029,7 @@ def _unsupported_hosted_options(args: argparse.Namespace) -> list[str]:
         ("--x-handle", args.x_handle is not None),
         ("--no-x-handle", args.no_x_handle is not None),
         ("--x-related", args.x_related is not None),
+        ("--min-likes", args.min_likes is not None),
         ("--search", args.search is not None),
         ("--web-backend", args.web_backend not in (None, "auto")),
         ("--hiring-signals", args.hiring_signals),
@@ -5520,6 +5545,12 @@ def _main(
             sys.stderr.write(
                 "[last30days] --as-of cannot be used with --discover because discovery "
                 "sweeps current live listings.\n"
+            )
+            return 2
+        if args.min_likes is not None:
+            sys.stderr.write(
+                "[last30days] --min-likes cannot be used with --discover because discovery "
+                "sweeps trending listings rather than per-topic X searches.\n"
             )
             return 2
         if args.emit == "html" or args.publish_html:
@@ -6364,6 +6395,7 @@ def _main(
                     comp_plan.get(topic.strip().lower(), {}).get("_x_envelope")
                     if comp_enabled else x_posts_envelope
                 ),
+                min_likes=args.min_likes,
                 reddit_threads=None if comp_enabled else reddit_threads_envelope,
                 shortform_urls=None if comp_enabled else shortform_urls_envelope,
             )
@@ -6595,6 +6627,7 @@ def _main(
                     corpus_dirs=args.corpus,
                     corpus_all_time=args.corpus_all_time,
                     x_posts=plan_entry.get("_x_envelope"),
+                    min_likes=args.min_likes,
                 )
                 report.artifacts["resolved"] = resolved_effective
                 yahoo_finance.attach_market_data(report, resolved_effective, entity_config)
