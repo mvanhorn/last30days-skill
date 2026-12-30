@@ -437,14 +437,20 @@ def test_discovery_sources_render_capped_after_evidence():
     report = _report(topics=[_topic(
         1, "OpenAI Agent SDK",
         evidence_urls=[
-            "https://example.com/a",
-            "https://example.com/b",
-            "https://example.com/c",
             "https://example.com/d",
+            "https://example.com/b",
+            " https://example.com/b ",
+            "https://example.com/c",
+            "https://example.com/a",
         ],
     )])
     rendered = render.render_discovery(report)
-    assert "**Sources:**\n- https://example.com/a\n- https://example.com/b\n- https://example.com/c\n" in rendered
+    assert (
+        "**Sources:**\n"
+        "- [https://example.com/a](https://example.com/a)\n"
+        "- [https://example.com/b](https://example.com/b)\n"
+        "- [https://example.com/c](https://example.com/c)\n"
+    ) in rendered
     assert "https://example.com/d" not in rendered
     assert (
         rendered.index("**Evidence:**")
@@ -466,5 +472,14 @@ def test_sources_skip_blank_and_whitespace_urls():
         evidence_urls=["", "  ", "https://example.com/a b", " https://example.com/ok "],
     )])
     rendered = render.render_discovery(report)
-    assert "**Sources:**\n- https://example.com/ok\n" in rendered
+    assert "**Sources:**\n- [https://example.com/ok](https://example.com/ok)\n" in rendered
     assert "example.com/a b" not in rendered
+
+
+def test_discovery_sources_escape_markdown_delimiters_in_url_text():
+    report = _report(topics=[_topic(
+        1, "OpenAI Agent SDK",
+        evidence_urls=["https://example.com/edition(2)"],
+    )])
+    rendered = render.render_discovery(report)
+    assert "**Sources:**\n- " + r"https\://example\.com/edition\(2\)" + "\n" in rendered
