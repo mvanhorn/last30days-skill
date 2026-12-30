@@ -81,6 +81,36 @@ def test_cjk_enders_without_trailing_space_cut_cleanly():
     assert len(cut) <= 80
 
 
+@pytest.mark.parametrize(("opening", "closing"), [("「", "」"), ("『", "』"), ("（", "）"), ("「（", "）」")])
+def test_cjk_sentence_keeps_closing_marks_that_fit(opening, closing):
+    sentence = opening + "中" * 300 + "结束。" + closing
+    text = sentence + "后" * 200
+
+    assert snippet.cut_quote(text, limit=len(sentence)) == sentence
+
+
+def test_cjk_ellipsis_keeps_closing_quote():
+    sentence = "「" + "中" * 320 + "话还没说完……」"
+    assert snippet.cut_quote(sentence + "后" * 200) == sentence
+
+
+@pytest.mark.parametrize("ending", ["新工具是 Docker……」", "結束！……」"])
+def test_cjk_quoted_ellipsis_after_latin_word_or_sentence_mark(ending):
+    sentence = "「" + "中" * 290 + ending
+    text = sentence + "下一句仍在继续解释这个例子。" * 20
+
+    assert snippet.cut_quote(text, limit=len(sentence)) == sentence
+    assert snippet.cut_quote(text, limit=len(sentence) - 1) == sentence[:-1]
+
+
+def test_mid_sentence_english_ellipsis_preserves_later_words():
+    opening = "word " * 64 + "Wait… maybe this sentence keeps going."
+    text = opening + " " + RUN_ON
+
+    assert snippet.cut_quote(text) == opening
+    assert snippet.cut_quote(text.replace("going.", "going")).endswith("supercalifragilistic")
+
+
 def test_one_unbroken_token_is_cut_hard():
     assert snippet.cut_quote("x" * 900) == "x" * 400
 
