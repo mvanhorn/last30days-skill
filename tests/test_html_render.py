@@ -147,6 +147,28 @@ class HtmlRenderSnapshotTests(unittest.TestCase):
 
 
 class HtmlRenderBehaviorTests(unittest.TestCase):
+    def test_pipe_in_heading_before_rule_does_not_consume_the_next_table(self):
+        synthesis = (
+            "## Research | Update\n---\n"
+            "| Market | Price |\n| --- | --- |\n| EU | 20 |"
+        )
+        rendered = html_render.render_html(_report("Markets", ["EU"]), synthesis_md=synthesis)
+        self.assertIn("<h2>Research | Update</h2>\n<hr>\n<table>", rendered)
+        self.assertIn("<th>Market</th>\n<th>Price</th>", rendered)
+        self.assertIn("<td>EU</td>\n<td>20</td>", rendered)
+        self.assertNotIn("<td>---</td>", rendered)
+
+    def test_table_separator_must_match_the_header_width(self):
+        for separator in ("--- | ---", "--- | --- | --- | ---"):
+            with self.subTest(separator=separator):
+                rendered = html_render._markdown_to_html(f"Market | Price | Change\n{separator}")
+                self.assertNotIn("<table>", rendered)
+                self.assertIn("Market | Price | Change", rendered)
+
+    def test_escaped_pipe_in_header_does_not_add_a_column(self):
+        rendered = html_render._markdown_to_html("Market \\| Region | Price\n:--- | ---:\nEU | 20")
+        self.assertIn("<th>Market | Region</th>\n<th>Price</th>", rendered)
+
     def test_html_keeps_inner_fences_and_comments_inside_longer_code_blocks(self):
         report = _report("fenced examples", ["Example"])
         for fence in ("````", "~~~"):

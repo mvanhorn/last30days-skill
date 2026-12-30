@@ -788,7 +788,7 @@ def _markdown_to_html(
             index += 1
             continue
 
-        if index + 1 < len(lines) and _is_table_row(stripped) and _is_table_separator(lines[index + 1].strip()):
+        if index + 1 < len(lines) and _is_table_start(stripped, lines[index + 1]):
             flush_paragraph()
             close_list()
             table_lines = [stripped]
@@ -1125,9 +1125,15 @@ def _is_table_row(line: str) -> bool:
     return "|" in line and len(_split_table_cells(line)) >= 2
 
 
-def _is_table_separator(line: str) -> bool:
-    cells = _split_table_cells(line)
-    return bool(cells) and all(re.fullmatch(r":?-{3,}:?", cell.strip()) for cell in cells)
+def _is_table_start(header: str, separator: str) -> bool:
+    if "|" not in header or "|" not in separator:
+        return False
+    cells = _split_table_cells(separator)
+    return (
+        len(cells) >= 2
+        and len(cells) == len(_split_table_cells(header))
+        and all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells)
+    )
 
 
 def _split_table_cells(line: str) -> list[str]:
