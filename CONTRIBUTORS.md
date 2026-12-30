@@ -2,7 +2,7 @@
 type: Reference
 title: "Contributors"
 description: "Credits community contributors and ideas that influenced version 3."
-generated: { by: claude-code/claude-opus-5-5, at: "2026-11-15T16:12:04Z" }
+generated: { by: human:mvanhorn, at: "2026-12-21T13:09:10Z" }
 ---
 
 # Contributors

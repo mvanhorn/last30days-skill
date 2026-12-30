@@ -2,7 +2,7 @@
 type: Reference
 title: "Configuration"
 description: "Lists per-run flags, environment settings, and host-specific installation options."
-generated: { by: human:mvanhorn, at: "2026-12-19T13:58:10Z" }
+generated: { by: human:mvanhorn, at: "2026-12-29T12:10:41Z" }
 ---
 
 # Configuration
