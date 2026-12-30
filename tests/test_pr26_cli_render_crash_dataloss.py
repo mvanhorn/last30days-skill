@@ -13,6 +13,7 @@ Covers:
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -148,7 +149,10 @@ def test_high005_discover_judgments_omits_280s_finalization_deadline(
             angle_inputs={},
         )
 
-    bundle = SimpleNamespace(mock=True, path=tmp_path / "bundle.json", bundle_id="b1")
+    bundle_id = "abcd1234abcd1234"
+    judgments_path = tmp_path / "j.json"
+    judgments_path.write_text(json.dumps({"bundle_id": bundle_id, "judgments": []}), encoding="utf-8")
+    bundle = SimpleNamespace(mock=True, path=tmp_path / "bundle.json", bundle_id=bundle_id)
     monkeypatch.setattr(env, "get_config", lambda **kwargs: {})
     monkeypatch.setattr(discovery_handoff, "read_nominations_bundle", lambda **kwargs: bundle)
     monkeypatch.setattr(discovery_handoff, "read_judgments", lambda *args, **kwargs: {})

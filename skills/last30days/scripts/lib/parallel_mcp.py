@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 
 from . import dates, http, usage
 
-PARALLEL_MCP_URL = "https://search.parallel.ai/mcp"
+PARALLEL_MCP_URL = "https://mcp.parallel.ai/mcp?tools=web_search"
 _PROTOCOL_VERSION = "2025-03-26"
 _MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 _MAX_SSE_LINES = 10_000

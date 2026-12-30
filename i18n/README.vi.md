@@ -1,6 +1,6 @@
 # /last30days
 
-[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | Tiếng Việt | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
+[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | Tiếng Việt | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
 
 <p align="center">
   <img src="../media/pr-assets/last30days-ad.gif" width="720" alt="last30days - the #1 agentic social search engine that searches people, not editors" />
@@ -316,10 +316,11 @@ Các nền tảng này không có quan hệ với nhau. X không biết Reddit n
 | Threads | Không có khóa ScrapeCreators · [Chrome / Chromium + (Playwright / `uv`)](../CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn (bài đăng và người) + đánh giá Amazon (amazon.com) | Một khóa treg: bước thiết lập đầu tiên đề xuất `treg login --github --source last30days` | Tính theo lệnh gọi vào số dư nhóm treg: khoảng $0.001-0.004 mỗi lần tra cứu LinkedIn, $0.0135 mỗi lần tìm Amazon, $0.00015 mỗi lần lấy đánh giá |
 | TikTok (và Instagram, tối đa khả năng) không cần khóa | `yt-dlp`, dùng khi không có khóa ScrapeCreators (`INCLUDE_SOURCES=tiktok,instagram`) | Miễn phí |
+| Đọc video TikTok trước `yt-dlp` (tùy chọn) | Dùng [`DATAFORTOK_API_KEY`](../CONFIGURATION.md#datafortok-tiktok-reader) với [DataForTok](https://datafortok.com) trong chế độ dự phòng TikTok không cần khóa. Chế độ này chạy khi chưa cấu hình khóa ScrapeCreators hoặc khi ScrapeCreators hết tín dụng và không trả về bài đăng nào dùng được. DataForTok thử đọc một số lượng giới hạn URL video công khai đủ điều kiện trước `yt-dlp`. Vẫn cần một nguồn để tìm video và `yt-dlp`. | 2 tín dụng cho mỗi video đọc thành công. Nhận 200 tín dụng miễn phí (100 lượt đọc) sau khi xác nhận email, không cần thẻ. Lượt đọc có thể tốn tín dụng ngay cả khi last30days hết thời gian chờ. |
 | Xiaohongshu (RED) | Chạy một plugin trình duyệt x-mcp đã đăng nhập hoặc dịch vụ `xiaohongshu-mcp` và chọn tham gia bằng `--search xhs` mỗi lượt chạy hoặc `INCLUDE_SOURCES=xiaohongshu` trong `.env`; last30days tự thăm dò `http://localhost:18060` rồi `http://host.docker.internal:18060`, hoặc dùng `XIAOHONGSHU_API_BASE` cho một URL tùy chỉnh | Không cần API key của last30days; phụ thuộc vào dịch vụ phiên trình duyệt cục bộ của bạn |
 | DripStack (bản tin tài chính cao cấp) | Tuỳ chọn tham gia: `--search dripstack` mỗi lượt chạy, hoặc `INCLUDE_SOURCES=dripstack` trong `.env` | Không cần khóa; API tìm kiếm công khai miễn phí |
 | Perplexity Agent API / Search API / Deep Research | Khóa Perplexity, hoặc khóa OpenRouter làm dự phòng Sonar | Trả theo mức dùng; một khóa trực tiếp bật Agent API và Deep Research nền |
-| Tìm kiếm web | Khóa Brave Search | 2.000 truy vấn miễn phí/tháng |
+| [Tìm kiếm web](../CONFIGURATION.md#web-search-backend-priority) | Tùy chọn: khóa API của Brave, Exa, Serper hoặc Parallel. Để bật Parallel MCP, dùng `--web-backend=parallel-mcp` | Có lựa chọn miễn phí không cần khóa; giá API tùy nhà cung cấp |
 
 ### macOS Keychain (tuỳ chọn)
 

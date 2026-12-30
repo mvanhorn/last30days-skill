@@ -1,6 +1,6 @@
 # /last30days
 
-[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | Bahasa Indonesia | [한국어](README.ko.md)
+[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | Bahasa Indonesia | [한국어](README.ko.md)
 
 <p align="center">
   <img src="../media/pr-assets/last30days-ad.gif" width="720" alt="last30days - mesin pencari sosial agentik #1 yang mencari dari orang, bukan dari editor" />
@@ -312,10 +312,11 @@ Platform-platform ini tidak saling terhubung. X tidak tahu apa pendapat Reddit. 
 | Threads | Tanpa kunci ScrapeCreators · [Chrome / Chromium + (Playwright / `uv`)](../CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn (post dan orang) + ulasan Amazon (amazon.com) | Key treg: setup pertama menawarkan `treg login --github --source last30days` | Ditagih per panggilan ke saldo tim treg Anda: sekitar $0.001-0.004 per pencarian LinkedIn, $0.0135 per pencarian Amazon, $0.00015 per pengambilan ulasan |
 | TikTok (dan Instagram, sebisanya) tanpa key | `yt-dlp`, digunakan jika key ScrapeCreators tidak diatur; hasil lebih sedikit, tanpa komentar | Gratis |
+| Pembacaan video TikTok sebelum `yt-dlp` (opsional) | Gunakan [`DATAFORTOK_API_KEY`](../CONFIGURATION.md#datafortok-tiktok-reader) dengan [DataForTok](https://datafortok.com) pada jalur cadangan TikTok tanpa kunci. Jalur ini berjalan jika kunci ScrapeCreators tidak disetel atau jika kreditnya habis tanpa menghasilkan postingan yang dapat digunakan. DataForTok mencoba membaca sejumlah terbatas URL video publik yang memenuhi syarat sebelum `yt-dlp`. Sumber penemuan dan `yt-dlp` tetap diperlukan. | 2 kredit per video yang berhasil dibaca. 200 kredit gratis (100 pembacaan) setelah konfirmasi email, tanpa perlu kartu. Kredit dapat terpotong meski waktu tunggu last30days habis. |
 | Xiaohongshu (RED) | Jalankan plugin browser x-mcp yang sudah login atau layanan `xiaohongshu-mcp` dan opt-in dengan `--search xhs` per run atau `INCLUDE_SOURCES=xiaohongshu` di `.env`; last30days otomatis memeriksa `http://localhost:18060` lalu `http://host.docker.internal:18060`, atau gunakan `XIAOHONGSHU_API_BASE` untuk URL kustom | Tanpa API key last30days; bergantung pada layanan sesi browser lokal Anda |
 | DripStack (newsletter keuangan premium) | Opt-in: `--search dripstack` per run, atau `INCLUDE_SOURCES=dripstack` di `.env` | Tanpa key; API pencarian publik gratis |
 | Perplexity Agent API / Search API / Deep Research | Key Perplexity, atau key OpenRouter sebagai fallback Sonar | Bayar sesuai pemakaian; key langsung mengaktifkan Agent API dan Deep Research di latar belakang |
-| Pencarian web | Key Brave Search | 2.000 query gratis/bulan |
+| [Pencarian web](../CONFIGURATION.md#web-search-backend-priority) | Opsional: kunci API Brave, Exa, Serper, atau Parallel. Untuk mengaktifkan Parallel MCP, gunakan `--web-backend=parallel-mcp` | Ada opsi gratis tanpa kunci; tarif API bervariasi |
 
 ### macOS Keychain (opsional)
 

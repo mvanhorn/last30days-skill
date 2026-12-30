@@ -1,6 +1,6 @@
 # /last30days
 
-[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | Türkçe | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
+[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | Türkçe | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
 
 <p align="center">
   <img src="../media/pr-assets/last30days-ad.gif" width="720" alt="last30days - the #1 agentic social search engine that searches people, not editors" />
@@ -316,10 +316,11 @@ Bu platformlar birbirine bağlı değil. X, Reddit'in ne düşündüğünü bilm
 | Threads | ScrapeCreators anahtarı olmadan · [Chrome / Chromium + (Playwright / `uv`)](../CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn (gönderiler ve kişiler) + Amazon yorumları (amazon.com) | Bir treg anahtarı: ilk kurulum `treg login --github --source last30days` önerir | Çağrı başına treg ekip bakiyenizden: LinkedIn araması başına yaklaşık 0,001-0,004 $, Amazon araması başına 0,0135 $, yorum çekme başına 0,00015 $ |
 | Anahtarsız TikTok (Instagram sınırlı) | `yt-dlp`; ScrapeCreators anahtarı yoksa kullanılır; daha az sonuç, yorum yok | Ücretsiz |
+| `yt-dlp` öncesinde TikTok video okumaları (isteğe bağlı) | Anahtarsız TikTok yedek yolunda [DataForTok](https://datafortok.com) kullanmak için [`DATAFORTOK_API_KEY`](../CONFIGURATION.md#datafortok-tiktok-reader) ayarlayın. ScrapeCreators anahtarı ayarlanmamışsa veya krediler bitmiş ve kullanılabilir gönderi dönmemişse bu yol kullanılır. DataForTok, `yt-dlp` öncesinde sınırlı sayıda uygun herkese açık video URL’sini okumayı dener. Bir keşif kaynağı ve `yt-dlp` yine gerekir. | Başarıyla okunan video başına 2 kredi. E-posta adresi doğrulandıktan sonra kart gerektirmeyen 200 ücretsiz kredi (100 okuma). last30days zaman aşımına uğrasa bile okuma krediden düşebilir. |
 | Xiaohongshu (RED) | Giriş yapılmış x-mcp tarayıcı eklentisi veya `xiaohongshu-mcp` çalıştırıp her çalışmada `--search xhs` ya da `.env` içinde `INCLUDE_SOURCES=xiaohongshu` ile açın. last30days önce `http://localhost:18060`, sonra `http://host.docker.internal:18060` adresini dener; özel URL için `XIAOHONGSHU_API_BASE` kullanın | last30days API anahtarı gerekmez; yerel tarayıcı oturumu hizmetinize bağlıdır |
 | DripStack (ücretli finans bültenleri) | Her çalışmada `--search dripstack` veya `.env` içinde `INCLUDE_SOURCES=dripstack` ile açın | Anahtarsız, ücretsiz genel arama API'si |
 | Perplexity Agent API / Search API / Deep Research | Perplexity anahtarı veya Sonar yedeği olarak OpenRouter anahtarı | Kullandıkça öde; doğrudan anahtar Agent API ve arka planda Deep Research sağlar |
-| Web araması | Brave Search anahtarı | Ayda 2.000 ücretsiz sorgu |
+| [Web araması](../CONFIGURATION.md#web-search-backend-priority) | İsteğe bağlı: Brave, Exa, Serper veya Parallel API anahtarı. Parallel MCP için `--web-backend=parallel-mcp` seçeneğini kullanın | Anahtar gerektirmeyen ücretsiz seçenekler var; API ücretleri değişir |
 
 ### macOS Anahtar Zinciri (isteğe bağlı)
 

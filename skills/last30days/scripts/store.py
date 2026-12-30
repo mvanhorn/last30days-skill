@@ -253,6 +253,33 @@ UPDATE findings SET source_url = event_identity, event_identity = NULL;
 CREATE INDEX idx_findings_url ON findings(source_url);
 CREATE UNIQUE INDEX idx_finding_identity ON findings(coalesce(event_identity, source_url));
 """,
+    7: """
+CREATE TABLE IF NOT EXISTS discovery_run_receipts (
+    run_ref TEXT NOT NULL,
+    normalized_name TEXT NOT NULL REFERENCES discovery_topics(normalized_name)
+        ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+    prior_surface_count INTEGER,
+    prior_last_surfaced TEXT,
+    prior_status TEXT,
+    prior_covered_at TEXT,
+    PRIMARY KEY(run_ref, normalized_name)
+);
+
+-- The old queue only retained each row's last run. Preserve that retry
+-- guard using the old prior-state reconstruction; earlier IDs are unknown.
+INSERT OR IGNORE INTO discovery_run_receipts
+    (run_ref, normalized_name, prior_surface_count, prior_last_surfaced,
+     prior_status, prior_covered_at)
+SELECT last_run_ref, normalized_name,
+       CASE WHEN surface_count > 1 OR status = 'covered'
+            THEN MAX(0, surface_count - 1) END,
+       last_surfaced, status, covered_at
+FROM discovery_topics
+WHERE last_run_ref IS NOT NULL AND last_run_ref <> '';
+""",
+    8: """
+ALTER TABLE topics ADD COLUMN normalized_name TEXT;
+""",
 }
 
 
@@ -293,6 +320,7 @@ def init_db(db_path: Optional[Path] = None) -> Path:
         _run_migrations(conn)
         conn.commit()
         _backfill_owner_sightings(conn)
+        _backfill_topic_normalized_names(conn)
     finally:
         conn.close()
 
@@ -354,6 +382,47 @@ def _backfill_owner_sightings(conn: sqlite3.Connection) -> None:
         conn.execute("INSERT INTO settings (key, value) VALUES (?, '1')", (marker,))
 
 
+def _backfill_topic_normalized_names(conn: sqlite3.Connection) -> None:
+    """Key existing topics on a normalized name without rewriting legacy rows.
+
+    Legacy case-variant duplicates keep their rows and original names. The
+    oldest enabled row owns the normalized key, or the oldest row if none
+    is enabled. Other rows are disabled with normalized_name left NULL.
+    The partial unique index is created after backfill.
+    """
+    if "normalized_name" not in {row[1] for row in conn.execute("PRAGMA table_info(topics)")}:
+        return
+    marker = "_topic_names_normalized_v1"
+    if conn.execute("SELECT 1 FROM settings WHERE key = ?", (marker,)).fetchone():
+        return
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("SELECT 1 FROM settings WHERE key = ?", (marker,)).fetchone():
+            return
+        claimed = set()
+        for row in conn.execute(
+            """SELECT id, name FROM topics WHERE normalized_name IS NULL
+               ORDER BY (enabled IS TRUE) DESC, id"""
+        ).fetchall():
+            normalized = _normalize_topic_name(row["name"])
+            if not normalized:
+                # All-punctuation names have no usable key: keep the row as-is.
+                continue
+            if normalized in claimed:
+                conn.execute("UPDATE topics SET enabled = 0 WHERE id = ?", (row["id"],))
+                continue
+            conn.execute(
+                "UPDATE topics SET normalized_name = ? WHERE id = ?",
+                (normalized, row["id"]),
+            )
+            claimed.add(normalized)
+        conn.execute(
+            """CREATE UNIQUE INDEX IF NOT EXISTS idx_topics_normalized_name
+               ON topics(normalized_name) WHERE normalized_name IS NOT NULL"""
+        )
+        conn.execute("INSERT INTO settings (key, value) VALUES (?, '1')", (marker,))
+
+
 _FINDING_TOPICS_SQL = """
 SELECT finding_id, topic_id,
        COALESCE(MIN(sighting_seen), MIN(legacy_first_seen)) AS first_seen
@@ -371,6 +440,35 @@ GROUP BY finding_id, topic_id
 """
 
 
+def _normalize_topic_name(name: str) -> str:
+    """Fold case and whitespace while keeping names like C++ and C# distinct."""
+    normalized = " ".join(name.lower().split())
+    # Punctuation-only names still use their exact legacy spelling.
+    return normalized if any(char.isalnum() or char == "_" for char in normalized) else ""
+
+
+def _find_topic_id(
+    conn: sqlite3.Connection, name: str, *, prefer_exact: bool = False,
+) -> Optional[int]:
+    normalized = _normalize_topic_name(name)
+    if prefer_exact:
+        # A listing can still name a disabled legacy row exactly.
+        row = conn.execute(
+            """SELECT id FROM topics WHERE name = ? OR normalized_name = ?
+               ORDER BY (name = ?) DESC LIMIT 1""",
+            (name, normalized, name),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT id FROM topics WHERE normalized_name = ?", (normalized,)
+        ).fetchone()
+        if row is None:
+            row = conn.execute(
+                "SELECT id FROM topics WHERE normalized_name IS NULL AND name = ?", (name,)
+            ).fetchone()
+    return row["id"] if row else None
+
+
 def add_topic(
     name: str,
     search_queries: Optional[List[str]] = None,
@@ -382,21 +480,73 @@ def add_topic(
     init_db()
     conn = _connect()
     try:
+        normalized = _normalize_topic_name(name)
         queries_json = json.dumps(search_queries) if search_queries else None
+
+        if not normalized:
+            # All-punctuation names have no usable identity key (the backfill
+            # leaves such rows keyed on their exact string): keep normalized_name
+            # NULL and upsert on the raw name, so '!!!' and '???' stay distinct.
+            conn.execute(
+                """INSERT INTO topics (name, normalized_name, search_queries, schedule)
+                   VALUES (?, NULL, ?, ?)
+                   ON CONFLICT(name) DO UPDATE SET
+                       search_queries = excluded.search_queries,
+                       schedule = excluded.schedule,
+                       updated_at = datetime('now')
+                   WHERE ?""",
+                (name, queries_json, schedule, update_existing),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM topics WHERE name = ?", (name,)
+            ).fetchone()
+            return dict(row)
+
+        # Keep another writer from claiming the key between lookup and adoption.
+        conn.execute("BEGIN IMMEDIATE")
+        husk = conn.execute(
+            """SELECT id FROM topics
+               WHERE name = ? AND normalized_name IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM topics WHERE normalized_name = ?)""",
+            (name, normalized),
+        ).fetchone()
+        if husk is not None:
+            # The backfill disables legacy case-variant duplicates in place
+            # (husk row: enabled=0, normalized_name NULL). With no row owning
+            # the normalized key, a husk holding this exact name string makes
+            # the INSERT below die on UNIQUE(name): adopt the husk instead —
+            # claim the key and reactivate it, no second row.
+            conn.execute(
+                "UPDATE topics SET normalized_name = ?, enabled = 1 WHERE id = ?",
+                (normalized, husk["id"]),
+            )
+            if update_existing:
+                conn.execute(
+                    """UPDATE topics SET search_queries = ?, schedule = ?,
+                       updated_at = datetime('now') WHERE id = ?""",
+                    (queries_json, schedule, husk["id"]),
+                )
+            row = conn.execute(
+                "SELECT * FROM topics WHERE id = ?", (husk["id"],)
+            ).fetchone()
+            conn.commit()
+            return dict(row)
+
         conn.execute(
-            """INSERT INTO topics (name, search_queries, schedule)
-               VALUES (?, ?, ?)
-               ON CONFLICT(name) DO UPDATE SET
+            """INSERT INTO topics (name, normalized_name, search_queries, schedule)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(normalized_name) WHERE normalized_name IS NOT NULL DO UPDATE SET
                    search_queries = excluded.search_queries,
                    schedule = excluded.schedule,
                    updated_at = datetime('now')
                WHERE ?""",
-            (name, queries_json, schedule, update_existing),
+            (name, normalized, queries_json, schedule, update_existing),
         )
-        conn.commit()
         row = conn.execute(
-            "SELECT * FROM topics WHERE name = ?", (name,)
+            "SELECT * FROM topics WHERE normalized_name = ?", (normalized,)
         ).fetchone()
+        conn.commit()
         return dict(row)
     finally:
         conn.close()
@@ -408,12 +558,9 @@ def remove_topic(name: str) -> bool:
     conn = _connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(
-            "SELECT id FROM topics WHERE name = ?", (name,)
-        ).fetchone()
-        if not row:
+        topic_id = _find_topic_id(conn, name, prefer_exact=True)
+        if topic_id is None:
             return False
-        topic_id = row["id"]
         findings = conn.execute(
             f"""WITH memberships AS ({_FINDING_TOPICS_SQL})
                 SELECT f.id, f.topic_id, f.run_id, r.topic_id AS run_topic_id,
@@ -479,13 +626,16 @@ def list_topics() -> List[Dict[str, Any]]:
         conn.close()
 
 
-def get_topic(name: str) -> Optional[Dict[str, Any]]:
-    """Get a topic by name."""
+def get_topic(name: str, *, prefer_exact: bool = False) -> Optional[Dict[str, Any]]:
+    """Resolve the normalized owner, or prefer the listed name for history."""
     init_db()
     conn = _connect()
     try:
+        topic_id = _find_topic_id(conn, name, prefer_exact=prefer_exact)
+        if topic_id is None:
+            return None
         row = conn.execute(
-            "SELECT * FROM topics WHERE name = ?", (name,)
+            "SELECT * FROM topics WHERE id = ?", (topic_id,)
         ).fetchone()
         return dict(row) if row else None
     finally:
@@ -1087,20 +1237,73 @@ def record_discovery_surfacing(
     uncovered row. An existing row's status/covered_at are never modified
     by this function - the ON CONFLICT path deliberately ignores it.
 
-    Idempotency guard: when the existing row's last_run_ref already equals
-    this call's (non-blank) run_ref, the surfacing was ALREADY counted by
-    this run identity - a retry (e.g. a --finalize re-run with a corrected
-    angles file) returns the row unchanged instead of double-counting.
-    Blank run_refs never guard, so callers without a run identity keep the
+    A non-blank run_ref is counted at most once per normalized name, even
+    if other runs surface it before a retry. Blank run_refs retain the old
     every-call-increments behavior.
     """
     init_db()
-    domain = domain or ""
-    normalized = _normalize_discovery_name(name)
-    entity_key = _discovery_entity_key(name)
-    status = "covered" if inherit_covered_at else "surfaced"
     conn = _connect()
     try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            prior = _discovery_prior(conn, name, run_ref)
+            return _record_discovery_surfacing(
+                conn, name, domain, run_ref, as_of, inherit_covered_at, prior,
+            )
+    finally:
+        conn.close()
+
+
+def _discovery_prior(
+    conn: sqlite3.Connection, name: str, run_ref: str,
+) -> Optional[Dict[str, Any]]:
+    """Return the recorded pre-run snapshot on retry, otherwise match live."""
+    if run_ref:
+        receipt = conn.execute(
+            """SELECT prior_surface_count AS surface_count,
+                      prior_last_surfaced AS last_surfaced,
+                      prior_status AS status, prior_covered_at AS covered_at
+               FROM discovery_run_receipts
+               WHERE run_ref = ? AND normalized_name = ?""",
+            (run_ref, _normalize_discovery_name(name)),
+        ).fetchone()
+        if receipt is not None:
+            return None if receipt["surface_count"] is None else dict(receipt)
+    prior = _match_discovery_topic(conn, name)
+    return (
+        {key: prior[key] for key in ("surface_count", "last_surfaced", "status", "covered_at")}
+        if prior is not None else None
+    )
+
+
+def _record_discovery_surfacing(
+    conn: sqlite3.Connection,
+    name: str,
+    domain: str,
+    run_ref: str,
+    as_of: str,
+    inherit_covered_at: Optional[str],
+    prior: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Record a surfacing and its snapshot in the caller's transaction."""
+    normalized = _normalize_discovery_name(name)
+    should_record = True
+    if run_ref:
+        receipt = conn.execute(
+            """INSERT OR IGNORE INTO discovery_run_receipts
+                   (run_ref, normalized_name, prior_surface_count, prior_last_surfaced,
+                    prior_status, prior_covered_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (
+                run_ref, normalized,
+                prior["surface_count"] if prior is not None else None,
+                prior["last_surfaced"] if prior is not None else None,
+                prior["status"] if prior is not None else None,
+                prior["covered_at"] if prior is not None else None,
+            ),
+        )
+        should_record = receipt.rowcount == 1
+    if should_record:
         conn.execute(
             """INSERT INTO discovery_topics
                (name, normalized_name, entity_key, domain, first_surfaced,
@@ -1110,19 +1313,44 @@ def record_discovery_surfacing(
                    surface_count = surface_count + 1,
                    last_surfaced = excluded.last_surfaced,
                    last_run_ref = excluded.last_run_ref,
-                   domain = CASE WHEN excluded.domain <> '' THEN excluded.domain ELSE domain END
-               WHERE excluded.last_run_ref IS NULL
-                  OR excluded.last_run_ref = ''
-                  OR discovery_topics.last_run_ref IS NULL
-                  OR discovery_topics.last_run_ref <> excluded.last_run_ref""",
-            (name, normalized, entity_key, domain, as_of, as_of, run_ref, status, inherit_covered_at),
+                   domain = CASE WHEN excluded.domain <> '' THEN excluded.domain ELSE domain END""",
+            (
+                name, normalized, _discovery_entity_key(name), domain or "",
+                as_of, as_of, run_ref, "covered" if inherit_covered_at else "surfaced",
+                inherit_covered_at,
+            ),
         )
-        conn.commit()
-        row = conn.execute(
-            "SELECT * FROM discovery_topics WHERE normalized_name = ?",
-            (normalized,),
-        ).fetchone()
-        return dict(row)
+    row = conn.execute(
+        "SELECT * FROM discovery_topics WHERE normalized_name = ?", (normalized,),
+    ).fetchone()
+    if row is None:
+        raise sqlite3.IntegrityError("Discovery receipt has no matching queue row")
+    return dict(row)
+
+
+def record_discovery_run(
+    names: List[str], *, domain: str, run_ref: str, as_of: str,
+) -> List[Optional[Dict[str, Any]]]:
+    """Atomically record a whole run and return its original queue priors.
+
+    Compute every prior before recording any sibling, so topics in a single
+    report never cross-annotate. A retry reuses the persisted pre-run
+    snapshots, even if other runs or user actions have since changed the queue.
+    """
+    init_db()
+    conn = _connect()
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            priors = [_discovery_prior(conn, name, run_ref) for name in names]
+            for name, prior in zip(names, priors):
+                inherit_covered_at = None
+                if prior and prior["status"] == "covered":
+                    inherit_covered_at = prior["covered_at"] or prior["last_surfaced"]
+                _record_discovery_surfacing(
+                    conn, name, domain, run_ref, as_of, inherit_covered_at, prior,
+                )
+            return priors
     finally:
         conn.close()
 
@@ -1139,37 +1367,43 @@ def match_discovery_topic(name: str) -> Optional[Dict[str, Any]]:
     annotates the incoming topic with the prior row's context.
     """
     init_db()
-    normalized = _normalize_discovery_name(name)
     conn = _connect()
     try:
-        row = conn.execute(
-            "SELECT * FROM discovery_topics WHERE normalized_name = ?",
-            (normalized,),
-        ).fetchone()
-        if row:
-            return dict(row)
-
-        entities = entity_extract.extract_text_entities(name)
-        anchors = _discovery_anchor_entities(name)
-        if not entities and not anchors:
-            return None
-        best: Optional[sqlite3.Row] = None
-        best_overlap = 0.0
-        for candidate in conn.execute("SELECT * FROM discovery_topics").fetchall():
-            candidate_entities = set((candidate["entity_key"] or "").split())
-            overlap = max(
-                entity_extract.entity_overlap(entities, candidate_entities),
-                entity_extract.entity_overlap(
-                    anchors, _discovery_anchor_entities(candidate["name"])
-                ),
-            )
-            if overlap > best_overlap:
-                best, best_overlap = candidate, overlap
-        if best is not None and best_overlap >= DISCOVERY_QUEUE_OVERLAP_THRESHOLD:
-            return dict(best)
-        return None
+        return _match_discovery_topic(conn, name)
     finally:
         conn.close()
+
+
+def _match_discovery_topic(
+    conn: sqlite3.Connection, name: str,
+) -> Optional[Dict[str, Any]]:
+    normalized = _normalize_discovery_name(name)
+    row = conn.execute(
+        "SELECT * FROM discovery_topics WHERE normalized_name = ?",
+        (normalized,),
+    ).fetchone()
+    if row:
+        return dict(row)
+
+    entities = entity_extract.extract_text_entities(name)
+    anchors = _discovery_anchor_entities(name)
+    if not entities and not anchors:
+        return None
+    best: Optional[sqlite3.Row] = None
+    best_overlap = 0.0
+    for candidate in conn.execute("SELECT * FROM discovery_topics").fetchall():
+        candidate_entities = set((candidate["entity_key"] or "").split())
+        overlap = max(
+            entity_extract.entity_overlap(entities, candidate_entities),
+            entity_extract.entity_overlap(
+                anchors, _discovery_anchor_entities(candidate["name"])
+            ),
+        )
+        if overlap > best_overlap:
+            best, best_overlap = candidate, overlap
+    if best is not None and best_overlap >= DISCOVERY_QUEUE_OVERLAP_THRESHOLD:
+        return dict(best)
+    return None
 
 
 def list_discovery_queue(status: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -1501,7 +1735,7 @@ def _since_cutoff(value: str) -> str:
 
 def _cli_query(args):
     """Handle CLI query command."""
-    topic = get_topic(args.topic)
+    topic = get_topic(args.topic, prefer_exact=True)
     if not topic:
         print(json.dumps({"error": f"Topic not found: {args.topic}"}))
         return

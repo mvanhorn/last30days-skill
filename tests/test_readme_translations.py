@@ -12,6 +12,7 @@ READMES = {
     "Português (Brasil)": ROOT / "i18n" / "README.pt-BR.md",
     "日本語": ROOT / "i18n" / "README.ja.md",
     "简体中文": ROOT / "i18n" / "README.zh-CN.md",
+    "繁體中文": ROOT / "i18n" / "README.zh-TW.md",
     "العربية": ROOT / "i18n" / "README.ar.md",
     "فارسی": ROOT / "i18n" / "README.fa.md",
     "Türkçe": ROOT / "i18n" / "README.tr.md",
@@ -107,6 +108,17 @@ def test_every_readme_links_the_chatgpt_work_upload_report() -> None:
         assert len(notes) == 1, path.name
         for detail in ("ChatGPT Work", "v3.31.0", "HTTP 422", "skill did not pass the safety scan"):
             assert detail in notes[0], path.name
+
+
+def test_every_readme_lists_web_search_options() -> None:
+    for path in READMES.values():
+        rows = [
+            line for line in path.read_text(encoding="utf-8").splitlines()
+            if line.startswith("|") and "CONFIGURATION.md#web-search-backend-priority" in line
+        ]
+        assert len(rows) == 1, path.name
+        for option in ("Brave", "Exa", "Serper", "Parallel", "`--web-backend=parallel-mcp`"):
+            assert option in rows[0], f"{path.name}: missing {option}"
 
 
 def test_every_readme_lists_yahoo_finance_as_a_source() -> None:

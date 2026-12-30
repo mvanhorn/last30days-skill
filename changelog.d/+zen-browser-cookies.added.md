@@ -1,0 +1,1 @@
+Zen Browser is now a cookie source (`FROM_BROWSER=zen`, `REDDIT_FROM_BROWSER=zen`), read like Firefox from its own profile directory on Linux (`~/.zen`, `$XDG_CONFIG_HOME/zen`, or the Flatpak), macOS, and Windows. Setup's browser scans and `FROM_BROWSER=auto` try it right after Firefox.

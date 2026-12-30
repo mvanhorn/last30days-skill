@@ -1088,7 +1088,7 @@ def _fetch_discovery_source(
         return _mock_discovery_items(source, plan.domain, to_date), None
     if source == "reddit":
         result = reddit_listing.fetch_discovery_listings(
-            plan.subreddits, depth=depth, query=plan.domain,
+            plan.subreddits, depth=depth, query=plan.domain, config=config,
         )
         items = result.get("items") or []
         if keyword_gate:
@@ -1175,18 +1175,19 @@ def _fetch_discovery_source(
 def _discovery_engagement(
     items: list[schema.SourceItem],
 ) -> dict[str, dict[str, float | int]]:
-    totals: dict[str, dict[str, float | int]] = {}
+    counters: dict[str, dict[str, list[float | int]]] = {}
     for item in items:
-        bucket = totals.setdefault(item.source, {})
+        bucket = counters.setdefault(item.source, {})
         for field, value in item.engagement.items():
-            if not isinstance(value, (int, float)) or isinstance(value, bool):
-                continue
-            if not schema._is_counter_field(field):
-                continue
-            bucket[field] = bucket.get(field, 0) + value
+            count = rerank.finite_discovery_counter(value)
+            if count is not None and schema._is_counter_field(field):
+                bucket.setdefault(field, []).append(count)
     return {
-        source: dict(sorted(metrics.items()))
-        for source, metrics in sorted(totals.items())
+        source: {
+            field: rerank.sum_discovery_counters(values)
+            for field, values in sorted(metrics.items())
+        }
+        for source, metrics in sorted(counters.items())
     }
 
 
@@ -1276,6 +1277,15 @@ def nominate_candidates(
                     to_date,
                     freshness_mode="breaking",
                 )
+                # Keep valid counters from a seed item whose other counters
+                # would invalidate the entire row when resuming its handoff.
+                for item in normalized:
+                    item.engagement = {
+                        field: value
+                        for field, value in item.engagement.items()
+                        if isinstance(value, bool) or not isinstance(value, (int, float))
+                        or rerank.finite_discovery_counter(value) is not None
+                    }
                 prepared = relevance.PreparedQuery(plan.domain or "trending now")
                 normalized = signals.annotate_stream(
                     normalized,
@@ -1964,9 +1974,7 @@ def _floor_survivor_records(
         nomination = entry.nomination
         evidence_items = _enriched_evidence_items(entry)
         sources = sorted({item.source for item in evidence_items})
-        native_total = sum(
-            rerank.discovery_engagement_total(item) for item in evidence_items
-        )
+        native_total = rerank.discovery_engagement_for_items(evidence_items)
         ranked_listing_signal = max(
             (rerank.discovery_signal_total(item)
              for item in evidence_items if item.source == "trendshift"),
@@ -2460,9 +2468,14 @@ def diagnose(
         "openrouter": bool(config.get("OPENROUTER_API_KEY")),
         "perplexity": bool(config.get("PERPLEXITY_API_KEY")),
     }
-    reasoning_provider_available = any(
-        providers_status[name] for name in ("google", "openai", "xai", "openrouter")
-    )
+    # Atlas Cloud stays out of providers_status: the diagnose "providers" key set is frozen.
+    reasoning_provider_cfg = (config.get("LAST30DAYS_REASONING_PROVIDER") or "auto").strip().lower()
+    if reasoning_provider_cfg == "atlascloud":
+        reasoning_provider_available = bool(config.get("ATLASCLOUD_API_KEY"))
+    else:
+        reasoning_provider_available = any(
+            providers_status[name] for name in ("google", "openai", "xai", "openrouter")
+        )
     external_commands = {
         "yt-dlp": bool(which("yt-dlp")),
         "digg-pp-cli": bool(which("digg-pp-cli")),
@@ -2491,7 +2504,6 @@ def diagnose(
     local_writes: list[dict[str, str]] = []
     if config.get("LAST30DAYS_MEMORY_DIR"):
         local_writes.append({"kind": "report", "path": str(config.get("LAST30DAYS_MEMORY_DIR"))})
-    reasoning_provider_cfg = (config.get("LAST30DAYS_REASONING_PROVIDER") or "auto").strip().lower()
     reasoning_provider_forced_local = reasoning_provider_cfg in {"local", "off", "none"}
     diag = {
         "providers": providers_status,
@@ -5051,7 +5063,7 @@ def _finalize_items_by_source(
                 http.fixture_source_record(enrichment_request, [])
             for item in items:
                 item.metadata = reddit_enrich.comments_through(item.metadata, to_date)
-        if source == "devto" and items and not mock:
+        if source in ("devto", "v2ex", "juejin", "bilibili") and items and not mock:
             cutoff = dates.historical_cutoff(to_date)
             if cutoff:
                 enrichment_request["comment_cutoff"] = cutoff
@@ -5059,34 +5071,12 @@ def _finalize_items_by_source(
             if matched:
                 items = _merge_replayed_enrichment(items, replayed)
             elif time.monotonic() < finalization_deadline:
-                devto.enrich_source_items(items, deadline=finalization_deadline, cutoff=cutoff)
-                http.fixture_source_record(enrichment_request, schema.to_dict(items))
-            else:
-                http.fixture_source_record(enrichment_request, [])
-        if source == "v2ex" and items and not mock:
-            matched, replayed = http.fixture_source_replay(enrichment_request)
-            if matched:
-                items = _merge_replayed_enrichment(items, replayed)
-            elif time.monotonic() < finalization_deadline:
-                v2ex.enrich_source_items(items, deadline=finalization_deadline)
-                http.fixture_source_record(enrichment_request, schema.to_dict(items))
-            else:
-                http.fixture_source_record(enrichment_request, [])
-        if source == "juejin" and items and not mock:
-            matched, replayed = http.fixture_source_replay(enrichment_request)
-            if matched:
-                items = _merge_replayed_enrichment(items, replayed)
-            elif time.monotonic() < finalization_deadline:
-                juejin.enrich_source_items(items, deadline=finalization_deadline)
-                http.fixture_source_record(enrichment_request, schema.to_dict(items))
-            else:
-                http.fixture_source_record(enrichment_request, [])
-        if source == "bilibili" and items and not mock:
-            matched, replayed = http.fixture_source_replay(enrichment_request)
-            if matched:
-                items = _merge_replayed_enrichment(items, replayed)
-            elif time.monotonic() < finalization_deadline:
-                juejin.enrich_source_items(items, source="bilibili", deadline=finalization_deadline)
+                if source == "devto":
+                    devto.enrich_source_items(items, deadline=finalization_deadline, cutoff=cutoff)
+                elif source == "v2ex":
+                    v2ex.enrich_source_items(items, deadline=finalization_deadline, cutoff=cutoff)
+                else:
+                    juejin.enrich_source_items(items, source=source, deadline=finalization_deadline, cutoff=cutoff)
                 http.fixture_source_record(enrichment_request, schema.to_dict(items))
             else:
                 http.fixture_source_record(enrichment_request, [])

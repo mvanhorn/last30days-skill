@@ -10,6 +10,8 @@ are ever produced (the helper reads none).
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
 import box_chrome_login as bcl
 from lib import chrome_cdp
 
@@ -73,8 +75,8 @@ def test_extras_without_box_chrome_guides_pin():
     assert "BROWSER_CDP_URL" in recipe["note"]
 
 
-def test_main_exec_keeps_explicit_egolite_selection_native():
-    for selection in ("egolite", "egolite,firefox"):
+def test_main_exec_keeps_explicit_native_selection():
+    for selection in ("egolite", "egolite,firefox", "zen", "zen,firefox", "zen,egolite"):
         config = {"FROM_BROWSER": selection, "BROWSER_CONSENT": "true"}
         with (
             mock.patch("lib.env.x_extras_enabled", return_value=True),
@@ -89,8 +91,9 @@ def test_main_exec_keeps_explicit_egolite_selection_native():
         popen.assert_not_called()
 
 
-def test_egolite_and_explicit_chrome_allow_the_extras_recipe():
-    config = {"FROM_BROWSER": "egolite,chrome", "BROWSER_CONSENT": "true"}
+@pytest.mark.parametrize("selection", ["egolite,chrome", "zen,chrome", "zen,egolite,chromium"])
+def test_native_and_explicit_chrome_allow_the_extras_recipe(selection):
+    config = {"FROM_BROWSER": selection, "BROWSER_CONSENT": "true"}
     with (
         mock.patch("lib.env.x_extras_enabled", return_value=True),
         mock.patch("shutil.which", return_value="/usr/local/bin/box-chrome"),
@@ -223,8 +226,8 @@ def test_skill_md_references_helper_in_flows_and_repair():
     assert text.count("box_chrome_login.py") >= 3
 
 
-def test_skill_md_keeps_egolite_native_in_onboarding_and_repair():
-    route = "`FROM_BROWSER` selects `egolite` without `chrome` or `chromium`"
+def test_skill_md_keeps_zen_and_egolite_native_in_onboarding_and_repair():
+    route = "`FROM_BROWSER` selects `zen` or `egolite` without `chrome` or `chromium`"
     lines = _skill().splitlines()
     paths = [line for line in lines if line.startswith((
         "**Extras-host X login", "     - **Extras hosts", "- **Live Chrome login over CDP",

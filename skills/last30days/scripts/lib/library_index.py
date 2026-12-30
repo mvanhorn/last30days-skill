@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 
-from . import library, private_files, rust_accel
+from . import cjk, library, private_files, rust_accel
 from .private_files import prepare_private_sqlite_files
 
 _IS_JUNCTION = getattr(os.path, "isjunction", None)
@@ -23,11 +23,22 @@ _IS_JUNCTION = getattr(os.path, "isjunction", None)
 DEFAULT_LIBRARY_DB = library.DEFAULT_BRIEFS_DIR.parent / "library.db"
 DEFAULT_STORE_DB = library.DEFAULT_BRIEFS_DIR.parent / "research.db"
 INDEX_FINGERPRINT_VERSION = "last30days-library-index/v3"
+# How library_fts stores text. Kept apart from the fingerprint, which can come
+# from an older last30days-core, so a layout change always rebuilds the index.
+_INDEX_LAYOUT = "cjk-split"
 LIBRARY_CONTEXT_START = "<!-- last30days:library-context:start -->"
 LIBRARY_CONTEXT_END = "<!-- last30days:library-context:end -->"
 # Keep combining diacritics attached to their word so SQLite's unicode61
 # tokenizer sees the same spelling on the query and indexing paths.
 _TOKEN = re.compile(r"[^\W_](?:[^\W_]|[\u0300-\u036f])*")
+# unicode61 only splits at spaces and punctuation, so it keeps an unspaced CJK
+# clause, or a Korean noun and its particle, as one token. Zero-width spaces
+# index each CJK character on its own; the private-use mark is a token that
+# stops a phrase from matching across the gap between two words.
+_CJK_BREAK = "\u200b"
+_CJK_WORD_GAP = "\ue000"
+_CJK_CHAR = re.compile(f"([{cjk._CJK_CHARS}])")
+_CJK_GAP = re.compile(rf"(?<=[{cjk._CJK_CHARS}])(?=[\W_]+[{cjk._CJK_CHARS}])")
 _MARKED_LIBRARY_CONTEXT = re.compile(
     rf"^{re.escape(LIBRARY_CONTEXT_START)}\s*$.*?"
     rf"^{re.escape(LIBRARY_CONTEXT_END)}\s*$\n?",
@@ -212,6 +223,8 @@ def search(
 ) -> list[LibrarySearchMatch]:
     """Search indexed briefs plus dated per-run findings from the research store."""
     expression = _fts_expression(query)
+    # Only the library index has split CJK text; the store keeps whole words.
+    library_expression = _split_cjk(expression)
     if not expression or limit <= 0:
         return []
     target = Path(db_path).expanduser()
@@ -221,14 +234,18 @@ def search(
             with _managed_connection(_connect(target)) as conn:
                 rows = conn.execute(
                     """SELECT d.topic, d.published_date, d.headline,
-                              snippet(library_fts, 4, '', '', ' … ', 36) AS snippet,
+                              snippet(library_fts, 4, '', '', ' … ',
+                                      CASE WHEN instr(library_fts.content, ?) THEN 64 ELSE 36 END
+                              ) AS snippet,
                               d.source_path, bm25(library_fts) AS rank
                        FROM library_fts
                        JOIN library_documents d ON d.entry_id = library_fts.entry_id
                        WHERE library_fts MATCH ?
-                       ORDER BY rank, d.published_date DESC
+                       -- Reindexing a brief can change its FTS rowid. Break ties before LIMIT.
+                       ORDER BY rank, d.published_date DESC, d.entry_id
                        LIMIT ?""",
-                    (expression, limit),
+                    # Split CJK text gets FTS5's largest snippet (64 tokens).
+                    (_CJK_BREAK, library_expression, limit),
                 ).fetchall()
         except sqlite3.DatabaseError:
             rows = []
@@ -237,7 +254,7 @@ def search(
                 topic=str(row["topic"]),
                 published_date=date.fromisoformat(str(row["published_date"])),
                 headline=str(row["headline"]),
-                snippet=_clean_snippet(row["snippet"]),
+                snippet=_clean_snippet(_join_cjk(row["snippet"])),
                 source_kind="brief",
                 rank=float(row["rank"]),
                 source_path=str(row["source_path"]),
@@ -385,7 +402,9 @@ def _sync_library_rust(
             mtime_ns = int(rec["mtime_ns"])
             file_size = int(rec["size"])
             fingerprint = str(rec["fingerprint"])
-            if fts_trustworthy and existing.get(eid) == (mtime_ns, file_size, fingerprint):
+            if fts_trustworthy and existing.get(eid) == (
+                mtime_ns, file_size, _index_key(fingerprint)
+            ):
                 unchanged += 1
                 continue
             if rec["kind"] == "json":
@@ -468,7 +487,7 @@ def _sync_library(
             mtime_ns, file_size = _entry_file_identity(entry)
             fingerprint = _fingerprint(_indexable_content(entry.content))
             if fts_trustworthy and existing.get(entry.entry_id) == (
-                mtime_ns, file_size, fingerprint
+                mtime_ns, file_size, _index_key(fingerprint)
             ):
                 unchanged += 1
                 continue
@@ -531,7 +550,7 @@ def _upsert_entry(
     if private_free_content != entry.content and entry.source_format in {"markdown", "finished-brief"}:
         headline = library._markdown_headline(private_free_content) or library._brief_prose_headline(private_free_content) or entry.topic
         summary = library._markdown_summary(private_free_content) or library._brief_prose_summary(private_free_content) or headline
-    content_hash = fingerprint or _fingerprint(indexed_content)
+    content_hash = _index_key(fingerprint or _fingerprint(indexed_content))
     if (
         entry.source_mtime_ns is not None
         and entry.source_path.is_absolute()
@@ -581,7 +600,10 @@ def _upsert_entry(
     )
     conn.execute(
         "INSERT INTO library_fts(entry_id, topic, headline, summary, content) VALUES (?, ?, ?, ?, ?)",
-        (entry.entry_id, entry.topic, headline, summary, indexed_content),
+        (
+            entry.entry_id,
+            *(_split_cjk(text) for text in (entry.topic, headline, summary, indexed_content)),
+        ),
     )
 
 
@@ -667,9 +689,24 @@ def _fts_expression(query: str) -> str:
     return " AND ".join(terms)
 
 
+def _split_cjk(text: str) -> str:
+    """Make unicode61 index, or match as a phrase, each CJK character separately."""
+    marked = _CJK_GAP.sub(f"{_CJK_BREAK}{_CJK_WORD_GAP}", text)
+    return _CJK_CHAR.sub(rf"{_CJK_BREAK}\1{_CJK_BREAK}", marked)
+
+
+def _join_cjk(text: str) -> str:
+    return text.replace(_CJK_BREAK, "").replace(_CJK_WORD_GAP, "")
+
+
 def _fingerprint(content: str) -> str:
     payload = f"{INDEX_FINGERPRINT_VERSION}\0{content}"
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _index_key(fingerprint: str) -> str:
+    """Identify indexed content together with the layout it was stored in."""
+    return f"{_INDEX_LAYOUT}:{fingerprint}"
 
 
 def _clean_snippet(value: object) -> str:

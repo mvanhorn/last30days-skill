@@ -481,6 +481,80 @@ def test_an_atom_entry_is_dated_by_publication_even_when_updated_comes_first(mon
     assert [post["date"] for post in result["posts"]] == ["2021-05-02"]
 
 
+def test_rss_pubdate_uses_the_utc_day_across_feed_offsets(monkeypatch, _own_sites):
+    items = [
+        ("Late Pacific post", "https://danaokafor.example/p/late-pacific",
+         "Mon, 15 Jun 2026 23:30:00 -0700", ""),
+        ("Early Tokyo post", "https://danaokafor.example/p/early-tokyo",
+         "Tue, 16 Jun 2026 00:30:00 +0900", ""),
+        ("Naive timestamp", "https://danaokafor.example/p/naive",
+         "Wed, 17 Jun 2026 12:00:00", ""),
+    ]
+    _serve(monkeypatch, _Site(pages={"https://danaokafor.example/feed.xml": _rss(items)}))
+    result = employer_site.read_feed("Dana Okafor", "https://danaokafor.example/feed.xml", strict=False)
+
+    assert [(post["title"], post["date"]) for post in result["posts"]] == [
+        ("Naive timestamp", "2026-06-17"),
+        ("Late Pacific post", "2026-06-16"),
+        ("Early Tokyo post", "2026-06-15"),
+    ]
+
+
+def test_atom_timestamps_use_the_utc_day_across_feed_offsets(monkeypatch, _own_sites):
+    atom = (
+        '<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom">'
+        "<title>Dana's notes</title>"
+        '<entry><title>Late Pacific post</title><link href="https://danaokafor.example/posts/late-pacific"/>'
+        "<published>2026-06-15T23:30:00-07:00</published></entry>"
+        '<entry><title>Early Tokyo post</title><link href="https://danaokafor.example/posts/early-tokyo"/>'
+        "<updated>2026-06-16T00:30:00+09:00</updated></entry>"
+        "</feed>"
+    )
+    _serve(monkeypatch, _Site(pages={"https://danaokafor.example/feed.xml": atom}))
+    result = employer_site.read_feed("Dana Okafor", "https://danaokafor.example/feed.xml", strict=False)
+
+    assert [(post["title"], post["date"]) for post in result["posts"]] == [
+        ("Late Pacific post", "2026-06-16"),
+        ("Early Tokyo post", "2026-06-15"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("feed_type", "invalid_date", "valid_date"),
+    [
+        ("rss", "Fri, 31 Dec 9999 23:30:00 -0100", "Mon, 15 Jun 2026 23:30:00 -0700"),
+        ("atom", "0001-01-01T00:30:00+01:00", "2026-06-15T23:30:00-07:00"),
+        ("atom", "9999-12-31T23:30:00-01:00", "2026-06-15T23:30:00-07:00"),
+    ],
+)
+def test_feed_keeps_valid_posts_when_a_timestamp_overflows_utc(
+    monkeypatch, _own_sites, feed_type, invalid_date, valid_date,
+):
+    feed_url = "https://danaokafor.example/feed.xml"
+    entries = [
+        ("Invalid timestamp", "https://danaokafor.example/posts/invalid", invalid_date),
+        ("Late Pacific post", "https://danaokafor.example/posts/late-pacific", valid_date),
+    ]
+    if feed_type == "rss":
+        feed = _rss([(title, url, timestamp, "") for title, url, timestamp in entries])
+    else:
+        feed = '<feed xmlns="http://www.w3.org/2005/Atom"><title>Dana\'s notes</title>'
+        feed += "".join(
+            f'<entry><title>{title}</title><link href="{url}"/>'
+            f'<published>{timestamp}</published></entry>'
+            for title, url, timestamp in entries
+        )
+        feed += "</feed>"
+    _serve(monkeypatch, _Site(pages={feed_url: feed}))
+
+    result = employer_site.read_feed("Dana Okafor", feed_url, strict=False)
+
+    assert result["status"] == "found"
+    assert [(post["title"], post["date"]) for post in result["posts"]] == [
+        ("Late Pacific post", "2026-06-16"),
+    ]
+
+
 def test_a_personal_site_feed_whose_author_is_someone_else_gives_no_posts(monkeypatch, _own_sites):
     items = [("Theirs", "https://danaokafor.example/p/1", "Mon, 04 Mar 2024 09:00:00 GMT", "")]
     _serve(monkeypatch, _Site(pages={"https://danaokafor.example/feed.xml": _rss(items, channel_author="Priya Raman")}))

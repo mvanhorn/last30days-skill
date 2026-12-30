@@ -1,6 +1,6 @@
 # /last30days
 
-[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | فارسی | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
+[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [العربية](README.ar.md) | فارسی | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
 
 <p align="center">
   <img src="../media/pr-assets/last30days-ad.gif" width="720" alt="last30days - برترین موتور جستجوی اجتماعی ایجنتی که بر اساس مردم جستجو می‌کند، نه ویراستاران" />
@@ -312,10 +312,11 @@ ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 | Threads | بدون کلید ScrapeCreators · [Chrome / Chromium + (Playwright / `uv`)](../CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn (پست‌ها و افراد) + نظرات Amazon (amazon.com) | کلید treg: راه‌اندازی اولیه `treg login --github --source last30days` را پیشنهاد می‌کند | هر فراخوانی از موجودی تیم شما در treg: حدود ۰.۰۰۱ تا ۰.۰۰۴ دلار برای هر جست‌وجوی LinkedIn، ۰.۰۱۳۵ دلار برای هر جست‌وجوی Amazon، ۰.۰۰۰۱۵ دلار برای هر دریافت نظرات |
 | TikTok (و Instagram با پوشش محدود) بدون کلید | `yt-dlp`، وقتی کلید ScrapeCreators تنظیم نشده باشد استفاده می‌شود؛ نتایج کمتر و بدون نظرات | رایگان |
+| خواندن ویدیوهای TikTok پیش از `yt-dlp` (اختیاری) | در مسیر جایگزین بدون کلید TikTok، از [`DATAFORTOK_API_KEY`](../CONFIGURATION.md#datafortok-tiktok-reader) با [DataForTok](https://datafortok.com) استفاده کنید. این مسیر وقتی فعال می‌شود که کلید ScrapeCreators تنظیم نشده باشد یا اعتبار آن تمام شود و هیچ پست قابل‌استفاده‌ای برنگرداند. DataForTok پیش از `yt-dlp` تعداد محدودی از نشانی‌های واجد شرایط ویدیوهای عمومی را امتحان می‌کند. یک منبع کشف و `yt-dlp` همچنان لازم‌اند. | ۲ اعتبار برای هر خواندن موفق ویدیو. پس از تأیید ایمیل، ۲۰۰ اعتبار رایگان (۱۰۰ خواندن) بدون نیاز به کارت ارائه می‌شود. ممکن است حتی اگر زمان انتظار last30days تمام شود، اعتبار کسر شود. |
 | Xiaohongshu (RED) | اجرای افزونه ورود به سیستم مرورگر x-mcp یا سرویس `xiaohongshu-mcp` و فعال‌سازی با پرچم `--search xhs` در هر اجرا یا `INCLUDE_SOURCES=xiaohongshu` در `.env`؛ ابزار last30days ابتدا به صورت خودکار `http://localhost:18060` و سپس `http://host.docker.internal:18060` را بررسی می‌کند، یا استفاده از `XIAOHONGSHU_API_BASE` برای آدرس سفارشی | بدون نیاز به کلید API ابزار last30days؛ وابسته به سرویس نشست مرورگر محلی شما |
 | DripStack (خبرنامه‌های مالی ویژه) | اختیاری: `--search dripstack` در هر اجرا، یا `INCLUDE_SOURCES=dripstack` در `.env` | بدون کلید؛ API جستجوی عمومی رایگان |
 | Perplexity Agent API / Search API / Deep Research | کلید Perplexity، یا کلید OpenRouter به عنوان جایگزین Sonar | پرداخت به میزان مصرف؛ کلید مستقیم باعث فعال‌سازی Agent API و پژوهش عمیق پس‌زمینه (Deep Research) می‌شود |
-| جستجوی وب | کلید Brave Search | ۲,۰۰۰ جستجوی رایگان در ماه |
+| [جستجوی وب](../CONFIGURATION.md#web-search-backend-priority) | اختیاری: کلید API برای Brave، Exa، Serper یا Parallel. برای فعال‌سازی Parallel MCP از این گزینه استفاده کنید: `--web-backend=parallel-mcp` | گزینه‌های رایگان بدون کلید در دسترس‌اند؛ قیمت API متفاوت است |
 
 ### macOS Keychain (اختیاری)
 

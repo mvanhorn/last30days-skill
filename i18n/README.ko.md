@@ -1,6 +1,6 @@
 # /last30days
 
-[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | 한국어
+[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | 한국어
 
 <p align="center">
   <img src="../media/pr-assets/last30days-ad.gif" width="720" alt="last30days - the #1 agentic social search engine that searches people, not editors" />
@@ -316,10 +316,11 @@ Reddit(댓글 포함), Hacker News, Polymarket, GitHub는 바로 쓸 수 있고,
 | Threads | ScrapeCreators 키 없이 · [Chrome / Chromium + (Playwright / `uv`)](../CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn(게시물과 인물) + Amazon 리뷰(amazon.com) | treg 키: 첫 설정에서 `treg login --github --source last30days`를 제안 | 호출마다 treg 팀 잔액에서 청구: LinkedIn 조회·검색 1회 약 $0.001-0.004, Amazon 검색 1회 $0.0135, 리뷰 가져오기 1회 $0.00015 |
 | 키 없이 TikTok (Instagram은 가능한 범위에서) | ScrapeCreators 키가 없을 때 `yt-dlp` 사용; 결과가 적고 댓글 없음 | 무료 |
+| `yt-dlp` 전에 TikTok 영상 읽기 (선택) | 키가 필요 없는 TikTok 대체 경로에서 [DataForTok](https://datafortok.com)를 사용하려면 [`DATAFORTOK_API_KEY`](../CONFIGURATION.md#datafortok-tiktok-reader)를 설정하세요. ScrapeCreators 키가 없거나, 크레딧을 모두 사용해 이용할 수 있는 게시물이 하나도 반환되지 않았을 때 이 경로를 사용합니다. DataForTok은 조건을 충족하는 공개 영상 URL에서 제한된 수만 골라 `yt-dlp`보다 먼저 읽기를 시도합니다. 탐색 소스와 `yt-dlp`는 여전히 필요합니다. | 영상 읽기에 성공하면 건당 2크레딧이 차감됩니다. 이메일 확인 후 카드 없이 200크레딧(100건)을 무료로 받을 수 있습니다. last30days에서 대기 시간이 초과되어도 크레딧이 차감될 수 있습니다. |
 | Xiaohongshu (RED) | 로그인된 x-mcp 브라우저 플러그인이나 `xiaohongshu-mcp` 서비스를 실행하고, 실행할 때마다 `--search xhs`를 붙이거나 `.env`에 `INCLUDE_SOURCES=xiaohongshu`를 넣어 켬; last30days가 `http://localhost:18060`, 그다음 `http://host.docker.internal:18060`을 자동으로 확인하며, 사용자 지정 URL은 `XIAOHONGSHU_API_BASE`로 지정 | last30days API 키 불필요; 로컬 브라우저 세션 서비스에 의존 |
 | DripStack (프리미엄 금융 뉴스레터) | 직접 켜야 함: 실행할 때마다 `--search dripstack`, 또는 `.env`에 `INCLUDE_SOURCES=dripstack` | 키 불필요; 무료 공개 검색 API |
 | Perplexity Agent API / Search API / Deep Research | Perplexity 키, 또는 Sonar를 쓰기 위한 OpenRouter 키 | 사용한 만큼 과금; Perplexity 키가 있으면 Agent API와 백그라운드 Deep Research 사용 가능 |
-| 웹 검색 | Brave Search 키 | 월 2,000회 무료 |
+| [웹 검색](../CONFIGURATION.md#web-search-backend-priority) | 선택 사항: Brave, Exa, Serper 또는 Parallel API 키. Parallel MCP를 사용하려면 `--web-backend=parallel-mcp` 옵션을 지정하세요 | 키 없이 무료로 사용 가능한 옵션이 있으며 API 요금은 제공업체별로 다름 |
 
 ### macOS 키체인 (선택)
 

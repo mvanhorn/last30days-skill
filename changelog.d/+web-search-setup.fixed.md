@@ -1,0 +1,1 @@
+OpenClaw setup now reports Parallel API key availability and distinguishes user keys from access through the last30days proxy. The setup guide and README list all four web search providers and explain how to opt in to Parallel Search MCP without a key.

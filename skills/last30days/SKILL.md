@@ -245,8 +245,8 @@ After the response and required citations, stop and wait unless governing instru
 - Person runs (`--employer`, `--linkedin[-candidate]`, `--email`, `--person`) fetch employer public pages; with `DEEPLINE_API_KEY` they send name, employer, and supplied LinkedIn URL or email to Deepline (`code.deepline.com`), spending credits; with `TREG_API_KEY` (LinkedIn on, or `--linkedin` given), the name, employer or handle goes to treg, spending credits
 - With `TREG_API_KEY`, LinkedIn and amazon.com searches send the query to treg (`treg.to`), spending credits
 - Sends the topic text to Wikidata (`www.wikidata.org`, no key) when it looks like a company or person's name; when installed, `yahoo-finance-pp-cli` sends Yahoo Finance a ticker and, to confirm it, the company name; company runs send USPTO patent search (`ppubs.uspto.gov`, no key) the company name
-- Optional web-search/synthesis APIs: Brave, Parallel AI, Perplexity (`api.perplexity.ai`), OpenRouter
-- Reads the `reddit_session` cookie only with its own consent (`REDDIT_BROWSER_CONSENT=true`), sending it only to `reddit.com`; never on Grok Bot, hosted or scheduled runs
+- Optional APIs: Brave, Parallel AI, Perplexity, OpenRouter. Atlas Cloud requires `LAST30DAYS_REASONING_PROVIDER=atlascloud`.
+- Sends a Reddit login cookie only to `reddit.com` after [separate consent](references/reddit-session.md).
 - Stores research findings in local SQLite (watchlist/store/discovery) and builds local library `index.html` and Atom `feed.xml` on request
 - Saves research briefings as `.md` files to `LAST30DAYS_MEMORY_DIR` (defaults to `~/Documents/Last30Days`); Claude Code plugin installs wire a local-only `Stop` hook (`capture_brief_hook.py`; `LAST30DAYS_AUTO_CAPTURE=off` disables) and other hosts add hooks only on explicit `setup --install-hooks`
 - Publishes the library, feed, and referenced briefs to `ht-ml.app` only after explicit opt-in; hosted pages are public unless password protected

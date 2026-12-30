@@ -1,6 +1,6 @@
 # /last30days
 
-[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | Русский | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
+[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | Русский | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
 
 <p align="center">
   <img src="../media/pr-assets/last30days-ad.gif" width="720" alt="last30days: агентный социальный поисковик № 1, который ищет у людей, а не у редакторов" />
@@ -316,10 +316,11 @@ Reddit (с комментариями), Hacker News, Polymarket и GitHub раб
 | Threads | Без ключа ScrapeCreators · [Chrome / Chromium + (Playwright / `uv`)](../CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn (посты и люди) + отзывы Amazon (amazon.com) | Ключ treg: первичная настройка предлагает `treg login --github --source last30days` | Оплата за вызов с баланса команды в treg: около $0.001-0.004 за поиск в LinkedIn, $0.0135 за поиск на Amazon, $0.00015 за загрузку отзывов |
 | TikTok (и Instagram, по возможности) без ключа | `yt-dlp`, используется, когда ключ ScrapeCreators не задан; меньше результатов, без комментариев | Бесплатно |
+| Чтение видео TikTok перед `yt-dlp` (необязательно) | Укажите [`DATAFORTOK_API_KEY`](../CONFIGURATION.md#datafortok-tiktok-reader), чтобы использовать [DataForTok](https://datafortok.com) в резервном режиме TikTok без ключа. Он включается, если ключ ScrapeCreators не настроен либо кредиты ScrapeCreators закончились и сервис не вернул пригодных публикаций. DataForTok пробует прочитать ограниченное число подходящих URL публичных видео перед `yt-dlp`. Источник поиска ссылок и `yt-dlp` по-прежнему нужны. | 2 кредита за успешно прочитанное видео. 200 бесплатных кредитов (100 чтений) после подтверждения электронной почты, без карты. Кредиты могут списаться, даже если last30days не дождался результата. |
 | Xiaohongshu (RED) | Запустите залогиненный браузерный плагин x-mcp или сервис `xiaohongshu-mcp` и подключите источник флагом `--search xhs` на один запуск или `INCLUDE_SOURCES=xiaohongshu` в `.env`; last30days сам проверяет `http://localhost:18060`, затем `http://host.docker.internal:18060`, а для своего адреса есть `XIAOHONGSHU_API_BASE` | API-ключ last30days не нужен; зависит от вашего локального сервиса с сессией браузера |
 | DripStack (премиальные финансовые рассылки) | Подключается явно: `--search dripstack` на один запуск или `INCLUDE_SOURCES=dripstack` в `.env` | Без ключа; бесплатный открытый API поиска |
 | Perplexity Agent API / Search API / Deep Research | Ключ Perplexity или ключ OpenRouter как запасной вариант Sonar | Оплата по факту; прямой ключ включает Agent API и фоновый Deep Research |
-| Веб-поиск | Ключ Brave Search | 2000 бесплатных запросов в месяц |
+| [Веб-поиск](../CONFIGURATION.md#web-search-backend-priority) | По желанию: API-ключ Brave, Exa, Serper или Parallel. Чтобы включить Parallel MCP, используйте `--web-backend=parallel-mcp` | Есть бесплатные варианты без ключа; тарифы API различаются |
 
 ### Связка ключей macOS (необязательно)
 

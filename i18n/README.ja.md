@@ -1,6 +1,6 @@
 # /last30days
 
-[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | 日本語 | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
+[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | 日本語 | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
 
 <p align="center">
   <img src="../media/pr-assets/last30days-ad.gif" width="720" alt="last30days - the #1 agentic social search engine that searches people, not editors" />
@@ -316,10 +316,11 @@ Reddit(コメント込み)、Hacker News、Polymarket、GitHub はすぐに使�
 | Threads | ScrapeCreators キーなし · [Chrome / Chromium + (Playwright / `uv`)](../CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn (投稿と人物) + Amazon レビュー (amazon.com) | treg のキー: 初回セットアップで `treg login --github --source last30days` を提案 | treg のチーム残高から呼び出しごとに請求: LinkedIn の検索 1 回約 $0.001-0.004、Amazon の検索 1 回 $0.0135、レビュー取得 1 回 $0.00015 |
 | キーなしの TikTok（Instagram は限定的） | `yt-dlp`。ScrapeCreators のキーがないときに使われます。取得件数は少なめで、コメントは取得しません | 無料 |
+| `yt-dlp` の前に行う TikTok 動画の読み取り（任意） | TikTok のキー不要のフォールバックで [DataForTok](https://datafortok.com) を使用するには、[`DATAFORTOK_API_KEY`](../CONFIGURATION.md#datafortok-tiktok-reader) を設定します。ScrapeCreators のキーが未設定の場合か、クレジットを使い切って利用できる投稿を取得できなかった場合に、この経路を使います。DataForTok は対象となる公開動画 URL の一部を、`yt-dlp` より先に件数を制限して取得します。検索用のソースと `yt-dlp` は引き続き必要です。 | 動画の取得に成功すると、1 件につき 2 クレジットを消費します。メールアドレスを確認すると、カード不要で 200 クレジット（100 件分）が付与されます。last30days がタイムアウトした場合にも、クレジットが消費されることがあります。 |
 | Xiaohongshu(RED) | ログイン済みの x-mcp ブラウザプラグインか `xiaohongshu-mcp` サービスを動かしたうえで、実行ごとに `--search xhs` を付けるか `.env` に `INCLUDE_SOURCES=xiaohongshu` を設定して有効化します。last30days は `http://localhost:18060`、次に `http://host.docker.internal:18060` の順に自動で接続を試し、独自のURLを使う場合は `XIAOHONGSHU_API_BASE` を指定します | last30days 側のAPIキーは不要。ローカルのブラウザセッションのサービス次第です |
 | DripStack(有料の金融ニュースレター) | 任意で有効化: 実行ごとに `--search dripstack`、または `.env` に `INCLUDE_SOURCES=dripstack` | キー不要。無料の公開検索APIを使います |
 | Perplexity Agent API / Search API / Deep Research | Perplexity のキー、または Sonar の代替として OpenRouter のキー | 従量課金。直接キーで Agent API とバックグラウンド Deep Research が有効になります |
-| ウェブ検索 | Brave Search のキー | 月2,000クエリまで無料 |
+| [ウェブ検索](../CONFIGURATION.md#web-search-backend-priority) | 任意で Brave、Exa、Serper、Parallel のいずれかの API キーを設定。Parallel MCP を有効にするには `--web-backend=parallel-mcp` を指定 | キー不要の無料オプションあり。API 料金はサービスごとに異なります |
 
 ### macOS のキーチェーン(任意)
 

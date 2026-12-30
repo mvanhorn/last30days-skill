@@ -353,7 +353,7 @@ def _poll_with_retry(search_id: str) -> dict | None:
 
 
 def _slugify(value: str) -> str:
-    return library.filename_slug(library.slugify(value))
+    return library.topic_filename_slug(value)
 
 
 def _sanitize_suffix(suffix: str) -> str:

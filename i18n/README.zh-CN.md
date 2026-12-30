@@ -1,6 +1,6 @@
 # /last30days
 
-[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | 简体中文 | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
+[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | 简体中文 | [繁體中文](README.zh-TW.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
 
 <p align="center">
   <img src="../media/pr-assets/last30days-ad.gif" width="720" alt="last30days——排名第一的智能体社交搜索引擎，搜索真实用户而非编辑内容" />
@@ -315,10 +315,11 @@ Reddit（含评论）、Hacker News、Polymarket 和 GitHub 无需任何配置�
 | Threads | 无 ScrapeCreators 密钥 · [Chrome / Chromium + (Playwright / `uv`)](../CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn（帖子和人物）+ Amazon 评价（amazon.com） | treg 密钥：首次设置会提供 `treg login --github --source last30days` | 按次从你的 treg 团队余额扣费：LinkedIn 查找或搜索每次约 $0.001-0.004，Amazon 搜索每次 $0.0135，评价拉取每次 $0.00015 |
 | 无密钥的 TikTok（Instagram 覆盖有限） | `yt-dlp`，未设置 ScrapeCreators 密钥时使用；结果较少，不含评论 | 免费 |
+| 在 `yt-dlp` 之前读取 TikTok 视频（可选） | 设置 [`DATAFORTOK_API_KEY`](../CONFIGURATION.md#datafortok-tiktok-reader)，即可在 TikTok 的无密钥备用流程中使用 [DataForTok](https://datafortok.com)。未配置 ScrapeCreators 密钥，或 ScrapeCreators 的额度用尽且未返回任何可用帖子时，才会使用备用流程。DataForTok 会在 `yt-dlp` 之前尝试读取数量有限且符合条件的公开视频链接。仍需一个发现来源和 `yt-dlp`。 | 每成功读取一个视频消耗 2 个额度。确认电子邮件后可获得 200 个免费额度（100 次读取），无需绑卡。即使 last30days 等待超时，也可能扣除额度。 |
 | 小红书（RED） | 运行已登录的 x-mcp 浏览器插件或 `xiaohongshu-mcp` 服务，并在单次运行中通过 `--search xhs` 启用，或在 `.env` 中设置 `INCLUDE_SOURCES=xiaohongshu`；last30days 会依次自动探测 `http://localhost:18060` 和 `http://host.docker.internal:18060`，也可通过 `XIAOHONGSHU_API_BASE` 指定自定义地址 | last30days 不需要 API 密钥；依赖本地浏览器会话服务 |
 | DripStack（付费金融通讯） | 每次运行通过 `--search dripstack` 启用，或在 `.env` 中设置 `INCLUDE_SOURCES=dripstack` | 无需密钥；公共搜索 API 免费 |
 | Perplexity Agent API / Search API / Deep Research | Perplexity 密钥，或作为 Sonar 回退方案的 OpenRouter 密钥 | 按量付费；直接密钥启用 Agent API 和后台 Deep Research |
-| Web 搜索 | Brave Search 密钥 | 每月 2,000 次免费查询 |
+| [Web 搜索](../CONFIGURATION.md#web-search-backend-priority) | 可选：Brave、Exa、Serper 或 Parallel 的 API 密钥。要启用 Parallel MCP，请使用 `--web-backend=parallel-mcp` | 有免密钥的免费选项；API 费用因服务商而异 |
 
 ### macOS Keychain（可选）
 

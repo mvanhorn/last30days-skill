@@ -253,8 +253,8 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
             ),
             None,
         )
-        like_count = raw.get("like_count") or 0
-        comment_count = raw.get("comment_count") or 0
+        like_count = raw.get("like_count")
+        comment_count = raw.get("comment_count")
 
         # Author info -- 'owner' in reels/search, 'user' in user/reels
         owner_raw = raw.get("owner") or raw.get("user")
@@ -497,8 +497,8 @@ def _normalize_google_post(
             ),
             None,
         ),
-        "like_count": likes or 0,
-        "comment_count": comments or 0,
+        "like_count": likes,
+        "comment_count": comments,
         "owner": media.get("owner") or media.get("user") or {},
     }
 

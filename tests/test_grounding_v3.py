@@ -782,6 +782,10 @@ class ParallelMCPRuntimeTests(unittest.TestCase):
         self.assertEqual("Useful evidence", items[0]["snippet"])
         self.assertEqual("2026-08-01", items[0]["date"])
         self.assertEqual("parallel-mcp", artifact["label"])
+        self.assertEqual(
+            {"https://mcp.parallel.ai/mcp?tools=web_search"},
+            {request.full_url for request in requests},
+        )
         self.assertTrue(all(request.get_header("Authorization") is None for request in requests))
         self.assertTrue(all(request.get_header("Mcp-session-id") == "session-1" for request in requests[1:]))
         self.assertTrue(all(request.get_header("Mcp-protocol-version") == "2025-03-26" for request in requests[1:]))
