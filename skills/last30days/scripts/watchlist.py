@@ -230,7 +230,7 @@ def cmd_list(args):
 
 
 def cmd_delta(args):
-    topic = store.get_topic(args.topic)
+    topic = store.get_topic(args.topic, prefer_exact=True)
     if not topic:
         print(json.dumps({"error": f'Topic not found: "{args.topic}"'}))
         sys.exit(1)
