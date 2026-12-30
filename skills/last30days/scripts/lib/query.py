@@ -123,8 +123,13 @@ def infer_query_intent(topic: str) -> str:
     does NOT delegate here; its expansion only needs that signal.
     """
     text = topic.lower().strip()
-    if re.search(r"\b(vs|versus|compare|difference between)\b", text):
+    if re.search(r"\b(vs|versus|compare|difference between)\b", text) or re.search(
+        r"对比|区别|比较", text
+    ):
         return "comparison"
+    # Chinese has no word boundaries, so these are substring matches.
+    if re.search(r"怎么(?!样)|如何|教程|安装|配置", text):
+        return "how_to"
     if re.search(
         r"\b(how to|tutorial|guide|setup|step by step|deploy|install|"
         r"configuration|configure|troubleshoot|troubleshooting|error|errors|"
@@ -134,6 +139,12 @@ def infer_query_intent(topic: str) -> str:
         return "how_to"
     if re.search(r"\b(thoughts on|worth it|should i|opinion|review)\b", text):
         return "opinion"
+    if re.search(r"评测|值得|点评", text):
+        return "opinion"
+    if re.search(r"价格|哪款", text):
+        return "product"
+    if re.search(r"预测|概率", text):
+        return "prediction"
     if re.search(r"\b(pricing|feature|features|best .* for)\b", text):
         return "product"
     if re.search(r"\b(predict|prediction|odds|forecast|chance)\b", text):

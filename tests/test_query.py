@@ -282,3 +282,20 @@ class TestExtractCompoundTerms(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChineseQueryIntentTests(unittest.TestCase):
+    def test_chinese_topics_are_classified(self):
+        from lib.query import infer_query_intent
+        cases = {
+            "怎么安装 Docker": "how_to",
+            "怎么配置代理": "how_to",
+            "对比 Claude Code 和 Codex": "comparison",
+            "iPhone 评测": "opinion",
+            "哪款手机好": "product",
+            "大选预测": "prediction",
+            "最新的比亚迪销量怎么样": "breaking_news",
+        }
+        for topic, expected in cases.items():
+            with self.subTest(topic=topic):
+                self.assertEqual(infer_query_intent(topic), expected)
