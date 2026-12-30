@@ -101,6 +101,8 @@ def _parse_iso_date(value: Any) -> datetime.date | None:
         candidate = raw[:-1] + "+00:00" if raw[-1:] in ("Z", "z") else raw
         try:
             return _utc_date(datetime.datetime.fromisoformat(candidate))
+        except OverflowError:
+            return None
         except ValueError:
             # An unrecognized suffix after a valid calendar-date prefix keeps
             # the date-only fallback this parser has always accepted.

@@ -234,6 +234,45 @@ def test_search_news_rss_windows_offset_timestamps_in_utc(monkeypatch):
     assert [r["id"] for r in res["results"]] == ["in-start", "in-date"]
 
 
+@pytest.mark.parametrize(
+    "invalid_timestamp",
+    ["0001-01-01T00:30:00+01:00", "9999-12-31T23:30:00-01:00"],
+)
+def test_search_news_rss_keeps_valid_stories_when_a_timestamp_overflows_utc(
+    monkeypatch, invalid_timestamp,
+):
+    monkeypatch.setattr(news_rss.shutil, "which", lambda _name: "/usr/local/bin/news-rss-pp-cli")
+    payload = {
+        "items": [
+            {
+                "id": "fallback-date",
+                "clean_title": "Anthropic archive story with invalid timestamp",
+                "url": "https://example.com/fallback-date",
+                "published_at": invalid_timestamp,
+                "date": "2026-11-03",
+            },
+            {
+                "id": "in-start",
+                "clean_title": "Anthropic starts the day in UTC",
+                "url": "https://example.com/in-start",
+                "published_at": "2026-10-31T23:30:00-07:00",
+            },
+        ],
+    }
+    monkeypatch.setattr(
+        news_rss.subproc, "run_with_timeout",
+        lambda *_a, **_k: _ok_proc(stdout=json.dumps(payload)),
+    )
+
+    response = news_rss.search_news_rss("Anthropic", "2026-11-01", "2026-12-01")
+    records = news_rss.parse_news_rss_response(response, query="Anthropic")
+
+    assert [(record["id"], record["date"]) for record in records] == [
+        ("fallback-date", "2026-11-03"),
+        ("in-start", "2026-11-01"),
+    ]
+
+
 def test_window_days_uses_utc_today_when_local_day_is_behind(monkeypatch):
     class LocalDate(datetime.date):
         @classmethod
