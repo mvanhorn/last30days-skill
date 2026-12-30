@@ -384,6 +384,50 @@ def test_star_lookup_prefers_the_linked_repo_over_others_mentioned_in_text():
     assert candidate.metadata["github_stars"] == {"Example/Tool": 42}
 
 
+def test_direct_repo_urls_get_the_lookup_budget_before_snippet_links():
+    article = SimpleNamespace(
+        url="https://example.org/comparison",
+        snippet=" ".join(f"https://github.com/sample/repo{i}" for i in range(10)),
+        metadata={},
+    )
+    repo = SimpleNamespace(url="https://github.com/direct/project", metadata={})
+
+    with patch.object(github, "_fetch_repo_info", return_value={"stars": 42}) as fetch:
+        assert github.enrich_candidates_with_stars([article, repo], token="dummy-token") == 2
+
+    assert fetch.call_count == 10
+    assert repo.metadata["github_stars"] == {"direct/project": 42}
+    assert article.metadata["github_stars"] == {"sample/repo0": 42}
+    called_repos = {call.args[0] for call in fetch.call_args_list}
+    assert called_repos == {"direct/project", *(f"sample/repo{i}" for i in range(9))}
+
+
+def test_redirect_urls_remain_secondary_to_a_direct_github_candidate():
+    redirects = [
+        SimpleNamespace(
+            url=f"https://example.org/redirect?target=https://github.com/sample/repo{i}",
+            metadata={},
+        )
+        for i in range(10)
+    ]
+    direct = SimpleNamespace(
+        url="https://WWW.GitHub.com/Direct/Project/issues/3",
+        metadata={},
+    )
+
+    with patch.object(github, "_fetch_repo_info", return_value={"stars": 42}) as fetch:
+        assert github.enrich_candidates_with_stars(
+            [*redirects, direct], token="dummy-token",
+        ) == 10
+
+    assert {call.args[0] for call in fetch.call_args_list} == {
+        "Direct/Project", *(f"sample/repo{i}" for i in range(9)),
+    }
+    assert direct.metadata["github_stars"] == {"Direct/Project": 42}
+    assert redirects[0].metadata["github_stars"] == {"sample/repo0": 42}
+    assert redirects[-1].metadata == {}
+
+
 def test_star_lookups_skip_candidates_with_local_corpus_text():
     candidate = schema.candidate_from_dict({
         "candidate_id": "C1", "item_id": "W1", "source": "web", "sources": ["web", "corpus"],

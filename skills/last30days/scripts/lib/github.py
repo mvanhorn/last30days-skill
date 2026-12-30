@@ -1824,40 +1824,55 @@ _REPO_URL_PATTERN = re.compile(
 )
 
 
-def _normalize_repo_slug(match: str) -> str:
-    """Strip trailing sentence punctuation and a literal case-insensitive .git suffix."""
-    slug = (match or "").rstrip(".")
-    if slug.lower().endswith(".git"):
-        slug = slug[:-4]
-    return slug.rstrip(".")
-
-
-def _candidate_repo_refs(candidate: Any) -> Iterator[str]:
-    """Use the same public links for lookup and replay, preferring the candidate URL."""
+def _public_repo_slug(value: str) -> str | None:
     from . import resolve
 
+    slug = value.rstrip(".")
+    if slug.lower().endswith(".git"):
+        slug = slug[:-4]
+    slug = slug.rstrip(".")
+    owner = slug.partition("/")[0].lower()
+    if owner not in resolve._GITHUB_NON_OWNERS and _REPO_SLUG.fullmatch(slug):
+        return slug
+    return None
+
+
+def _direct_repo_ref(url: str) -> str | None:
+    try:
+        parts = urllib.parse.urlsplit(url)
+        hostname = parts.hostname
+    except ValueError:
+        return None
+    if parts.scheme not in ("", "http", "https") or hostname not in ("github.com", "www.github.com"):
+        return None
+    components = parts.path.removeprefix("/").split("/", 2)
+    return _public_repo_slug("/".join(components[:2]))
+
+
+def _candidate_repo_refs(candidate: Any) -> Iterator[tuple[bool, str]]:
+    """Yield flagged direct URLs before incidental references for both lookup and replay."""
     if isinstance(candidate, schema.Candidate) and schema.candidate_has_corpus(candidate):
         return
+    if slug := _direct_repo_ref(str(getattr(candidate, "url", "") or "")):
+        yield True, slug
     for field in ("url", "title", "snippet", "evidence"):
         text = str(getattr(candidate, field, "") or "")
         for match in _REPO_URL_PATTERN.finditer(text):
-            slug = _normalize_repo_slug(match.group(1))
-            owner = slug.partition("/")[0].lower()
-            if owner not in resolve._GITHUB_NON_OWNERS and _REPO_SLUG.fullmatch(slug):
-                yield slug
+            if slug := _public_repo_slug(match.group(1)):
+                yield False, slug
 
 
 def extract_repo_refs(candidates: List[Any]) -> List[str]:
-    """Extract unique owner/repo strings from candidate URLs, titles, and snippets."""
-    seen: set[str] = set()
-    repos: List[str] = []
+    """Extract unique owner/repo strings with direct GitHub URLs first."""
+    direct_repos: dict[str, str] = {}
+    other_repos: dict[str, str] = {}
     for candidate in candidates:
-        for slug in _candidate_repo_refs(candidate):
-            repo = slug.lower()
-            if repo not in seen:
-                seen.add(repo)
-                repos.append(slug)
-    return repos
+        for direct, slug in _candidate_repo_refs(candidate):
+            repos = direct_repos if direct else other_repos
+            repos.setdefault(slug.lower(), slug)
+    return list(direct_repos.values()) + [
+        slug for key, slug in other_repos.items() if key not in direct_repos
+    ]
 
 
 def enrich_candidates_with_stars(
@@ -1918,7 +1933,7 @@ def apply_star_map(candidates: List[Any], star_map: Dict[str, Any]) -> int:
         return 0
     enriched_count = 0
     for c in candidates:
-        for slug in _candidate_repo_refs(c):
+        for _, slug in _candidate_repo_refs(c):
             repo_lower = slug.lower()
             snapshot = star_map.get(repo_lower)
             stars = schema.github_repo_count(snapshot.get("stars") if isinstance(snapshot, dict) else snapshot)
