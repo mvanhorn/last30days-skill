@@ -9,7 +9,7 @@ import re
 from collections.abc import Iterable
 from datetime import date, datetime, timezone
 
-from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qs, urlencode, urlparse, urlsplit, urlunsplit
 
 from . import entity_extract, reddit_refs, schema
 
@@ -33,7 +33,8 @@ def _normalize_url(url: str) -> str:
     drop fragments and utm_* params, and sort remaining query parameters."""
     cleaned = url.strip()
     try:
-        parsed = urlparse(cleaned)
+        # Keep semicolon parameters on the final path segment in the dedup key.
+        parsed = urlsplit(cleaned)
     except ValueError:
         return cleaned
     netloc = parsed.netloc.lower()
@@ -54,14 +55,14 @@ def _normalize_url(url: str) -> str:
         key=lambda kv: kv[0],
     )
     query = urlencode(clean_params, doseq=True)
-    return urlunparse((parsed.scheme.lower(), netloc, parsed.path.rstrip("/"), "", query, ""))
+    return urlunsplit((parsed.scheme.lower(), netloc, parsed.path.rstrip("/"), query, ""))
 
 
 _YT_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 def youtube_video_id_from_url(url: str) -> str | None:
-    """Extract a validated YouTube video ID from watch, youtu.be, or live URLs."""
+    """Extract a video ID from YouTube links, including privacy-enhanced embeds."""
     if not url:
         return None
     try:
@@ -73,10 +74,16 @@ def youtube_video_id_from_url(url: str) -> str | None:
         if netloc.startswith(prefix):
             netloc = netloc[len(prefix):]
     path = parsed.path.rstrip("/")
+    # These players select a playlist or channel via the query string.
+    if path in ("/embed/videoseries", "/embed/live_stream"):
+        return None
     vid: str | None = None
     if netloc == "youtu.be":
         seg = path.lstrip("/").split("/", 1)[0]
         vid = seg or None
+    elif parsed.netloc.lower() in ("youtube-nocookie.com", "www.youtube-nocookie.com"):
+        if path.startswith("/embed/"):
+            vid = path.removeprefix("/embed/")
     elif netloc == "youtube.com":
         if path == "/watch":
             vals = parse_qs(parsed.query).get("v")
@@ -101,11 +108,29 @@ def _canonical_youtube_url(url: str) -> str | None:
     return f"https://youtube.com/watch?v={vid}"
 
 
+_X_PERMALINK = re.compile(
+    r"https?://(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com/"
+    r"(?:(?:i/web|[a-z0-9_]+)/)?status(?:es)?/([0-9]+)(?:/(?:photo|video)/[0-9]+)?/?(?:[?#].*)?",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def x_status_id(url: str) -> str | None:
+    """A permalink identifies the post even when a source has no handle."""
+    match = _X_PERMALINK.fullmatch(url.strip())
+    return match[1] if match else None
+
+
 def candidate_key(
     item: schema.SourceItem,
     *,
     polymarket_eids_by_url: dict[str, set[str]] | None = None,
 ) -> str:
+    # An FXMacroData item cites its publisher's page, and one page serves many
+    # events (every scheduled release on a calendar, each print of a series),
+    # so the release event is the identity and the URL stays the citation.
+    if item.source == "fxmacrodata" and item.metadata.get("event_key"):
+        return f"fxmacrodata:{item.metadata['event_key']}"
     if item.url:
         if item.source == "polymarket" and polymarket_eids_by_url:
             poly_key = polymarket_url_key(item, polymarket_eids_by_url)
@@ -115,6 +140,9 @@ def candidate_key(
             yt_key = _canonical_youtube_url(item.url)
             if yt_key is not None:
                 return yt_key
+        status_id = x_status_id(item.url)
+        if status_id:
+            return f"https://x.com/i/status/{status_id}"
         return reddit_refs.thread_key(item.url) or _normalize_url(item.url)
     return f"{item.source}:{item.item_id}"
 
@@ -131,6 +159,7 @@ def source_item_key(
     several times as distinct stories with their own points and comments, so
     HN identity is the discussion URL. ``candidate_key`` still clusters those
     submissions (and other sources linking the article) into one candidate.
+    FXMacroData items are keyed by release event in ``candidate_key`` itself.
     """
     if item.source == "hackernews":
         hn_url = item.metadata.get("hn_url")
@@ -736,11 +765,14 @@ _MAX_ITEMS_PER_AUTHOR = MAX_ITEMS_PER_AUTHOR
 _MAX_ITEMS_PER_FIRST_PARTY_AUTHOR = 8
 
 
-def _extract_author(candidate: schema.Candidate) -> str | None:
+def _extract_author(candidate: schema.Candidate) -> tuple[str, str] | None:
     """Return a normalized author key from a candidate's source items."""
     for item in candidate.source_items:
-        if item.source != "jobs" and item.author:
-            return item.author.strip().lower()
+        # Jobs use the ATS provider as author, not an individual contributor;
+        # FXMacroData uses the statistics office or central bank publishing
+        # the release, which is one source of record, not a voice to cap.
+        if item.source not in {"jobs", "fxmacrodata"} and item.author:
+            return item.source, item.author.strip().lstrip("@").lower()
     return None
 
 
@@ -759,12 +791,12 @@ def _apply_per_author_cap(
     Candidates are assumed to already be sorted by quality (rrf_score etc.),
     so the first N encountered per author are the best ones.
     """
-    first_party = {
+    first_party = first_party_handles if isinstance(first_party_handles, dict) else {
         h.strip().lstrip("@").lower()
         for h in (first_party_handles or ())
         if h and h.strip()
     }
-    author_counts: dict[str, int] = {}
+    author_counts: dict[tuple[str, str], int] = {}
     result: list[schema.Candidate] = []
     for c in candidates:
         author = _extract_author(c)
@@ -773,7 +805,7 @@ def _apply_per_author_cap(
             continue
         limit = (
             max_per_first_party_author
-            if author.strip().lstrip("@").lower() in first_party
+            if schema.first_party_on(first_party, *author)
             else max_per_author
         )
         count = author_counts.get(author, 0)

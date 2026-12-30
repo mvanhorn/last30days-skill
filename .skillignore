@@ -57,6 +57,7 @@ variants/
 media/
 README.md
 README.*.md
+i18n/
 CHANGELOG.md
 AGENTS.md
 CLAUDE.md

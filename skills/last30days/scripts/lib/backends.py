@@ -444,6 +444,13 @@ def _probe_xurl(config: Dict[str, Any]) -> BackendFinding:
 
 def _probe_ytdlp(config: Dict[str, Any]) -> BackendFinding:
     """yt-dlp via the U1 dependency-probe layer (missing/broken/timeout)."""
+    ssh_host = env.youtube_ssh_host(config)
+    if ssh_host:
+        return BackendFinding(
+            name="yt-dlp", status=health.OK,
+            detail=f"via SSH host {ssh_host} (remote availability unverified)",
+            requires="yt-dlp on the configured SSH host",
+        )
     dep = health.probe_dependency("yt-dlp")
     return BackendFinding(
         name="yt-dlp",

@@ -6,7 +6,7 @@ import urllib.parse
 
 import pytest
 
-from lib import devto, normalize, pipeline
+from lib import devto, fetch_memo, normalize, pipeline
 
 
 TODAY = datetime.date(2026, 10, 11)
@@ -15,13 +15,6 @@ TODAY = datetime.date(2026, 10, 11)
 @pytest.fixture(autouse=True)
 def _fixed_today(monkeypatch):
     monkeypatch.setattr(devto, "_today", lambda: TODAY)
-
-
-@pytest.fixture(autouse=True)
-def _fresh_cache():
-    devto.clear_cache()
-    yield
-    devto.clear_cache()
 
 
 def _article(article_id, title, *, tags=("ai",), published="2026-10-05T12:00:00Z", reactions=5, comments=2):
@@ -293,12 +286,44 @@ def test_partial_failure_keeps_results_and_total_failure_reports_error(monkeypat
     partial = devto.search_devto("rust async", "2026-09-11", "2026-10-11", tags=["rust"])
     assert [a["id"] for a in partial["articles"]] == [1]
     assert "error" not in partial
+    assert partial["partial_error"] == "tag rust: tag feed down"
 
-    devto.clear_cache()
+    fetch_memo.reset()
     _install(monkeypatch, FakeApi(fail={"tag", "search"}))
     failed = devto.search_devto("rust async", "2026-09-11", "2026-10-11", tags=["rust"])
     assert failed["articles"] == []
     assert "tag feed down" in failed["error"] and "search down" in failed["error"]
+    assert "partial_error" not in failed
+
+
+def test_search_failure_alongside_tag_results_reports_partial_coverage(monkeypatch):
+    _install(monkeypatch, FakeApi(
+        tags={"rust": [_article(2, "Rust ownership notes", tags=("rust",))]},
+        fail={"search"},
+    ))
+    partial = devto.search_devto("rust async", "2026-09-11", "2026-10-11", tags=["rust"])
+    assert [a["id"] for a in partial["articles"]] == [2]
+    assert "error" not in partial
+    assert partial["partial_error"] == "search: search down"
+
+
+def test_separate_runs_refresh_articles_and_comments(monkeypatch):
+    api = _install(monkeypatch, FakeApi())
+
+    def search():
+        return devto.search_devto("rust", "2026-09-11", "2026-10-11", tags=["rust"], search_query="")
+
+    with fetch_memo.run_scope():
+        assert search()["articles"] == []
+        assert devto._fetch_comments("1") == []
+        api.tags["rust"] = [_article(1, "Rust", tags=("rust",))]
+        api.comments["1"] = [{"body_html": "Updated"}]
+        with fetch_memo.run_scope():
+            assert [a["id"] for a in search()["articles"]] == [1]
+            assert devto._fetch_comments("1")[0]["text"] == "Updated"
+        assert search()["articles"] == []
+        assert devto._fetch_comments("1") == []
+    assert len(api.calls) == 6
 
 
 def test_identical_requests_are_fetched_once(monkeypatch):
@@ -325,6 +350,22 @@ def test_parse_maps_engagement_and_metadata():
 def _source_items(articles):
     parsed = devto.parse_devto_response({"articles": articles}, query="rust")
     return normalize.normalize_source_items("devto", parsed, "2026-09-11", "2026-10-11")
+
+
+def test_historical_comments_rank_by_replies_through_cutoff(monkeypatch):
+    _install(monkeypatch, FakeApi(comments={"1": [
+        {"body_html": "Future", "created_at": "2026-10-11"},
+        {"body_html": "Unknown"},
+        {"body_html": "Earlier", "created_at": "2026-10-06",
+         "children": [{"created_at": "2026-10-11"}, {}]},
+        {"body_html": "On cutoff", "created_at": "2026-10-11T00:30:00+01:00",
+         "children": [{"created_at": "2026-10-10T23:59:59Z"}]},
+    ]}))
+    items = _source_items([_article(1, "Rust one", comments=4)])
+    items = pipeline._finalize_items_by_source({"devto": items}, to_date="2026-10-10")["devto"]
+    assert [(c["excerpt"], c["score"], c["date"]) for c in items[0].metadata["top_comments"]] == [
+        ("On cutoff", 1, "2026-10-10"), ("Earlier", 0, "2026-10-06"),
+    ]
 
 
 def test_enrichment_targets_ranked_survivors_and_drops_spam(monkeypatch):

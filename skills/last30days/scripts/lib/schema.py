@@ -14,6 +14,16 @@ from . import dates, health
 
 ENABLEMENT_HOST_NOTE = "enablement-host:"
 
+FirstPartyHandles = set[str] | dict[str, set[str] | None]
+
+
+def first_party_on(handles: FirstPartyHandles, source: str, author: str) -> bool:
+    """Bare sets and None scopes denote unscoped handles from older callers."""
+    if not author or author not in handles:
+        return False
+    scope = handles[author] if isinstance(handles, dict) else None
+    return scope is None or source in scope
+
 
 def _drop_none(value: Any) -> Any:
     """Recursively remove None values from dataclass-derived structures."""
@@ -41,7 +51,7 @@ def _first_non_none(*values: Any) -> Any:
 class ProviderRuntime:
     """Resolved runtime provider selection."""
 
-    reasoning_provider: Literal["gemini", "openai", "xai", "local"]
+    reasoning_provider: Literal["gemini", "openai", "xai", "openrouter", "atlascloud", "local"]
     planner_model: str
     rerank_model: str
     x_search_backend: Literal["xai", "grok", "bird", "xurl", "xquik", "xapi"] | None = None

@@ -63,6 +63,23 @@ class TestTikTokStatsZeroPreserved(unittest.TestCase):
         }
         items = _parse_items([raw], "test")
         self.assertIsNone(items[0]["engagement"]["views"])
+        self.assertIsNone(items[0]["engagement"]["likes"])
+        self.assertIsNone(items[0]["engagement"]["comments"])
+        self.assertIsNone(items[0]["engagement"]["shares"])
+
+    def test_missing_individual_counts_stay_missing(self):
+        raw = {
+            "aweme_id": "1",
+            "desc": "test",
+            "share_url": "https://www.tiktok.com/@u/video/1",
+            "author": {"unique_id": "u"},
+            "statistics": {"play_count": 100, "digg_count": None, "comment_count": 10},
+        }
+        items = _parse_items([raw], "test")
+        self.assertEqual(100, items[0]["engagement"]["views"])
+        self.assertIsNone(items[0]["engagement"]["likes"])
+        self.assertEqual(10, items[0]["engagement"]["comments"])
+        self.assertIsNone(items[0]["engagement"]["shares"])
 
     def test_stats_as_non_dict(self):
         raw = {
@@ -477,6 +494,27 @@ class TestTikTokEnrichmentWindow(unittest.TestCase):
         self.assertTrue(set(transcripts) <= {video["share_url"] for video in recent})
         self.assertEqual({item["video_id"] for item in items}, {v["aweme_id"] for v in recent})
         self.assertTrue(all(item["date"] == "2026-12-10" for item in items))
+
+    def test_old_keyword_hits_do_not_take_hashtag_transcript_slots(self):
+        recent = self.video("4", 100, self.recent)
+        old = [self.video(str(i), 5_000_000, self.old) for i in (1, 2, 3)]
+        items, transcripts = self.search(hashtag=[recent], keyword=old)
+        self.assertEqual(transcripts, [recent["share_url"]])
+        self.assertEqual([item["video_id"] for item in items], ["4"])
+
+    def test_undated_keyword_video_is_kept_as_a_fallback(self):
+        undated = self.video("undated", 10)
+        for keyword in ([undated], [self.video("old", 5000, self.old), undated]):
+            with self.subTest(keyword=keyword):
+                items, transcripts = self.search(keyword=keyword)
+                self.assertEqual(transcripts, [undated["share_url"]])
+                self.assertEqual([item["video_id"] for item in items], ["undated"])
+
+    def test_in_window_keyword_hit_takes_precedence_over_undated_hits(self):
+        recent = self.video("recent", 10, self.recent)
+        items, transcripts = self.search(keyword=[self.video("undated", 5000), recent])
+        self.assertEqual(transcripts, [recent["share_url"]])
+        self.assertEqual([item["video_id"] for item in items], ["recent"])
 
     def test_creator_videos_are_filtered_by_date(self):
         items, _ = self.search(creator=[

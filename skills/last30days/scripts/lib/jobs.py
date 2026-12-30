@@ -857,8 +857,14 @@ def _search_jobs(
             return jsonld_items, _artifact("jobs", company, attempted, jsonld_items,
                                            explicit, tier="careers-jsonld")
 
+    sitemap_first = [_host(careers_url or "")] if page_via == "site" else []
+    if f"robots-disallowed:{provider}:{slug}" in attempted:
+        return _fall_through(
+            company, date_range, config, {"name": company, "site": site, "provider": provider},
+            ROBOTS_REASON, hosts=_sitemap_hosts(sitemap_first, site),
+            attempted=attempted, web_backend=web_backend, explicit=explicit, budget=budget,
+        )
     if site and _host(site):
-        sitemap_first = [_host(careers_url or "")] if page_via == "site" else []
         roster = _sitemap_tier(
             company, date_range, _sitemap_hosts(sitemap_first, site),
             attempted=attempted, explicit=explicit, budget=budget,
@@ -896,17 +902,6 @@ def _read_found_board(
     ``reason`` says why nothing was read: ``unanswered`` for a board that did
     not answer (a retry may read it), or the words the footer gives.
     """
-    entry = company_board or {"board": board}
-    listing = _listing_url(provider, entry)
-    if listing and board_robots.disallowed(
-        listing, deadline_monotonic=time.monotonic() + max(0.0, budget.remaining()),
-    ):
-        attempted.append(f"robots-disallowed:{provider}:{board}")
-        log.source_log(
-            "Jobs", f"{company}: the {provider} board {board} is not read: {ROBOTS_REASON} "
-            f"({board_robots.RESPECT_ROBOTS_VAR} is set)", tty_only=False,
-        )
-        return None, ROBOTS_REASON
     found = _read_board(
         company, provider, board, date_range,
         attempted=attempted, explicit=explicit, budget=budget,
@@ -914,6 +909,8 @@ def _read_found_board(
     )
     if found is not None:
         return found, ""
+    if attempted and attempted[-1] == f"robots-disallowed:{provider}:{board}":
+        return None, ROBOTS_REASON
     if budget.has_unanswered(f"the {provider} board {board} did not answer"):
         return None, "unanswered"
     return None, f"its {provider} board answered with an error or with no roles the lane could read"
@@ -1117,6 +1114,16 @@ def _read_board(
     """
     if full:
         budget.limit_discovery(None)
+    listing = _listing_url(provider, company_board or {"board": slug})
+    if listing and board_robots.disallowed(
+        listing, deadline_monotonic=time.monotonic() + max(0.0, budget.remaining()),
+    ):
+        attempted.append(f"robots-disallowed:{provider}:{slug}")
+        log.source_log(
+            "Jobs", f"{company}: the {provider} board {slug} is not read: {ROBOTS_REASON} "
+            f"({board_robots.RESPECT_ROBOTS_VAR} is set)", tty_only=False,
+        )
+        return None
     board: dict[str, Any] = dict(probed_board or {})
     deadline = budget.deadline if full else min(budget.deadline, budget.step_deadline)
     list_deadline = deadline
@@ -2072,7 +2079,7 @@ def _board_counts(
                 if covered else None
             ),
         }
-    floor = bool(board.get("board_capped") or board.get("board_cut_short"))
+    floor = bool(board.get("board_capped") or board.get("board_cut_short") or board.get("board_rows_omitted"))
     dated = not floor and all(
         item.get("posted_date_true") and item.get("date") for item in items
     )
@@ -2302,12 +2309,14 @@ def read_smartrecruiters_board(
             info["board_unanswered"] = True
         return [], info
     items = parse_smartrecruiters_response(first, slug)
+    first_rows = first.get("content")
+    omitted = not isinstance(first_rows, list) or len(items) < len(first_rows)
     total = max(_reported_total(first, "totalFound"), len(items))
     info["board_total"] = total
     info["board_capped"] = total > SMARTRECRUITERS_ROW_CEILING
     if first_page_only:
         info.update(
-            board_cut_short=total > len(items) or (
+            board_cut_short=omitted or total > len(items) or (
                 "totalFound" not in first and len(items) >= SMARTRECRUITERS_PAGE_SIZE
             ),
             board_first_page_only=True,
@@ -2325,12 +2334,15 @@ def read_smartrecruiters_board(
         deadline,
         clock,
     )
-    info["board_cut_short"] = any(not isinstance(payload, dict) for payload in rest) or (
-        "totalFound" not in first and len(items) >= SMARTRECRUITERS_PAGE_SIZE
-    )
+    page_counts = [len(items)]
     for payload in rest:
-        if isinstance(payload, dict):
-            items.extend(parse_smartrecruiters_response(payload, slug))
+        parsed = parse_smartrecruiters_response(payload, slug) if isinstance(payload, dict) else []
+        page_counts.append(len(parsed))
+        items.extend(parsed)
+    info["board_cut_short"] = omitted or any(
+        count < min(SMARTRECRUITERS_PAGE_SIZE, total - index * SMARTRECRUITERS_PAGE_SIZE)
+        for index, count in enumerate(page_counts)
+    ) or ("totalFound" not in first and page_counts[0] >= SMARTRECRUITERS_PAGE_SIZE)
     return items[:SMARTRECRUITERS_ROW_CEILING], info
 
 
@@ -2492,12 +2504,16 @@ def search_workday_board(
         deadline,
         clock,
     )
-    info["board_cut_short"] = any(not isinstance(payload, dict) for payload in rest)
-
     items: list[dict[str, Any]] = []
-    for payload in [first, *rest]:
-        if isinstance(payload, dict):
-            items.extend(parse_workday_response(payload, token))
+    for index, payload in enumerate([first, *rest]):
+        rows = payload.get("jobPostings") if isinstance(payload, dict) else None
+        expected = min(WORKDAY_PAGE_SIZE, wanted - index * WORKDAY_PAGE_SIZE)
+        parsed = parse_workday_response(payload, token) if isinstance(payload, dict) else []
+        if not isinstance(rows, list) or len(rows) < expected or (expected and not parsed):
+            info["board_cut_short"] = True
+        elif len(parsed) < len(rows):
+            info["board_rows_omitted"] = True
+        items.extend(parsed)
     return items[:WORKDAY_ROW_CEILING], info
 
 
@@ -2590,14 +2606,16 @@ def read_workday_tenant_sites(
             if key not in seen:
                 seen.add(key)
                 merged.append(row)
+        cut_short = cut_short or bool(read.get("board_cut_short"))
+        capped = capped or bool(read.get("board_capped"))
+        totals.append(min(int(read.get("board_total") or 0), WORKDAY_ROW_CEILING))
         if not rows:
             continue
         sites.append({"site": other.split("/", 1)[1], "roles": len(rows)})
-        totals.append(min(int(read.get("board_total") or 0), WORKDAY_ROW_CEILING))
-        capped = capped or bool(read.get("board_capped"))
-        cut_short = cut_short or bool(read.get("board_cut_short"))
+        if read.get("board_rows_omitted"):
+            info = {**info, "board_rows_omitted": True}
     if len(sites) < 2:
-        return items, info
+        return items, {**info, "board_capped": capped, "board_cut_short": cut_short}
     if len(merged) > COMPANY_BOARD_ROW_CEILING:
         capped = True
     log.source_log(
@@ -2812,7 +2830,7 @@ def parse_smartrecruiters_response(payload: dict[str, Any], slug: str = "") -> l
         return []
     items: list[dict[str, Any]] = []
     for job in content:
-        if not isinstance(job, dict):
+        if not isinstance(job, dict) or not str(job.get("name") or "").strip():
             continue
         department = ""
         if isinstance(job.get("department"), dict):
@@ -3177,6 +3195,9 @@ def _date_part(value: Any) -> str | None:
     text = str(value or "")
     if not text:
         return None
+    # ATS boards can return offset-bearing timestamps. Window counts use UTC.
+    if parsed := dates.iso_day(text):
+        return parsed
     match = re.search(r"\d{4}-\d{2}-\d{2}", text)
     return match.group(0) if match else None
 
@@ -3313,37 +3334,57 @@ def _paged_run(
     came back empty or would start after the deadline. Once one has, no later
     call that has not started yet is made; an earlier one still is, so the
     pages before the failed one are all read."""
-    lock = threading.Lock()
+    if not calls:
+        return []
+    width = max(1, min(workers, len(calls)))
+    cond = threading.Condition()
     first_bad = [len(calls)]
+    finished = [False] * len(calls)
+    frontier = [0]  # lowest page index not yet finished
 
     def mark(index: int) -> None:
-        with lock:
+        with cond:
             first_bad[0] = min(first_bad[0], index)
 
     def run(index: int, call: Callable[[float], Any]) -> Any:
-        if index > first_bad[0]:
-            return _STOPPED
-        remaining = deadline - clock()
-        if remaining <= 0:
-            mark(index)
-            return _OUT_OF_TIME
+        # A page starts only once every page up to ``width`` places before it has finished.
+        # A slow failing page then cannot let the other workers run more than width - 1
+        # pages past it: a failure is only known when its call returns.
+        with cond:
+            while index - width >= frontier[0]:
+                cond.wait()
+            stopped = index > first_bad[0]
         try:
-            payload = call(time.monotonic() + min(remaining, _request_seconds(API_TIMEOUT_SECONDS, 2)))
-        except http.HTTPError:
+            if stopped:
+                return _STOPPED
+            remaining = deadline - clock()
+            if remaining <= 0:
+                mark(index)
+                return _OUT_OF_TIME
+            try:
+                payload = call(time.monotonic() + min(remaining, _request_seconds(API_TIMEOUT_SECONDS, 2)))
+            except http.HTTPError:
+                mark(index)
+                return None
+            try:
+                rows = parse(payload)[0] if payload is not None else []
+            except BoardShapeError:
+                rows = []
+            if not rows:
+                mark(index)
+            return rows
+        except Exception:
             mark(index)
-            return None
-        try:
-            rows = parse(payload)[0] if payload is not None else []
-        except BoardShapeError:
-            rows = []
-        if not rows:
-            mark(index)
-        return rows
+            raise
+        finally:
+            with cond:
+                finished[index] = True
+                while frontier[0] < len(calls) and finished[frontier[0]]:
+                    frontier[0] += 1
+                cond.notify_all()
 
-    if not calls:
-        return []
     pages: list[list[dict[str, Any]]] = []
-    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(calls)))) as executor:
+    with ThreadPoolExecutor(max_workers=width) as executor:
         futures = [
             http.submit_with_context(executor, run, index, call)
             for index, call in enumerate(calls)

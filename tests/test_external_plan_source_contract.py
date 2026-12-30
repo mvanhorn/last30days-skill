@@ -23,6 +23,32 @@ def plan_with(*source_lists):
     }
 
 
+@pytest.mark.parametrize(("depth", "listed", "excluded", "omitted", "expected"), [
+    ("default", False, False, False, True),
+    ("deep", False, False, False, True),
+    ("quick", False, False, False, False),
+    ("quick", True, False, False, True),
+    ("default", True, True, False, False),
+    ("default", False, False, True, False),
+])
+def test_trendshift_opt_in_with_host_plan(monkeypatch, depth, listed, excluded, omitted, expected):
+    config = {"INCLUDE_SOURCES": "trendshift"}
+    if excluded:
+        config["EXCLUDE_SOURCES"] = "trendshift"
+    plan = plan_with(["reddit", "trendshift"] if listed else ["reddit"])
+    if omitted:
+        plan["omit_sources"] = ["trendshift"]
+    available = pipeline.available_sources(config, None, x_pending=False)
+    monkeypatch.setattr(pipeline, "MOCK_AVAILABLE_SOURCES", available)
+    with patch.object(pipeline, "_retrieve_stream", return_value=([], {})) as retrieve:
+        report = pipeline.run(
+            topic="test topic", config=config, mock=True, web_backend="none",
+            depth=depth, external_plan=plan,
+        )
+    assert ("trendshift" in report.query_plan.subqueries[0].sources) is expected
+    assert any(call.kwargs["source"] == "trendshift" for call in retrieve.call_args_list) is expected
+
+
 @pytest.mark.parametrize("depth", ["quick", "default", "deep"])
 def test_all_unavailable_fails_before_retrieval(depth, capsys):
     with patch.object(pipeline, "_retrieve_stream") as retrieve:

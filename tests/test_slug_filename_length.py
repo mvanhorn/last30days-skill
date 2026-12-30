@@ -79,6 +79,40 @@ class SlugifyUnitTests(unittest.TestCase):
             self.assertTrue(path.exists())
 
 
+class NonLatinTopicFilenameTests(unittest.TestCase):
+    """Topics outside ASCII keep their words in the saved filename."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.engine = _load_engine_module()
+
+    def test_non_latin_topics_keep_their_words(self) -> None:
+        for topic, expected in (
+            ("Маркетинг в Telegram", "маркетинг-в-telegram"),
+            ("обзор ноутбуков", "обзор-ноутбуков"),
+            ("比亚迪销量", "比亚迪销量"),
+            ("हिन्दी समाचार", "हिन्दी-समाचार"),
+            ("Café crème", "café-crème"),
+        ):
+            with self.subTest(topic=topic):
+                self.assertEqual(self.engine.slugify(topic), expected)
+
+    def test_composed_and_decomposed_spellings_share_a_name(self) -> None:
+        self.assertEqual(self.engine.slugify("Cafe\u0301"), self.engine.slugify("Caf\u00e9"))
+
+    def test_symbols_only_topic_keeps_the_fallback(self) -> None:
+        self.assertEqual(self.engine.slugify("🔥🔥"), "last30days")
+
+    def test_path_characters_never_reach_the_filename(self) -> None:
+        self.assertEqual(self.engine.slugify("../обзор/\\рынка"), "обзор-рынка")
+
+    def test_long_non_latin_topics_fit_the_byte_limit_and_stay_distinct(self) -> None:
+        base = "сравнение моделей " * 40
+        slug = self.engine.slugify(base)
+        self.assertLess(len(f"{slug}-raw-html-2026-01-01-99.html".encode("utf-8")), 255)
+        self.assertNotEqual(slug, self.engine.slugify(base + "ещё"))
+
+
 class SaveOutputLongTopicIntegrationTests(unittest.TestCase):
     """End-to-end: a long topic must not crash the save path after research completes."""
 

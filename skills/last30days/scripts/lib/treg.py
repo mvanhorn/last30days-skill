@@ -18,11 +18,10 @@ comparison peers run in parallel. A 402 stops every later call in the run.
 Failures come back as named status strings (the same values ``deepline``
 uses), never as exceptions.
 
-Free calls: teams created with ``treg login --github --source last30days``
-get 100 free calls a day on ``FREE_ROUTES``, at most 30 on any one. Those
-calls go to ``<route>:free`` first and are paid only when treg refuses the
-free call (see ``TregClient._call_free``). A team without free calls loses one round trip
-per run: the first refusal ends free calls for the run.
+Free calls: treg serves ``FREE_ROUTES`` free up to a daily limit. Calls go to
+``<route>:free`` first and are paid only when treg refuses the free call (see
+``TregClient._call_free``). A route treg does not offer free costs one extra
+round trip per run.
 
 Retries: only a 5xx is retried. A client-side timeout is not, because the
 provider may already have billed the call and treg documents no idempotency
@@ -66,7 +65,7 @@ GOOGLE_SEARCH = "treg.google.serp.organic"
 # provider are refused rather than parsed into an empty profile.
 PERSON_PROVIDER = "harvestapi"
 
-FREE_ROUTES = frozenset({AMAZON_REVIEWS, LINKEDIN_SEARCH, POSTS, PROFILE, LOOKUP})
+FREE_ROUTES = frozenset({AMAZON_SEARCH, AMAZON_REVIEWS, LINKEDIN_SEARCH, POSTS, PROFILE, LOOKUP, GOOGLE_SEARCH})
 FREE_SUFFIX = ":free"
 FREE_RETRY_MAX_WAIT_SECONDS = 10.0
 _FREE_REFUSED = "free refused"
@@ -465,9 +464,9 @@ class TregClient:
 
         On treg's refusal (``X-Treg-Error-Code: sponsored_*``): a 429 with a
         short ``Retry-After`` waits and tries free once more; a longer one
-        (today's are used up) ends free calls on this route for the run; a
-        400 or 403 (none for this team or request) ends them for the run; a
-        504 is a timeout, not paid for again, as a paid timeout is not
+        (today's are used up) or ``sponsored_not_offered`` (this route is
+        not free) ends free calls on this route for the run; any other 400 or 403
+        ends them for the run; a 504 is a timeout, not paid for again, as a paid timeout is not
         retried. Any other failure is the call's own and ends as a paid one
         would (a 5xx is retried once).
         """
@@ -494,7 +493,9 @@ class TregClient:
                     continue
                 return None
             with self._lock:
-                if status in (400, 403):
+                if code == "sponsored_not_offered":
+                    self._free_spent.add(endpoint)
+                elif status in (400, 403):
                     self._free = False
                 elif status == 429 and wait is not None:
                     self._free_spent.add(endpoint)

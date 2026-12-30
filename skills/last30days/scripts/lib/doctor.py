@@ -171,9 +171,15 @@ SOURCE_ORDER = (
     "hackernews",
     "polymarket",
     "github",
+    "trendshift",
     "devto",
+    "fxmacrodata",
     "v2ex",
     "juejin",
+    "bilibili",
+    "douyin",
+    "weibo",
+    "zhihu",
     "digg",
     "techmeme",
     "news_rss",
@@ -214,6 +220,7 @@ _OPTIONAL_CLI_SOURCES = frozenset({"github"})
 
 KEY_PRESENCE_VARS = (
     "SCRAPECREATORS_API_KEY",
+    "DATAFORTOK_API_KEY",
     "XAI_API_KEY",
     "XQUIK_API_KEY",
     "X_BEARER_TOKEN",
@@ -230,10 +237,13 @@ KEY_PRESENCE_VARS = (
     "GEMINI_API_KEY",
     "GOOGLE_GENAI_API_KEY",
     "OPENROUTER_API_KEY",
+    "ATLASCLOUD_API_KEY",
     "PERPLEXITY_API_KEY",
     "GITHUB_TOKEN",
     "TRUTHSOCIAL_TOKEN",
     "BSKY_APP_PASSWORD",
+    "THREADS_ACCESS_TOKEN",
+    "THREADS_APP_TOKEN",
 )
 
 _SPECIFIC_FAILURES = (health.BROKEN, health.TIMEOUT, health.ERROR)
@@ -733,12 +743,20 @@ def _x_record(config):
     return record
 
 
+def _youtube_comments_available(config):
+    installed = True if env.youtube_ssh_host(config) else None
+    return env.is_youtube_comments_available(config, ytdlp_installed=installed)
+
+
 def _youtube_record(config):
     record = _chained_record("youtube", config)
     if record["status"] != health.OK:
         return record
     notes: List[str] = []
-    if not env.is_youtube_comments_available(config) and not _is_excluded(
+    ssh_host = env.youtube_ssh_host(config)
+    if ssh_host:
+        notes.append(f"via SSH host {ssh_host} (remote availability unverified)")
+    if not _youtube_comments_available(config) and not _is_excluded(
         "youtube_comments", env.exclude_sources(config)
     ):
         notes.append(
@@ -761,18 +779,14 @@ def _youtube_record(config):
 
 def _podcasts_record(config):
     """Long-form YouTube podcast search (strictly yt-dlp, no ScrapeCreators fallback)."""
-    from . import youtube_yt
-
     requires = "yt-dlp on the agent-subprocess PATH (or LAST30DAYS_YOUTUBE_SSH_HOST)"
-    raw_ssh = (config or {}).get("LAST30DAYS_YOUTUBE_SSH_HOST")
-    with youtube_yt.ssh_host_scope(raw_ssh):
-        ssh_host = youtube_yt._ytdlp_ssh_host()
+    ssh_host = env.youtube_ssh_host(config)
     if ssh_host:
         return _record(
             status=health.OK,
             detail=f"via SSH host {ssh_host}",
             requires=requires,
-            note="long-form YouTube podcast search via remote yt-dlp",
+            note="long-form YouTube podcast search via remote yt-dlp (remote availability unverified)",
         )
     probe = health.probe_dependency("yt-dlp")
     if probe.ok:
@@ -822,6 +836,17 @@ def _devto_record(config):
     )
 
 
+def _fxmacrodata_record(config):
+    requires = "none for USD (public API); FXMACRODATA_API_KEY for other currencies"
+    if "fxmacrodata" in env.include_sources(config):
+        return _record(status=health.OK, requires=requires)
+    return _record(
+        status="opt-in", requires=requires,
+        fix="add fxmacrodata to INCLUDE_SOURCES (or request it via --search fxmacrodata)",
+        note="off by default; quiet for topics without a currency, central bank or economy",
+    )
+
+
 def _v2ex_record(config):
     requires = "none (public SOV2EX search and V2EX API)"
     if "v2ex" in env.include_sources(config):
@@ -844,6 +869,50 @@ def _juejin_record(config):
     )
 
 
+def _bilibili_record(config):
+    requires = "none (public Bilibili web API)"
+    if "bilibili" in env.include_sources(config):
+        return _record(status=health.OK, requires=requires)
+    return _record(
+        status="opt-in", requires=requires,
+        fix="add bilibili to INCLUDE_SOURCES (or request it via --search bilibili)",
+        note="off by default",
+    )
+
+
+def _douyin_record(config):
+    requires = "none (keyless web search, site:douyin.com)"
+    if "douyin" in env.include_sources(config):
+        return _record(status=health.OK, requires=requires)
+    return _record(
+        status="opt-in", requires=requires,
+        fix="add douyin to INCLUDE_SOURCES (or request it via --search douyin)",
+        note="off by default",
+    )
+
+
+def _weibo_record(config):
+    requires = "none (m.weibo.cn)"
+    if "weibo" in env.include_sources(config):
+        return _record(status=health.OK, requires=requires)
+    return _record(
+        status="opt-in", requires=requires,
+        fix="add weibo to INCLUDE_SOURCES (or request it via --search weibo)",
+        note="off by default",
+    )
+
+
+def _zhihu_record(config):
+    requires = "none (www.zhihu.com)"
+    if "zhihu" in env.include_sources(config):
+        return _record(status=health.OK, requires=requires)
+    return _record(
+        status="opt-in", requires=requires,
+        fix="add zhihu to INCLUDE_SOURCES (or request it via --search zhihu)",
+        note="off by default",
+    )
+
+
 def _polymarket_record(config):
     return _record(status=health.OK, requires="none (public API)")
 
@@ -857,6 +926,18 @@ def _github_record(config):
     )
     return _record(status=health.OK, detail=detail,
                    requires="none (GITHUB_TOKEN or gh CLI optional)")
+
+
+def _trendshift_record(config):
+    include = env.include_sources(config)
+    if "trendshift" not in include:
+        return _record(
+            status="opt-in",
+            requires="none (public Trendshift HTML)",
+            fix="add trendshift to INCLUDE_SOURCES or request it via --search trendshift",
+            note="third-party repository momentum signal; off by default",
+        )
+    return _record(status=health.OK, requires="none (public Trendshift HTML)")
 
 
 def _digg_record(config):
@@ -1003,6 +1084,8 @@ def _cli_not_needed(source: str, config) -> bool:
     a required-CLI record nor a probe that would read the source as broken.
     That holds too while treg waits only on consent.
     """
+    if source in {"youtube", "podcasts"}:
+        return bool(env.youtube_ssh_host(config))
     if source != "amazon":
         return False
     if _amazon_on_treg(config):
@@ -1131,7 +1214,29 @@ def _instagram_record(config):
 
 
 def _threads_record(config):
-    return _sc_optin_record(config, "threads", "threads")
+    if config.get("SCRAPECREATORS_API_KEY"):
+        return _sc_optin_record(config, "threads", "threads")
+    # Threads is keyless (Playwright browser search, lib/threads.py) but still
+    # needs an INCLUDE_SOURCES=threads opt-in to run, since each run starts a
+    # headless browser; it never auto-activates.
+    from . import threads
+    requires = ("Chromium/Chrome + Playwright or uv, or THREADS_ACCESS_TOKEN "
+                "+ INCLUDE_SOURCES=threads")
+    if not env.is_threads_available(config):
+        if not threads.browser_enabled(config):
+            fix = f"unset {threads.BROWSER_ENV} (the Threads browser is switched off)"
+        else:
+            fix = ("install uv with Chrome, or `pip install playwright && "
+                   "python -m playwright install chromium`")
+        return _record(status="unconfigured", requires=requires, fix=fix)
+    detail = threads.describe_backend(config)
+    if "threads" in env.include_sources(config):
+        return _record(status=health.OK, requires=requires, detail=detail)
+    return _record(
+        status="opt-in", requires=requires, detail=detail,
+        fix="add threads to INCLUDE_SOURCES (or request it via --search threads)",
+        note="never auto-activates",
+    )
 
 
 def _telegram_record(config):
@@ -1441,9 +1546,15 @@ _SOURCE_BUILDERS: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
     "hackernews": _hackernews_record,
     "polymarket": _polymarket_record,
     "github": _github_record,
+    "trendshift": _trendshift_record,
     "devto": _devto_record,
+    "fxmacrodata": _fxmacrodata_record,
     "v2ex": _v2ex_record,
     "juejin": _juejin_record,
+    "bilibili": _bilibili_record,
+    "douyin": _douyin_record,
+    "weibo": _weibo_record,
+    "zhihu": _zhihu_record,
     "digg": _digg_record,
     "techmeme": _techmeme_record,
     "news_rss": _news_rss_record,
@@ -1732,7 +1843,7 @@ def _sub_lanes_for(source: str, config: Dict[str, Any]):
             "armed": env.is_youtube_sc_available(config),
             "note": "used when yt-dlp is rate-limited or bot-gated",
         })
-        comments = {"enabled": bool(env.is_youtube_comments_available(config))}
+        comments = {"enabled": bool(_youtube_comments_available(config))}
     elif source == "x":
         backups.append(_x_auth_path(config))
     elif source == "tiktok":
@@ -2448,8 +2559,12 @@ def _config_fingerprint(config: Dict[str, Any]) -> str:
         "include_sources": str(config.get("INCLUDE_SOURCES") or ""),
         "amazon_domain": str(config.get("LAST30DAYS_AMAZON_DOMAIN") or ""),
         "exclude_sources": str(config.get("EXCLUDE_SOURCES") or ""),
+        "threads_browser": _cfg_or_env("LAST30DAYS_THREADS_BROWSER"),
+        "threads_python": _cfg_or_env("LAST30DAYS_THREADS_PYTHON"),
+        "threads_country": _cfg_or_env("LAST30DAYS_THREADS_TRENDS_COUNTRY"),
         "trustpilot_no_browser": _cfg_or_env(trustpilot.NO_BROWSER_ENV),
         "telegram_sources": _cfg_or_env("TELEGRAM_SOURCES"),
+        "youtube_ssh_host": env.youtube_ssh_host(config),
         "xiaohongshu_api_base": str(config.get("XIAOHONGSHU_API_BASE") or ""),
         "native_search": _cfg_or_env("LAST30DAYS_NATIVE_SEARCH"),
         "claudecode": _cfg_or_env("CLAUDECODE"),

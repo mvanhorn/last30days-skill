@@ -324,6 +324,32 @@ def test_newer_in_report_status_disagreement_is_contradicted():
     assert verdict.evidence_timestamp == contradiction.published_at
 
 
+@pytest.mark.parametrize("subject, newer_subject, expected_status", [
+    ("Widget 2", "Widget 1", None),
+    ("Widget 2", "Widget 2", "unavailable"),
+    ("Widget 12", "Widget", None),
+    ("Widget X2", "Widget X3", None),
+    ("Model X", "Model Y", None),
+    ("Model Y", "Model Y", "unavailable"),
+    ("Widget UK", "Widget US", None),
+    ("AI 2", "AI 2", None),
+])
+def test_status_contradiction_requires_the_same_subject(
+    subject, newer_subject, expected_status,
+):
+    report = _report(_item(
+        "reddit", title=f"{subject} is available", published_at="2026-07-01",
+    ))
+    report.items_by_source["grounding"] = [_item(
+        "grounding", title=f"{newer_subject} is unavailable", published_at="2026-07-02",
+    )]
+
+    verdict = freshness.verify_report(report, allow_network=False)[0]
+
+    assert verdict.verdict == ("contradicted" if expected_status else "unsupported")
+    assert verdict.current_value == expected_status
+
+
 def test_status_assertion_without_positive_rederivation_is_unsupported():
     report = _report(_item("reddit", title="Widget API is open"))
 
@@ -754,7 +780,7 @@ def test_unverified_drill_clears_inherited_freshness_verdicts(tmp_path, monkeypa
     merged.freshness_verdicts = list(cached.freshness_verdicts)
     drill_report = _report(_item("reddit", title="Widget API is closed"))
     monkeypatch.setattr(cli.env, "CONFIG_DIR", tmp_path)
-    assert cli._write_last_run(cached.topic, cached)
+    assert cli._write_last_run(cached.topic, cached, research_options={"mock": True})
     monkeypatch.setattr(planner, "resolve_drill_clusters", lambda *_args, **_kwargs: [])
     monkeypatch.setattr(planner, "build_drill_plan", lambda *_args, **_kwargs: cached.query_plan)
     monkeypatch.setattr(cli.pipeline, "diagnose", lambda *_args, **_kwargs: {})
@@ -987,8 +1013,8 @@ def test_post_hoc_path_loads_updates_and_rewrites_cache(tmp_path, monkeypatch, c
     item = _item("reddit", title="Widget API is open")
     report = _report(item)
     monkeypatch.setattr(cli.env, "CONFIG_DIR", tmp_path)
-    assert cli._write_last_run(report.topic, report, x_envelope_sha256=envelope_digest)
-    cache_path = tmp_path / "last-report.json"
+    assert cli._write_last_run(report.topic, report, x_envelope_sha256=envelope_digest, research_options={"mock": True})
+    cache_path = tmp_path / "mock-last-report.json"
     before_bytes = cache_path.read_bytes()
     before = json.loads(before_bytes)
     real_replace = os.replace
@@ -1028,8 +1054,8 @@ def test_post_hoc_freshness_preserves_concurrent_research(tmp_path, monkeypatch,
     replacement = _report(_item("reddit", title="Widget API is closed"))
     replacement.topic = new_topic
     monkeypatch.setattr(cli.env, "CONFIG_DIR", tmp_path)
-    assert cli._write_last_run(original.topic, original, x_envelope_sha256="2" * 64)
-    cache_path = tmp_path / "last-report.json"
+    assert cli._write_last_run(original.topic, original, x_envelope_sha256="2" * 64, research_options={"mock": True})
+    cache_path = tmp_path / "mock-last-report.json"
     original_run_id = json.loads(cache_path.read_bytes())["run_id"]
     newest = []
     verify = cli._verify_report_set
@@ -1041,7 +1067,7 @@ def test_post_hoc_freshness_preserves_concurrent_research(tmp_path, monkeypatch,
             replacement.topic,
             replacement,
             x_envelope_sha256="1" * 64,
-            research_options={"quick": True},
+            research_options={"quick": True, "mock": True},
         )
         newest.append(cache_path.read_bytes())
 

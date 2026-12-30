@@ -42,6 +42,80 @@ class TestInstagramOwnerTypeSafety(unittest.TestCase):
         self.assertEqual("fallbackuser", items[0]["author_name"])
 
 
+class TestMissingEngagementCountsStayMissing(unittest.TestCase):
+    """ScrapeCreators hides like/comment counts on some posts.
+
+    Reporting a hidden count as a zero tells readers the post has no
+    engagement, so a missing count stays absent and a reported zero stays
+    zero — the same rule the yt-dlp path already follows.
+    """
+
+    def _make_raw(self, **overrides):
+        base = {
+            "id": "1",
+            "code": "ABC123",
+            "caption": "test caption",
+            "owner": {"username": "testuser"},
+            "video_play_count": 100,
+            "like_count": 45,
+            "comment_count": 6,
+        }
+        base.update(overrides)
+        return base
+
+    def test_missing_counts_stay_missing(self):
+        raw = self._make_raw()
+        del raw["like_count"]
+        raw["comment_count"] = None
+        items = _parse_items([raw], "test")
+        self.assertEqual(
+            {"views": 100, "likes": None, "comments": None}, items[0]["engagement"]
+        )
+
+    def test_reported_zero_stays_zero(self):
+        items = _parse_items(
+            [self._make_raw(like_count=0, comment_count=0)], "test"
+        )
+        self.assertEqual(
+            {"views": 100, "likes": 0, "comments": 0}, items[0]["engagement"]
+        )
+
+    def _make_media(self, **overrides):
+        media = {
+            "id": "reel-1017",
+            "shortcode": "ABC123",
+            "caption": "test caption",
+            "taken_at_timestamp": 1754038400,
+            "video_play_count": 100,
+            "edge_media_preview_like": {"count": 45},
+            "edge_media_to_parent_comment": {"count": 6},
+        }
+        media.update(overrides)
+        return {"data": {"xdt_shortcode_media": media}}
+
+    def test_google_post_detail_missing_counts_stay_missing(self):
+        payload = self._make_media(
+            edge_media_preview_like={},
+            edge_media_to_parent_comment={"count": None},
+        )
+        post = instagram._normalize_google_post(
+            payload, "https://www.instagram.com/reel/ABC123/"
+        )
+        self.assertIsNone(post["like_count"])
+        self.assertIsNone(post["comment_count"])
+
+    def test_google_post_detail_reported_zero_stays_zero(self):
+        payload = self._make_media(
+            edge_media_preview_like={"count": 0},
+            edge_media_to_parent_comment={"count": 0},
+        )
+        post = instagram._normalize_google_post(
+            payload, "https://www.instagram.com/reel/ABC123/"
+        )
+        self.assertEqual(0, post["like_count"])
+        self.assertEqual(0, post["comment_count"])
+
+
 class TestInstagramUserReelsEnvelope(unittest.TestCase):
     def test_wrapped_user_reel_is_parsed_with_its_fields(self):
         from unittest.mock import patch
@@ -205,6 +279,33 @@ class TestInstagramTakenAtDate(unittest.TestCase):
             result = instagram.search_instagram("Acme", "2025-06-15", "2025-06-15", token="fake")
         self.assertEqual({i["video_id"]: i["date"] for i in result["items"]},
                          {"unknown": None, "current": "2025-06-15"})
+
+    def test_outside_window_reels_cannot_take_paid_transcript_slots(self):
+        old = {"id": "old", "taken_at": "2025-06-14", "play_count": 10000}
+        new = {"id": "new", "taken_at": "2025-06-15", "play_count": 1}
+        future = {"id": "later", "taken_at": "2025-06-16", "play_count": 9000}
+        with (
+            patch.object(instagram, "_user_reels", return_value=[future, {"id": "unknown"}]),
+            patch.object(instagram, "expand_instagram_queries", return_value=["Acme", "Acme news"]),
+            patch.object(instagram.http, "get", side_effect=[{"reels": [old]}, {"reels": [new]}]),
+            patch.object(instagram, "fetch_captions", return_value={}) as captions,
+        ):
+            result = instagram.search_and_enrich(
+                "Acme", "2025-06-15", "2025-06-15", token="fake", ig_creators=["acme"],
+            )
+        captions.assert_called_once()
+        self.assertEqual([i["video_id"] for i in captions.call_args.args[0]], ["new", "unknown"])
+        self.assertEqual([i["video_id"] for i in result["items"]], ["new", "unknown"])
+
+    def test_all_stale_reels_skip_paid_transcripts(self):
+        with patch.object(instagram.http, "get", return_value={"reels": [
+            {"id": "old", "taken_at": "2025-06-14"},
+        ]}), patch.object(instagram, "fetch_captions", return_value={}) as captions:
+            result = instagram.search_and_enrich(
+                "Acme", "2025-06-15", "2025-06-15", token="fake", depth="quick",
+            )
+        captions.assert_not_called()
+        self.assertEqual(result["items"], [])
 
     def test_google_fallback_still_requires_a_date(self):
         with patch.object(instagram.http, "get", return_value={"reels": []}), patch.object(

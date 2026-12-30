@@ -214,6 +214,16 @@ class CompetitorDiscoveryTests(unittest.TestCase):
         ]
         self.assertIn("Trello", self._run(rows, "Acme", 6))
 
+    def test_single_site_comparison_keeps_the_peer_across_separator_spellings(self):
+        for title in ("React VS Vue", "Vue Vs React", "React Versus Vue", "React vs. Vue"):
+            with self.subTest(title=title):
+                self.assertEqual(self._run(_serp([(title, "")]), "React"), ["Vue"])
+        self.assertEqual(self._run(_serp([("VS Code VS Cursor", "")]), "VS Code"), ["Cursor"])
+        self.assertEqual(self._run(_serp([("Support VS Code", "")]), "VS Code"), [])
+        self.assertEqual(self._run(_serp([("VS Code VS Cursor | Support VS Code", "")]), "VS Code"), ["Cursor"])
+        self.assertEqual(self._run(_serp([("React VS Vue | VS Code", "")]), "React"), ["Vue", "VS Code"])
+        self.assertEqual(self._run(_serp([("Tools for Vue vs React vs Dash", "")]), "React"), ["Vue", "Dash"])
+
     def test_independent_headline_naming_the_same_pair_confirms_a_comparison(self):
         rows = [
             {"title": "AWS vs Azure vs Google Cloud: The Big Three", "url": "https://builder.example.com/one"},
@@ -291,6 +301,8 @@ class CompetitorDiscoveryTests(unittest.TestCase):
             with self.subTest(url=url):
                 direct = {"title": "Acme vs Beacon", "url": url}
                 self.assertEqual(self._run([*unrelated, direct], "Acme", 3), ["Beacon"])
+                direct = {"title": "React VS Vue", "url": url}
+                self.assertEqual(self._run([*unrelated, direct], "React", 3), ["Vue"])
 
     def test_alternatives_for_an_audience_does_not_name_the_audience_as_a_peer(self):
         rows = [

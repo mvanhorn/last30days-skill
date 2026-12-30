@@ -579,6 +579,7 @@ def _normalize_post(post: Dict[str, Any], idx: int, source_label: str = "global"
     return {
         "id": f"R{idx}",
         "reddit_id": _normalize_reddit_id(post.get("id", "")),
+        "author": _coerce_text(post.get("author")).strip(),
         "title": title,
         "url": url,
         "subreddit": _extract_subreddit_name(post.get("subreddit", "")),

@@ -24,6 +24,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
+from .cookie_extract import has_complete_login
 from .cookie_paths import path_exists, path_is_dir
 from .sqlite_snapshot import copy_snapshot
 
@@ -67,6 +68,7 @@ CHROMIUM_BROWSER_PROFILES: dict[str, tuple[Path, str]] = {
     "arc": (_APP_SUPPORT / "Arc" / "User Data", "Arc Safe Storage"),
     "dia": (_APP_SUPPORT / "Dia" / "User Data", "Dia Safe Storage"),
     "ardia": (_APP_SUPPORT / "com.ardia.browser" / "Chromium", "Ardia Safe Storage"),
+    "egolite": (_APP_SUPPORT / "Citro Labs" / "ego lite", "ego safe storage"),
     "chromium": (_APP_SUPPORT / "Chromium", "Chromium Safe Storage"),
 }
 
@@ -725,10 +727,9 @@ def _extract_chromium_cookies_any_profile(
 ) -> Optional[dict[str, str]]:
     """Try every profile under base_dir and return the best cookie match.
 
-    Returns the first profile that yields ALL requested cookie_names. If no
-    profile has the complete set, returns the first partial match found, or
-    None if no profile yielded any. This fixes the single-profile limitation
-    where a guest-only Default profile shadowed a logged-in "Profile N".
+    Returns the first profile with a complete login. If every accessible profile
+    lacks one and a profile was denied, raises that denial. Otherwise returns
+    the first partial match, or None if no profile yielded any.
     """
     denials: list[PermissionError] = []
     db_paths = _find_all_chromium_cookies_dbs(base_dir, denials)
@@ -748,8 +749,8 @@ def _extract_chromium_cookies_any_profile(
             denials.append(exc)
             continue
         if got:
-            if all(name in got for name in cookie_names):
-                logger.debug("Found complete cookie set for %s in %s", domain, db_path)
+            if has_complete_login(got, domain, cookie_names):
+                logger.debug("Found complete login for %s in %s", domain, db_path)
                 return got
             if best is None:
                 best = got

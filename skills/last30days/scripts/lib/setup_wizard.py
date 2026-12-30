@@ -32,7 +32,7 @@ from urllib.request import (
     getproxies,
 )
 
-from . import brightdata, health, private_files, providers, rust_accel
+from . import brightdata, health, private_files, providers, proxy, rust_accel
 from .private_files import replace_private_text, write_private_text
 
 logger = logging.getLogger(__name__)
@@ -103,7 +103,13 @@ def run_auto_setup(config: Dict[str, Any], *, allow_browser_cookies: bool = Fals
           digg_stderr: present when digg_action is install_failed
           digg_path: present when digg_action is installed_off_path (binary on disk, not on PATH)
     """
-    from .env import COOKIE_DOMAINS, cookie_extraction_browsers, x_policy
+    from .env import (
+        COOKIE_DOMAINS,
+        FIREFOX_FORMAT_BROWSERS,
+        SETUP_SCAN_BROWSERS,
+        cookie_extraction_browsers,
+        x_policy,
+    )
 
     cookies_found: Dict[str, str] = {}
     access_denied: dict[str, set[str]] = {}
@@ -120,7 +126,7 @@ def run_auto_setup(config: Dict[str, Any], *, allow_browser_cookies: bool = Fals
         cookie_config = dict(config)
         cookie_config["BROWSER_CONSENT"] = "true"
         if not (cookie_config.get("FROM_BROWSER") or "").strip():
-            cookie_config["FROM_BROWSER"] = "chrome,brave,edge,vivaldi,opera,arc,dia,ardia,chromium,firefox,safari"
+            cookie_config["FROM_BROWSER"] = ",".join(SETUP_SCAN_BROWSERS)
         browsers = cookie_extraction_browsers(cookie_config)
 
         for source_name, spec in COOKIE_DOMAINS.items():
@@ -185,7 +191,9 @@ def run_auto_setup(config: Dict[str, Any], *, allow_browser_cookies: bool = Fals
             if scan_attempted and "x" not in cookies_found else []
         ),
         "browser_cookie_scan_attempted": scan_attempted,
-        "firefox_scanned": scan_attempted and "firefox" in browsers,
+        "firefox_format_scanned": scan_attempted and any(
+            browser in FIREFOX_FORMAT_BROWSERS for browser in browsers
+        ),
         "ytdlp_installed": ytdlp_installed,
         "ytdlp_action": ytdlp_action,
         "digg_installed": digg_installed,
@@ -814,9 +822,9 @@ def get_setup_status_text(results: Dict[str, Any]) -> str:
     if (results.get("browser_cookie_scan_attempted")
             and "x" not in cookies_found and not denied_browsers):
         lines.append("  - No complete X login was found in the scanned browser profiles.")
-        if results.get("firefox_scanned"):
+        if results.get("firefox_format_scanned"):
             lines.append(
-                "    Firefox permanent private browsing or clearing cookies on exit can "
+                "    Firefox or Zen permanent private browsing or clearing cookies on exit can "
                 "prevent saved cookies from being found."
             )
         lines.append(
@@ -998,6 +1006,7 @@ _OPENCLAW_KEY_NAMES = [
     "BRAVE_API_KEY",
     "EXA_API_KEY",
     "SERPER_API_KEY",
+    "PARALLEL_API_KEY",
     "OPENAI_API_KEY",
     "AUTH_TOKEN",
 ]
@@ -1020,7 +1029,7 @@ def run_openclaw_setup(config: Dict[str, Any]) -> Dict[str, Any]:
     keys: Dict[str, bool] = {}
     for key_name in _OPENCLAW_KEY_NAMES:
         short = key_name.lower().replace("_api_key", "").replace("_key", "").replace("_token", "")
-        keys[short] = bool(config.get(key_name))
+        keys[short] = bool(proxy.real_key(config.get(key_name)))
 
     if config.get("XAI_API_KEY"):
         x_method: Optional[str] = "xai"
@@ -1038,6 +1047,7 @@ def run_openclaw_setup(config: Dict[str, Any]) -> Dict[str, Any]:
         "rust_core": bool(rust_core.get("installed")),
         "rust_core_action": rust_core.get("action", ""),
         "keys": keys,
+        "via_api_key": proxy.via_api_key(config),
         "x_method": x_method,
     }
     if digg_path:
@@ -1992,7 +2002,7 @@ def _reddit_scan_order(config: Dict[str, Any]) -> list[str]:
 
     recorded = str(config.get(_env.REDDIT_FROM_BROWSER_VAR) or "").strip().lower()
     order = [recorded] if recorded in _env.COOKIE_BROWSER_NAMES else []
-    return order + [b for b in _env.REDDIT_SETUP_BROWSERS if b not in order]
+    return order + [b for b in _env.SETUP_SCAN_BROWSERS if b not in order]
 
 
 def run_reddit_session_setup(
@@ -2007,7 +2017,7 @@ def run_reddit_session_setup(
     The answer itself is the consent, so this is the one place that reads the
     reddit.com cookie outside a research run, and only on a yes. It reads
     browsers in order (the recorded one, then Chrome, then the rest), stops at
-    the first with a ``reddit_session`` cookie, records that browser as
+    the first with a Reddit login cookie, records that browser as
     ``REDDIT_FROM_BROWSER`` and never prints or saves the cookie.
     ``FROM_BROWSER=off`` and a Grok Bot host read nothing; a
     ``BROWSER_CONSENT=false`` saved for X does not block this explicit yes. Either answer writes ``REDDIT_SESSION_OFFERED=true``
@@ -2029,6 +2039,7 @@ def run_reddit_session_setup(
         return {"status": "declined", "consent": False, "env_written": written}
     result: Dict[str, Any] = {"consent": True, "env_written": written, "note": REDDIT_SESSION_NOTE}
     probe = dict(config)
+    probe[_env.REDDIT_CONSENT_VAR] = "true"
     probe["_BROWSER_COOKIE_MODE"] = "read"
     refusal = _env.global_cookie_refusal(probe, reddit_consent=True)
     if refusal:
@@ -2036,7 +2047,7 @@ def run_reddit_session_setup(
         return result
     checked = []
     for browser in _reddit_scan_order(config):
-        cookie, state = (reader or _env.read_reddit_session_cookie)(config, browser)
+        cookie, state = (reader or _env.read_reddit_session_cookie)(probe, browser)
         checked.append({"browser": browser, "result": state})
         if cookie:
             result["env_written"] = bool(

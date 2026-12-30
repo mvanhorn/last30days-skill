@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import math
 import re
+import sys
 from collections.abc import Iterable
 from datetime import datetime
+from fractions import Fraction
 
 from . import digg, entity_extract, http, providers, reddit_refs, relevance, schema, signals
 
@@ -27,13 +29,46 @@ _DISCOVERY_ENGAGEMENT_FIELDS = {
     "devto": ("reactions", "comments"),
     "v2ex": ("replies",),
     "juejin": ("likes", "comments"),
+    "bilibili": ("likes", "comments", "views"),
+    "douyin": ("likes", "comments", "views"),
+    "weibo": ("likes", "comments", "views"),
+    "zhihu": ("likes", "comments", "views"),
     "digg": ("postCount", "uniqueAuthors"),
     "x": ("likes", "reposts", "replies", "quotes"),
 }
 
 
-def discovery_engagement_total(item: schema.SourceItem) -> float:
-    """Return comparable native interaction counts for discovery evidence."""
+def finite_discovery_counter(value: object) -> int | float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        return value if math.isfinite(value) else None
+    except OverflowError:
+        return None
+
+
+def _bound_discovery_total(total: int | float | Fraction) -> int | float:
+    limit = sys.float_info.max
+    bounded = max(-limit, min(limit, total))
+    return float(bounded) if isinstance(bounded, Fraction) else bounded
+
+
+def _sum_discovery_counters(counters: Iterable[int | float]) -> int | float | Fraction:
+    values = tuple(counters)
+    if all(isinstance(value, int) for value in values):
+        return sum(values)
+    try:
+        return math.fsum(values)
+    except OverflowError:
+        # Retain cancellations even when a partial sum exceeds the float range.
+        return sum((Fraction(value) for value in values), start=Fraction())
+
+
+def sum_discovery_counters(counters: Iterable[int | float]) -> int | float:
+    return _bound_discovery_total(_sum_discovery_counters(counters))
+
+
+def _discovery_counters(item: schema.SourceItem) -> Iterable[int | float]:
     fields = _DISCOVERY_ENGAGEMENT_FIELDS.get(item.source)
     if fields is None:
         fields = tuple(
@@ -41,22 +76,43 @@ def discovery_engagement_total(item: schema.SourceItem) -> float:
             for field in item.engagement
             if field.lower() not in {"rank", "rank_score", "upvote_ratio", "rating"}
         )
-    return sum(
-        float(item.engagement.get(field) or 0)
-        for field in fields
-        if isinstance(item.engagement.get(field), (int, float))
-        and not isinstance(item.engagement.get(field), bool)
-    )
+    for field in fields:
+        count = finite_discovery_counter(item.engagement.get(field))
+        if count is not None:
+            yield count
 
 
-def engagement_velocity_score(
+def discovery_engagement_total(item: schema.SourceItem) -> float:
+    """Return comparable native interaction counts for discovery evidence."""
+    return float(sum_discovery_counters(_discovery_counters(item)))
+
+
+def discovery_engagement_for_items(items: Iterable[schema.SourceItem]) -> float:
+    return float(sum_discovery_counters(
+        count for item in items for count in _discovery_counters(item)
+    ))
+
+
+def _discovery_signal_total(item: schema.SourceItem) -> int | float | Fraction:
+    if item.source == "trendshift":
+        value = finite_discovery_counter(item.metadata.get("discovery_signal"))
+        if value is not None:
+            return max(0.0, value)
+    return _sum_discovery_counters(_discovery_counters(item))
+
+
+def discovery_signal_total(item: schema.SourceItem) -> float:
+    """Return discovery strength without relabeling a listing rank as engagement."""
+    return float(_bound_discovery_total(_discovery_signal_total(item)))
+
+
+def _weighted_discovery_signal(
     item: schema.SourceItem,
     *,
     as_of_date: str,
 ) -> float:
-    """Weight native engagement by age, with an explicit first-week boost."""
-    engagement = discovery_engagement_total(item)
-    if engagement <= 0:
+    signal = _discovery_signal_total(item)
+    if signal <= 0:
         return 0.0
     try:
         published = datetime.fromisoformat((item.published_at or "").replace("Z", "+00:00")).date()
@@ -67,7 +123,22 @@ def engagement_velocity_score(
     recency_weight = 1.0 / math.sqrt(age_days + 1)
     if age_days < 7:
         recency_weight *= 1.5
-    return round(engagement * recency_weight, 4)
+    if isinstance(signal, Fraction) or signal > sys.float_info.max:
+        # The recency weight can bring an oversized interaction total into range.
+        weighted = Fraction(signal) * Fraction(recency_weight)
+        if weighted > sys.float_info.max:
+            return math.inf
+        return round(float(weighted), 4)
+    return round(signal * recency_weight, 4)
+
+
+def engagement_velocity_score(
+    item: schema.SourceItem,
+    *,
+    as_of_date: str,
+) -> float:
+    """Weight native engagement by age, with an explicit first-week boost."""
+    return float(_bound_discovery_total(_weighted_discovery_signal(item, as_of_date=as_of_date)))
 
 
 def discovery_velocity_score(
@@ -76,10 +147,10 @@ def discovery_velocity_score(
     as_of_date: str,
 ) -> float:
     """Score a topic cluster and reward independent cross-source confirmation."""
-    raw = sum(engagement_velocity_score(item, as_of_date=as_of_date) for item in items)
+    raw = sum(_weighted_discovery_signal(item, as_of_date=as_of_date) for item in items)
     source_count = len({item.source for item in items})
     corroboration = 1.0 + (0.15 * max(0, source_count - 1))
-    return round(raw * corroboration, 4)
+    return round(float(_bound_discovery_total(raw * corroboration)), 4)
 
 
 FLOOR_MIN_ENGAGEMENT = 25.0
@@ -94,6 +165,7 @@ def passes_discovery_floor(
     item_count: int,
     junk_shape: bool = False,
     seed_source_count: int | None = None,
+    ranked_listing_signal: float = 0.0,
 ) -> bool:
     """Whether a discovery topic's evidence is strong enough to show a user.
 
@@ -106,7 +178,15 @@ def passes_discovery_floor(
     ``source_count`` otherwise. Non-junk topics are unaffected by both
     parameters.
     """
-    if item_count <= 0 or engagement_total < FLOOR_MIN_ENGAGEMENT:
+    if item_count <= 0:
+        return False
+    # A Trendshift rank is a source-provided ordering signal, not an
+    # interaction count. Allow only its top five positions to nominate a
+    # single-source discovery topic; lower-ranked entries still need normal
+    # interaction or cross-source evidence.
+    if math.isfinite(ranked_listing_signal) and ranked_listing_signal >= 0.2 and not junk_shape:
+        return True
+    if not math.isfinite(engagement_total) or engagement_total < FLOOR_MIN_ENGAGEMENT:
         return False
     if junk_shape:
         corroboration = seed_source_count if seed_source_count is not None else source_count
@@ -123,7 +203,7 @@ JUDGE_BLEND_BASE = 0.5
 def judge_blended_score(velocity: float, worthiness: float | None) -> float:
     """Velocity-dominant, worthiness-weighted ranking score (constants above)."""
     effective = 50.0 if worthiness is None else max(0.0, min(100.0, worthiness))
-    return velocity * (JUDGE_BLEND_BASE + effective / 100.0)
+    return float(_bound_discovery_total(velocity * (JUDGE_BLEND_BASE + effective / 100.0)))
 
 
 RESCUE_FLOOR_MAX = 40.0
@@ -225,7 +305,7 @@ def rerank_candidates(
     provider: providers.ReasoningClient | None,
     model: str | None,
     shortlist_size: int,
-    resolved_handles: set[str] | None = None,
+    resolved_handles: schema.FirstPartyHandles | None = None,
     primary_handle: str | None = None,
 ) -> list[schema.Candidate]:
     """Rerank the fused shortlist, demoting candidates the reranker scored as irrelevant.
@@ -346,7 +426,7 @@ def _build_prompt(
     plan: schema.QueryPlan,
     candidates: list[schema.Candidate],
     primary_entity: str = "",
-    resolved_handles: set[str] | None = None,
+    resolved_handles: schema.FirstPartyHandles | None = None,
 ) -> str:
     handles = resolved_handles or set()
     ranking_queries = "\n".join(
@@ -366,7 +446,7 @@ def _build_prompt(
         ]
         if author:
             lines.append(f"  author: @{author}")
-        if author and author in handles:
+        if _is_first_party(candidate, handles):
             lines.append("  first_party: true (authored by the subject)")
         elif _is_own_account_post(candidate):
             if any((item.metadata or {}).get("is_reshare") for item in candidate.source_items):
@@ -380,7 +460,7 @@ def _build_prompt(
             or any(item.source == "amazon" for item in candidate.source_items)
         ):
             lines.append("  keyword_matched_product: true")
-        if _is_person_anchored(candidate) and not (author and author in handles):
+        if _is_person_anchored(candidate) and not _is_first_party(candidate, handles):
             lines.append("  person_anchor: true (matches the person's employer or identity anchor)")
         return lines
 
@@ -465,7 +545,7 @@ def _apply_llm_scores(
     payload: dict,
     *,
     primary_entity: str = "",
-    resolved_handles: set[str] | None = None,
+    resolved_handles: schema.FirstPartyHandles | None = None,
     subject_handles: set[str] | None = None,
 ) -> None:
     handles = resolved_handles or set()
@@ -508,7 +588,7 @@ def _apply_fallback_scores(
     candidates: list[schema.Candidate],
     *,
     primary_entity: str = "",
-    resolved_handles: set[str] | None = None,
+    resolved_handles: schema.FirstPartyHandles | None = None,
     subject_handles: set[str] | None = None,
 ) -> None:
     handles = resolved_handles or set()
@@ -525,8 +605,8 @@ def _apply_fallback_scores(
         candidate.final_score = _final_score(candidate)
 
 
-def _candidate_author_handle(candidate: schema.Candidate) -> str:
-    """Representative normalized author handle for a candidate, or '' if none.
+def _candidate_author(candidate: schema.Candidate) -> tuple[str, str]:
+    """Representative platform and normalized author handle, or two empty strings.
 
     Reads ``SourceItem.author`` (set from the X ``author_handle`` in
     normalize._normalize_x, already ``@``-stripped) on the first authored
@@ -537,15 +617,19 @@ def _candidate_author_handle(candidate: schema.Candidate) -> str:
         raw = item.author or (item.metadata or {}).get("author_handle") or ""
         handle = str(raw).lstrip("@").strip().lower()
         if handle:
-            return handle
-    return ""
+            return item.source, handle
+    return "", ""
 
 
-def _is_first_party(candidate: schema.Candidate, resolved_handles: set[str]) -> bool:
+def _candidate_author_handle(candidate: schema.Candidate) -> str:
+    return _candidate_author(candidate)[1]
+
+
+def _is_first_party(candidate: schema.Candidate, resolved_handles: schema.FirstPartyHandles) -> bool:
     """True when the candidate is authored by one of the run's resolved handles."""
     if not resolved_handles:
         return False
-    return _candidate_author_handle(candidate) in resolved_handles
+    return schema.first_party_on(resolved_handles, *_candidate_author(candidate))
 
 
 def _handle_is_topic(handle: str, topic: str) -> bool:
@@ -622,7 +706,7 @@ def _is_repo_snapshot_candidate(candidate: schema.Candidate) -> bool:
 def _first_party_floor_eligible(
     candidate: schema.Candidate,
     *,
-    resolved_handles: set[str],
+    resolved_handles: schema.FirstPartyHandles,
     primary_entity: str = "",
     subject_handles: set[str] | None = None,
 ) -> bool:
@@ -643,7 +727,7 @@ def _first_party_floor_eligible(
         return False
     if _is_repo_snapshot_candidate(candidate):
         return False
-    if subject_handles and _candidate_author_handle(candidate) in subject_handles:
+    if subject_handles and _is_x_candidate(candidate) and _candidate_author_handle(candidate) in subject_handles:
         return True
     return (
         _is_entity_positively_grounded(candidate, primary_entity)
@@ -709,19 +793,21 @@ def _candidate_mentioned_handles(candidate: schema.Candidate) -> set[str]:
     return handles
 
 
-def _interaction_targets(candidate: schema.Candidate, resolved_handles: set[str]) -> set[str]:
+def _interaction_targets(candidate: schema.Candidate, resolved_handles: schema.FirstPartyHandles) -> set[str]:
     """Accounts a first-party post is directed at, excluding the subject's own
     handles. Empty unless the candidate is first-party AND addresses someone
     other than the subject."""
     if not _is_first_party(candidate, resolved_handles):
         return set()
-    return _candidate_mentioned_handles(candidate) - resolved_handles
+    source, _ = _candidate_author(candidate)
+    return {h for h in _candidate_mentioned_handles(candidate)
+            if not schema.first_party_on(resolved_handles, source, h)}
 
 
 def _apply_interaction_signal(
     candidates: list[schema.Candidate],
     *,
-    resolved_handles: set[str],
+    resolved_handles: schema.FirstPartyHandles,
     primary_entity: str = "",
     topic: str = "",
     primary_handle: str | None = None,
@@ -775,7 +861,7 @@ def _is_own_account_post(candidate: schema.Candidate) -> bool:
 def _apply_first_party_floor(
     candidates: list[schema.Candidate],
     *,
-    resolved_handles: set[str],
+    resolved_handles: schema.FirstPartyHandles,
     primary_entity: str = "",
     topic: str = "",
     primary_handle: str | None = None,
@@ -824,7 +910,7 @@ def _apply_engagement_rescue(
     candidates: list[schema.Candidate],
     *,
     primary_entity: str,
-    resolved_handles: set[str],
+    resolved_handles: schema.FirstPartyHandles,
     topic: str = "",
     primary_handle: str | None = None,
 ) -> None:
@@ -969,6 +1055,19 @@ def _entity_grounding_verdict(haystack: str, primary_entity: str) -> bool | None
     return any(re.search(rf"\b{re.escape(token)}", haystack) for token in anchors)
 
 
+_LEGACY_RELEASE_LIMIT = 150  # github._add_repo_details sliced the body before joining card fields.
+
+
+def _release_continuation(preview: str) -> bool:
+    """Old cards used the same indentation for release text and the repository description."""
+    text = preview.rstrip("\r\n")
+    if len(text) >= _LEGACY_RELEASE_LIMIT:
+        return len(text) == _LEGACY_RELEASE_LIMIT
+    preceding, _, _ = text.rpartition("\n")
+    heading = preceding.rstrip().rsplit("\n", 1)[-1].strip(" #*:\t").casefold()
+    return heading in {"roadmap", "planned features", "planned work", "future work", "coming soon"}
+
+
 def _project_description(item: schema.SourceItem) -> str:
     description = (item.metadata or {}).get("repo_description")
     if isinstance(description, str):
@@ -978,8 +1077,10 @@ def _project_description(item: schema.SourceItem) -> str:
     card_text = body if has_header else (item.snippet or body)
     historical = False
     saved_description = ""
-    release_preview = False
-    for raw_line in card_text.splitlines():
+    release_preview = ""
+    for raw_line in card_text.splitlines(keepends=True):
+        if release_preview and len(release_preview.rstrip("\r\n")) <= _LEGACY_RELEASE_LIMIT:
+            release_preview += raw_line
         line = raw_line.strip()
         if not line or line == item.title or line.startswith("Project: "):
             continue
@@ -989,18 +1090,22 @@ def _project_description(item: schema.SourceItem) -> str:
         ):
             historical = True
             continue
-        if historical and not raw_line.startswith("  "):
-            continue
-        if line.startswith(("README:", "Open issue (", "Top feature request:", "Top complaint:")):
+        field = not historical or raw_line.startswith("  ")
+        if field and line.startswith(("README:", "Open issue (", "Top feature request:", "Top complaint:")):
             break
-        if line.startswith(("Latest release:", "Release:", "No verified release evidence through ")):
+        if field and line.startswith(("Latest release:", "Release:", "No verified release evidence through ")):
             if not historical:
                 break
             saved_description = ""
-            release_preview = " - " in line
+            release_preview = raw_line.partition(") - ")[2] or raw_line.partition(" - ")[2]
             continue
         if not historical:
             return line
+        if release_preview and _release_continuation(release_preview):
+            saved_description = ""
+            continue
+        if not field:
+            continue
         if not release_preview or (
             raw_line.startswith("  " + line) and not line.startswith(("- ", "* ", "+ ", "> ", "```"))
         ):
@@ -1070,13 +1175,23 @@ def _pinned_project_matches_task(candidate: schema.Candidate, topic: str) -> boo
     if not tool:
         return False
     name = (item.container or item.url).rstrip("/").rsplit("/", 1)[-1]
-    text = f"{name.replace('_', '-')} {_project_description(item)}"
+    name = name.replace("_", "-").lower()
+    command = name.removesuffix("-cli")
+    description = _project_description(item)
+    text = f"{name} {description}"
     for option in _TOOL_OR_RE.split(_tool_task_text(topic, tool)):
         for phrase in _ground_shared_tool_task(_TOOL_AND_RE.split(option), text):
             task = relevance.PreparedQuery(phrase)
+            if not task.q_tokens - relevance.LOW_SIGNAL_QUERY_TOKENS:
+                continue
+            if relevance.token_overlap_relevance(task, text) >= FALLBACK_ENTITY_MISS_TOPIC_ESCAPE:
+                return True
+            # Extra words in a CLI's own description can dilute a direct "with X" match.
             if (
-                task.q_tokens - relevance.LOW_SIGNAL_QUERY_TOKENS
-                and relevance.token_overlap_relevance(task, text) >= FALLBACK_ENTITY_MISS_TOPIC_ESCAPE
+                command != name
+                and phrase.lower().endswith((f" with {command}", f" using {command}"))
+                and _contains_ascii_word(description.lower(), command)
+                and relevance.token_overlap_relevance(task, name) >= FALLBACK_ENTITY_MISS_TOPIC_ESCAPE
             ):
                 return True
     return False
@@ -1086,7 +1201,7 @@ def _fallback_tuple(
     candidate: schema.Candidate,
     *,
     primary_entity: str = "",
-    resolved_handles: set[str] | None = None,
+    resolved_handles: schema.FirstPartyHandles | None = None,
     subject_handles: set[str] | None = None,
 ) -> tuple[float, str]:
     score = (

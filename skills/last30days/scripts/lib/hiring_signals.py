@@ -185,7 +185,8 @@ def _match_strength(
     best = 0
     keywords: set[str] = set()
     for field, text in ((_TITLE_MATCH, title), (_DEPARTMENT_MATCH, department), (_BODY_MATCH, body)):
-        hits = {_keyword(match.group()) for match in pattern.finditer(text)}
+        # Hyphens read as spaces so "Machine-Learning" themes like "Machine Learning".
+        hits = {_keyword(match.group()) for match in pattern.finditer(text.replace("-", " "))}
         if hits:
             best = max(best, field)
             keywords |= hits

@@ -2,6 +2,10 @@
 //!
 //! Mirrors `skills/last30days/scripts/lib/cjk.py` (dictionary-free bigram path).
 
+use std::sync::LazyLock;
+
+use regex::Regex;
+
 /// High-frequency Chinese function words that dilute overlap signal.
 pub const CHINESE_STOPWORDS: &[&str] = &[
     "的",
@@ -98,10 +102,22 @@ pub fn has_cjk(text: &str) -> bool {
     !text.is_empty() && text.chars().any(is_cjk_char)
 }
 
-/// Returns `true` if `ch` matches Python's Unicode `\w` (alphanumeric or underscore).
+/// Python's Unicode `\w`: a letter (`L*`), a number (`N*`), or underscore.
+///
+/// `char::is_alphanumeric` is not this set: Unicode `Alphabetic` also covers
+/// `Other_Alphabetic` combining marks (Devanagari, Thai, and Tamil vowel signs)
+/// and circled letters, which Python's `\w` excludes.
+static PYTHON_WORD_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[\p{L}\p{N}_]$").expect("PYTHON_WORD_RE is a valid literal regex")
+});
+
+/// Returns `true` if `ch` matches Python's Unicode `\w` (letter, number, or underscore).
 #[inline]
 pub(crate) fn is_word_char(ch: char) -> bool {
-    ch.is_alphanumeric() || ch == '_'
+    if ch.is_ascii() {
+        return ch.is_ascii_alphanumeric() || ch == '_';
+    }
+    ch.is_alphanumeric() && PYTHON_WORD_RE.is_match(ch.encode_utf8(&mut [0; 4]))
 }
 
 /// Returns `true` if `token` is in [`CHINESE_STOPWORDS`].

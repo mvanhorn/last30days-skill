@@ -20,6 +20,8 @@ ENDPOINT_OVERRIDE_KEYS = {
     "LAST30DAYS_YOUTUBE_SSH_HOST",
     "OPENAI_BASE_URL",
     "OPENROUTER_BASE_URL",
+    "ATLASCLOUD_BASE_URL",
+    env.REDDIT_CDP_URL_VAR,
     "SCRAPECREATORS_BASE_URL",
     "XAI_BASE_URL",
     "XIAOHONGSHU_API_BASE",
@@ -34,8 +36,10 @@ PROVIDER_CREDENTIALS = {
     "openai": "OpenAI API key",
     "xai": "xAI API key",
     "openrouter": "OpenRouter API key",
+    "atlascloud": "Atlas Cloud API key",
     "perplexity": "Perplexity API key",
     "scrapecreators": "ScrapeCreators API key",
+    "datafortok": "DataForTok API key",
     "github": "GitHub token or gh auth",
     "x_bearer": "X API bearer token",
     "x_cookies": "X browser cookies (AUTH_TOKEN/CT0)",
@@ -50,6 +54,7 @@ PROVIDER_CREDENTIALS = {
     "brightdata": "Bright Data API key",
     "groq": "Groq API key",
     "deepline": "Deepline API key",
+    "threads_api": "Threads API access/app token",
     "treg": "treg API key",
     "hosted_api": "last30days hosted/proxy API key",
     "publish_password": "HTML publish password",
@@ -189,6 +194,7 @@ def build(
     browser = dict(diagnose.get("browser_cookies") or {})
     browser_mode = str(browser.get("mode") or "off")
     browser_browsers = []
+    reddit_cdp_active = False
     if browser_mode in {"read", "plan_only"}:
         browser_browsers = list(browser.get("browsers") or [])
         if (
@@ -196,11 +202,17 @@ def build(
             and "reddit" not in env.exclude_sources(config)
             and not env.reddit_scrapecreators_primary(config)
         ):
-            allowed, _ = env.reddit_session_gate({**config, "_BROWSER_COOKIE_MODE": "read"})
+            reddit_config = {**config, "_BROWSER_COOKIE_MODE": "read"}
+            allowed, _ = env.reddit_session_gate(reddit_config)
             if allowed:
+                from . import chrome_cdp
+
                 reddit_browser = str(config[env.REDDIT_FROM_BROWSER_VAR]).strip().lower()
                 if reddit_browser not in browser_browsers:
                     browser_browsers.append(reddit_browser)
+                reddit_cdp_active = bool(chrome_cdp.reddit_cdp_endpoint(reddit_config))
+                if reddit_cdp_active:
+                    browser_browsers.append("Reddit CDP (if available)")
         browser_browsers.extend(_conditional_x_cookie_routes(config))
     browser_status = "enabled_by_config" if browser_browsers else "off"
 
@@ -246,6 +258,10 @@ def build(
 
     providers = dict(diagnose.get("providers") or {})
     credentials = {
+        "datafortok": {
+            "present": _has_secret(config.get("DATAFORTOK_API_KEY")),
+            "label": PROVIDER_CREDENTIALS["datafortok"],
+        },
         "google": {
             "present": bool(
                 providers.get("google")
@@ -265,6 +281,10 @@ def build(
             "label": PROVIDER_CREDENTIALS["xai"],
         },
         "openrouter": {"present": bool(providers.get("openrouter")), "label": PROVIDER_CREDENTIALS["openrouter"]},
+        "atlascloud": {
+            "present": _has_secret(config.get("ATLASCLOUD_API_KEY")),
+            "label": PROVIDER_CREDENTIALS["atlascloud"],
+        },
         "perplexity": {"present": bool(providers.get("perplexity")), "label": PROVIDER_CREDENTIALS["perplexity"]},
         "scrapecreators": {
             "present": (
@@ -306,6 +326,11 @@ def build(
             "present": _has_secret(config.get("DEEPLINE_API_KEY")),
             "label": PROVIDER_CREDENTIALS["deepline"],
         },
+        "threads_api": {
+            "present": _has_secret(config.get("THREADS_ACCESS_TOKEN"))
+            or _has_secret(config.get("THREADS_APP_TOKEN")),
+            "label": PROVIDER_CREDENTIALS["threads_api"],
+        },
         "treg": {
             "present": _has_secret(config.get("TREG_API_KEY")),
             "label": PROVIDER_CREDENTIALS["treg"],
@@ -319,6 +344,7 @@ def build(
 
     active_endpoint_overrides: list[str] = []
     rejected_provider_overrides: list[str] = []
+    ignored_overrides = set(diagnose.get("ignored_endpoint_overrides") or [])
     for key in sorted(ENDPOINT_OVERRIDE_KEYS):
         if key == "LAST30DAYS_API_BASE":
             value = api_base
@@ -334,6 +360,9 @@ def build(
             continue
         if key == "LAST30DAYS_AMAZON_DOMAIN" and value.rstrip("/").lower() == _DEFAULT_AMAZON_DOMAIN:
             continue
+        if key == env.REDDIT_CDP_URL_VAR and not reddit_cdp_active:
+            ignored_overrides.add(key)
+            continue
         if (
             key in provider_endpoints.PROVIDER_BASE_URL_KEYS
             and not provider_endpoints.allowed_base_url_override(value)
@@ -342,7 +371,7 @@ def build(
         else:
             active_endpoint_overrides.append(key)
     ignored_endpoint_overrides = sorted(
-        set(diagnose.get("ignored_endpoint_overrides") or []) | set(rejected_provider_overrides)
+        ignored_overrides | set(rejected_provider_overrides)
     )
     external_commands = {
         name: {"status": _status(bool(available))}
@@ -350,6 +379,12 @@ def build(
     }
 
     action_items: list[str] = []
+    if (
+        not hosted_mode
+        and diagnose.get("reasoning_provider") == "atlascloud"
+        and not credentials["atlascloud"]["present"]
+    ):
+        action_items.append("Atlas Cloud is selected. Set ATLASCLOUD_API_KEY or choose another reasoning provider.")
     if ignored_project_config:
         action_items.append("Project config was ignored; set LAST30DAYS_TRUST_PROJECT_CONFIG=1 to trust it.")
     templated_keys = env.templated_config_keys(config)
@@ -368,6 +403,14 @@ def build(
 
     secret_stores = _active_secret_stores(config_source)
     available_sources = ["hosted"] if hosted_mode else list(diagnose.get("available_sources") or [])
+    tiktok_reader = None
+    if (
+        credentials["datafortok"]["present"]
+        and "tiktok" in available_sources
+        and (not requested_sources or "tiktok" in requested_sources)
+        and "tiktok" not in env.exclude_sources(config)
+    ):
+        tiktok_reader = "TikTok fallback sends public video URLs to api.datafortok.com (metered) before yt-dlp."
 
     return {
         "status": "action_needed" if action_items else "ready",
@@ -395,6 +438,7 @@ def build(
         "credentials": credentials,
         "network": {
             "available_sources": available_sources,
+            "tiktok_reader": tiktok_reader,
             "hosted_mode": hosted_mode,
             "native_search": bool(diagnose.get("native_search")),
             "endpoint_overrides": active_endpoint_overrides,
@@ -509,6 +553,8 @@ def render_text(preflight: dict[str, Any]) -> str:
     if network.get("hosted_mode"):
         lines.append("- Hosted mode: active (LAST30DAYS_API_BASE)")
     lines.append("- Available sources: " + _format_names(list(network.get("available_sources") or [])))
+    if network.get("tiktok_reader"):
+        lines.append("- " + network["tiktok_reader"])
     if endpoint_overrides:
         lines.append("- Endpoint overrides active: " + _format_names(endpoint_overrides))
     if ignored_endpoint_overrides:

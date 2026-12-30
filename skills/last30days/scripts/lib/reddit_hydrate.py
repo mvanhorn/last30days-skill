@@ -367,6 +367,7 @@ def merge_post(existing: dict, incoming: dict) -> None:
         if not existing.get(key) and incoming.get(key):
             existing[key] = incoming[key]
     existing["provenance"] = sorted(set(existing.get("provenance") or []) | set(incoming.get("provenance") or []))
+    _stamp_uploader(existing)
 
 
 def _merge_sc(

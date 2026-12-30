@@ -124,9 +124,9 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
 
         stats = raw.get("statistics") if isinstance(raw.get("statistics"), dict) else {}
         play_count = stats.get("play_count")
-        digg_count = stats.get("digg_count") if stats.get("digg_count") is not None else 0
-        comment_count = stats.get("comment_count") if stats.get("comment_count") is not None else 0
-        share_count = stats.get("share_count") if stats.get("share_count") is not None else 0
+        digg_count = stats.get("digg_count")
+        comment_count = stats.get("comment_count")
+        share_count = stats.get("share_count")
 
         author_raw = raw.get("author")
         if isinstance(author_raw, dict):
@@ -319,7 +319,7 @@ def search_tiktok(
         if out_of_range:
             _log(f"Filtered {out_of_range} videos outside date range")
     else:
-        _log(f"No videos within date range, keeping all {len(items)}")
+        items = _filter_by_window(items, from_date, to_date, "keyword search")
 
     items.sort(key=lambda x: x.get("engagement", {}).get("views") or 0, reverse=True)
 

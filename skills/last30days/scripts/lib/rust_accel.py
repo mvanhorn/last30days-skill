@@ -96,8 +96,9 @@ def _candidate_binary_paths() -> list[Path]:
     if override:
         candidates.append(Path(override).expanduser())
     candidates.append(install_bin_path())
-    repo_root = Path(__file__).resolve().parents[4]
-    candidates.append(repo_root / "rust" / "target" / "release" / _BINARY_NAME)
+    parents = Path(__file__).resolve().parents
+    if len(parents) > 4:
+        candidates.append(parents[4] / "rust" / "target" / "release" / _BINARY_NAME)
     found_on_path = shutil.which(_BINARY_NAME)
     if found_on_path:
         candidates.append(Path(found_on_path))

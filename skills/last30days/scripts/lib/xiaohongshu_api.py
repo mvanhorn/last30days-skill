@@ -5,12 +5,12 @@ Uses xpzouying/xiaohongshu-mcp REST endpoints:
 - GET /api/v1/login/status
 """
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import ipaddress
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlsplit, urlunsplit
 
-from . import http, public_host
+from . import dates, http, public_host
 
 _BLOCKED_METADATA_HOSTS = frozenset({
     "metadata",
@@ -173,7 +173,7 @@ def _timestamp_to_date_ms(ts: Any) -> Optional[str]:
             return None
         dt = datetime.fromtimestamp(iv / 1000.0, tz=timezone.utc)
         return dt.strftime("%Y-%m-%d")
-    except (TypeError, ValueError, OSError):
+    except (TypeError, ValueError, OverflowError, OSError):
         return None
 
 
@@ -223,17 +223,21 @@ def search_feeds(
     if not is_logged_in:
         raise http.HTTPError("Xiaohongshu API reachable but not logged in")
 
-    publish_time = "一天内" if depth == "quick" else "一周内" if depth == "default" else "半年内"
+    today = dates.get_date_range(0)[1]
+    historical = to_date < today
+    age = (date.fromisoformat(today) - date.fromisoformat(from_date)).days
     payload = {
         "keyword": topic,
         "filters": {
             "sort_by": "综合",
             "note_type": "不限",
-            "publish_time": publish_time,
             "search_scope": "不限",
             "location": "不限",
         },
     }
+
+    if age < 180:
+        payload["filters"]["publish_time"] = "一天内" if age == 0 else "一周内" if age < 7 else "半年内"
 
     resp = http.post(f"{base}/api/v1/feeds/search", payload, timeout=20, retries=1, **req_kwargs)
     resp_data = resp.get("data") if isinstance(resp, dict) else None
@@ -244,7 +248,10 @@ def search_feeds(
     limit = {"quick": 8, "default": 15, "deep": 25}.get(depth, 15)
     items: List[Dict[str, Any]] = []
 
-    for i, feed in enumerate(feeds[:limit]):
+    undated = dated = 0
+    for feed in feeds:
+        if len(items) >= limit:
+            break
         if not isinstance(feed, dict):
             continue
         note = feed.get("noteCard") or {}
@@ -256,6 +263,15 @@ def search_feeds(
 
         feed_id = str(feed.get("id") or note.get("noteId") or "").strip()
         if not feed_id:
+            continue
+
+        date_value = _timestamp_to_date_ms(note.get("time"))
+        if date_value:
+            dated += 1
+            if not from_date <= date_value <= to_date:
+                continue
+        elif historical:
+            undated += 1
             continue
 
         xsec_token = str(feed.get("xsecToken") or note.get("xsecToken") or "").strip()
@@ -275,11 +291,10 @@ def search_feeds(
         comments = _to_int(interact.get("commentCount"))
         favorites = _to_int(interact.get("collectedCount"))
 
-        date_value = _timestamp_to_date_ms(note.get("time"))
         why = f"Xiaohongshu engagement: likes={likes}, comments={comments}, favorites={favorites}"
 
         items.append({
-            "id": f"XHS{i+1}",
+            "id": f"XHS{len(items)+1}",
             "title": title[:200] if title else f"Xiaohongshu note {feed_id}",
             "url": _build_note_url(feed_id, xsec_token),
             "source_domain": "xiaohongshu.com",
@@ -295,4 +310,6 @@ def search_feeds(
             },
         })
 
+    if undated and not dated:
+        raise http.HTTPError("Xiaohongshu returned no publication dates for historical research")
     return items

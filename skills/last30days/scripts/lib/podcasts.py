@@ -439,9 +439,9 @@ def select_vtt_caption_url(video_json: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-def _parse_vtt_seconds(hours: Optional[str], minutes: str, seconds: str, millis: str) -> int:
+def _parse_vtt_seconds(hours: Optional[str], minutes: str, seconds: str, millis: str) -> float:
     h = int(hours) if hours else 0
-    return h * 3600 + int(minutes) * 60 + int(seconds) + (1 if int(millis) >= 500 else 0)
+    return h * 3600 + int(minutes) * 60 + int(seconds) + int(millis) / 1000
 
 
 def parse_vtt_cues(vtt_text: str) -> List[Tuple[int, str]]:
@@ -450,6 +450,8 @@ def parse_vtt_cues(vtt_text: str) -> List[Tuple[int, str]]:
         return []
     cues: List[Tuple[int, str]] = []
     prev_text = ""
+    prev_parts: List[str] = []
+    prev_end = 0.0
     lines = vtt_text.replace("\r\n", "\n").split("\n")
     idx = 0
     n = len(lines)
@@ -459,7 +461,8 @@ def parse_vtt_cues(vtt_text: str) -> List[Tuple[int, str]]:
         if not match:
             idx += 1
             continue
-        start_sec = _parse_vtt_seconds(match.group(1), match.group(2), match.group(3), match.group(4))
+        start_time = _parse_vtt_seconds(match.group(1), match.group(2), match.group(3), match.group(4))
+        start_sec = int(start_time + 0.5)
         idx += 1
         cue_parts: List[str] = []
         while idx < n and lines[idx].strip() != "":
@@ -476,15 +479,19 @@ def parse_vtt_cues(vtt_text: str) -> List[Tuple[int, str]]:
             idx += 1
         if not cue_parts:
             continue
-        # YouTube rolling captions repeat the previous line at the top of the next cue.
-        if prev_text and cue_parts[0] == prev_text:
-            cue_parts = cue_parts[1:]
-        text = " ".join(cue_parts).strip()
+        # Rolling captions can carry several trailing lines from the previous cue.
+        overlap = min(len(prev_parts), len(cue_parts)) if start_time <= prev_end else 0
+        while overlap and prev_parts[-overlap:] != cue_parts[:overlap]:
+            overlap -= 1
+        prev_parts = cue_parts
+        prev_end = _parse_vtt_seconds(match.group(5), match.group(6), match.group(7), match.group(8))
+        text = " ".join(cue_parts[overlap:]).strip()
         if not text:
             continue
-        if prev_text and text == prev_text:
-            continue
-        if prev_text and prev_text.endswith(text):
+        # A carried prefix is already removed. A later line can repeat a word from
+        # that prefix ("Apple" / "Apple") and still be a new mention. Only a cue
+        # with no novel lines is dropped when it repeats or trails the previous text.
+        if overlap == 0 and prev_text and (text == prev_text or prev_text.endswith(text)):
             continue
         cues.append((start_sec, text))
         prev_text = text
@@ -1338,7 +1345,7 @@ def search_podcasts(
 
     kept_items.sort(key=lambda x: (-(x.get("engagement") or {}).get("views", 0), x.get("title", "")))
 
-    partial_vtt = bool(kept_items and vtt_attempted > 0 and vtt_failed == vtt_attempted and not vtt_map)
+    partial_vtt = vtt_failed > 0
     meta: Dict[str, Any] = {
         "checked": checked_count,
         "kept": len(kept_items),
@@ -1348,7 +1355,7 @@ def search_podcasts(
         "evergreen_used": evergreen_used,
         "partial_vtt": partial_vtt,
     }
-    if not kept_items and not search_error and not blocked:
+    if not kept_items and not search_error and not blocked and not partial_vtt:
         meta["reason"] = f"{checked_count} long-form videos checked; 0 matched topic/window"
         _log(meta["reason"])
     else:
@@ -1356,9 +1363,10 @@ def search_podcasts(
 
     payload: Dict[str, Any] = {
         "items": kept_items,
-        "error": search_error if not kept_items else None,
+        "error": search_error,
         "meta": meta,
     }
-    with _search_cache_lock:
-        _search_cache[cache_key] = payload
+    if not (search_error or blocked or partial_vtt):
+        with _search_cache_lock:
+            _search_cache[cache_key] = payload
     return payload

@@ -7,7 +7,7 @@ from unittest import mock
 from typing import get_args
 
 from lib import env
-from lib import providers
+from lib import providers, proxy
 
 
 class ProvidersV3Tests(unittest.TestCase):
@@ -37,6 +37,76 @@ class ProvidersV3Tests(unittest.TestCase):
             depth="default",
         )
         self.assertEqual("xai", runtime.reasoning_provider)
+
+    def test_openrouter_default_reaches_chat_completions(self):
+        config = {"OPENROUTER_API_KEY": "test-key", "LAST30DAYS_REASONING_PROVIDER": "openrouter"}
+        expected = "google/gemini-3.1-flash-lite"
+        for override in ("", "https://openrouter.ai/api/v1"):
+            with self.subTest(override=override), mock.patch.dict(
+                os.environ, {"OPENROUTER_BASE_URL": override}
+            ):
+                runtime, client = providers.resolve_runtime(config, depth="default")
+                self.assertEqual(expected, runtime.planner_model)
+                self.assertEqual(expected, runtime.rerank_model)
+                with mock.patch.object(
+                    client, "_post", return_value={"choices": [{"message": {"content": "ok"}}]}
+                ) as post:
+                    self.assertEqual("ok", client.generate_text(runtime.planner_model, "prompt"))
+                self.assertEqual(providers.OPENROUTER_URL, post.call_args.args[0])
+                self.assertEqual(expected, post.call_args.args[1]["model"])
+
+    def test_atlascloud_default_reaches_chat_completions(self):
+        config = {"ATLASCLOUD_API_KEY": "test-key", "LAST30DAYS_REASONING_PROVIDER": "atlascloud"}
+        with mock.patch.dict(os.environ, {"ATLASCLOUD_BASE_URL": ""}):
+            runtime, client = providers.resolve_runtime(config, depth="default")
+            self.assertEqual("atlascloud", runtime.reasoning_provider)
+            self.assertEqual(providers.ATLASCLOUD_DEFAULT, runtime.planner_model)
+            self.assertEqual(providers.ATLASCLOUD_DEFAULT, runtime.rerank_model)
+            with mock.patch.object(
+                client, "_post", return_value={"choices": [{"message": {"content": "ok"}}]}
+            ) as post:
+                self.assertEqual("ok", client.generate_text(runtime.planner_model, "prompt"))
+        self.assertEqual("https://api.atlascloud.ai/v1/chat/completions", post.call_args.args[0])
+        self.assertEqual("deepseek-ai/deepseek-v4-flash", post.call_args.args[1]["model"])
+        self.assertEqual("Bearer test-key", post.call_args.kwargs["headers"]["Authorization"])
+
+    def test_atlascloud_missing_key_is_an_error(self):
+        with self.assertRaises(RuntimeError):
+            providers.resolve_runtime({"LAST30DAYS_REASONING_PROVIDER": "atlascloud"}, depth="default")
+
+    def test_auto_ignores_atlascloud_key(self):
+        key = {"ATLASCLOUD_API_KEY": "test-key"}
+        runtime, _ = providers.resolve_runtime(
+            {**key, "LAST30DAYS_REASONING_PROVIDER": "auto"},
+            depth="default",
+        )
+        self.assertEqual("local", runtime.reasoning_provider)
+        for credentials, expected in (
+            ({"OPENROUTER_API_KEY": "test-or"}, "openrouter"),
+            ({"XAI_API_KEY": proxy.SENTINEL}, "xai"),
+        ):
+            with self.subTest(provider=expected):
+                runtime, _ = providers.resolve_runtime({**key, **credentials}, depth="default")
+                self.assertEqual(expected, runtime.reasoning_provider)
+
+    def test_openrouter_preserves_custom_gateway_defaults_and_explicit_pins(self):
+        config = {"OPENROUTER_API_KEY": "test-key", "LAST30DAYS_REASONING_PROVIDER": "openrouter"}
+        with mock.patch.dict(os.environ, {"OPENROUTER_BASE_URL": "https://gateway.test/v1"}):
+            runtime, _ = providers.resolve_runtime(config, depth="default")
+        self.assertEqual("google/gemini-3.1-flash-lite-preview", runtime.planner_model)
+        self.assertEqual(runtime.planner_model, runtime.rerank_model)
+
+        with mock.patch.dict(os.environ, {"OPENROUTER_BASE_URL": ""}):
+            runtime, _ = providers.resolve_runtime(
+                {
+                    **config,
+                    "LAST30DAYS_PLANNER_MODEL": "user/planner",
+                    "LAST30DAYS_RERANK_MODEL": "user/reranker",
+                },
+                depth="default",
+            )
+        self.assertEqual("user/planner", runtime.planner_model)
+        self.assertEqual("user/reranker", runtime.rerank_model)
 
     def test_auto_returns_local_runtime_when_no_keys(self):
         runtime, client = providers.resolve_runtime(
@@ -96,6 +166,19 @@ class ProvidersV3Tests(unittest.TestCase):
         )
         self.assertTrue(res["local_mode"])
         self.assertEqual("local", res["reasoning_provider"])
+
+    def test_pipeline_diagnose_uses_atlascloud_only_when_selected_and_keyed(self):
+        from lib import pipeline
+
+        key = {"ATLASCLOUD_API_KEY": "test-key"}
+        self.assertTrue(pipeline.diagnose(key, safe=True)["local_mode"])
+        selected = {"LAST30DAYS_REASONING_PROVIDER": "atlascloud"}
+        missing = pipeline.diagnose({**selected, "OPENROUTER_API_KEY": "test-or"}, safe=True)
+        self.assertTrue(missing["local_mode"])
+        self.assertIn("ATLASCLOUD_API_KEY", " ".join(missing["permission_preflight"]["action_items"]))
+        active = pipeline.diagnose({**selected, **key}, safe=True)
+        self.assertFalse(active["local_mode"])
+        self.assertEqual("atlascloud", active["reasoning_provider"])
 
     def test_explicit_gemini_without_key_still_raises(self):
         with self.assertRaises(RuntimeError):
@@ -296,6 +379,16 @@ class ResolveEndpointTests(unittest.TestCase):
             ),
         )
 
+    def test_atlascloud_uses_chat_completions_path(self):
+        self.assertEqual(
+            "https://example.test/v1/chat/completions",
+            self._resolve(
+                "https://example.test/v1",
+                env_var="ATLASCLOUD_BASE_URL",
+                default=providers.ATLASCLOUD_URL,
+            ),
+        )
+
     def test_openrouter_full_endpoint_url_is_preserved(self):
         self.assertEqual(
             "https://example.test/api/v1/chat/completions",
@@ -393,6 +486,7 @@ class TestProviderUsage(unittest.TestCase):
             (providers.OpenAIClient("dummy"), {"input_tokens": 11, "output_tokens": 7, "total_tokens": 18}),
             (providers.XAIClient("dummy"), {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}),
             (providers.OpenRouterClient("dummy"), {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}),
+            (providers.AtlasCloudClient("dummy"), {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}),
         ]
         for client, usage in cases:
             with self.subTest(provider=client.name):

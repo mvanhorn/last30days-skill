@@ -301,8 +301,24 @@ fn usize_to_f64(value: usize) -> f64 {
 
 /// Rounds `value` to 2 decimal places using banker's rounding (matches Python `round(x, 2)`).
 #[inline]
+#[expect(
+    clippy::float_cmp,
+    reason = "only an exact scaled midpoint is ambiguous"
+)]
 pub(crate) fn round_2(value: f64) -> f64 {
-    (value * 100.0).round_ties_even() / 100.0
+    let scaled = value * 100.0;
+    if scaled.fract().abs() == 0.5 {
+        // Scaling can round a nearby value onto a half-cent. A fused multiply-add
+        // recovers the discarded remainder without rounding the product first.
+        let remainder = value.mul_add(100.0, -scaled);
+        if remainder > 0.0 {
+            return scaled.ceil() / 100.0;
+        }
+        if remainder < 0.0 {
+            return scaled.floor() / 100.0;
+        }
+    }
+    scaled.round_ties_even() / 100.0
 }
 
 fn hashtag_boundaries(tag: &str) -> BTreeSet<usize> {
@@ -418,4 +434,25 @@ pub fn token_overlap_relevance(query: &PreparedQuery, text: &str, hashtags: &[St
     }
 
     round_2((base + phrase_bonus).min(1.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::round_2;
+
+    #[test]
+    fn distinguishes_rounded_midpoints_from_exact_ties() {
+        for (value, expected) in [
+            (0.925, 0.93_f64),
+            (0.955, 0.95),
+            (0.125, 0.12),
+            (0.375, 0.38),
+        ] {
+            assert_eq!(
+                round_2(value).to_bits(),
+                expected.to_bits(),
+                "round({value}, 2) should match Python"
+            );
+        }
+    }
 }

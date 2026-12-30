@@ -1,0 +1,1 @@
+News RSS now dates articles in UTC from ISO timestamps with offsets and RFC 2822 timestamps, and computes its fetch window from the UTC calendar day, so offset timestamps near midnight land on the correct side of the research window.

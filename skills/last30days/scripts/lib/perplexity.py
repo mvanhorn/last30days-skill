@@ -801,6 +801,21 @@ def _poll_agent_background(
     raise AgentBackgroundFailed(metadata)
 
 
+def _request_limits(config: dict[str, Any]) -> dict[str, Any]:
+    deadline = config.get("_research_deadline")
+    cancel = config.get("_enrich_cancel")
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        raise http.DeadlineExceeded()
+    limits = {}
+    if deadline is not None:
+        limits["deadline_monotonic"] = deadline
+    if cancel is not None:
+        limits["cancel"] = cancel
+    return limits
+
+
 def _search_api(
     query: str,
     date_range: tuple[str, str],
@@ -821,6 +836,7 @@ def _search_api(
         headers=headers,
         timeout=30,
         retries=1,
+        **_request_limits(config),
     )
     results = data.get("results") or []
     if not isinstance(results, list):
@@ -1028,6 +1044,7 @@ def _agent_search(
                 headers=headers,
                 timeout=_agent_timeout(config),
                 retries=1,
+                **_request_limits(config),
             )
             background_metadata = None
     except AgentBackgroundTimeout as exc:
@@ -1073,6 +1090,7 @@ def _openrouter_sonar_search(
     date_range: tuple[str, str],
     api_key: str,
     deep: bool,
+    config: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Preserve the pre-Agent OpenRouter Sonar compatibility path."""
     from_date, to_date = date_range
@@ -1102,6 +1120,7 @@ def _openrouter_sonar_search(
         timeout=120 if deep else 30,
         retries=1,
         bypass_proxy=providers.is_loopback_http_endpoint(url),
+        **_request_limits(config or {}),
     )
 
     choices = data.get("choices")
@@ -1274,6 +1293,7 @@ def search(
                 date_range,
                 api_key,
                 deep,
+                config,
             )
             if deep:
                 _log_deep_receipt(result[1])

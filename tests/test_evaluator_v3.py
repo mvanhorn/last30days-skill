@@ -52,12 +52,12 @@ class EvaluatorV3Tests(unittest.TestCase):
                 ):
                     self.assertEqual(0, evaluator.main())
                     first = json.loads((output_dir / "metrics.json").read_text())
-                    self.assertEqual(0.5, first["topics"][0]["baseline"]["precision_at_5"])
-                    self.assertEqual(1.0, first["topics"][0]["candidate"]["precision_at_5"])
+                    self.assertEqual(1 / 5, first["topics"][0]["baseline"]["precision_at_5"])
+                    self.assertEqual(2 / 5, first["topics"][0]["candidate"]["precision_at_5"])
                     self.assertEqual(0, evaluator.main())
                     second = json.loads((output_dir / "metrics.json").read_text())
-                    self.assertEqual(0.5, second["topics"][0]["baseline"]["precision_at_5"])
-                    self.assertEqual((1 + (new_grade >= 2)) / 2, second["topics"][0]["candidate"]["precision_at_5"])
+                    self.assertEqual(1 / 5, second["topics"][0]["baseline"]["precision_at_5"])
+                    self.assertEqual((1 + (new_grade >= 2)) / 5, second["topics"][0]["candidate"]["precision_at_5"])
                     self.assertEqual(2, judge.call_count)
                     for call, result_url in zip(judge.call_args_list, (old_url, new_url)):
                         judged_ids = [line.removeprefix("- id: ") for line in call.args[2].splitlines() if line.startswith("- id: ")]
@@ -157,6 +157,54 @@ class EvaluatorV3Tests(unittest.TestCase):
         self.assertEqual(0.0, evaluator.precision_at_k([], judgments, 5))
         self.assertEqual(0.0, evaluator.ndcg_at_k([], judgments, 5, judged))
         self.assertEqual(0.0, evaluator.ndcg_at_k(ranking, {"a": 0, "b": 0}, 2, judged))
+
+    def test_candidate_that_drops_results_scores_below_its_baseline(self):
+        def report(keys):
+            return {"reddit": [{"url": key, "title": key, "score": 100 - i} for i, key in enumerate(keys)]}
+
+        baseline, candidate = report("abcde"), report("a")
+        pool = evaluator.build_ranked_items(baseline, 20)
+        # Four of the five baseline results are good (grade 2 or 3); "e" is weak.
+        judgments = {"a": 3, "b": 3, "c": 3, "d": 3, "e": 1}
+        summary = evaluator.summarize_topic("test topic", "general", baseline, candidate, judgments, pool, 20)
+
+        self.assertEqual(4 / 5, summary["baseline"]["precision_at_5"])
+        self.assertEqual(1 / 5, summary["candidate"]["precision_at_5"])
+        self.assertAlmostEqual(1.0, summary["baseline"]["ndcg_at_5"])
+        # Gains are 2**3 - 1 = 7 and 2**1 - 1 = 1, discounts log2(2..6):
+        # ideal = 7 + 7/1.5850 + 7/2 + 7/2.3219 + 1/2.5850 = 18.3181; 7 / 18.3181 = 0.3821.
+        self.assertAlmostEqual(0.3821, summary["candidate"]["ndcg_at_5"], places=4)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            evaluator.write_summary(Path(tmp), "HEAD~1", "HEAD", [summary])
+            self.assertIn(
+                "| test topic | 0.80 | 0.20 | 1.00 | 0.38 | 0.20 | 0.20 |",
+                (Path(tmp) / "summary.md").read_text(),
+            )
+
+    def test_metric_helpers_measure_short_and_long_lists_against_k(self):
+        def items(keys):
+            return [{"key": key, "sources": ["reddit"]} for key in keys]
+
+        good = dict.fromkeys("abcdefg", 3)
+        # Equal gains cancel out, so nDCG@5 for one good result out of five is
+        # 1 / (1 + 0.6309 + 0.5 + 0.4307 + 0.3869) = 1 / 2.9485 = 0.3392.
+        cases = [
+            # name, ranking, pool, judgments, P@5, nDCG@5
+            ("one of five good", "a", "abcde", good, 0.2, 0.3392),
+            ("all five good", "abcde", "abcde", good, 1.0, 1.0),
+            ("good results past k are not required", "abcde", "abcdefg", good, 1.0, 1.0),
+            ("results past k earn nothing", "vwxyzab", "vwxyzab", {"a": 3, "b": 3}, 0.0, 0.0),
+            ("only three good results exist", "abc", "abc", good, 0.6, 1.0),
+            ("unjudged results count as misses", "auvwx", "auvwx", {"a": 3}, 0.2, 1.0),
+            ("one result, judged bad", "z", "za", {"a": 3, "z": 0}, 0.0, 0.0),
+            ("nothing returned", "", "abcde", good, 0.0, 0.0),
+            ("nothing good exists", "ab", "ab", {"a": 0, "b": 0}, 0.0, 0.0),
+        ]
+        for name, ranking, pool, judgments, precision, ndcg in cases:
+            with self.subTest(name):
+                self.assertAlmostEqual(precision, evaluator.precision_at_k(items(ranking), judgments, 5))
+                self.assertAlmostEqual(ndcg, evaluator.ndcg_at_k(items(ranking), judgments, 5, items(pool)), places=4)
 
     def test_resolve_google_judge_api_key_prefers_google_key(self):
         with mock.patch.dict("os.environ", {"GOOGLE_API_KEY": "google", "GEMINI_API_KEY": "gemini"}, clear=False):

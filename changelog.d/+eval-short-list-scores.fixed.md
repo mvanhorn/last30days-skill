@@ -1,0 +1,1 @@
+The search-quality eval no longer gives full `P@5` and `nDCG@5` scores to a revision that returns only one or two good results. Scores drop for lists shorter than five, so reports made before this change cannot be compared with newer ones.

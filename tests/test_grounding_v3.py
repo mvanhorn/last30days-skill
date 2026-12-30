@@ -28,6 +28,16 @@ class ProviderPublicationDateTests(unittest.TestCase):
         self.assertCountEqual([(row["title"], row["date"]) for row in items],
                               [("web in window", day), ("news in window", day)])
 
+    def test_numeric_id_does_not_supply_a_publication_date(self):
+        rows = [
+            {"url": "https://example.com/id", "publishedDate": "1705276800123456789"},
+            {"url": "https://example.com/epoch", "publishedDate": "1705276800"},
+        ]
+        with patch("lib.grounding.http.request", return_value={"results": rows}):
+            items, _ = grounding.exa_search("topic", ("2024-01-16", "2024-01-16"), "fixture")
+        self.assertEqual([(row["url"], row["date"]) for row in items],
+                         [("https://example.com/id", None)])
+
     def test_publication_timestamps_are_filtered_on_their_utc_day(self):
         day = "2024-01-15"
         timestamps = {
@@ -772,6 +782,10 @@ class ParallelMCPRuntimeTests(unittest.TestCase):
         self.assertEqual("Useful evidence", items[0]["snippet"])
         self.assertEqual("2026-08-01", items[0]["date"])
         self.assertEqual("parallel-mcp", artifact["label"])
+        self.assertEqual(
+            {"https://mcp.parallel.ai/mcp?tools=web_search"},
+            {request.full_url for request in requests},
+        )
         self.assertTrue(all(request.get_header("Authorization") is None for request in requests))
         self.assertTrue(all(request.get_header("Mcp-session-id") == "session-1" for request in requests[1:]))
         self.assertTrue(all(request.get_header("Mcp-protocol-version") == "2025-03-26" for request in requests[1:]))

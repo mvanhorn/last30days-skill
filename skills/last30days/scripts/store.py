@@ -245,6 +245,41 @@ CREATE TABLE IF NOT EXISTS removed_run_usage (
 
 CREATE INDEX IF NOT EXISTS idx_removed_run_usage_day ON removed_run_usage(run_day);
 """,
+    6: """
+DROP INDEX idx_findings_url;
+ALTER TABLE findings RENAME COLUMN source_url TO event_identity;
+ALTER TABLE findings ADD COLUMN source_url TEXT;
+UPDATE findings SET source_url = event_identity, event_identity = NULL;
+CREATE INDEX idx_findings_url ON findings(source_url);
+CREATE UNIQUE INDEX idx_finding_identity ON findings(coalesce(event_identity, source_url));
+""",
+    7: """
+CREATE TABLE IF NOT EXISTS discovery_run_receipts (
+    run_ref TEXT NOT NULL,
+    normalized_name TEXT NOT NULL REFERENCES discovery_topics(normalized_name)
+        ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+    prior_surface_count INTEGER,
+    prior_last_surfaced TEXT,
+    prior_status TEXT,
+    prior_covered_at TEXT,
+    PRIMARY KEY(run_ref, normalized_name)
+);
+
+-- The old queue only retained each row's last run. Preserve that retry
+-- guard using the old prior-state reconstruction; earlier IDs are unknown.
+INSERT OR IGNORE INTO discovery_run_receipts
+    (run_ref, normalized_name, prior_surface_count, prior_last_surfaced,
+     prior_status, prior_covered_at)
+SELECT last_run_ref, normalized_name,
+       CASE WHEN surface_count > 1 OR status = 'covered'
+            THEN MAX(0, surface_count - 1) END,
+       last_surfaced, status, covered_at
+FROM discovery_topics
+WHERE last_run_ref IS NOT NULL AND last_run_ref <> '';
+""",
+    8: """
+ALTER TABLE topics ADD COLUMN normalized_name TEXT;
+""",
 }
 
 
@@ -285,6 +320,7 @@ def init_db(db_path: Optional[Path] = None) -> Path:
         _run_migrations(conn)
         conn.commit()
         _backfill_owner_sightings(conn)
+        _backfill_topic_normalized_names(conn)
     finally:
         conn.close()
 
@@ -346,6 +382,47 @@ def _backfill_owner_sightings(conn: sqlite3.Connection) -> None:
         conn.execute("INSERT INTO settings (key, value) VALUES (?, '1')", (marker,))
 
 
+def _backfill_topic_normalized_names(conn: sqlite3.Connection) -> None:
+    """Key existing topics on a normalized name without rewriting legacy rows.
+
+    Legacy case-variant duplicates keep their rows and original names. The
+    oldest enabled row owns the normalized key, or the oldest row if none
+    is enabled. Other rows are disabled with normalized_name left NULL.
+    The partial unique index is created after backfill.
+    """
+    if "normalized_name" not in {row[1] for row in conn.execute("PRAGMA table_info(topics)")}:
+        return
+    marker = "_topic_names_normalized_v1"
+    if conn.execute("SELECT 1 FROM settings WHERE key = ?", (marker,)).fetchone():
+        return
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("SELECT 1 FROM settings WHERE key = ?", (marker,)).fetchone():
+            return
+        claimed = set()
+        for row in conn.execute(
+            """SELECT id, name FROM topics WHERE normalized_name IS NULL
+               ORDER BY (enabled IS TRUE) DESC, id"""
+        ).fetchall():
+            normalized = _normalize_topic_name(row["name"])
+            if not normalized:
+                # All-punctuation names have no usable key: keep the row as-is.
+                continue
+            if normalized in claimed:
+                conn.execute("UPDATE topics SET enabled = 0 WHERE id = ?", (row["id"],))
+                continue
+            conn.execute(
+                "UPDATE topics SET normalized_name = ? WHERE id = ?",
+                (normalized, row["id"]),
+            )
+            claimed.add(normalized)
+        conn.execute(
+            """CREATE UNIQUE INDEX IF NOT EXISTS idx_topics_normalized_name
+               ON topics(normalized_name) WHERE normalized_name IS NOT NULL"""
+        )
+        conn.execute("INSERT INTO settings (key, value) VALUES (?, '1')", (marker,))
+
+
 _FINDING_TOPICS_SQL = """
 SELECT finding_id, topic_id,
        COALESCE(MIN(sighting_seen), MIN(legacy_first_seen)) AS first_seen
@@ -363,6 +440,35 @@ GROUP BY finding_id, topic_id
 """
 
 
+def _normalize_topic_name(name: str) -> str:
+    """Fold case and whitespace while keeping names like C++ and C# distinct."""
+    normalized = " ".join(name.lower().split())
+    # Punctuation-only names still use their exact legacy spelling.
+    return normalized if any(char.isalnum() or char == "_" for char in normalized) else ""
+
+
+def _find_topic_id(
+    conn: sqlite3.Connection, name: str, *, prefer_exact: bool = False,
+) -> Optional[int]:
+    normalized = _normalize_topic_name(name)
+    if prefer_exact:
+        # A listing can still name a disabled legacy row exactly.
+        row = conn.execute(
+            """SELECT id FROM topics WHERE name = ? OR normalized_name = ?
+               ORDER BY (name = ?) DESC LIMIT 1""",
+            (name, normalized, name),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT id FROM topics WHERE normalized_name = ?", (normalized,)
+        ).fetchone()
+        if row is None:
+            row = conn.execute(
+                "SELECT id FROM topics WHERE normalized_name IS NULL AND name = ?", (name,)
+            ).fetchone()
+    return row["id"] if row else None
+
+
 def add_topic(
     name: str,
     search_queries: Optional[List[str]] = None,
@@ -374,21 +480,73 @@ def add_topic(
     init_db()
     conn = _connect()
     try:
+        normalized = _normalize_topic_name(name)
         queries_json = json.dumps(search_queries) if search_queries else None
+
+        if not normalized:
+            # All-punctuation names have no usable identity key (the backfill
+            # leaves such rows keyed on their exact string): keep normalized_name
+            # NULL and upsert on the raw name, so '!!!' and '???' stay distinct.
+            conn.execute(
+                """INSERT INTO topics (name, normalized_name, search_queries, schedule)
+                   VALUES (?, NULL, ?, ?)
+                   ON CONFLICT(name) DO UPDATE SET
+                       search_queries = excluded.search_queries,
+                       schedule = excluded.schedule,
+                       updated_at = datetime('now')
+                   WHERE ?""",
+                (name, queries_json, schedule, update_existing),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM topics WHERE name = ?", (name,)
+            ).fetchone()
+            return dict(row)
+
+        # Keep another writer from claiming the key between lookup and adoption.
+        conn.execute("BEGIN IMMEDIATE")
+        husk = conn.execute(
+            """SELECT id FROM topics
+               WHERE name = ? AND normalized_name IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM topics WHERE normalized_name = ?)""",
+            (name, normalized),
+        ).fetchone()
+        if husk is not None:
+            # The backfill disables legacy case-variant duplicates in place
+            # (husk row: enabled=0, normalized_name NULL). With no row owning
+            # the normalized key, a husk holding this exact name string makes
+            # the INSERT below die on UNIQUE(name): adopt the husk instead —
+            # claim the key and reactivate it, no second row.
+            conn.execute(
+                "UPDATE topics SET normalized_name = ?, enabled = 1 WHERE id = ?",
+                (normalized, husk["id"]),
+            )
+            if update_existing:
+                conn.execute(
+                    """UPDATE topics SET search_queries = ?, schedule = ?,
+                       updated_at = datetime('now') WHERE id = ?""",
+                    (queries_json, schedule, husk["id"]),
+                )
+            row = conn.execute(
+                "SELECT * FROM topics WHERE id = ?", (husk["id"],)
+            ).fetchone()
+            conn.commit()
+            return dict(row)
+
         conn.execute(
-            """INSERT INTO topics (name, search_queries, schedule)
-               VALUES (?, ?, ?)
-               ON CONFLICT(name) DO UPDATE SET
+            """INSERT INTO topics (name, normalized_name, search_queries, schedule)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(normalized_name) WHERE normalized_name IS NOT NULL DO UPDATE SET
                    search_queries = excluded.search_queries,
                    schedule = excluded.schedule,
                    updated_at = datetime('now')
                WHERE ?""",
-            (name, queries_json, schedule, update_existing),
+            (name, normalized, queries_json, schedule, update_existing),
         )
-        conn.commit()
         row = conn.execute(
-            "SELECT * FROM topics WHERE name = ?", (name,)
+            "SELECT * FROM topics WHERE normalized_name = ?", (normalized,)
         ).fetchone()
+        conn.commit()
         return dict(row)
     finally:
         conn.close()
@@ -400,12 +558,9 @@ def remove_topic(name: str) -> bool:
     conn = _connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(
-            "SELECT id FROM topics WHERE name = ?", (name,)
-        ).fetchone()
-        if not row:
+        topic_id = _find_topic_id(conn, name, prefer_exact=True)
+        if topic_id is None:
             return False
-        topic_id = row["id"]
         findings = conn.execute(
             f"""WITH memberships AS ({_FINDING_TOPICS_SQL})
                 SELECT f.id, f.topic_id, f.run_id, r.topic_id AS run_topic_id,
@@ -471,17 +626,24 @@ def list_topics() -> List[Dict[str, Any]]:
         conn.close()
 
 
-def get_topic(name: str) -> Optional[Dict[str, Any]]:
-    """Get a topic by name."""
+def get_topic(name: str, *, prefer_exact: bool = False) -> Optional[Dict[str, Any]]:
+    """Resolve the normalized owner, or prefer the listed name for history."""
     init_db()
     conn = _connect()
     try:
+        topic_id = _find_topic_id(conn, name, prefer_exact=prefer_exact)
+        if topic_id is None:
+            return None
         row = conn.execute(
-            "SELECT * FROM topics WHERE name = ?", (name,)
+            "SELECT * FROM topics WHERE id = ?", (topic_id,)
         ).fetchone()
         return dict(row) if row else None
     finally:
         conn.close()
+
+
+class BudgetBlocked(Exception):
+    """Watchlist spending is unavailable under the current daily limit."""
 
 
 def record_run(
@@ -493,10 +655,26 @@ def record_run(
     prompt_tokens: int = 0,
     completion_tokens: int = 0,
     token_cost: Optional[float] = None,
+    *,
+    enforce_budget: bool = False,
 ) -> int:
     """Record a research run. Returns the run ID."""
     conn = _connect()
     try:
+        if enforce_budget:
+            conn.execute("BEGIN IMMEDIATE")
+        started = conn.execute("SELECT datetime('now')").fetchone()[0]
+        if enforce_budget:
+            row = conn.execute("SELECT value FROM settings WHERE key='daily_budget'").fetchone()
+            try:
+                limit = parse_budget(row[0] if row else _DEFAULT_SETTINGS["daily_budget"])
+            except ValueError as exc:
+                raise BudgetBlocked(f"Invalid daily_budget setting ({exc}); refusing to run until reconfigured") from exc
+            cost, unknown = _daily_usage(conn, started[:10])
+            if cost >= limit:
+                raise BudgetBlocked(f"Budget exceeded: ${cost:.2f}/${limit:.2f}")
+            if unknown:
+                raise BudgetBlocked(f"Budget unknown: {unknown} run(s) today have unreported provider charges")
         cursor = conn.execute(
             """INSERT INTO research_runs
                (id, topic_id, run_date, source_mode, status, error_message,
@@ -504,10 +682,10 @@ def record_run(
                VALUES (
                    max(coalesce((SELECT max(id) FROM research_runs), 0),
                        coalesce((SELECT max(run_id) FROM removed_run_usage), 0)) + 1,
-                   ?, datetime('now'), ?, ?, ?, ?, ?, ?, ?, ?
+                   ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                )""",
             (
-                topic_id, source_mode, status, error_message,
+                topic_id, started, source_mode, status, error_message,
                 duration_seconds, prompt_tokens, completion_tokens, token_cost,
                 int(token_cost is None),
             ),
@@ -574,6 +752,12 @@ def _merge_finding_scores(target: Dict[str, Any], incoming: Dict[str, Any]) -> N
         target["relevance_score"] = new_rel
 
 
+def _event_identity(finding: Dict[str, Any]) -> str | None:
+    if finding.get("source") == "fxmacrodata" and finding.get("event_key"):
+        return f"fxmacrodata:{finding['event_key']}"
+    return None
+
+
 def store_findings(
     run_id: int,
     topic_id: int,
@@ -581,18 +765,19 @@ def store_findings(
     *,
     count_by_topic: bool = False,
 ) -> Dict[str, int]:
-    """Store deduplicated findings and count new/updated URLs.
+    """Store deduplicated findings and count new/updated identities.
 
-    Watchlist runs classify a URL by whether the topic has seen it before.
+    FX releases can share a citation URL, so distinguish them by event.
     """
     by_url: Dict[str, Dict[str, Any]] = {}
     for f in findings:
         url = f.get("source_url") or f.get("url")
         if not url:
             continue
-        existing_in_batch = by_url.get(url)
+        key = _event_identity(f) or url
+        existing_in_batch = by_url.get(key)
         if existing_in_batch is None:
-            by_url[url] = dict(f)
+            by_url[key] = dict(f, source_url=url)
         else:
             _merge_finding_scores(existing_in_batch, f)
     with_urls: List[tuple[str, Dict[str, Any]]] = list(by_url.items())
@@ -619,7 +804,7 @@ def store_findings(
             topic_updated_count = conn.execute(
                 f"""SELECT COUNT(*) FROM findings f
                     LEFT JOIN research_runs r ON r.id = f.run_id
-                    WHERE f.source_url IN ({placeholders})
+                    WHERE coalesce(f.event_identity, f.source_url) IN ({placeholders})
                       AND (f.topic_id = ? OR r.topic_id = ? OR f.id IN (
                           SELECT finding_id FROM finding_sightings WHERE topic_id = ?
                       ))""",
@@ -634,7 +819,7 @@ def store_findings(
                FROM findings f
                JOIN research_runs r ON r.id = f.run_id
                JOIN topics t ON t.id = r.topic_id
-               WHERE f.source_url = ? AND f.topic_id IS NOT r.topic_id
+               WHERE coalesce(f.event_identity, f.source_url) = ? AND f.topic_id IS NOT r.topic_id
                  AND NOT EXISTS (
                      SELECT 1 FROM finding_sightings s
                      WHERE s.finding_id = f.id AND s.topic_id = r.topic_id
@@ -643,9 +828,10 @@ def store_findings(
         )
         upsert_sql = """INSERT INTO findings
                (run_id, topic_id, source, source_url, source_title,
-                author, content, summary, engagement_score, relevance_score)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(source_url) DO UPDATE SET
+                author, content, summary, engagement_score, relevance_score, event_identity)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(coalesce(event_identity, source_url)) DO UPDATE SET
+                   source_url = excluded.source_url,
                    last_seen = datetime('now'),
                    sighting_count = max(coalesce(sighting_count, 1), 1) + 1,
                    engagement_score = max(
@@ -656,13 +842,14 @@ def store_findings(
                 run_id,
                 topic_id,
                 f.get("source", "unknown"),
-                url,
+                f["source_url"],
                 f.get("source_title") or f.get("title", ""),
                 f.get("author", ""),
                 f.get("content") or f.get("text", ""),
                 f.get("summary", ""),
                 f.get("engagement_score") or 0,
                 f.get("relevance_score", 0),
+                _event_identity(f),
             )
             for url, f in with_urls
         ]
@@ -670,10 +857,10 @@ def store_findings(
             new_count = 0
             updated_count = 0
             rows_by_url: Dict[str, sqlite3.Row] = {}
-            returning_sql = f"{upsert_sql} RETURNING id, source_url, sighting_count"
+            returning_sql = f"{upsert_sql} RETURNING id, coalesce(event_identity, source_url) AS identity_key, sighting_count"
             for params in upsert_rows:
                 row = conn.execute(returning_sql, params).fetchone()
-                rows_by_url[params[3]] = row
+                rows_by_url[row["identity_key"]] = row
                 if row["sighting_count"] == 1:
                     new_count += 1
                 else:
@@ -683,9 +870,10 @@ def store_findings(
             urls = [url for url, _ in with_urls]
             placeholders = ",".join("?" for _ in urls)
             existing_urls = {
-                row["source_url"]
+                row["identity_key"]
                 for row in conn.execute(
-                    f"SELECT source_url FROM findings WHERE source_url IN ({placeholders})",
+                    f"""SELECT coalesce(event_identity, source_url) AS identity_key
+                        FROM findings WHERE coalesce(event_identity, source_url) IN ({placeholders})""",
                     urls,
                 ).fetchall()
             }
@@ -729,7 +917,7 @@ def _record_sightings(
 ) -> None:
     """Record the findings observed during this run.
 
-    The aggregate findings table keeps one row per URL and updates that row on
+    The aggregate findings table keeps one row per identity and updates that row on
     re-sighting. This ledger preserves the run/topic membership needed for
     watchlist deltas and dossiers.
     """
@@ -743,10 +931,11 @@ def _record_sightings(
     if missing_urls:
         placeholders = ",".join("?" for _ in missing_urls)
         rows = conn.execute(
-            f"SELECT id, source_url FROM findings WHERE source_url IN ({placeholders})",
+            f"""SELECT id, coalesce(event_identity, source_url) AS identity_key
+                FROM findings WHERE coalesce(event_identity, source_url) IN ({placeholders})""",
             missing_urls,
         ).fetchall()
-        rows_by_url.update({row["source_url"]: row for row in rows})
+        rows_by_url.update({row["identity_key"]: row for row in rows})
 
     sighting_rows = []
     for url, finding in by_url.items():
@@ -758,7 +947,7 @@ def _record_sightings(
             run_id,
             topic_id,
             finding.get("source", "unknown"),
-            url,
+            finding["source_url"],
             finding.get("source_title") or finding.get("title", ""),
             finding.get("engagement_score") if finding.get("engagement_score") is not None else 0,
             finding.get("relevance_score") if finding.get("relevance_score") is not None else 0,
@@ -788,9 +977,10 @@ def get_sightings_for_run(topic_id: int, run_id: int) -> List[Dict[str, Any]]:
     conn = _connect()
     try:
         rows = conn.execute(
-            """SELECT * FROM finding_sightings
-               WHERE topic_id = ? AND run_id = ?
-               ORDER BY id""",
+            """SELECT s.*, f.event_identity FROM finding_sightings s
+               JOIN findings f ON f.id = s.finding_id
+               WHERE s.topic_id = ? AND s.run_id = ?
+               ORDER BY s.id""",
             (topic_id, run_id),
         ).fetchall()
         return [dict(r) for r in rows]
@@ -813,6 +1003,15 @@ def compute_topic_delta(topic_id: int) -> Dict[str, Any]:
     current_run, previous_run = runs[0], runs[1]
     current = _sightings_by_url(get_sightings_for_run(topic_id, current_run["id"]))
     previous = _sightings_by_url(get_sightings_for_run(topic_id, previous_run["id"]))
+
+    for run, observed in ((current_run, current), (previous_run, previous)):
+        expected = (run["findings_new"] or 0) + (run["findings_updated"] or 0)
+        if len(observed) < expected:
+            return {
+                "topic": topic_name,
+                "status": "insufficient_history",
+                "message": "Missing recorded sightings. Need two completed runs with complete history.",
+            }
 
     current_urls = set(current)
     previous_urls = set(previous)
@@ -849,13 +1048,13 @@ def _get_topic_by_id(topic_id: int) -> Optional[Dict[str, Any]]:
 
 
 def _sightings_by_url(sightings: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
-    """Index sightings by stable URL identity for run-to-run delta comparisons.
+    """Index sightings by release identity or URL for run-to-run delta comparisons.
 
     URL-less sightings are intentionally excluded because there is no stable
     cross-run identity to classify them as new, continued, or dropped.
     """
     return {
-        sighting["source_url"]: sighting
+        (sighting.get("event_identity") or sighting["source_url"]): sighting
         for sighting in sightings
         if sighting.get("source_url")
     }
@@ -1038,20 +1237,73 @@ def record_discovery_surfacing(
     uncovered row. An existing row's status/covered_at are never modified
     by this function - the ON CONFLICT path deliberately ignores it.
 
-    Idempotency guard: when the existing row's last_run_ref already equals
-    this call's (non-blank) run_ref, the surfacing was ALREADY counted by
-    this run identity - a retry (e.g. a --finalize re-run with a corrected
-    angles file) returns the row unchanged instead of double-counting.
-    Blank run_refs never guard, so callers without a run identity keep the
+    A non-blank run_ref is counted at most once per normalized name, even
+    if other runs surface it before a retry. Blank run_refs retain the old
     every-call-increments behavior.
     """
     init_db()
-    domain = domain or ""
-    normalized = _normalize_discovery_name(name)
-    entity_key = _discovery_entity_key(name)
-    status = "covered" if inherit_covered_at else "surfaced"
     conn = _connect()
     try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            prior = _discovery_prior(conn, name, run_ref)
+            return _record_discovery_surfacing(
+                conn, name, domain, run_ref, as_of, inherit_covered_at, prior,
+            )
+    finally:
+        conn.close()
+
+
+def _discovery_prior(
+    conn: sqlite3.Connection, name: str, run_ref: str,
+) -> Optional[Dict[str, Any]]:
+    """Return the recorded pre-run snapshot on retry, otherwise match live."""
+    if run_ref:
+        receipt = conn.execute(
+            """SELECT prior_surface_count AS surface_count,
+                      prior_last_surfaced AS last_surfaced,
+                      prior_status AS status, prior_covered_at AS covered_at
+               FROM discovery_run_receipts
+               WHERE run_ref = ? AND normalized_name = ?""",
+            (run_ref, _normalize_discovery_name(name)),
+        ).fetchone()
+        if receipt is not None:
+            return None if receipt["surface_count"] is None else dict(receipt)
+    prior = _match_discovery_topic(conn, name)
+    return (
+        {key: prior[key] for key in ("surface_count", "last_surfaced", "status", "covered_at")}
+        if prior is not None else None
+    )
+
+
+def _record_discovery_surfacing(
+    conn: sqlite3.Connection,
+    name: str,
+    domain: str,
+    run_ref: str,
+    as_of: str,
+    inherit_covered_at: Optional[str],
+    prior: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Record a surfacing and its snapshot in the caller's transaction."""
+    normalized = _normalize_discovery_name(name)
+    should_record = True
+    if run_ref:
+        receipt = conn.execute(
+            """INSERT OR IGNORE INTO discovery_run_receipts
+                   (run_ref, normalized_name, prior_surface_count, prior_last_surfaced,
+                    prior_status, prior_covered_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (
+                run_ref, normalized,
+                prior["surface_count"] if prior is not None else None,
+                prior["last_surfaced"] if prior is not None else None,
+                prior["status"] if prior is not None else None,
+                prior["covered_at"] if prior is not None else None,
+            ),
+        )
+        should_record = receipt.rowcount == 1
+    if should_record:
         conn.execute(
             """INSERT INTO discovery_topics
                (name, normalized_name, entity_key, domain, first_surfaced,
@@ -1061,19 +1313,44 @@ def record_discovery_surfacing(
                    surface_count = surface_count + 1,
                    last_surfaced = excluded.last_surfaced,
                    last_run_ref = excluded.last_run_ref,
-                   domain = CASE WHEN excluded.domain <> '' THEN excluded.domain ELSE domain END
-               WHERE excluded.last_run_ref IS NULL
-                  OR excluded.last_run_ref = ''
-                  OR discovery_topics.last_run_ref IS NULL
-                  OR discovery_topics.last_run_ref <> excluded.last_run_ref""",
-            (name, normalized, entity_key, domain, as_of, as_of, run_ref, status, inherit_covered_at),
+                   domain = CASE WHEN excluded.domain <> '' THEN excluded.domain ELSE domain END""",
+            (
+                name, normalized, _discovery_entity_key(name), domain or "",
+                as_of, as_of, run_ref, "covered" if inherit_covered_at else "surfaced",
+                inherit_covered_at,
+            ),
         )
-        conn.commit()
-        row = conn.execute(
-            "SELECT * FROM discovery_topics WHERE normalized_name = ?",
-            (normalized,),
-        ).fetchone()
-        return dict(row)
+    row = conn.execute(
+        "SELECT * FROM discovery_topics WHERE normalized_name = ?", (normalized,),
+    ).fetchone()
+    if row is None:
+        raise sqlite3.IntegrityError("Discovery receipt has no matching queue row")
+    return dict(row)
+
+
+def record_discovery_run(
+    names: List[str], *, domain: str, run_ref: str, as_of: str,
+) -> List[Optional[Dict[str, Any]]]:
+    """Atomically record a whole run and return its original queue priors.
+
+    Compute every prior before recording any sibling, so topics in a single
+    report never cross-annotate. A retry reuses the persisted pre-run
+    snapshots, even if other runs or user actions have since changed the queue.
+    """
+    init_db()
+    conn = _connect()
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            priors = [_discovery_prior(conn, name, run_ref) for name in names]
+            for name, prior in zip(names, priors):
+                inherit_covered_at = None
+                if prior and prior["status"] == "covered":
+                    inherit_covered_at = prior["covered_at"] or prior["last_surfaced"]
+                _record_discovery_surfacing(
+                    conn, name, domain, run_ref, as_of, inherit_covered_at, prior,
+                )
+            return priors
     finally:
         conn.close()
 
@@ -1090,37 +1367,43 @@ def match_discovery_topic(name: str) -> Optional[Dict[str, Any]]:
     annotates the incoming topic with the prior row's context.
     """
     init_db()
-    normalized = _normalize_discovery_name(name)
     conn = _connect()
     try:
-        row = conn.execute(
-            "SELECT * FROM discovery_topics WHERE normalized_name = ?",
-            (normalized,),
-        ).fetchone()
-        if row:
-            return dict(row)
-
-        entities = entity_extract.extract_text_entities(name)
-        anchors = _discovery_anchor_entities(name)
-        if not entities and not anchors:
-            return None
-        best: Optional[sqlite3.Row] = None
-        best_overlap = 0.0
-        for candidate in conn.execute("SELECT * FROM discovery_topics").fetchall():
-            candidate_entities = set((candidate["entity_key"] or "").split())
-            overlap = max(
-                entity_extract.entity_overlap(entities, candidate_entities),
-                entity_extract.entity_overlap(
-                    anchors, _discovery_anchor_entities(candidate["name"])
-                ),
-            )
-            if overlap > best_overlap:
-                best, best_overlap = candidate, overlap
-        if best is not None and best_overlap >= DISCOVERY_QUEUE_OVERLAP_THRESHOLD:
-            return dict(best)
-        return None
+        return _match_discovery_topic(conn, name)
     finally:
         conn.close()
+
+
+def _match_discovery_topic(
+    conn: sqlite3.Connection, name: str,
+) -> Optional[Dict[str, Any]]:
+    normalized = _normalize_discovery_name(name)
+    row = conn.execute(
+        "SELECT * FROM discovery_topics WHERE normalized_name = ?",
+        (normalized,),
+    ).fetchone()
+    if row:
+        return dict(row)
+
+    entities = entity_extract.extract_text_entities(name)
+    anchors = _discovery_anchor_entities(name)
+    if not entities and not anchors:
+        return None
+    best: Optional[sqlite3.Row] = None
+    best_overlap = 0.0
+    for candidate in conn.execute("SELECT * FROM discovery_topics").fetchall():
+        candidate_entities = set((candidate["entity_key"] or "").split())
+        overlap = max(
+            entity_extract.entity_overlap(entities, candidate_entities),
+            entity_extract.entity_overlap(
+                anchors, _discovery_anchor_entities(candidate["name"])
+            ),
+        )
+        if overlap > best_overlap:
+            best, best_overlap = candidate, overlap
+    if best is not None and best_overlap >= DISCOVERY_QUEUE_OVERLAP_THRESHOLD:
+        return dict(best)
+    return None
 
 
 def list_discovery_queue(status: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -1176,19 +1459,23 @@ def get_daily_usage(date: Optional[str] = None) -> tuple[float, int]:
     """Get the known cost and count of unknown-cost runs for one UTC day."""
     conn = _connect()
     try:
-        date = date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        row = conn.execute(
-            """SELECT coalesce(sum(token_cost), 0), coalesce(sum(cost_unknown = 1), 0)
-               FROM (
-                   SELECT token_cost, cost_unknown FROM research_runs WHERE date(run_date) = date(?1)
-                   UNION ALL
-                   SELECT token_cost, cost_unknown FROM removed_run_usage WHERE run_day = date(?1)
-               )""",
-            (date,),
-        ).fetchone()
-        return row[0], row[1]
+        return _daily_usage(conn, date)
     finally:
         conn.close()
+
+
+def _daily_usage(conn: sqlite3.Connection, date: Optional[str] = None) -> tuple[float, int]:
+    date = date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    row = conn.execute(
+        """SELECT coalesce(sum(token_cost), 0), coalesce(sum(cost_unknown = 1), 0)
+           FROM (
+               SELECT token_cost, cost_unknown FROM research_runs WHERE date(run_date) = date(?1)
+               UNION ALL
+               SELECT token_cost, cost_unknown FROM removed_run_usage WHERE run_day = date(?1)
+           )""",
+        (date,),
+    ).fetchone()
+    return row[0], row[1]
 
 
 def get_daily_cost(date: Optional[str] = None) -> float:
@@ -1361,6 +1648,7 @@ def finding_from_candidate(candidate: schema.Candidate) -> Dict[str, Any]:
     return {
         "source": candidate.source or "unknown",
         "source_url": candidate.url,
+        **_release_fields(primary_item),
         "source_title": candidate.title,
         "author": author,
         "content": body,
@@ -1368,6 +1656,12 @@ def finding_from_candidate(candidate: schema.Candidate) -> Dict[str, Any]:
         "engagement_score": candidate.engagement or 0,
         "relevance_score": candidate.final_score or candidate.rerank_score or candidate.local_relevance,
     }
+
+
+def _release_fields(item: schema.SourceItem | None) -> dict[str, str]:
+    if item and item.source == "fxmacrodata" and item.metadata.get("event_key"):
+        return {"event_key": str(item.metadata["event_key"])}
+    return {}
 
 
 def findings_from_report(
@@ -1388,12 +1682,13 @@ def findings_from_report(
 
     for candidate in report.ranked_candidates:
         converted = finding_from_candidate(candidate)
-        if candidate.url and candidate.url in seen_by_url:
-            _merge_finding_scores(seen_by_url[candidate.url], converted)
+        key = _event_identity(converted) or candidate.url
+        if key and key in seen_by_url:
+            _merge_finding_scores(seen_by_url[key], converted)
             continue
         findings.append(converted)
         if candidate.url:
-            seen_by_url[candidate.url] = converted
+            seen_by_url[key] = converted
 
     supplement_sources = (
         list(report.items_by_source)
@@ -1407,6 +1702,7 @@ def findings_from_report(
             converted = {
                 "source": source_name,
                 "source_url": item.url,
+                **_release_fields(item),
                 "source_title": item.title,
                 "author": item.author or "",
                 "content": item.body or "",
@@ -1414,12 +1710,13 @@ def findings_from_report(
                 "engagement_score": item.engagement_score or 0.0,
                 "relevance_score": item.local_relevance or 0.5,
             }
-            if item.url and item.url in seen_by_url:
-                _merge_finding_scores(seen_by_url[item.url], converted)
+            key = _event_identity(converted) or item.url
+            if key and key in seen_by_url:
+                _merge_finding_scores(seen_by_url[key], converted)
                 continue
             findings.append(converted)
             if item.url:
-                seen_by_url[item.url] = converted
+                seen_by_url[key] = converted
 
     return findings[:limit] if limit is not None else findings
 
@@ -1438,7 +1735,7 @@ def _since_cutoff(value: str) -> str:
 
 def _cli_query(args):
     """Handle CLI query command."""
-    topic = get_topic(args.topic)
+    topic = get_topic(args.topic, prefer_exact=True)
     if not topic:
         print(json.dumps({"error": f"Topic not found: {args.topic}"}))
         return

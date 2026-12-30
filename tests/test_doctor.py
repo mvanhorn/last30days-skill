@@ -73,6 +73,22 @@ TIER_BY_STATUS = {
 }
 
 
+def test_remote_yt_dlp_route_does_not_require_a_local_probe(monkeypatch):
+    key = "LAST30DAYS_YOUTUBE_SSH_HOST"
+    monkeypatch.delenv(key, raising=False)
+    config = {key: "remote-media"}
+    monkeypatch.setattr(doctor, "_probeable_sources", lambda: ("youtube", "podcasts"))
+    with mock.patch.object(health, "probe_dependency", side_effect=_probe_dep()) as probe:
+        record = doctor._youtube_record(config)
+        assert record["status"] == health.OK
+        assert "remote-media" in record["note"]
+        assert "unverified" in record["note"]
+        assert doctor._probe_sources(config, 1) == {}
+        probe.assert_not_called()
+        assert doctor._config_fingerprint(config) != doctor._config_fingerprint({})
+        assert doctor._youtube_record({key: "-invalid"})["status"] != health.OK
+
+
 def _probe_dep(status_map=None, default_status=health.MISSING):
     """Fake health.probe_dependency honoring a per-name status map."""
     status_map = status_map or {}
@@ -1594,30 +1610,40 @@ class BackupAndCommentLanes(unittest.TestCase):
         self.assertIn("comments", blob["sources"]["youtube"])
 
 
+@mock.patch("lib.threads.browser_installed", new=lambda: True)
 class ThreadsOptIn(unittest.TestCase):
-    """U6: Threads reports opt-in state honestly against INCLUDE_SOURCES."""
+    """U6: Threads (keyless browser search) reports opt-in state honestly."""
 
-    def test_key_without_optin_is_could_be_on(self):
-        report = _build({"SCRAPECREATORS_API_KEY": "dummy-sc-secret-000"})
+    BROWSER = {"LAST30DAYS_THREADS_PYTHON": sys.executable}
+
+    def test_browser_without_optin_is_could_be_on(self):
+        report = _build(dict(self.BROWSER))
         rec = report["sources"]["threads"]
         self.assertEqual("opt-in", rec["status"])
         self.assertEqual(doctor.AUDIT_COULD_BE_ON, rec["audit_state"])
         self.assertIn("INCLUDE_SOURCES", rec["fix"])
+        self.assertNotIn("SCRAPECREATORS", rec["requires"])
 
-    def test_key_with_optin_is_working(self):
-        report = _build(
-            {
-                "SCRAPECREATORS_API_KEY": "dummy-sc-secret-000",
-                "INCLUDE_SOURCES": "tiktok,instagram,threads",
-            }
-        )
+    def test_browser_with_optin_is_working_without_key(self):
+        report = _build({**self.BROWSER, "INCLUDE_SOURCES": "tiktok,instagram,threads"})
         rec = report["sources"]["threads"]
         self.assertEqual("ok", rec["status"])
 
-    def test_no_key_is_could_be_on_with_sc_fix(self):
-        rec = _build({})["sources"]["threads"]
+    def test_sc_key_preserves_existing_opt_in(self):
+        rec = _build({
+            "SCRAPECREATORS_API_KEY": "dummy-sc-secret-000",
+            "LAST30DAYS_THREADS_BROWSER": "off",
+            "INCLUDE_SOURCES": "threads",
+        })["sources"]["threads"]
+        self.assertEqual("ok", rec["status"])
+
+    def test_no_browser_is_could_be_on_with_install_fix(self):
+        from lib import threads as threads_mod
+        with mock.patch.object(threads_mod, "browser_command", return_value=None):
+            rec = _build({})["sources"]["threads"]
         self.assertEqual("unconfigured", rec["status"])
         self.assertEqual(doctor.AUDIT_COULD_BE_ON, rec["audit_state"])
+        self.assertIn("playwright", rec["fix"])
 
     def test_tiktok_on_by_default_with_key_unchanged(self):
         # Regression: TikTok/Instagram stay on-by-default with a key (WORKING),

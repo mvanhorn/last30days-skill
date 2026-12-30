@@ -1,3 +1,4 @@
+import sys
 import contextlib
 import dataclasses
 import threading
@@ -527,6 +528,45 @@ class TestSourceFetchCap(unittest.TestCase):
             submissions,
         )
         self.assertEqual(6, mock_retrieve.call_count)
+
+    @patch("lib.pipeline._serve_envelope_lanes")
+    def test_zero_fetch_budget_suppresses_supplemental_x(self, serve):
+        plan = schema.QueryPlan(
+            intent="product", freshness_mode="balanced_recent", cluster_mode="topic",
+            raw_topic="air fryer", source_weights={"x": 1.0},
+            subqueries=[schema.SubQuery(label="primary", search_query="air fryer",
+                                        ranking_query="air fryer", sources=["x"])],
+        )
+        for cap in (0, 1):
+            serve.reset_mock()
+            pipeline._run_supplemental_searches(
+                topic="air fryer", bundle=schema.RetrievalBundle(), plan=plan,
+                config={"_max_source_fetches": cap, "_x_envelope": object()},
+                depth="default", date_range=("2026-11-09", "2026-12-09"), runtime=None,
+                mock=False, rate_limited_sources=set(), rate_limit_lock=threading.Lock(),
+            )
+            self.assertEqual(cap, serve.call_count)
+
+    @patch("lib.pipeline._retrieve_stream")
+    def test_thin_retry_obeys_remaining_source_fetch_budget(self, retrieve):
+        retrieve.return_value = ([], {})
+        for cap in (0, 1, 2):
+            with self.subTest(cap=cap):
+                retrieve.reset_mock()
+                pipeline.run(
+                    topic="air fryer", config={"_max_source_fetches": cap},
+                    depth="default", requested_sources=["amazon", "x"], mock=True,
+                    external_plan={
+                        "intent": "product", "freshness_mode": "balanced_recent",
+                        "cluster_mode": "topic",
+                        "subqueries": [{"label": "primary", "search_query": "air fryer",
+                                        "ranking_query": "air fryer", "sources": ["amazon", "x"]}],
+                        "source_weights": {"amazon": 1.0, "x": 1.0},
+                    },
+                )
+                sources = [call.kwargs["source"] for call in retrieve.call_args_list]
+                self.assertEqual(min(cap, 1), sources.count("amazon"))
+                self.assertEqual(cap, sources.count("x"))
 
     @patch("lib.pipeline._retrieve_stream")
     def test_zero_source_fetch_override_suppresses_capped_source(self, mock_retrieve):
@@ -2642,10 +2682,13 @@ class TestScrapeCreatorsTierGating(unittest.TestCase):
         self.assertIn("instagram", avail)
 
     def test_threads_off_without_include_sources(self):
-        self.assertNotIn("threads", pipeline.available_sources(dict(self.KEY)))
+        cfg = {**self.KEY, "LAST30DAYS_THREADS_PYTHON": sys.executable}
+        self.assertNotIn("threads", pipeline.available_sources(cfg))
 
+    @patch("lib.threads.browser_installed", new=lambda: True)
     def test_threads_on_with_include_sources(self):
-        cfg = {**self.KEY, "INCLUDE_SOURCES": "threads"}
+        # Keyless: the browser path, not the SC key, makes Threads available.
+        cfg = {"LAST30DAYS_THREADS_PYTHON": sys.executable, "INCLUDE_SOURCES": "threads"}
         self.assertIn("threads", pipeline.available_sources(cfg))
 
     def test_pinterest_off_without_include_sources(self):
@@ -4295,7 +4338,7 @@ class TestOptInSourcesPlanInjection(unittest.TestCase):
         )
 
     def test_activated_opt_in_sources_join_generated_plan_without_duplicating(self):
-        for source in ("devto", "v2ex", "juejin"):
+        for source in ("devto", "v2ex", "juejin", "bilibili", "douyin", "weibo", "zhihu"):
             with self.subTest(source=source, case="active_joins"):
                 plan = self._make_plan([
                     schema.SubQuery(

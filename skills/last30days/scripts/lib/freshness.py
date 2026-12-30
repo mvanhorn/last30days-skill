@@ -453,6 +453,10 @@ def _is_strictly_newer(
     return item_dt.date() > ref_dt.date()
 
 
+def _status_subject_tokens(subject: str) -> list[str]:
+    return [token.lower() for token in re.findall(r"[A-Za-z0-9]+", subject)]
+
+
 def _newer_status_contradiction(
     report: schema.Report,
     claim: Claim,
@@ -465,12 +469,9 @@ def _newer_status_contradiction(
     opposite = _OPPOSITE_STATUS.get(str(claim.original_value))
     if not opposite:
         return None
-    subject_tokens = [
-        token.lower()
-        for token in re.findall(r"[A-Za-z0-9]+", claim.datum_key)
-        if len(token) >= 3
-    ]
-    if not subject_tokens:
+    subject_tokens = _status_subject_tokens(claim.datum_key)
+    # A short release identifier can distinguish subjects but cannot stand alone.
+    if not any(len(token) >= 3 for token in subject_tokens):
         return None
     claim_identity = _item_identity(claim.source, claim.source_url, claim.source_item_id)
     matched: list[tuple[tuple[datetime, bool], schema.SourceItem, dict[int, set[str]]]] = []
@@ -484,11 +485,7 @@ def _newer_status_contradiction(
             text = f"{item.title} {item.snippet} {item.body}"
             statuses_by_priority: dict[int, set[str]] = defaultdict(set)
             for match in _STATUS_PATTERN.finditer(text):
-                asserted_subject = [
-                    token.lower()
-                    for token in re.findall(r"[A-Za-z0-9]+", match.group("subject"))
-                    if len(token) >= 3
-                ]
+                asserted_subject = _status_subject_tokens(match.group("subject"))
                 if asserted_subject == subject_tokens:
                     status = match.group("status").lower()
                     if status in {opposite, claim.original_value}:

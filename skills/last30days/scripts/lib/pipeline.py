@@ -41,6 +41,7 @@ from . import (
     digg,
     dripstack,
     entity_extract,
+    fxmacrodata,
     env,
     fetch_memo,
     github,
@@ -94,6 +95,7 @@ from . import (
     threads,
     tiktok,
     topic_shape,
+    trendshift,
     treg,
     truthsocial,
     trustpilot,
@@ -113,7 +115,7 @@ from . import fusion
 from . import render
 from .fusion import collapse_duplicate_urls, source_item_key, weighted_rrf
 
-DISCOVERY_SOURCES = ("reddit", "hackernews", "digg", "x")
+DISCOVERY_SOURCES = ("reddit", "hackernews", "digg", "trendshift", "x")
 _DISCOVERY_GENERIC_DOMAIN_TERMS = relevance.DISCOVERY_GENERIC_DOMAIN_TERMS
 
 DEPTH_SETTINGS = {
@@ -138,12 +140,13 @@ SEARCH_ALIAS = {
 MAX_SOURCE_FETCHES: dict[str, int] = {
     "x": 2, "jobs": 1, "linkedin": 1, "stocktwits": 1, "trustpilot": 1, "amazon": 1,
     "telegram": 1, "meta_ads": 1, "devto": 1, "v2ex": 1,
-    "juejin": 1, "podcasts": 1,
+    "juejin": 1, "podcasts": 1, "threads": 1, "fxmacrodata": 1,
+    "bilibili": 1, "douyin": 1, "weibo": 1, "zhihu": 1,
 }
 
-THIN_RETRY_EXEMPT: frozenset[str] = frozenset({"trustpilot", "perplexity", "meta_ads", "podcasts"})
+THIN_RETRY_EXEMPT: frozenset[str] = frozenset({"trustpilot", "perplexity", "meta_ads", "podcasts", "threads", "fxmacrodata", "amazon"})
 
-STREAM_ARTIFACT_LIFT_KEYS: tuple[str, ...] = ("meta_ads_page", "meta_ads_tally")
+STREAM_ARTIFACT_LIFT_KEYS: tuple[str, ...] = ("meta_ads_page", "meta_ads_tally", "threads_trend")
 
 STREAM_FUTURE_TIMEOUT_SECONDS = 180.0
 PLANNER_TIMEOUT_SECONDS = 30.0
@@ -712,13 +715,15 @@ MOCK_AVAILABLE_SOURCES = [
     "linkedin",
     "corpus",
     "dripstack",
+    "trendshift",
     "telegram",
     "devto",
+    "fxmacrodata",
     "v2ex",
     "juejin",
 ]
 
-KNOWN_SEARCH_SOURCES: frozenset[str] = frozenset(MOCK_AVAILABLE_SOURCES) | {"stocktwits"}
+KNOWN_SEARCH_SOURCES: frozenset[str] = frozenset(MOCK_AVAILABLE_SOURCES) | {"stocktwits", "bilibili", "douyin", "weibo", "zhihu"}
 
 
 def normalize_requested_sources(sources: list[str] | None) -> list[str] | None:
@@ -855,12 +860,24 @@ def available_sources(
         requested_sources and "dripstack" in requested_sources
     ):
         available.append("dripstack")
+    # Trendshift is a free public ranking, but remains opt-in: it is a
+    # third-party repository-momentum signal rather than conversational evidence.
+    if "trendshift" in include_sources or (
+        requested_sources and "trendshift" in requested_sources
+    ):
+        available.append("trendshift")
     if (
         "devto" in include_sources
         or (requested_sources and "devto" in requested_sources)
         or config.get("_devto_tags")
     ):
         available.append("devto")
+    # FXMacroData (official macro releases) follows the same default-off
+    # policy. USD needs no key; FXMACRODATA_API_KEY only widens currencies.
+    if "fxmacrodata" in include_sources or (
+        requested_sources and "fxmacrodata" in requested_sources
+    ):
+        available.append("fxmacrodata")
     if "v2ex" in include_sources or (
         requested_sources and "v2ex" in requested_sources
     ):
@@ -869,6 +886,9 @@ def available_sources(
         requested_sources and "juejin" in requested_sources
     ):
         available.append("juejin")
+    for name in ("bilibili", "douyin", "weibo", "zhihu"):
+        if name in include_sources or (requested_sources and name in requested_sources):
+            available.append(name)
     if which("digg-pp-cli"):
         available.append("digg")
     if which("arxiv-pp-cli"):
@@ -999,6 +1019,18 @@ def _mock_discovery_items(
                 "relevance": 0.9,
                 "why_relevant": "Mock Digg discovery cluster",
             })
+        elif source == "trendshift":
+            items.append({
+                "id": f"discovery-ts-{index}",
+                "title": f"example/{slug}",
+                "url": f"https://trendshift.io/repositories/{index}",
+                "date": to_date,
+                "engagement": {"rank": index},
+                "metadata": {"rank": index, "discovery_signal": 1.0 / index},
+                "relevance": 0.9,
+                "why_relevant": f"Trendshift daily rank #{index}",
+                "snippet": f"Trendshift daily rank #{index}.",
+            })
         elif source == "x":
             items.append({
                 "id": f"discovery-x-{index}",
@@ -1056,7 +1088,7 @@ def _fetch_discovery_source(
         return _mock_discovery_items(source, plan.domain, to_date), None
     if source == "reddit":
         result = reddit_listing.fetch_discovery_listings(
-            plan.subreddits, depth=depth, query=plan.domain,
+            plan.subreddits, depth=depth, query=plan.domain, config=config,
         )
         items = result.get("items") or []
         if keyword_gate:
@@ -1096,6 +1128,20 @@ def _fetch_discovery_source(
                 if _matches_discovery_domain(plan.domain, str(item.get("title") or ""))
             ]
         return items, result.get("error")
+    if source == "trendshift":
+        items, error = trendshift.fetch_trendshift(
+            plan.domain,
+            from_date,
+            to_date,
+            depth=depth,
+            require_snapshot_date=bool(config.get("_trendshift_explicit_as_of")),
+        )
+        if keyword_gate:
+            items = [
+                item for item in items
+                if _matches_discovery_domain(plan.domain, str(item.get("title") or ""))
+            ]
+        return items, error
     if source == "x":
         query = plan.domain
         last_error = ""
@@ -1129,18 +1175,19 @@ def _fetch_discovery_source(
 def _discovery_engagement(
     items: list[schema.SourceItem],
 ) -> dict[str, dict[str, float | int]]:
-    totals: dict[str, dict[str, float | int]] = {}
+    counters: dict[str, dict[str, list[float | int]]] = {}
     for item in items:
-        bucket = totals.setdefault(item.source, {})
+        bucket = counters.setdefault(item.source, {})
         for field, value in item.engagement.items():
-            if not isinstance(value, (int, float)) or isinstance(value, bool):
-                continue
-            if not schema._is_counter_field(field):
-                continue
-            bucket[field] = bucket.get(field, 0) + value
+            count = rerank.finite_discovery_counter(value)
+            if count is not None and schema._is_counter_field(field):
+                bucket.setdefault(field, []).append(count)
     return {
-        source: dict(sorted(metrics.items()))
-        for source, metrics in sorted(totals.items())
+        source: {
+            field: rerank.sum_discovery_counters(values)
+            for field, values in sorted(metrics.items())
+        }
+        for source, metrics in sorted(counters.items())
     }
 
 
@@ -1230,6 +1277,15 @@ def nominate_candidates(
                     to_date,
                     freshness_mode="breaking",
                 )
+                # Keep valid counters from a seed item whose other counters
+                # would invalidate the entire row when resuming its handoff.
+                for item in normalized:
+                    item.engagement = {
+                        field: value
+                        for field, value in item.engagement.items()
+                        if isinstance(value, bool) or not isinstance(value, (int, float))
+                        or rerank.finite_discovery_counter(value) is not None
+                    }
                 prepared = relevance.PreparedQuery(plan.domain or "trending now")
                 normalized = signals.annotate_stream(
                     normalized,
@@ -1722,17 +1778,20 @@ def _discovery_sweep(
     ``run_discover_nominate`` (protocol leg 1) so the two paths can never
     drift on what a sweep means."""
     from_date, to_date = dates.get_date_range(lookback_days, as_of_date=as_of_date)
+    config = {**config, "_trendshift_explicit_as_of": as_of_date is not None}
     requested = normalize_requested_sources(requested_sources)
     unsupported = sorted(set(requested or []) - set(DISCOVERY_SOURCES))
     if unsupported:
         raise ValueError(
-            "Discovery supports listing sources only: reddit, hackernews, digg "
+            "Discovery supports listing sources only: reddit, hackernews, digg, trendshift "
             f"(unsupported: {', '.join(unsupported)})"
         )
     available = list(DISCOVERY_SOURCES) if mock else [
         source for source in available_sources(config, requested, x_pending=False)
         if source in DISCOVERY_SOURCES
     ]
+    if mock and not requested and "trendshift" not in env.include_sources(config):
+        available.remove("trendshift")
     if requested:
         available = [source for source in available if source in requested]
     plan = planner.build_discovery_plan(
@@ -1915,8 +1974,11 @@ def _floor_survivor_records(
         nomination = entry.nomination
         evidence_items = _enriched_evidence_items(entry)
         sources = sorted({item.source for item in evidence_items})
-        native_total = sum(
-            rerank.discovery_engagement_total(item) for item in evidence_items
+        native_total = rerank.discovery_engagement_for_items(evidence_items)
+        ranked_listing_signal = max(
+            (rerank.discovery_signal_total(item)
+             for item in evidence_items if item.source == "trendshift"),
+            default=0.0,
         )
         score = rerank.discovery_velocity_score(evidence_items, as_of_date=to_date)
         if not rerank.passes_discovery_floor(
@@ -1925,6 +1987,7 @@ def _floor_survivor_records(
             item_count=len(evidence_items),
             junk_shape=nomination.junk_shape,
             seed_source_count=len({item.source for item in nomination.items}),
+            ranked_listing_signal=ranked_listing_signal,
         ):
             if nomination.junk_shape:
                 if junk_weak_signal is None or score > junk_weak_signal[0]:
@@ -1938,17 +2001,22 @@ def _floor_survivor_records(
             f" and {sources[-1]}" if len(sources) > 1 else (sources[0] if sources else "the listings")
         )
         noun = "evidence item" if entry.report is not None else "listing item"
+        if native_total:
+            signal_summary = f"generated {native_total:,.0f} native interactions"
+        elif ranked_listing_signal:
+            signal_summary = "earned a top-five Trendshift listing rank"
+        else:
+            signal_summary = "provided no native interaction count"
         why = (
             f"{len(evidence_items)} {noun}{'s' if len(evidence_items) != 1 else ''} on "
-            f"{source_phrase} generated {native_total:,.0f} native interactions. "
-            f"{nomination.summary[:220]}"
+            f"{source_phrase} {signal_summary}. {nomination.summary[:220]}"
         )
         top_comment = _best_community_comment(evidence_items) if entry.report is not None else None
         top_titles = [
             item.title.strip()
             for item in sorted(
                 evidence_items,
-                key=rerank.discovery_engagement_total,
+                key=rerank.discovery_signal_total,
                 reverse=True,
             )
             if item.title and item.title.strip()
@@ -2400,9 +2468,14 @@ def diagnose(
         "openrouter": bool(config.get("OPENROUTER_API_KEY")),
         "perplexity": bool(config.get("PERPLEXITY_API_KEY")),
     }
-    reasoning_provider_available = any(
-        providers_status[name] for name in ("google", "openai", "xai", "openrouter")
-    )
+    # Atlas Cloud stays out of providers_status: the diagnose "providers" key set is frozen.
+    reasoning_provider_cfg = (config.get("LAST30DAYS_REASONING_PROVIDER") or "auto").strip().lower()
+    if reasoning_provider_cfg == "atlascloud":
+        reasoning_provider_available = bool(config.get("ATLASCLOUD_API_KEY"))
+    else:
+        reasoning_provider_available = any(
+            providers_status[name] for name in ("google", "openai", "xai", "openrouter")
+        )
     external_commands = {
         "yt-dlp": bool(which("yt-dlp")),
         "digg-pp-cli": bool(which("digg-pp-cli")),
@@ -2411,6 +2484,9 @@ def diagnose(
         "trustpilot-pp-cli": bool(which("trustpilot-pp-cli")),
         "brightdata": bool(which("brightdata")),
         "gh": bool(which("gh")),
+        # Opted-in Threads launches a headless Chromium (Playwright, possibly
+        # fetched by `uv run --with playwright`) against threads.com.
+        "threads-browser": threads.browser_command(config) is not None,
     }
     brightdata_status = brightdata.gate_status(config)
     credential_destinations = {
@@ -2428,7 +2504,6 @@ def diagnose(
     local_writes: list[dict[str, str]] = []
     if config.get("LAST30DAYS_MEMORY_DIR"):
         local_writes.append({"kind": "report", "path": str(config.get("LAST30DAYS_MEMORY_DIR"))})
-    reasoning_provider_cfg = (config.get("LAST30DAYS_REASONING_PROVIDER") or "auto").strip().lower()
     reasoning_provider_forced_local = reasoning_provider_cfg in {"local", "off", "none"}
     diag = {
         "providers": providers_status,
@@ -2706,9 +2781,15 @@ def run(
     x_posts: x_envelope.Envelope | None = None,
     reddit_threads: reddit_envelope.Envelope | None = None,
     shortform_urls: shortform_envelope.Envelope | None = None,
+    min_likes: int | None = None,
 ) -> schema.Report:
     _check_research(config)
     config = dict(config)
+    if min_likes is not None:
+        if isinstance(min_likes, bool) or not isinstance(min_likes, int) or min_likes < 0:
+            raise ValueError("min_likes must be a non-negative integer")
+        if min_likes > 0:
+            config["_x_min_likes"] = min_likes
     web_backend = env.web_backend(config, web_backend)
     config['_web_backend_override'] = web_backend
     if external_plan is not None:
@@ -2718,6 +2799,7 @@ def run(
     if not internal_subrun:
         youtube_yt.reset_search_cache()
         podcasts.reset_search_cache()
+    config = {**config, "_trendshift_explicit_as_of": as_of_date is not None}
     settings = _resolve_depth_settings(depth, config)
     requested_sources = normalize_requested_sources(requested_sources)
     local_corpus_drill = config.get("_drill_mode") and requested_sources == ["corpus"]
@@ -2809,6 +2891,8 @@ def run(
         reasoning_provider = None
         available_before_search = list(MOCK_AVAILABLE_SOURCES)
         available = list(requested_sources or MOCK_AVAILABLE_SOURCES)
+        if not requested_sources and "trendshift" not in env.include_sources(config):
+            available = [source for source in available if source != "trendshift"]
         if corpus_enabled and "corpus" not in available:
             available.append("corpus")
         if not corpus_enabled and not corpus_requested:
@@ -2834,7 +2918,11 @@ def run(
         available.append("instagram")
     if web_backend == "none":
         available = [s for s in available if s != "grounding"]
-    elif web_backend in ("brave", "exa", "serper", "parallel", "parallel-mcp", "keyless") and "grounding" not in available:
+    elif (
+        web_backend in ("brave", "exa", "serper", "parallel", "parallel-mcp", "keyless")
+        and (not requested_sources or "grounding" in requested_sources)
+        and "grounding" not in available
+    ):
         available.append("grounding")
     if (
         hiring_signals_mode
@@ -2955,7 +3043,7 @@ def run(
             explicit=hiring_signals_mode or company_jobs_attached,
             topic=topic,
         )
-        for opt_in_source in ("devto", "v2ex", "juejin"):
+        for opt_in_source in ("devto", "v2ex", "juejin", "bilibili", "douyin", "weibo", "zhihu", "fxmacrodata", "trendshift"):
             _ensure_opt_in_source_in_plan(plan, available, opt_in_source)
     if ig_creator_feed and "drill-mode" not in plan.notes:
         _ensure_opt_in_source_in_plan(plan, available, "instagram")
@@ -3536,6 +3624,7 @@ def run(
                     first_party_handles=explicit_first_party,
                     first_party_by_source=creator_first_party,
                     defer_relevance_prune=(source == "x"),
+                    min_likes=config.get("_x_min_likes") if source == "x" else None,
                     before_dedupe=_digg_bar_before_dedupe(
                         settings, topic, subquery.label, bar_notes,
                         judged=subquery.label not in capability_searches,
@@ -3644,6 +3733,7 @@ def run(
         settings=settings,
         web_backend=web_backend,
         skip_sources=_github_skip_retry,
+        source_fetch_count=source_fetch_count,
         subreddits=subreddits,
         tiktok_hashtags=tiktok_hashtags,
         tiktok_creators=tiktok_creators,
@@ -3724,6 +3814,23 @@ def run(
                 _log_prune_drop("x", len(stream), len(filtered), scope="per-query stream")
                 bundle.items_by_source_and_query[key] = filtered
 
+    x_min_likes = config.get("_x_min_likes")
+    if isinstance(x_min_likes, int) and not isinstance(x_min_likes, bool) and x_min_likes > 0:
+        x_stream = bundle.items_by_source.get("x")
+        if x_stream:
+            kept_x = _filter_x_min_likes(x_stream, x_min_likes)
+            if len(kept_x) < len(x_stream):
+                log.source_log(
+                    "X",
+                    f"min_likes={x_min_likes}: kept {len(kept_x)}/{len(x_stream)} post(s)",
+                    tty_only=False,
+                )
+            bundle.items_by_source["x"] = kept_x
+        for key, stream in list(bundle.items_by_source_and_query.items()):
+            if key[1] != "x" or not stream:
+                continue
+            bundle.items_by_source_and_query[key] = _filter_x_min_likes(stream, x_min_likes)
+
     _dedupe_youtube_and_podcasts(bundle)
 
     finalization_deadline = _finalization_deadline(config, run_started)
@@ -3782,13 +3889,19 @@ def run(
     source_status = _finalize_source_status(bundle.source_status, items_by_source)
     _attach_reddit_lane_notes(bundle, source_status)
 
+    ranking_handles: dict[str, set[str] | None] = {}
+    by_source = {**creator_first_party, "x": real_x_handles}
+    if github_user:
+        by_source["github"] = {github_user.strip().lstrip("@").lower()}
+    for handle in resolved_handles:
+        ranking_handles[handle] = {s for s, names in by_source.items() if handle in names} or None
     candidates = weighted_rrf(
         bundle.items_by_source_and_query,
         plan,
         pool_limit=settings["pool_limit"],
         range_from=from_date,
         range_to=to_date,
-        first_party_handles=resolved_handles,
+        first_party_handles=ranking_handles,
         primary_handle=x_handle,
     )
     digg_prunable = {
@@ -3824,7 +3937,7 @@ def run(
         provider=None if mock else reasoning_provider,
         model=None if mock else runtime.rerank_model,
         shortlist_size=settings["rerank_limit"],
-        resolved_handles=resolved_handles,
+        resolved_handles=ranking_handles,
         primary_handle=x_handle,
     )
     ranked_private = rerank.rerank_candidates(
@@ -3834,7 +3947,7 @@ def run(
         provider=None,
         model=None,
         shortlist_size=settings["rerank_limit"],
-        resolved_handles=resolved_handles,
+        resolved_handles=ranking_handles,
         primary_handle=x_handle,
     )
     reranked_public = ranked_public
@@ -4564,6 +4677,7 @@ def _normalize_score_dedupe(
     first_party_by_source: Mapping[str, Iterable[str]] | None = None,
     defer_relevance_prune: bool = False,
     before_dedupe: Callable[[list[schema.SourceItem]], list[schema.SourceItem]] | None = None,
+    min_likes: int | None = None,
 ) -> list[schema.SourceItem]:
     """Normalize, annotate, prune, dedupe, and extract snippets for a batch of raw items.
 
@@ -4586,6 +4700,8 @@ def _normalize_score_dedupe(
         source, raw_items, from_date, to_date,
         freshness_mode=freshness_mode,
     )
+    if source == "x" and isinstance(min_likes, int) and not isinstance(min_likes, bool) and min_likes > 0:
+        normalized = _filter_x_min_likes(normalized, min_likes)
     prepared_query = relevance.PreparedQuery(ranking_query)
     lookback_window_days = (
         datetime.strptime(to_date, "%Y-%m-%d").date()
@@ -4656,6 +4772,30 @@ def _merge_youtube_into_podcast_item(
     if pod_item.snippet:
         merged.snippet = pod_item.snippet
     return merged
+
+
+def _filter_x_min_likes(
+    items: list[schema.SourceItem], min_likes: int | None
+) -> list[schema.SourceItem]:
+    """Keep X items whose normalized likes count meets ``min_likes``.
+
+    When ``min_likes`` is positive, items with missing or non-numeric likes are
+    dropped so fallback backends and host envelopes cannot silently bypass the
+    floor.
+    """
+    if min_likes is None or isinstance(min_likes, bool) or min_likes <= 0:
+        return list(items)
+    kept: list[schema.SourceItem] = []
+    for item in items:
+        likes = (item.engagement or {}).get("likes")
+        if (
+            isinstance(likes, (int, float))
+            and not isinstance(likes, bool)
+            and math.isfinite(likes)
+            and likes >= min_likes
+        ):
+            kept.append(item)
+    return kept
 
 
 def _dedupe_youtube_and_podcasts(bundle: schema.RetrievalBundle) -> None:
@@ -4923,30 +5063,20 @@ def _finalize_items_by_source(
                 http.fixture_source_record(enrichment_request, [])
             for item in items:
                 item.metadata = reddit_enrich.comments_through(item.metadata, to_date)
-        if source == "devto" and items and not mock:
+        if source in ("devto", "v2ex", "juejin", "bilibili") and items and not mock:
+            cutoff = dates.historical_cutoff(to_date)
+            if cutoff:
+                enrichment_request["comment_cutoff"] = cutoff
             matched, replayed = http.fixture_source_replay(enrichment_request)
             if matched:
                 items = _merge_replayed_enrichment(items, replayed)
             elif time.monotonic() < finalization_deadline:
-                devto.enrich_source_items(items, deadline=finalization_deadline)
-                http.fixture_source_record(enrichment_request, schema.to_dict(items))
-            else:
-                http.fixture_source_record(enrichment_request, [])
-        if source == "v2ex" and items and not mock:
-            matched, replayed = http.fixture_source_replay(enrichment_request)
-            if matched:
-                items = _merge_replayed_enrichment(items, replayed)
-            elif time.monotonic() < finalization_deadline:
-                v2ex.enrich_source_items(items, deadline=finalization_deadline)
-                http.fixture_source_record(enrichment_request, schema.to_dict(items))
-            else:
-                http.fixture_source_record(enrichment_request, [])
-        if source == "juejin" and items and not mock:
-            matched, replayed = http.fixture_source_replay(enrichment_request)
-            if matched:
-                items = _merge_replayed_enrichment(items, replayed)
-            elif time.monotonic() < finalization_deadline:
-                juejin.enrich_source_items(items, deadline=finalization_deadline)
+                if source == "devto":
+                    devto.enrich_source_items(items, deadline=finalization_deadline, cutoff=cutoff)
+                elif source == "v2ex":
+                    v2ex.enrich_source_items(items, deadline=finalization_deadline, cutoff=cutoff)
+                else:
+                    juejin.enrich_source_items(items, source=source, deadline=finalization_deadline, cutoff=cutoff)
                 http.fixture_source_record(enrichment_request, schema.to_dict(items))
             else:
                 http.fixture_source_record(enrichment_request, [])
@@ -6565,13 +6695,14 @@ def _run_supplemental_searches(
         return
     from_date, to_date = date_range
 
-    if config.get("_x_lane_missing"):
+    if config.get("_x_lane_missing") or _source_fetch_cap("x", config) == 0:
         return
     envelope = config.get("_x_envelope")
     if envelope is not None:
         _serve_envelope_lanes(
             envelope, bundle=bundle, plan=plan, x_handle=x_handle, x_related=x_related,
             from_date=from_date, to_date=to_date,
+            min_likes=config.get("_x_min_likes"),
         )
         return
 
@@ -6964,6 +7095,7 @@ def _run_supplemental_searches(
                 freshness_mode=plan.freshness_mode,
                 ranking_query=ranking_query,
                 first_party_handles=first_party_for_normalize,
+                min_likes=config.get("_x_min_likes"),
             )
             normalized = [item for item in normalized if item.url not in existing_urls]
             if normalized:
@@ -7001,6 +7133,7 @@ def _run_supplemental_searches(
                 freshness_mode=plan.freshness_mode,
                 ranking_query=ranking_query,
                 first_party_handles=related_handles,
+                min_likes=config.get("_x_min_likes"),
             )
             normalized = [item for item in normalized if item.url not in existing_urls]
             if normalized:
@@ -7032,6 +7165,7 @@ def _retry_thin_sources(
     settings: dict[str, Any],
     web_backend: str = "auto",
     skip_sources: set[str] | None = None,
+    source_fetch_count: Mapping[str, int] | None = None,
     subreddits: list[str] | None = None,
     tiktok_hashtags: list[str] | None = None,
     tiktok_creators: list[str] | None = None,
@@ -7059,8 +7193,7 @@ def _retry_thin_sources(
             if source not in planned_sources:
                 planned_sources.append(source)
     _skip = (skip_sources or set()) | THIN_RETRY_EXEMPT
-    if amazon.run_backend(config) == amazon.TREG:
-        _skip = _skip | {"amazon"}
+    counts = source_fetch_count or {}
     if ig_creator_feed:
         _skip.add("instagram")
     thin_sources = [
@@ -7069,6 +7202,7 @@ def _retry_thin_sources(
         if len(bundle.items_by_source.get(source, [])) < 3
         and source not in bundle.errors_by_source
         and source not in _skip
+        and ((cap := _source_fetch_cap(source, config)) is None or counts.get(source, 0) < cap)
     ]
 
     if not thin_sources:
@@ -7126,6 +7260,7 @@ def _retry_thin_sources(
             to_date,
             freshness_mode=plan.freshness_mode,
             ranking_query=retry_subquery.ranking_query,
+            min_likes=config.get("_x_min_likes") if source == "x" else None,
             first_party_handles=first_party_handles,
             first_party_by_source=first_party_by_source,
             defer_relevance_prune=(source == "x"),
@@ -7243,13 +7378,18 @@ def _fetch_x_backend(backend, query, from_date, to_date, depth, config, warnings
     if _research_stopped(config) or (deadline is not None and time.monotonic() >= deadline):
         return [], "X research cancelled or timed out"
     cancel = config.get("_enrich_cancel")
+    min_likes = config.get("_x_min_likes")
     if backend == "bird":
-        result = bird_x.search_x(query, from_date, to_date, depth=depth, deadline=deadline, cancel=cancel)
+        result = bird_x.search_x(
+            query, from_date, to_date, depth=depth, deadline=deadline, cancel=cancel,
+            min_likes=min_likes,
+        )
         items = bird_x.parse_bird_response(result, query=query)
     elif backend == "grok":
         result = grok_x.search_x(
             query, from_date, to_date, depth=depth, deadline=deadline,
             cancel=config.get("_enrich_cancel"),
+            min_likes=min_likes,
         )
         items = result.get("items", []) if isinstance(result, dict) else []
         if isinstance(result, dict) and result.get("auth_revoked"):
@@ -7571,6 +7711,7 @@ def _serve_envelope_lanes(
     x_related: list[str] | None,
     from_date: str,
     to_date: str,
+    min_likes: int | None = None,
 ) -> None:
     """Serve the envelope's from/mention/related calls into the lane merge.
 
@@ -7629,6 +7770,7 @@ def _serve_envelope_lanes(
             freshness_mode=plan.freshness_mode,
             ranking_query=ranking_query,
             first_party_handles=primary_handles,
+            min_likes=min_likes,
         )
         normalized = [item for item in normalized if item.url not in existing_urls]
         if normalized:
@@ -7641,6 +7783,7 @@ def _serve_envelope_lanes(
             freshness_mode=plan.freshness_mode,
             ranking_query=ranking_query,
             first_party_handles=related_handles,
+            min_likes=min_likes,
         )
         normalized = [item for item in normalized if item.url not in existing_urls]
         if normalized:
@@ -8578,25 +8721,26 @@ def _retrieve_stream_impl(
             meta = dict(res.get("meta") or {})
             err = res.get("error")
             artifact: dict[str, Any] = {"podcasts_meta": meta}
-            if err and not items:
+            if err and items:
+                artifact.update(_outcome_artifact(schema.PARTIAL, err))
+            elif err:
                 state = youtube_yt.classify_run_failure(err)
                 artifact["_error"] = err
-                artifact["_outcome"] = {"state": state, "detail": err}
-            elif meta.get("blocked") and items:
-                artifact["_outcome"] = {
-                    "state": schema.PARTIAL,
-                    "detail": "YouTube bot-check/rate-limit hit mid-run; kept partial podcast episodes",
-                }
-            elif meta.get("partial_vtt") and items:
-                artifact["_outcome"] = {
-                    "state": schema.PARTIAL,
-                    "detail": "Direct VTT caption fetches failed; kept chapter/description highlights",
-                }
+                artifact.update(_outcome_artifact(state, err))
+            elif meta.get("blocked"):
+                artifact.update(_outcome_artifact(
+                    schema.PARTIAL if items else schema.RATE_LIMITED,
+                    "YouTube bot-check/rate-limit hit mid-run; kept partial podcast episodes"
+                    if items else "YouTube bot-check/rate-limit blocked podcast search",
+                ))
+            elif meta.get("partial_vtt"):
+                artifact.update(_outcome_artifact(
+                    schema.PARTIAL if items else health.ERROR,
+                    "Direct VTT caption coverage incomplete; kept available highlights"
+                    if items else "Direct VTT caption coverage incomplete; no episodes retained",
+                ))
             elif not items and meta.get("reason"):
-                artifact["_outcome"] = {
-                    "state": schema.NO_RESULTS,
-                    "detail": str(meta["reason"]),
-                }
+                artifact["_source_outcome_detail"] = str(meta["reason"])
             return items, artifact
 
         with youtube_yt.ssh_host_scope(ssh_host):
@@ -8835,6 +8979,38 @@ def _retrieve_stream_impl(
                 return items, _outcome_artifact(schema.PARTIAL, detail)
             return items, _result_outcome_artifact(source, {"error": detail})
         return items, _result_outcome_artifact(source, result)
+    if source in {"bilibili", "douyin", "weibo", "zhihu"}:
+        result = juejin.search_regional(
+            source, raw_topic or topic or subquery.search_query, from_date, to_date,
+            depth=depth, search_query=subquery.search_query,
+            deadline=config.get("_research_deadline"), cancel=config.get("_enrich_cancel"),
+        )
+        if outcome := result.get("_source_outcome"):
+            return result["items"], {"_source_outcome": outcome}
+        if detail := result.get("partial_error"):
+            return result["items"], _outcome_artifact(schema.PARTIAL, detail)
+        return result["items"], _result_outcome_artifact(source, result)
+    if source == "fxmacrodata":
+        # Currency detection keys off the full topic, not the narrowed
+        # per-subquery search_query (same rationale as stocktwits).
+        relevance_topic = raw_topic or topic or subquery.search_query
+        result = fxmacrodata.search_fxmacrodata(
+            relevance_topic, from_date, to_date, depth=depth,
+            api_key=(config or {}).get("FXMACRODATA_API_KEY"),
+        )
+        items = fxmacrodata.parse_fxmacrodata_response(result, query=relevance_topic)
+        problems = list(result["errors"])
+        if skipped := result["skipped"]:
+            problems.append(f"{', '.join(skipped)} requires FXMACRODATA_API_KEY")
+            if len(skipped) == len(result["currencies"]):
+                return items, _outcome_artifact(
+                    schema.SKIPPED_UNCONFIGURED, problems[-1], attempted=False,
+                )
+        if result.get("error"):
+            return items, _result_outcome_artifact(source, {"error": "; ".join(problems)})
+        if problems:
+            return items, _outcome_artifact(schema.PARTIAL, "; ".join(problems))
+        return items, {}
     if source == "stocktwits":
         result = stocktwits.search_stocktwits(
             raw_topic or topic or subquery.search_query, from_date, to_date, depth=depth)
@@ -8995,9 +9171,12 @@ def _retrieve_stream_impl(
         result = threads.search_threads(
             subquery.search_query, from_date, to_date,
             depth=depth,
-            token=config.get("SCRAPECREATORS_API_KEY"),
+            config=config,
         )
-        return threads.parse_threads_response(result), _result_outcome_artifact(source, result)
+        artifact = _result_outcome_artifact(source, {"error": result.get("error") or result.get("partial_error")})
+        if result.get("trend"):
+            artifact["threads_trend"] = result["trend"]
+        return threads.parse_threads_response(result), artifact
     if source == "telegram":
         result = telegram.search_telegram(
             subquery.search_query, from_date, to_date,
@@ -9085,6 +9264,15 @@ def _retrieve_stream_impl(
             detail = str(response.get("error") or response["stopped_reason"])
             return items, _outcome_artifact(state, detail, attempted=True)
         return items, _result_outcome_artifact(source, response)
+    if source == "trendshift":
+        items, error = trendshift.fetch_trendshift(
+            topic or subquery.search_query,
+            from_date,
+            to_date,
+            depth=depth,
+            require_snapshot_date=bool(config.get("_trendshift_explicit_as_of")),
+        )
+        return items, _result_outcome_artifact(source, {"error": error} if error else {})
     if source == "pinterest":
         result = pinterest.search_pinterest(
             subquery.search_query, from_date, to_date,

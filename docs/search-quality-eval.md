@@ -2,7 +2,7 @@
 type: Guide
 title: "Search quality eval"
 description: "Local retrieval-quality comparison against a baseline revision."
-generated: { by: unknown/claude-opus-5-5, at: "2026-11-16T07:37:14Z" }
+generated: { by: human:davidcelekli, at: "2026-12-30T15:57:26Z" }
 ---
 
 # Search Quality Eval
@@ -53,6 +53,8 @@ Notes:
 - It also strips `node` from the eval `PATH` and wraps `yt-dlp` with `--ignore-config`, so older revisions do not inherit local browser-cookie config either.
 - `Jaccard` and retention are regression guards, not truth metrics.
 - `Precision@5` and `nDCG@5` are only as good as the judged pool. They help compare revisions, but they are not a substitute for a larger labeled benchmark.
+- `Precision@5` always divides by 5, and `nDCG@5` compares a run with the best 5 grades in the judged pool, so missing results cost score. A topic with fewer than 5 good results cannot reach 1.00 on `Precision@5` (3 good results top out at 0.60), but it can on `nDCG@5`. Compare the baseline and candidate columns rather than reading `Precision@5` as a grade.
+- Reports made before this rule divided by the number of results returned, so short lists scored higher. Do not compare them with newer reports; rerun both revisions.
 
 ## Reddit coverage mode
 

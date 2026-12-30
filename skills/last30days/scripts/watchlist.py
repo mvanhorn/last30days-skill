@@ -230,7 +230,7 @@ def cmd_list(args):
 
 
 def cmd_delta(args):
-    topic = store.get_topic(args.topic)
+    topic = store.get_topic(args.topic, prefer_exact=True)
     if not topic:
         print(json.dumps({"error": f'Topic not found: "{args.topic}"'}))
         sys.exit(1)
@@ -315,7 +315,10 @@ def _run_topic(topic: dict) -> dict:
             "LAST30DAYS_STORE": "0",
             "LAST30DAYS_SCHEDULED_RUN": "1",
         })
-        run_id = store.record_run(topic_id, source_mode="v3", status="running")
+        try:
+            run_id = store.record_run(topic_id, source_mode="v3", status="running", enforce_budget=True)
+        except store.BudgetBlocked as exc:
+            return {"topic": topic["name"], "status": "skipped", "reason": str(exc)}
         unknown_cost_flag = [False]
         try:
             result = _research_topic(
@@ -456,16 +459,18 @@ def _research_topic(
         for line in result.stderr.split("\n")
     )
     if result.returncode != 0 and not degraded:
+        # The child's stderr opens with its banner and planner notice; the
+        # traceback or error line that explains the failure comes last.
         store.update_run(
             run_id,
             status="failed",
-            error_message=result.stderr[:500],
+            error_message=result.stderr[-500:],
             duration_seconds=duration,
         )
         return {
             "topic": topic["name"],
             "status": "failed",
-            "error": result.stderr[:200],
+            "error": result.stderr[-200:],
             "duration": duration,
         }
 

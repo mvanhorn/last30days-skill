@@ -177,6 +177,28 @@ def test_result_budget_caps_one_corpus_stream(tmp_path):
     assert len(_scan(tmp_path, limit=3).items) == 3
 
 
+def test_window_precedes_scan_cap_and_only_eligible_overflow_is_reported(tmp_path, monkeypatch):
+    monkeypatch.setattr(corpus, "MAX_FILES", 2)
+    for day in (1, 10, 11, 12):
+        note = tmp_path / f"note-{day}.md"
+        note.write_text("MCP servers local note", encoding="utf-8")
+        _set_mtime(note, f"2026-07-{day:02d}T23:59:59")
+    exact = _scan(tmp_path)
+    assert [item.published_at for item in exact.items] == ["2026-07-10", "2026-07-01"]
+    assert exact.files_scanned == 2
+    assert not exact.notes
+
+    _set_mtime(tmp_path / "note-11.md", "2026-07-08T00:00:00")
+    limited = _scan(tmp_path)
+    assert [item.published_at for item in limited.items] == ["2026-07-10", "2026-07-08"]
+    assert limited.files_scanned == 2
+    assert any("scan limit" in note for note in limited.notes)
+
+    all_time = _scan(tmp_path, all_time=True)
+    assert [item.published_at for item in all_time.items] == ["2026-07-12", "2026-07-10"]
+    assert any("scan limit" in note for note in all_time.notes)
+
+
 def test_file_cap_is_shared_fairly_across_corpus_roots(tmp_path, monkeypatch):
     archive = tmp_path / "archive"
     relevant = tmp_path / "relevant"

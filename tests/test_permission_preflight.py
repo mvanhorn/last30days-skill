@@ -301,6 +301,41 @@ def test_cli_preflight_keeps_diagnosed_sources_with_research_write_plan(monkeypa
     ]
 
 
+@pytest.mark.parametrize("args, writes_output", [
+    (["Acme"], True),
+    (["--discover", "Acme"], True),
+    (["--discover", "Acme", "--finalize"], True),
+    (["--discover", "Acme", "--nominate-only"], False),
+    (["--discover", "Acme", "--judgments", "judgments.json"], False),
+])
+def test_preflight_reports_output_destination_without_writing_it(monkeypatch, tmp_path, args, writes_output, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli.env, "get_config", lambda **kwargs: {})
+    monkeypatch.setattr(cli.pipeline, "diagnose", lambda *a, **kw: _diag_with_preflight())
+    target = tmp_path / "reports" / "brief.md"
+    argv = ["last30days.py", *args, "--preflight", "--output=reports/brief.md", "--save-dir="]
+    monkeypatch.setattr(sys, "argv", [*argv, "--emit=json"])
+    assert cli.main() == 0
+    writes = json.loads(capsys.readouterr().out)["local_writes"]
+    assert ({"kind": "output", "path": str(target)} in writes) is writes_output
+    monkeypatch.setattr(sys, "argv", argv)
+    assert cli.main() == 0
+    assert (str(target) in capsys.readouterr().out) is writes_output
+    assert not target.parent.exists()
+
+
+def test_preflight_omits_unsupported_hosted_output(monkeypatch, capsys):
+    monkeypatch.setenv("LAST30DAYS_API_BASE", "https://api.example.org")
+    monkeypatch.setenv("LAST30DAYS_API_KEY", "dummy-key")
+    monkeypatch.setattr(cli.env, "get_config", lambda **kwargs: {})
+    monkeypatch.setattr(cli.pipeline, "diagnose", lambda *a, **kw: _diag_with_preflight())
+    monkeypatch.setattr(sys, "argv", ["last30days.py", "Acme", "--preflight", "--emit=json", "--output=result.json"])
+    assert cli.main() == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["network"]["hosted_mode"]
+    assert all(write["kind"] != "output" for write in payload["local_writes"])
+
+
 def test_cli_preflight_reports_explicit_save_dir(monkeypatch, tmp_path):
     save_dir = tmp_path / "reports"
     with mock.patch.object(cli.env, "get_config", return_value={}), \
@@ -364,6 +399,48 @@ def test_cli_preflight_forecasts_browser_policy_without_reading_cookies(
     assert browser["browsers"] == expected
     assert browser["status"] == ("enabled_by_config" if expected else "off")
     assert browser["reads_values"] is False
+
+
+def test_cli_preflight_discloses_explicit_reddit_cdp_without_connecting(monkeypatch, capsys):
+    from lib import chrome_cdp
+
+    monkeypatch.setenv("BROWSER_CONSENT", "false")
+    monkeypatch.setenv("REDDIT_BROWSER_CONSENT", "true")
+    monkeypatch.setenv("REDDIT_FROM_BROWSER", "edge")
+    monkeypatch.setenv("REDDIT_CDP_URL", "http://127.0.0.1:9222")
+    monkeypatch.setattr(sys, "argv", ["last30days.py", "--preflight", "--emit=json"])
+    with mock.patch.object(chrome_cdp, "_http_get_json") as request:
+        assert cli.main() == 0
+    request.assert_not_called()
+    report = json.loads(capsys.readouterr().out)
+    assert report["local_reads"]["browser_cookies"]["browsers"] == ["edge", "Reddit CDP (if available)"]
+    assert "REDDIT_CDP_URL" in report["network"]["endpoint_overrides"]
+    assert "REDDIT_CDP_URL" not in report["network"]["ignored_endpoint_overrides"]
+
+
+@pytest.mark.parametrize(("endpoint", "consent", "browser", "flags"), [
+    ("http://example.test:9222", "true", "edge", []),
+    ("http://127.0.0.1:9222", "false", "edge", []),
+    ("http://127.0.0.1:9222", "true", "firefox", []),
+    ("http://127.0.0.1:9222", "true", "chrome", []),
+    ("http://127.0.0.1:9222", "true", "chromium", []),
+    ("http://127.0.0.1:9222", "true", "edge", ["--no-browser-cookies"]),
+])
+def test_cli_preflight_marks_ineligible_reddit_cdp_ignored(monkeypatch, capsys, endpoint, consent, browser, flags):
+    from lib import chrome_cdp
+
+    monkeypatch.setenv("BROWSER_CONSENT", "false")
+    monkeypatch.setenv("REDDIT_BROWSER_CONSENT", consent)
+    monkeypatch.setenv("REDDIT_FROM_BROWSER", browser)
+    monkeypatch.setenv("REDDIT_CDP_URL", endpoint)
+    monkeypatch.setattr(sys, "argv", ["last30days.py", "--preflight", "--emit=json", *flags])
+    with mock.patch.object(chrome_cdp, "_http_get_json") as request:
+        assert cli.main() == 0
+    request.assert_not_called()
+    report = json.loads(capsys.readouterr().out)
+    assert "Reddit CDP (if available)" not in report["local_reads"]["browser_cookies"]["browsers"]
+    assert "REDDIT_CDP_URL" not in report["network"]["endpoint_overrides"]
+    assert "REDDIT_CDP_URL" in report["network"]["ignored_endpoint_overrides"]
 
 
 @pytest.mark.parametrize("scope", ["excluded", "search_without_reddit", "scrapecreators_primary"])
@@ -664,3 +741,13 @@ def test_preflight_reports_action_needed_for_unsubstituted_placeholder_from_get_
     preflight = permission_preflight.build(config, _diag())
     assert preflight["status"] == "action_needed"
     assert any("GEMINI_API_KEY" in item for item in preflight["action_items"])
+
+
+def test_preflight_reports_atlascloud_credential_from_config():
+    absent = permission_preflight.build({}, _diag())
+    present = permission_preflight.build({"ATLASCLOUD_API_KEY": "dummy-atlas-key-000"}, _diag())
+
+    assert absent["credentials"]["atlascloud"]["present"] is False
+    assert present["credentials"]["atlascloud"]["present"] is True
+    assert present["credentials"]["atlascloud"]["label"] == "Atlas Cloud API key"
+    assert "dummy-atlas-key-000" not in str(present)

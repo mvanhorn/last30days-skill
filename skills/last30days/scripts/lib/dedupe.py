@@ -115,6 +115,8 @@ def _url_dedupe_key(
     polymarket_eids_by_url: dict[str, set[str]] | None = None,
 ) -> tuple[str, str] | None:
     """Normalized ``(source, identity_url)`` for exact-URL deduplication, or None."""
+    if item.source == "fxmacrodata" and item.metadata.get("event_key"):
+        return (item.source, fusion.candidate_key(item))
     if item.source == "hackernews":
         hn_url = (item.metadata or {}).get("hn_url")
         if hn_url and str(hn_url).strip():
@@ -137,6 +139,8 @@ def _is_url_only_dedupe(
     conflicted_poly_urls: set[str] | None = None,
 ) -> bool:
     if item.source == "jobs":
+        return True
+    if item.source == "fxmacrodata" and item.metadata.get("event_key"):
         return True
     if item.source == "instagram" and (item.metadata or {}).get("instagram_media_type"):
         return True

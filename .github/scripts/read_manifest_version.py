@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import tomllib
 
 LOCKSTEP_PATHS: tuple[str, ...] = (
     "pyproject.toml",
@@ -30,10 +31,25 @@ LOCKSTEP_PATHS: tuple[str, ...] = (
 )
 
 
+def project_version_match(text: str) -> re.Match[str]:
+    try:
+        version = tomllib.loads(text)["project"]["version"]
+    except (tomllib.TOMLDecodeError, KeyError, TypeError) as exc:
+        raise SystemExit("Cannot read [project].version in pyproject.toml") from exc
+    if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise SystemExit("Expected [project].version in X.Y.Z format")
+    pattern = rf"""(?m)^[ \t]*version[ \t]*=[ \t]*(['"])({re.escape(version)})\1[ \t]*(?:#.*)?\r?$"""
+    for match in re.finditer(pattern, text):
+        # A different table or a multiline string may contain the same assignment.
+        probe = text[:match.start(2)] + "version-probe" + text[match.end(2):]
+        if tomllib.loads(probe)["project"]["version"] == "version-probe":
+            return match
+    raise SystemExit("Cannot safely update [project].version in pyproject.toml")
+
+
 def version_from(path: str, text: str) -> str:
     if path.endswith("pyproject.toml"):
-        match = re.search(r'(?m)^version\s*=\s*"([^"]+)"\s*$', text)
-        return match.group(1) if match else ""
+        return project_version_match(text).group(2)
     if path.endswith("SKILL.md"):
         match = re.search(r'(?m)^version:\s*"([^"]+)"\s*$', text)
         return match.group(1) if match else ""

@@ -122,6 +122,27 @@ def _run_search(net, kind="tiktok", topic="topic words", depth="default",
         )
 
 
+@pytest.mark.parametrize("kind,url", [
+    ("tiktok", tt_url("u", TO)),
+    ("instagram", f"https://www.instagram.com/reel/{ig_shortcode(TO)}/"),
+])
+@pytest.mark.parametrize("reported", [False, True])
+def test_missing_engagement_is_distinct_from_zero(kind, url, reported):
+    raw = _raw(kind, url, TO)
+    if reported:
+        raw.update(like_count=0, comment_count=3, repost_count=0)
+    else:
+        del raw["like_count"]
+        raw["comment_count"] = None
+
+    item, = _run_search(FakeNet([url], hydrate={url: raw}), kind=kind)["items"]
+    expected = {"views": 100, "likes": 0 if reported else None,
+                "comments": 3 if reported else None}
+    if kind == "tiktok":
+        expected["shares"] = 0 if reported else None
+    assert item["engagement"] == expected
+
+
 class TestIdDates:
     def test_tiktok_id_decodes_to_upload_day(self):
         url = "https://www.tiktok.com/@u/video/7710481357683576094"

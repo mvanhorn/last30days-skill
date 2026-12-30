@@ -1116,11 +1116,12 @@ def test_checklist_and_rule_rank_by_position_not_likes(monkeypatch):
     assert "highest-voted" not in block
 
 
-def test_funny_candidates_lead_their_storys_position_and_are_tagged():
+@pytest.mark.parametrize("score", [render._BEST_TAKE_FUNNY_FLOOR, 70.0])
+def test_funny_candidates_lead_their_storys_position_and_are_tagged(score):
     """The fun score belongs to the candidate, so its comments share the tag."""
     plain = _candidate(_thread("reddit", 1, [900, 800], container="sub"))
     funny = _candidate(_thread("youtube", 2, [40, 30]))
-    funny.fun_score = render._QUOTE_POOL_FUNNY_FLOOR
+    funny.fun_score = score
     nearly = _candidate(_thread("tiktok", 3, [70, 60]))
     nearly.fun_score = render._BEST_TAKE_FUNNY_FLOOR - 1
     later = _candidate(_thread("instagram", 4, [9, 8]))

@@ -1,0 +1,1 @@
+Watchlist usage accounting now recognizes paid provider calls routed through a configured base URL when its hostname differs only by letter case or its default port is written explicitly, so those calls count toward the daily budget.

@@ -19,7 +19,10 @@ SOURCE_QUALITY = {
     "podcasts": 0.88,
     "digg": 0.85,
     "arxiv": 0.9,
+    # Official statistics and central-bank releases, cited to the publisher.
+    "fxmacrodata": 0.9,
     "techmeme": 0.85,
+    "trendshift": 0.7,
     "news_rss": 0.55,
     "trustpilot": 0.78,
     "amazon": 0.8,
@@ -33,6 +36,11 @@ SOURCE_QUALITY = {
     "tiktok": 0.58,
     "jobs": 0.72,
     "corpus": 0.75,
+    # New Chinese platforms:
+    "bilibili": 0.7,
+    "douyin": 0.58,
+    "weibo": 0.55,
+    "zhihu": 0.68,
 }
 
 
@@ -186,6 +194,14 @@ ENGAGEMENT_WEIGHTS: dict[str, list[tuple[str, float]]] = {
     "trustpilot":       [("reviews", 1.0)],
     "amazon":           [("ratings", 1.0)],
     "meta_ads":         [("variants", 1.0)],
+    # Bilibili: likes, comments, views, favorites
+    "bilibili":         [("likes", 0.40), ("comments", 0.30), ("views", 0.20), ("favorites", 0.10)],
+    # Douyin/TikTok: likes, comments, views
+    "douyin":           [("likes", 0.45), ("comments", 0.25), ("views", 0.30)],
+    # Weibo: likes, comments, views
+    "weibo":            [("likes", 0.40), ("comments", 0.30), ("views", 0.30)],
+    # Zhihu: likes, comments, views, favorites
+    "zhihu":            [("likes", 0.40), ("comments", 0.30), ("views", 0.20), ("favorites", 0.10)],
 }
 
 
@@ -274,6 +290,8 @@ def engagement_raw(item: schema.SourceItem) -> float | None:
         return _tiktok_engagement(item)
     if item.source == "instagram":
         return _instagram_engagement(item)
+    if item.source == "trendshift":
+        return None  # Rank is a discovery signal, not engagement.
     if item.source == "digg":
         return _digg_engagement(item)
     if item.source == "github":
@@ -299,11 +317,15 @@ _ENGAGEMENT_LOG_REFERENCE: dict[str, float] = {
     "digg":        4.5,
     "trustpilot": 11.5,
     "amazon":     11.5,
+    "bilibili":   12.0,
+    "douyin":     13.0,
+    "weibo":      13.0,
+    "zhihu":      12.0,
 }
 
 _NO_ENGAGEMENT_SCORE_SOURCES = frozenset({
     "jobs", "meta_ads", "grounding", "perplexity", "stocktwits", "telegram",
-    "arxiv", "techmeme", "news_rss", "dripstack", "corpus",
+    "arxiv", "techmeme", "news_rss", "dripstack", "trendshift", "fxmacrodata", "corpus",
 })
 
 

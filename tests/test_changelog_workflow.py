@@ -8,6 +8,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -90,7 +91,11 @@ def _load_prepare_release():
     spec = importlib.util.spec_from_file_location("prepare_release", path)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    sys.path.insert(0, str(path.parent))
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.pop(0)
     return module
 
 
@@ -255,8 +260,18 @@ class TestChangelogWorkflow(unittest.TestCase):
             for changed, skip, expected in cases:
                 with self.subTest(changed=changed, skip=skip):
                     setup = "CHANGED=(" + " ".join(shlex.quote(path) for path in changed) + ")\n"
+                    setup += r"""
+BASE_SHA=base
+HEAD_SHA=head
+git() {
+    for path in "${CHANGED[@]}"; do
+        printf ':000000 100644 0000000 1111111 A\0%s\0' "$path"
+    done
+}
+"""
                     result = subprocess.run(
-                        ["bash", "-euc", setup + gate], text=True, capture_output=True,
+                        ["bash", "-eu", "-o", "pipefail", "-c", setup + gate], text=True, capture_output=True,
+                        cwd=ROOT,
                         env={**os.environ, "SKIP_CHANGELOG": skip},
                     )
                     self.assertEqual(expected, result.returncode, result.stdout + result.stderr)
@@ -273,9 +288,11 @@ class TestChangelogWorkflow(unittest.TestCase):
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         self.assertEqual(
-            mod.version_from("pyproject.toml", 'version = "3.18.1"\n'),
+            mod.version_from("pyproject.toml", '[project]\nversion = "3.18.1"\n'),
             "3.18.1",
         )
+        with self.assertRaises(SystemExit):
+            mod.version_from("pyproject.toml", 'version = "3.18.1"\n')
         self.assertEqual(
             mod.version_from("skills/last30days/SKILL.md", 'version: "3.18.1"\n'),
             "3.18.1",
@@ -344,6 +361,24 @@ class TestChangelogWorkflow(unittest.TestCase):
     def test_prepare_release_bumps_mcp_manifest(self) -> None:
         mod = _load_prepare_release()
         self.assertIn(ROOT / "mcp" / "manifest.json", mod.JSON_VERSION_FILES)
+
+    def test_project_version_preserves_comments_and_other_tables(self):
+        mod = _load_prepare_release()
+        with tempfile.TemporaryDirectory() as tmp:
+            mod.PYPROJECT = Path(tmp) / "pyproject.toml"
+            for quote in ("'", '"'):
+                original = (
+                    '[tool.example]\nversion = "1.2.3"\n'
+                    f'[project]\n  version = {quote}1.2.3{quote} # stable\n'
+                )
+                mod.PYPROJECT.write_text(original, encoding="utf-8")
+                self.assertEqual(mod.read_current_version(), "1.2.3")
+                mod.bump_pyproject("1.2.4")
+                self.assertEqual(mod.read_current_version(), "1.2.4")
+                self.assertEqual(
+                    mod.PYPROJECT.read_text(encoding="utf-8"),
+                    original.replace(f"1.2.3{quote} # stable", f"1.2.4{quote} # stable"),
+                )
 
     def test_changelog_guard_version_paths_match_release_bump_set(self) -> None:
         """Every path prepare_release.py bumps must come from the shared helper."""

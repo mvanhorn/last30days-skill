@@ -26,14 +26,13 @@ from __future__ import annotations
 import datetime
 import html
 import re
-import threading
 import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeout
 from typing import Any
 
-from . import http, log
+from . import dates, fetch_memo, http, log
 from .relevance import token_overlap_relevance
 
 ARTICLES_URL = "https://dev.to/api/articles"
@@ -99,36 +98,26 @@ def _window_days(from_date: str | None, to_date: str | None) -> int:
         return 30
 
 
-_RESPONSE_CACHE: dict[str, list[dict[str, Any]]] = {}
-_URL_LOCKS: dict[str, threading.Lock] = {}
-_LOCKS_GUARD = threading.Lock()
-
-
-def clear_cache() -> None:
-    with _LOCKS_GUARD:
-        _RESPONSE_CACHE.clear()
-        _URL_LOCKS.clear()
-
-
 def _get_list(
     url: str, headers: dict[str, str] | None = None, deadline: float | None = None,
 ) -> list[dict[str, Any]]:
-    with _LOCKS_GUARD:
-        lock = _URL_LOCKS.setdefault(url, threading.Lock())
-    with lock:
-        if url not in _RESPONSE_CACHE:
-            data = http.request(
-                "GET", url, headers=headers, timeout=15, retries=2,
-                deadline_monotonic=min(
-                    time.monotonic() + REQUEST_DEADLINE_SECONDS,
-                    deadline if deadline is not None else float("inf"),
-                ),
-                owned_get=True,
-            )
-            if not isinstance(data, list):
-                raise ValueError(f"unexpected dev.to response shape: {type(data).__name__}")
-            _RESPONSE_CACHE[url] = [row for row in data if isinstance(row, dict)]
-        return [dict(row) for row in _RESPONSE_CACHE[url]]
+    end = time.monotonic() + REQUEST_DEADLINE_SECONDS
+    if deadline is not None:
+        end = min(end, deadline)
+
+    def fetch() -> list[dict[str, Any]]:
+        data = http.request(
+            "GET", url, headers=headers, timeout=15, retries=2,
+            deadline_monotonic=end, owned_get=True,
+        )
+        if not isinstance(data, list):
+            raise ValueError(f"unexpected dev.to response shape: {type(data).__name__}")
+        return [row for row in data if isinstance(row, dict)]
+
+    return fetch_memo.fetch_once(
+        ("devto", url, tuple(sorted((headers or {}).items()))), fetch,
+        timeout=max(0.0, end - time.monotonic()),
+    )
 
 
 def _published(article: dict[str, Any]) -> str:
@@ -278,9 +267,9 @@ def search_devto(
         _log(f"search '{query}': kept {kept}, dropped {dropped} off-topic")
 
     result: dict[str, Any] = {"articles": list(articles.values()), "tags": resolved_tags, "errors": errors}
-    if partial_errors:
-        result["partial_error"] = "; ".join(partial_errors + errors)
     attempted = len(resolved_tags) + (1 if query else 0)
+    if partial_errors or (errors and len(errors) < attempted):
+        result["partial_error"] = "; ".join(partial_errors + errors)
     if attempted and len(errors) == attempted:
         result["error"] = "; ".join(errors)
     return result
@@ -324,7 +313,9 @@ def _strip_html(text: str) -> str:
     return html.unescape(text).strip()
 
 
-def _fetch_comments(article_id: str, deadline: float | None = None) -> list[dict[str, Any]]:
+def _fetch_comments(
+    article_id: str, deadline: float | None = None, cutoff: str | None = None,
+) -> list[dict[str, Any]]:
     if deadline is not None and time.monotonic() >= deadline:
         return []
     url = f"{COMMENTS_URL}?{urllib.parse.urlencode({'a_id': article_id})}"
@@ -335,17 +326,28 @@ def _fetch_comments(article_id: str, deadline: float | None = None) -> list[dict
         return []
     comments = []
     for row in rows:
+        day = dates.iso_day(row.get("created_at"))
+        if cutoff and (not day or day > cutoff):
+            continue
         body_html = str(row.get("body_html") or "")
         text = _strip_html(body_html)
         if not text or _SHORTENER_RE.search(html.unescape(body_html)):
             continue
         user = row.get("user") or {}
+        replies = row.get("children") or []
+        if cutoff:
+            replies = [
+                reply for reply in replies
+                if isinstance(reply, dict) and (reply_day := dates.iso_day(reply.get("created_at")))
+                and reply_day <= cutoff
+            ]
         comments.append({
+            "date": day,
             "author": str(user.get("username") or user.get("name") or ""),
             "text": text[:300] + "..." if len(text) > 300 else text,
             # The comments API exposes no like count; direct replies are the
             # only engagement signal it returns.
-            "replies": len(row.get("children") or []),
+            "replies": len(replies),
             "ai_disclosure_level": row.get("ai_disclosure_level"),
         })
     comments.sort(key=lambda c: c["replies"], reverse=True)
@@ -356,6 +358,7 @@ def enrich_source_items(
     items: list[Any],
     top_k: int = ENRICH_LIMIT,
     deadline: float | None = None,
+    cutoff: str | None = None,
 ) -> list[Any]:
     """Attach top comments to the first ``top_k`` ranked SourceItems with comments.
 
@@ -386,12 +389,13 @@ def enrich_source_items(
             return items
         wait_budget = min(wait_budget, remaining)
     executor = ThreadPoolExecutor(max_workers=len(targets))
+    options = {}
+    if deadline is not None:
+        options["deadline"] = deadline
+    if cutoff:
+        options["cutoff"] = cutoff
     futures = {
-        (
-            http.submit_with_context(executor, _fetch_comments, item.item_id, deadline)
-            if deadline is not None
-            else http.submit_with_context(executor, _fetch_comments, item.item_id)
-        ): item
+        http.submit_with_context(executor, _fetch_comments, item.item_id, **options): item
         for item in targets
     }
     try:

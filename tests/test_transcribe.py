@@ -151,3 +151,35 @@ class TestPostAudioUserAgent:
         with mock.patch("urllib.request.urlopen", side_effect=_capture):
             transcribe._post_audio("openai", str(audio), "key", timeout=5.0)
         assert captured.get("user-agent") == http.USER_AGENT
+
+
+class TestPostAudioModel:
+    """OpenAI retires whisper-1 on 2027-02-26 (#2021)."""
+
+    def test_openai_request_uses_a_supported_model_and_default_json(self, tmp_path):
+        captured = {}
+
+        class _Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self):
+                return b'{"text": "hello", "languages": ["en"]}'
+
+        def _capture(req, timeout=None):
+            captured["body"] = req.data
+            return _Resp()
+
+        audio = tmp_path / "audio.mp3"
+        audio.write_bytes(b"fake-audio")
+        with mock.patch("urllib.request.urlopen", side_effect=_capture):
+            text = transcribe._post_audio("openai", str(audio), "key", timeout=5.0)
+
+        assert text == "hello"
+        assert b'name="model"\r\n\r\ngpt-transcribe\r\n' in captured["body"]
+        # gpt-transcribe rejects verbose_json and the singular language field.
+        assert b'name="response_format"' not in captured["body"]
+        assert b'name="language"' not in captured["body"]

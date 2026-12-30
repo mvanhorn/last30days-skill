@@ -9,6 +9,7 @@ import os
 import re
 import stat
 import sys
+import unicodedata
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -38,6 +39,7 @@ _SUPPORTS_DIR_FD = (
 _SUPPORTS_LISTDIR_FD = os.listdir in getattr(os, "supports_fd", set())
 _DARWIN_F_GETPATH = 50
 _DARWIN_MAXPATHLEN = 1024
+MOCK_REPORT_MARKER = "<!-- LAST30DAYS_MOCK_REPORT -->"
 PUBLIC_DRILL_MARKER = "<!-- LAST30DAYS_PUBLIC_DRILL -->"
 PUBLIC_FRESHNESS_MARKER = "<!-- LAST30DAYS_PUBLIC_FRESHNESS -->"
 PUBLIC_CLUSTERS_MARKER = "<!-- LAST30DAYS_PUBLIC_CLUSTERS -->"
@@ -573,6 +575,30 @@ def filename_slug(slug: str, max_length: int = 180) -> str:
         return slug
     digest = hashlib.sha1(slug.encode("utf-8")).hexdigest()[:10]
     return f"{slug[:max_length].rstrip('-')}-{digest}"
+
+
+def topic_filename_slug(topic: str, max_length: int = 180) -> str:
+    """Name a saved report after its topic, in any script.
+
+    ``slugify`` is ASCII-only because entry ids and URLs depend on it, so it
+    turns every all-Cyrillic or all-Chinese topic into ``last30days``. Filenames
+    have no such limit: keep letters, marks and digits of every script here.
+    ASCII topics get the same name as before. ``max_length`` counts UTF-8 bytes,
+    since the OS filename limit does.
+    """
+    if topic.isascii():
+        return filename_slug(slugify(topic), max_length)
+    text = unicodedata.normalize("NFC", topic.lower())
+    kept = "".join(ch if unicodedata.category(ch)[0] in "LMN" else "-" for ch in text)
+    slug = re.sub(r"-+", "-", kept).strip("-")
+    if not slug:
+        return slugify(topic)
+    encoded = slug.encode("utf-8")
+    if len(encoded) <= max_length:
+        return slug
+    digest = hashlib.sha1(encoded).hexdigest()[:10]
+    head = encoded[:max_length].decode("utf-8", errors="ignore").rstrip("-")
+    return f"{head}-{digest}"
 
 
 @contextmanager
@@ -1143,6 +1169,8 @@ def parse_markdown_file(
         expected_parent_dir=expected_parent_dir,
         expected_parent_id=expected_parent_id,
     )
+    if content.startswith(MOCK_REPORT_MARKER):
+        raise ValueError("mock report")
     unbounded_private = is_unbounded_private_brief(content, source_format=source_format)
     parse_source = content if unbounded_private else public_markdown(content)
     meta_topic_match = _TOPIC_META_COMMENT.search(content)

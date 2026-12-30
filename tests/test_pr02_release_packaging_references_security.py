@@ -323,6 +323,12 @@ def test_release_workflow_structure_permissions_pinning_and_zizmor_safety() -> N
     assert any(
         "prepare_release.py --extract-notes" in s.get("run", "") for s in release_steps
     )
+    notes_step = next(
+        s for s in release_steps if "--extract-notes" in s.get("run", "")
+    )
+    downloads = notes_step["run"].split("<<'DOWNLOADS'\n")[1].split("\nDOWNLOADS")[0]
+    assert "## Which file do I need?" in downloads
+    assert "`last30days-core-windows-amd64.exe`: a helper program, not an installer" in downloads
     create_release_step = next(
         s for s in release_steps if s.get("name") == "Create GitHub release"
     )

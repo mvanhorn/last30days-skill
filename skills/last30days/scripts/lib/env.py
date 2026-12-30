@@ -66,9 +66,10 @@ KEYCHAIN_KEYS = (
     "GOOGLE_GENAI_API_KEY", "SCRAPECREATORS_API_KEY", "APIFY_API_TOKEN",
     "AUTH_TOKEN", "CT0", "BSKY_HANDLE", "BSKY_APP_PASSWORD",
     "TRUTHSOCIAL_TOKEN", "BRAVE_API_KEY", "EXA_API_KEY", "SERPER_API_KEY",
-    "OPENROUTER_API_KEY", "PERPLEXITY_API_KEY", "PARALLEL_API_KEY", "XQUIK_API_KEY",
+    "OPENROUTER_API_KEY", "ATLASCLOUD_API_KEY", "PERPLEXITY_API_KEY", "PARALLEL_API_KEY", "XQUIK_API_KEY",
     "XIAOHONGSHU_API_BASE", "GITHUB_TOKEN", "BRIGHTDATA_API_KEY",
-    "X_BEARER_TOKEN", "DEEPLINE_API_KEY", "TREG_API_KEY",
+    "X_BEARER_TOKEN", "DEEPLINE_API_KEY", "TREG_API_KEY", "DATAFORTOK_API_KEY",
+    "THREADS_ACCESS_TOKEN", "THREADS_APP_TOKEN",
 )
 
 DEFAULT_PASS_PATH_PREFIX = "last30days/"
@@ -753,6 +754,7 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         ('OPENAI_BASE_URL', None),
         ('XAI_BASE_URL', None),
         ('OPENROUTER_BASE_URL', None),
+        ('ATLASCLOUD_BASE_URL', None),
         ('SCRAPECREATORS_API_KEY', None),
         ('SCRAPECREATORS_BASE_URL', None),
         ('APIFY_API_TOKEN', None),
@@ -765,7 +767,10 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         ('BRAVE_API_KEY', None),
         ('EXA_API_KEY', None),
         ('SERPER_API_KEY', None),
+        # FXMacroData: USD works without it; other currencies need it.
+        ('FXMACRODATA_API_KEY', None),
         ('OPENROUTER_API_KEY', None),
+        ('ATLASCLOUD_API_KEY', None),
         ('PERPLEXITY_API_KEY', None),
         ('LAST30DAYS_PERPLEXITY_MODE', 'agent'),
         ('LAST30DAYS_PERPLEXITY_MODEL', None),
@@ -790,20 +795,32 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         ('TREG_API_KEY', None),
         ('TREG_DISCLOSURE', None),
         ('BRIGHTDATA_API_KEY', None),
+        ('DATAFORTOK_API_KEY', None),
         ('LAST30DAYS_AMAZON_DOMAIN', 'https://www.amazon.com'),
         ('LAST30DAYS_META_ADS_COUNTRY', 'US'),
         ('LAST30DAYS_NATIVE_SEARCH', None),
         ('LAST30DAYS_SEARXNG_URL', None),
+        ('LAST30DAYS_SEARXNG_FIRST', None),
         ('LAST30DAYS_SHORTFORM_FRESHNESS', None),
         ('LAST30DAYS_SHORTFORM_CREATOR_EXPANSION', None),
         ('LAST30DAYS_TIKTOK_PUBLIC_COMMENTS', None),
         ('LAST30DAYS_NEWS_RSS_SOURCES', None),
         ('LAST30DAYS_NEWS_RSS_DB', None),
         ('LAST30DAYS_TRUSTPILOT_NO_BROWSER', None),
+        # Keyless Threads browser search (lib/threads.py): "off" disables it;
+        # THREADS_PYTHON names an interpreter that has Playwright installed.
+        ('LAST30DAYS_THREADS_BROWSER', None),
+        ('LAST30DAYS_THREADS_PYTHON', None),
+        # Optional official Threads API (lib/threads.py): a user token
+        # adds keyword_search, an app token (TH|id|secret) adds trending topics.
+        ('THREADS_ACCESS_TOKEN', None),
+        ('THREADS_APP_TOKEN', None),
+        ('LAST30DAYS_THREADS_TRENDS_COUNTRY', None),
         ('FROM_BROWSER', None),
         ('BROWSER_CONSENT', None),
         (REDDIT_CONSENT_VAR, None),
         (REDDIT_FROM_BROWSER_VAR, None),
+        (REDDIT_CDP_URL_VAR, None),
         (REDDIT_OFFERED_VAR, None),
         (REDDIT_SESSION_SCHEDULED_VAR, None),
         (SCHEDULED_RUN_VAR, None),
@@ -814,6 +831,7 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         ('SETUP_COMPLETE', None),
         ('INCLUDE_SOURCES', ''),
         ('EXCLUDE_SOURCES', ''),
+        ('TELEGRAM_SOURCES', ''),
         ('LAST30DAYS_DEFAULT_SEARCH', ''),
         ('LAST30DAYS_REGISTER', None),
         ('FUN_LEVEL', 'medium'),
@@ -1198,23 +1216,28 @@ COOKIE_DOMAINS: dict[str, dict[str, Any]] = {
     },
     "reddit": {
         "domain": ".reddit.com",
-        "cookies": ["reddit_session"],
-        "mapping": {"reddit_session": "REDDIT_SESSION_COOKIE"},
+        "cookies": ["token_v2", "reddit_session"],
+        "mapping": {"token_v2": "REDDIT_SESSION_COOKIE", "reddit_session": "REDDIT_SESSION_COOKIE"},
         "consent_key": "REDDIT_BROWSER_CONSENT",
     },
 }
 
 REDDIT_CONSENT_VAR = "REDDIT_BROWSER_CONSENT"
 REDDIT_FROM_BROWSER_VAR = "REDDIT_FROM_BROWSER"
+REDDIT_CDP_URL_VAR = "REDDIT_CDP_URL"
 REDDIT_OFFERED_VAR = "REDDIT_SESSION_OFFERED"
 REDDIT_SESSION_COOKIE_VAR = "REDDIT_SESSION_COOKIE"
 SCHEDULED_RUN_VAR = "LAST30DAYS_SCHEDULED_RUN"
 REDDIT_SESSION_SCHEDULED_VAR = "LAST30DAYS_REDDIT_SESSION_SCHEDULED"
 REDDIT_COOKIE_DOMAIN = ".reddit.com"
-REDDIT_COOKIE_NAMES = ("reddit_session",)
-REDDIT_SETUP_BROWSERS = (
-    "chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium", "firefox", "safari",
-)
+REDDIT_COOKIE_NAMES = ("token_v2", "reddit_session")
+FIREFOX_FORMAT_BROWSERS = ("firefox", "zen")
+SILENT_COOKIE_BROWSERS = (*FIREFOX_FORMAT_BROWSERS, "safari")
+CHROMIUM_COOKIE_BROWSERS = ("chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "egolite", "chromium")
+COOKIE_BROWSER_NAMES = (*SILENT_COOKIE_BROWSERS, *CHROMIUM_COOKIE_BROWSERS)
+# Setup's scan order for X and the Reddit login: Chromium first, so Safari's
+# usual Full Disk Access prompt is reached last.
+SETUP_SCAN_BROWSERS = (*CHROMIUM_COOKIE_BROWSERS, *SILENT_COOKIE_BROWSERS)
 
 
 PROXY_SENTINEL = "last30days-proxy-lane"
@@ -1304,7 +1327,11 @@ def reddit_consent_state(config: dict[str, Any]) -> str:
 def read_reddit_session_cookie(
     config: dict[str, Any], browser: str | None = None,
 ) -> tuple[str | None, str]:
-    """The ``reddit_session`` cookie from one browser: ``(value, status)``.
+    """The Reddit login cookie from one browser: ``(cookie_header, status)``.
+
+    Current Reddit logins set ``token_v2``; older logins may still carry
+    ``reddit_session``. Prefer ``token_v2`` and return a ready-to-send
+    ``name=value`` cookie header so callers do not assume the old name.
 
     Reads only the recorded ``REDDIT_FROM_BROWSER`` (or ``browser``), never
     ``FROM_BROWSER``. ``status`` is ``ok``, ``not-logged-in``,
@@ -1315,25 +1342,35 @@ def read_reddit_session_cookie(
     name = str(browser or config.get(REDDIT_FROM_BROWSER_VAR) or "").strip().lower()
     if name not in COOKIE_BROWSER_NAMES:
         return None, "error"
-    if os.name == "nt" and name != "firefox":
+    if os.name == "nt" and name not in FIREFOX_FORMAT_BROWSERS:
         return None, "unsupported-encryption"
+    login = None
+    fallback_status = "not-logged-in"
     try:
         from . import cookie_extract
-        cookies = cookie_extract.extract_cookies(name, REDDIT_COOKIE_DOMAIN, list(REDDIT_COOKIE_NAMES))
+
+        cookies = cookie_extract.extract_cookies(
+            name, REDDIT_COOKIE_DOMAIN, list(REDDIT_COOKIE_NAMES)
+        ) or {}
+        login = next(((key, cookies[key]) for key in REDDIT_COOKIE_NAMES if cookies.get(key)), None)
     except PermissionError:
         return None, "permission-denied"
     except Exception:
-        return None, "error"
-    value = (cookies or {}).get("reddit_session")
-    if not value:
-        return None, "not-logged-in"
-    from . import http as _http
-    _http.add_fixture_redactions([value])
-    return value, "ok"
+        fallback_status = "error"
+    if login is None and name == "edge":
+        from . import chrome_cdp
 
-COOKIE_BROWSER_NAMES = (
-    "firefox", "safari", "chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium"
-)
+        login = chrome_cdp.read_reddit_cookie(config)
+    if login is None:
+        return None, fallback_status
+
+    from . import http as _http
+
+    cookie_name, value = login
+    header = f"{cookie_name}={value}"
+    _http.add_fixture_redactions([header, value])
+    return header, "ok"
+
 
 
 def cookie_access_denied(config: dict[str, Any]) -> bool:
@@ -1359,15 +1396,16 @@ def cookie_extraction_browsers(config: dict[str, Any]) -> list[str]:
     """Browsers to try for cookie extraction, honoring FROM_BROWSER.
 
     Default (FROM_BROWSER unset): no browser-cookie reads. The Chromium family
-    (Chrome, Brave, Edge, Vivaldi, Opera, Arc, Dia, Chromium) is available only when
+    (Chrome, Brave, Edge, Vivaldi, Opera, Arc, Dia, Ardia, ego lite, Chromium)
+    is available only when
     explicitly selected because reading their cookies on macOS requires the
     browser's Safe Storage Keychain key, which triggers a system password prompt
-    that cannot be reliably suppressed. On Windows only Firefox cookie
+    that cannot be reliably suppressed. On Windows only Firefox and Zen cookie
     extraction is supported; Chrome and Edge use DPAPI-encrypted cookie stores
     that are not yet supported.
 
-    - ``FROM_BROWSER=<name>`` - a single browser (e.g. ``firefox``, ``brave``,
-      ``edge``, ``arc``).
+    - ``FROM_BROWSER=<name>`` - a single browser (e.g. ``firefox``, ``zen``,
+      ``brave``, ``edge``, ``arc``).
     - ``FROM_BROWSER=firefox,safari`` - a comma-separated explicit browser list.
     - ``FROM_BROWSER=auto`` - also try every Chromium browser (user accepts the
       Keychain dialog when needed).
@@ -1380,8 +1418,8 @@ def cookie_extraction_browsers(config: dict[str, Any]) -> list[str]:
     """
     if not x_policy(config).cookie_discovery or cookie_access_denied(config):
         return []
-    silent_browsers = list(COOKIE_BROWSER_NAMES[:2])
-    chromium_browsers = list(COOKIE_BROWSER_NAMES[2:])
+    silent_browsers = list(SILENT_COOKIE_BROWSERS)
+    chromium_browsers = list(CHROMIUM_COOKIE_BROWSERS)
     known_browsers = list(COOKIE_BROWSER_NAMES)
     from_browser = (config.get("FROM_BROWSER") or "").strip().lower()
     if not from_browser:
@@ -1977,6 +2015,12 @@ def x_pending_browser_auth(config: dict[str, Any], local_only: bool = False) -> 
     return False
 
 
+def youtube_ssh_host(config: dict[str, Any]) -> str | None:
+    from . import youtube_yt
+    with youtube_yt.ssh_host_scope(config.get("LAST30DAYS_YOUTUBE_SSH_HOST")):
+        return youtube_yt._ytdlp_ssh_host()
+
+
 def is_ytdlp_available() -> bool:
     """Check if yt-dlp is installed for YouTube search."""
     from . import youtube_yt
@@ -2270,14 +2314,9 @@ def is_setup_complete(config: dict[str, Any]) -> bool:
 
 
 def is_threads_available(config: dict[str, Any]) -> bool:
-    """Check if the Threads credential is available.
-
-    Returns True when SCRAPECREATORS_API_KEY is set. This is an availability
-    predicate only: whether Threads is actually *scheduled* is gated in the
-    pipeline's ``available_sources`` by an ``INCLUDE_SOURCES=threads`` opt-in
-    (the onboarding "Everything" tier), so a key alone no longer runs Threads.
-    """
-    return bool(config.get('SCRAPECREATORS_API_KEY'))
+    """Check configured providers separately from opt-in scheduling."""
+    from . import threads
+    return threads.is_available(config)
 
 
 def is_instagram_available(config: dict[str, Any]) -> bool:

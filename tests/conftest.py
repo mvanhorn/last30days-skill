@@ -20,7 +20,7 @@ _CONFIG_ENV_NAMES = {
     "FUN_LEVEL", "ELI5_MODE", "DEGRADED_TRANSCRIPT_THRESHOLD", "TELEGRAM_SOURCES",
     "OPENAI_MODEL_PIN", "XAI_MODEL_PIN", "OPENAI_BASE_URL", "XAI_BASE_URL",
     "OPENROUTER_BASE_URL", "XIAOHONGSHU_API_BASE",
-    "REDDIT_BROWSER_CONSENT", "REDDIT_FROM_BROWSER", "REDDIT_SESSION_OFFERED",
+    "REDDIT_BROWSER_CONSENT", "REDDIT_FROM_BROWSER", "REDDIT_SESSION_OFFERED", "REDDIT_CDP_URL",
 }
 _CREDENTIAL_SUFFIXES = ("_API_KEY", "_TOKEN", "_KEY", "_SECRET", "_PASSWORD", "_COOKIE")
 _HARNESS_ENGINE = (os.environ.get("LAST30DAYS_ENGINE") or "").strip()
@@ -79,6 +79,16 @@ def pytest_configure(config):
     config.add_cleanup(home.cleanup)
     patch = pytest.MonkeyPatch()
     config.add_cleanup(patch.undo)
+
+    # Local test servers are owned by the offline network guard. Keep ambient
+    # developer proxies from intercepting those requests, while preserving any
+    # effective existing bypasses. Individual proxy tests can still override this.
+    bypass = os.environ.get("no_proxy", os.environ.get("NO_PROXY", ""))
+    local_bypass = bypass if bypass == "*" else ",".join(
+        filter(None, (bypass, "localhost", "127.0.0.1", "::1", "[::1]"))
+    )
+    patch.setenv("NO_PROXY", local_bypass)
+    patch.setenv("no_proxy", local_bypass)
     _isolate_environment(patch, Path(home.name))
 
 

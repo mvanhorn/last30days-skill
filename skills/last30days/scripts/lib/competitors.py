@@ -185,7 +185,7 @@ def _comparison_snippet_peers(snippet: str, participants: set[str]) -> list[str]
 
 def _search_result_phrases(
     item: dict, topic_tokens: set[str], participants: set[str], *,
-    title_names: list[str] | None = None,
+    title_names: list[str] | None, related: bool,
 ) -> list[str]:
     """Mine each search field independently, preserving the only usable brand spelling."""
     title = item.get("title")
@@ -195,6 +195,12 @@ def _search_result_phrases(
     if participants:
         title = _ALTERNATIVE_USE_CASE.sub(r"\1", title)
         snippet = _TABLE_FEATURE_CELLS.sub(r"\1", snippet)
+    if related and title_names is None:
+        # Only the first valid comparison supplies names. A subtitle may say "Support VS Code".
+        for clause in _TITLE_BREAK.split(title):
+            if _comparison_title_names(clause):
+                title = title.replace(clause, _VERSUS.sub(" vs ", clause.strip()), 1)
+                break
     if title_names is None:
         snippet_phrases = _CAPITALIZED_PHRASE.findall(snippet)
     else:
@@ -369,8 +375,8 @@ def _connected_comparisons(comparisons: dict[int, list[str]], topic_identity: st
 
 def _corroborated_titles(
     items: list[dict], hosts: list[str], topic: str, topic_tokens: set[str], aliases: dict[str, str],
-) -> tuple[dict[int, list[str]], set[int]]:
-    """Confirm a comparison with another host's comparison or a field naming the pair."""
+) -> tuple[dict[int, list[str]], set[int], set[int]]:
+    """Return corroborated peers, topic-linked comparisons and unrelated comparisons."""
     comparisons: dict[int, list[str]] = {}
     fields: list[tuple[str, set[str]]] = []
     publishers: dict[str, set[str]] = defaultdict(set)
@@ -423,7 +429,7 @@ def _corroborated_titles(
         ]
         if peers:
             confirmed[index] = peers
-    return confirmed, unrelated_indices
+    return confirmed, related, unrelated_indices
 
 
 def _extract_peer_entities(
@@ -436,7 +442,7 @@ def _extract_peer_entities(
     topic = _peer_spelling(topic, aliases)
     topic_tokens = _topic_tokens(topic)
     hosts = [company_resolve._site_host(item.get("url")) for item in items]
-    comparisons, unrelated_indices = _corroborated_titles(items, hosts, topic, topic_tokens, aliases)
+    comparisons, related, unrelated_indices = _corroborated_titles(items, hosts, topic, topic_tokens, aliases)
     participants = {name_key(name) for names in comparisons.values() for name in names}
     if participants:
         participants.add(name_key(topic))
@@ -455,7 +461,7 @@ def _extract_peer_entities(
             if _CAPITALIZED_PHRASE.fullmatch(standalone):
                 mentions[_peer_spelling(standalone, aliases).lower()].add(hosts[index])
         names_in_title = set(names or ())
-        phrases = _search_result_phrases(item, topic_tokens, participants, title_names=names)
+        phrases = _search_result_phrases(item, topic_tokens, participants, title_names=names, related=index in related)
         for raw in phrases:
             candidate = _peer_spelling(_normalize_candidate(raw), aliases)
             in_title = raw in names_in_title

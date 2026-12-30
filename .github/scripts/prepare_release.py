@@ -19,6 +19,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from read_manifest_version import project_version_match
+
 ROOT = Path(__file__).resolve().parents[2]
 
 SKILL_MD = ROOT / "skills" / "last30days" / "SKILL.md"
@@ -50,9 +52,6 @@ FRAGMENT_TYPES: tuple[str, ...] = (
 _FRAGMENT_RE = re.compile(
     r"\.(security|removed|deprecated|added|changed|fixed)(?:\.[^.]+)?$"
 )
-_PYPROJECT_VERSION_RE = re.compile(
-    r'^(version\s*=\s*")([^"]+)(")\s*$', re.MULTILINE
-)
 _SKILL_FRONTMATTER_VERSION_RE = re.compile(
     r'^(version:\s*")([^"]+)(")\s*$', re.MULTILINE
 )
@@ -77,10 +76,7 @@ def _format_version(parts: tuple[int, int, int]) -> str:
 
 def read_current_version() -> str:
     text = PYPROJECT.read_text(encoding="utf-8")
-    match = _PYPROJECT_VERSION_RE.search(text)
-    if not match:
-        raise SystemExit("Could not find [project].version in pyproject.toml")
-    return match.group(2)
+    return project_version_match(text).group(2)
 
 
 def next_version(current: str, bump: str) -> str:
@@ -94,16 +90,10 @@ def next_version(current: str, bump: str) -> str:
     raise SystemExit(f"Unknown bump kind: {bump!r}")
 
 
-def _replace_once(path: Path, pattern: re.Pattern[str], new: str, label: str) -> None:
-    text = path.read_text(encoding="utf-8")
-    updated, count = pattern.subn(rf"\g<1>{new}\g<3>", text, count=1)
-    if count != 1:
-        raise SystemExit(f"{path.relative_to(ROOT)}: expected one {label} match, found {count}")
-    path.write_text(updated, encoding="utf-8")
-
-
 def bump_pyproject(version: str) -> None:
-    _replace_once(PYPROJECT, _PYPROJECT_VERSION_RE, version, "version")
+    text = PYPROJECT.read_text(encoding="utf-8")
+    start, end = project_version_match(text).span(2)
+    PYPROJECT.write_text(text[:start] + version + text[end:], encoding="utf-8")
 
 
 def bump_skill_md(version: str) -> None:
