@@ -25,12 +25,18 @@ import re
 from collections.abc import Iterator
 from typing import List
 
-_CJK_CHARS = r"㐀-䶿一-鿿豈-﫿぀-ヿ가-힯"
+# Scripts written without spaces between words. Korean uses spaces.
+_UNSPACED_CHARS = r"㐀-䶿一-鿿豈-﫿぀-ヿ"
+_CJK_CHARS = _UNSPACED_CHARS + r"가-힯"
 _CJK_RE = re.compile(f"[{_CJK_CHARS}]")
 _CJK_RUN_RE = re.compile(f"[{_CJK_CHARS}]+")
 _LATIN_RE = re.compile(r"\w+")
 _CAPTION_UNITS = re.compile(rf"[{_CJK_CHARS}]{{1,2}}|[^{_CJK_CHARS}\W_]+")
 _SPACE_WORDS = re.compile(r"\S+")
+_UNSPACED_RE = re.compile(f"[{_UNSPACED_CHARS}]")
+_UNSPACED_UNITS = re.compile(
+    rf"(?:[{_UNSPACED_CHARS}]{{1,2}}[^\w\s]*|[^\s{_UNSPACED_CHARS}]+) ?"
+)
 
 CHINESE_STOPWORDS = frozenset(
     {
@@ -61,6 +67,17 @@ def caption_word_spans(text: str) -> Iterator[tuple[int, int]]:
     """Size verbatim excerpts by words or nonoverlapping pairs of unspaced characters."""
     pattern = _CAPTION_UNITS if has_cjk(text) else _SPACE_WORDS
     return (match.span() for match in pattern.finditer(text))
+
+
+def split_words(text: str) -> tuple[list[str], str]:
+    """Return the words of ``text`` and the separator that joins them back.
+
+    Two characters of a script written without spaces count as one word.
+    """
+    words = text.split()
+    if not _UNSPACED_RE.search(text):
+        return words, " "
+    return _UNSPACED_UNITS.findall(" ".join(words)), ""
 
 
 def _cjk_tokens(run: str) -> List[str]:
