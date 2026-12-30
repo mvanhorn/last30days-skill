@@ -5051,7 +5051,7 @@ def _finalize_items_by_source(
                 http.fixture_source_record(enrichment_request, [])
             for item in items:
                 item.metadata = reddit_enrich.comments_through(item.metadata, to_date)
-        if source == "devto" and items and not mock:
+        if source in ("devto", "v2ex", "juejin", "bilibili") and items and not mock:
             cutoff = dates.historical_cutoff(to_date)
             if cutoff:
                 enrichment_request["comment_cutoff"] = cutoff
@@ -5059,34 +5059,12 @@ def _finalize_items_by_source(
             if matched:
                 items = _merge_replayed_enrichment(items, replayed)
             elif time.monotonic() < finalization_deadline:
-                devto.enrich_source_items(items, deadline=finalization_deadline, cutoff=cutoff)
-                http.fixture_source_record(enrichment_request, schema.to_dict(items))
-            else:
-                http.fixture_source_record(enrichment_request, [])
-        if source == "v2ex" and items and not mock:
-            matched, replayed = http.fixture_source_replay(enrichment_request)
-            if matched:
-                items = _merge_replayed_enrichment(items, replayed)
-            elif time.monotonic() < finalization_deadline:
-                v2ex.enrich_source_items(items, deadline=finalization_deadline)
-                http.fixture_source_record(enrichment_request, schema.to_dict(items))
-            else:
-                http.fixture_source_record(enrichment_request, [])
-        if source == "juejin" and items and not mock:
-            matched, replayed = http.fixture_source_replay(enrichment_request)
-            if matched:
-                items = _merge_replayed_enrichment(items, replayed)
-            elif time.monotonic() < finalization_deadline:
-                juejin.enrich_source_items(items, deadline=finalization_deadline)
-                http.fixture_source_record(enrichment_request, schema.to_dict(items))
-            else:
-                http.fixture_source_record(enrichment_request, [])
-        if source == "bilibili" and items and not mock:
-            matched, replayed = http.fixture_source_replay(enrichment_request)
-            if matched:
-                items = _merge_replayed_enrichment(items, replayed)
-            elif time.monotonic() < finalization_deadline:
-                juejin.enrich_source_items(items, source="bilibili", deadline=finalization_deadline)
+                if source == "devto":
+                    devto.enrich_source_items(items, deadline=finalization_deadline, cutoff=cutoff)
+                elif source == "v2ex":
+                    v2ex.enrich_source_items(items, deadline=finalization_deadline, cutoff=cutoff)
+                else:
+                    juejin.enrich_source_items(items, source=source, deadline=finalization_deadline, cutoff=cutoff)
                 http.fixture_source_record(enrichment_request, schema.to_dict(items))
             else:
                 http.fixture_source_record(enrichment_request, [])
