@@ -439,6 +439,22 @@ class TestRallSessionFallback:
         assert result["items"] == []
         assert result["errors"] and all("interstitial" in e for e in result["errors"])
 
+    def test_pinned_scrapecreators_does_not_resolve_the_browser_session(self):
+        config = {
+            "LAST30DAYS_REDDIT_BACKEND": "scrapecreators",
+            "SCRAPECREATORS_API_KEY": "dummy-scrapecreators-key",
+            "REDDIT_BROWSER_CONSENT": "true",
+            "REDDIT_FROM_BROWSER": "firefox",
+        }
+        with mock.patch.object(rl, "_fetch_one_with_status", return_value=([], _INTERSTITIAL)), \
+             mock.patch("lib.reddit_session.session_for", return_value=None) as session_for, \
+             mock.patch("lib.reddit_arctic.fetch_listings", return_value=[]):
+            result = rl.fetch_discovery_listings(["all", "technology"], query="", config=config)
+
+        session_for.assert_not_called()
+        assert result["items"] == []
+        assert len(result["errors"]) == 4
+
     def test_blocked_named_subreddits_use_the_login_lane(self):
         session = _FakeSession(body=_old_page(_old_thing("t3_aaa111", "Big story")))
         result, _ = self._run(session, config={"x": 1}, subs=("LocalLLaMA",))

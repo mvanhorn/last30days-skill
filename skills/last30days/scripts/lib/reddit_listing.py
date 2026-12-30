@@ -342,9 +342,12 @@ def _session_listing(
     403 belongs to that one feed (a private, banned or quarantined
     subreddit), so it is skipped and the other lanes keep the login. Returns
     [] whenever the session gate refuses, the run is stopping, there is no
-    usable login, or the page is not a logged-in listing.
+    usable login, ScrapeCreators is pinned, or the page is not a logged-in listing.
     """
-    from . import reddit_session
+    from . import env, reddit_session
+
+    if env.reddit_scrapecreators_primary(config):
+        return []
 
     cancel = config.get("_enrich_cancel")
     deadline = config.get("_research_deadline")
