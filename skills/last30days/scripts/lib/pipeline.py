@@ -1175,18 +1175,19 @@ def _fetch_discovery_source(
 def _discovery_engagement(
     items: list[schema.SourceItem],
 ) -> dict[str, dict[str, float | int]]:
-    totals: dict[str, dict[str, float | int]] = {}
+    counters: dict[str, dict[str, list[float | int]]] = {}
     for item in items:
-        bucket = totals.setdefault(item.source, {})
+        bucket = counters.setdefault(item.source, {})
         for field, value in item.engagement.items():
-            if not isinstance(value, (int, float)) or isinstance(value, bool):
-                continue
-            if not schema._is_counter_field(field):
-                continue
-            bucket[field] = bucket.get(field, 0) + value
+            count = rerank.finite_discovery_counter(value)
+            if count is not None and schema._is_counter_field(field):
+                bucket.setdefault(field, []).append(count)
     return {
-        source: dict(sorted(metrics.items()))
-        for source, metrics in sorted(totals.items())
+        source: {
+            field: rerank.sum_discovery_counters(values)
+            for field, values in sorted(metrics.items())
+        }
+        for source, metrics in sorted(counters.items())
     }
 
 
@@ -1276,6 +1277,15 @@ def nominate_candidates(
                     to_date,
                     freshness_mode="breaking",
                 )
+                # Keep valid counters from a seed item whose other counters
+                # would invalidate the entire row when resuming its handoff.
+                for item in normalized:
+                    item.engagement = {
+                        field: value
+                        for field, value in item.engagement.items()
+                        if isinstance(value, bool) or not isinstance(value, (int, float))
+                        or rerank.finite_discovery_counter(value) is not None
+                    }
                 prepared = relevance.PreparedQuery(plan.domain or "trending now")
                 normalized = signals.annotate_stream(
                     normalized,
@@ -1964,9 +1974,7 @@ def _floor_survivor_records(
         nomination = entry.nomination
         evidence_items = _enriched_evidence_items(entry)
         sources = sorted({item.source for item in evidence_items})
-        native_total = sum(
-            rerank.discovery_engagement_total(item) for item in evidence_items
-        )
+        native_total = rerank.discovery_engagement_for_items(evidence_items)
         ranked_listing_signal = max(
             (rerank.discovery_signal_total(item)
              for item in evidence_items if item.source == "trendshift"),
