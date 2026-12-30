@@ -33,6 +33,38 @@ class JobsSourceTests(unittest.TestCase):
         self.assertIn("SSO", item["description"])
         self.assertEqual("greenhouse", item["provider"])
 
+    def test_greenhouse_first_published_uses_utc_day_for_window_counts(self):
+        # The public Greenhouse board returned this first_published timestamp
+        # on 2026-12-30. Its local date is Dec 4 but its UTC date is Dec 5.
+        payload = {"jobs": [
+            {
+                "id": 5503243008,
+                "title": "Engineer",
+                "first_published": "2026-12-04T20:11:14-05:00",
+                "absolute_url": "https://job-boards.greenhouse.io/anthropic/jobs/5503243008",
+            },
+            {
+                "id": 2,
+                "title": "Other Engineer",
+                "first_published": "2026-12-05T00:15:00+02:00",
+            },
+        ]}
+        items = jobs.parse_greenhouse_response(payload, board_token="anthropic")
+        self.assertEqual(["2026-12-05", "2026-12-04"], [item["date"] for item in items])
+        self.assertTrue(all(item["posted_date_true"] for item in items))
+        counts = jobs._board_counts(items[:1], {}, ("2026-12-05", "2026-12-05"))
+        self.assertEqual(1, counts["new_in_window"])
+        counts = jobs._board_counts(items[:1], {}, ("2026-12-04", "2026-12-04"))
+        self.assertEqual(0, counts["new_in_window"])
+
+    def test_ashby_timestamp_and_calendar_date_keep_the_right_day(self):
+        payload = {"jobs": [
+            {"id": "1", "title": "Engineer", "publishedAt": "2026-12-04T23:30:00-05:00"},
+            {"id": "2", "title": "Designer", "publishedDate": "2026-12-04"},
+        ]}
+        items = jobs.parse_ashby_response(payload, slug="acme")
+        self.assertEqual(["2026-12-05", "2026-12-04"], [item["date"] for item in items])
+
     def test_greenhouse_role_without_first_published_has_no_date(self):
         payload = {"jobs": [{"id": 1, "title": "Engineer", "updated_at": "2026-06-20T10:00:00-05:00"}]}
         item = jobs.parse_greenhouse_response(payload, board_token="acme")[0]
