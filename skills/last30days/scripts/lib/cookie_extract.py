@@ -47,6 +47,18 @@ def has_complete_pair(result: Optional[Dict[str, str]], cookie_names) -> bool:
     return all(result.get(name) for name in cookie_names)
 
 
+def has_complete_login(
+    result: Optional[Dict[str, str]], domain: str, cookie_names: List[str],
+) -> bool:
+    """Either Reddit login cookie suffices. Other sites need the whole set."""
+    if result and domain.lstrip(".").lower() == "reddit.com":
+        from .env import REDDIT_COOKIE_NAMES
+
+        if set(cookie_names) == set(REDDIT_COOKIE_NAMES):
+            return any(result.get(name) for name in cookie_names)
+    return has_complete_pair(result, cookie_names)
+
+
 def _lock_temp_cookie_copy(path: str) -> None:
     """Restrict copied cookie DB temp files to the current user on POSIX."""
     if os.name == "nt":
@@ -446,7 +458,7 @@ def _try_firefox_dir(
     Tries the default profile first, then falls back to scanning all
     profiles for matching cookies.  This handles multi-profile setups
     where the user is logged into x.com on a non-default profile.
-    A complete match (all ``cookie_names``) always wins: a partial
+    A complete login always wins: a partial
     default-profile result is kept only as a fallback.
     """
     denials: list[PermissionError] = []
@@ -467,7 +479,7 @@ def _try_firefox_dir(
     if default_profile is not None:
         result = query(default_profile / "cookies.sqlite")
         if result is not None:
-            if has_complete_pair(result, cookie_names):
+            if has_complete_login(result, domain, cookie_names):
                 return result
             fallback = result
         profiles_tried = 1
@@ -482,7 +494,7 @@ def _try_firefox_dir(
                 if path_is_file(db):
                     result = query(db)
                     if result is not None:
-                        if has_complete_pair(result, cookie_names):
+                        if has_complete_login(result, domain, cookie_names):
                             return result
                         if fallback is None:
                             fallback = result
@@ -814,7 +826,7 @@ def extract_cookies_with_source(
             continue
 
         if result is not None:
-            if has_complete_pair(result[0], cookie_names):
+            if has_complete_login(result[0], domain, cookie_names):
                 return result
             if fallback is None:
                 fallback = result
