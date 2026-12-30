@@ -109,9 +109,10 @@ def extract_core_subject(
 
 # Chinese has no word boundaries, so these are substring patterns. 比较 and 概率
 # stay out on purpose: they appear in news topics ("比较好的手机"). 安装 is
-# excluded when it starts 安装包 ("installer package"), a product/news noun.
+# excluded when it starts 安装包 ("installer package"), a product/news noun, and
+# 配置 when price or parameters follow (配置和价格): there it means a device's specs.
 _ZH_COMPARISON = re.compile(r"对比|区别")
-_ZH_HOW_TO = re.compile(r"安装(?!包)|配置|部署|搭建|设置|教程|指南|如何(?!看待)|怎么(?:使用|做)")
+_ZH_HOW_TO = re.compile(r"安装(?!包)|配置(?![和与及]?(?:价格|参数))|部署|搭建|设置|教程|指南|如何(?!看待)|怎么(?:使用|做)")
 _ZH_OPINION = re.compile(r"评测|点评|值得|如何看待|怎么看")
 _ZH_PRODUCT = re.compile(r"价格|哪款")
 _ZH_PREDICTION = re.compile(r"预测|赔率")

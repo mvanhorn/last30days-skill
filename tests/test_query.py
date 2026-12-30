@@ -297,6 +297,7 @@ class TestChineseQueryIntent(unittest.TestCase):
             "如何看待 AI 取代程序员": "opinion",
             "哪款手机好": "product",
             "iPhone 价格": "product",
+            "MacBook Pro 配置和价格": "product",
             "大选预测": "prediction",
             "最新的比亚迪销量怎么样": "breaking_news",
             "安装包销量": "breaking_news",
