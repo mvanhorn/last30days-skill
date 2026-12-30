@@ -61,7 +61,7 @@ jobs:
       - name: Run TruffleHog OSS secret scan
         uses: trufflesecurity/trufflehog@1b6c76a75e7c73c7b84fab503cc15fe4d3b1a821 # v3.100.2
         with:
-          version: 3.100.1
+          version: 3.100.2
           extra_args: --results=verified
 
   sast-scan:
