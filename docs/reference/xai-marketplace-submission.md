@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Submitting to the xAI plugin marketplace"
+description: "Post-merge steps for submitting a pinned commit to the xAI marketplace."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-11-05T21:24:09Z" }
+---
+
 # Submitting to the xAI plugin marketplace
 
 Getting last30days into xAI's official catalog (`xai-org/plugin-marketplace`) is an outbound PR to *their* repo — an index that only points at our source, so nothing of last30days is vendored there. Do this **after** the change you want to ship has merged to `main`: the entry pins a commit that must already exist.

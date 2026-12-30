@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Search quality eval"
+description: "Local retrieval-quality comparison against a baseline revision."
+generated: { by: human:davidcelekli, at: "2026-12-30T15:57:26Z" }
+---
+
 # Search Quality Eval
 
 `skills/last30days/scripts/evaluate_search_quality.py` is an optional local evaluation step for retrieval quality. It is not part of the user-facing runtime and does not need to run in CI by default.

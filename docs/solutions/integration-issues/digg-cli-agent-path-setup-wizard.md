@@ -1,4 +1,7 @@
 ---
+type: Explanation
+description: "Digg setup must check the agent subprocess PATH and actual installer location."
+generated: { by: human:mvanhorn, at: "2026-11-17T15:48:52Z" }
 title: Digg NUX must match printing-press-library install paths and agent subprocess PATH
 date: 2026-06-17
 category: docs/solutions/integration-issues
