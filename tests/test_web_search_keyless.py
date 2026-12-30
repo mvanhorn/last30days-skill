@@ -609,3 +609,44 @@ def test_parse_ddg_unescapes_html_entities_in_href():
         "Protocol relative",
         "Redirect link",
     ]
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("q=topic&copy=1", "q=topic&copy=1"),
+        ("q=topic&copycat=1", "q=topic&copycat=1"),
+        ("q=topic&notit;=1", "q=topic&notit;=1"),
+        ("q=topic&amp;copy=1", "q=topic&copy=1"),
+        ("q=topic&#x26;copy=1", "q=topic&copy=1"),
+        ("q=&copy!", "q=©!"),
+    ],
+)
+def test_keyless_search_decodes_ddg_href_as_an_attribute(query, expected):
+    page = f'<a class="result__a" href="https://example.com/search?{query}">Result</a>'
+    with mock.patch.object(http, "get_text", return_value=page):
+        items, _ = web_search_keyless.keyless_search("topic", _WINDOW, {})
+
+    assert [item["url"] for item in items] == [f"https://example.com/search?{expected}"]
+
+
+def test_keyless_search_keeps_ddg_href_when_numeric_decoder_fails(monkeypatch):
+    page = """
+    <a class="result__a" href="https://example.com/search?q=a&#38;page=1">First</a>
+    <a class="result__a" href="https://example.com/search?q=b&amp;page=2">Second</a>
+    """
+    unescape = web_search_keyless.html.unescape
+
+    def unescape_with_failure(text):
+        if text == "&#38;":
+            raise ValueError("numeric reference failed to decode")
+        return unescape(text)
+
+    monkeypatch.setattr(web_search_keyless.html, "unescape", unescape_with_failure)
+    with mock.patch.object(http, "get_text", return_value=page):
+        items, _ = web_search_keyless.keyless_search("topic", _WINDOW, {})
+
+    assert [item["url"] for item in items] == [
+        "https://example.com/search?q=a&#38;page=1",
+        "https://example.com/search?q=b&page=2",
+    ]
