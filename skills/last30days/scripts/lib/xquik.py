@@ -17,11 +17,8 @@ from .dates import x_date_filters
 from .relevance import token_overlap_relevance as _compute_relevance
 from .x_api import _clean_handle, is_own_post
 
-# Per-process probe cache: (state, reason). state is "unset" until probed, then
-# True (funded/working) | False (auth/payment failure) | None (inconclusive).
 _probe_cache: tuple = ("unset", "")
 
-# Depth configurations: number of results to request per query
 DEPTH_CONFIG = {
     "quick": {"limit": 10, "queries": 1},
     "default": {"limit": 20, "queries": 2},
@@ -205,19 +202,14 @@ def expand_xquik_queries(topic: str, depth: str) -> List[str]:
         List of query strings (1 for quick, 2 for default, 3 for deep).
     """
     core = _extract_core_subject(topic)
-    # Anti-bare-generic guard (#607): never let the core collapse to a single
-    # bare token when the topic carries more — a lone generic word floods X with
-    # off-topic collisions. Fall back to the full multi-word topic as the anchor.
     topic_clean = topic.strip()
     if len(core.split()) <= 1 and len(topic_clean.split()) > 1 and core.lower() != topic_clean.lower():
         core = topic_clean
     queries = [core]
 
-    # Add original topic if meaningfully different
     if topic.lower().strip() != core.lower().strip():
         queries.append(topic.strip())
 
-    # Add compound term variant for deep searches
     if len(queries) < 3:
         from .query import extract_compound_terms
         compounds = extract_compound_terms(topic)
@@ -291,9 +283,6 @@ def search_xquik(
             window=window,
         )
         if auth_error:
-            # Auth/payment failure is fatal for the whole source (e.g. 401/403,
-            # and 402-unpaid surfaced via U5 diagnose) — return it so the caller
-            # settles honestly instead of silently empty.
             return {"items": [], "error": auth_error}
         all_items.extend(items)
         if stop_reasons:
@@ -376,11 +365,6 @@ def _execute_search(
     except http.HTTPError as exc:
         status = getattr(exc, "status_code", None)
         if status == 402:
-            # Unpaid key — fatal for the source, and surfaced on the real search
-            # path (not just --diagnose) so a live run reports it instead of
-            # settling silently empty. The X retrieval branch classifies by
-            # message text only, so the detail carries the "payment required"
-            # marker that http.classify_failure maps to PAYMENT_REQUIRED.
             return [], "Xquik key unpaid: payment required (402)"
         if status in (401, 403):
             return [], f"Xquik auth failed ({status})"
@@ -477,9 +461,6 @@ def _execute_search(
     return items, None
 
 
-# True when a tweet URL is authored by ``handle`` (their own post). Used by
-# the ABOUT lane to drop the subject's own tweets so only mentions *by
-# others* remain; the implementation is ``x_api.is_own_post``.
 _is_own = is_own_post
 
 
@@ -548,9 +529,6 @@ def search_handles(
             window=window,
         )
         if auth_error:
-            # Fatal auth/payment failure — stop, keep what we have. Surface the
-            # reason: an empty FROM lane is otherwise indistinguishable from a
-            # subject who simply did not post.
             if failure_out is not None:
                 failure_out.append(auth_error)
             break
@@ -638,8 +616,6 @@ def probe_works(token: str, timeout: int = 8) -> Optional[bool]:
         return False
     from datetime import timedelta, timezone
     since = (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%d")
-    # @x (the platform's own account) posts frequently, so a no-error response
-    # means the key works even if this particular window is quiet.
     q = f"from:x since:{since}"
     full_url = f"{_BASE_URL}/x/tweets/search?q={_url_encode(q)}&queryType=Top&limit=1"
     try:
@@ -652,7 +628,6 @@ def probe_works(token: str, timeout: int = 8) -> Optional[bool]:
         elif status in (401, 403):
             _probe_cache = (False, f"xquik auth failed ({status})")
         else:
-            # 5xx / unexpected status — inconclusive, don't report a false-down.
             _probe_cache = (None, f"xquik probe inconclusive ({status})")
         return _probe_cache[0]
     except Exception as exc:
@@ -717,7 +692,6 @@ def _parse_tweet(
         return None
     url = f"https://x.com/{username}/status/{tweet_id}"
 
-    # Parse date
     date = None
     created_at = tweet.get("createdAt")
     if isinstance(created_at, str) and created_at:
@@ -741,12 +715,9 @@ def _parse_tweet(
 
     text = str(tweet.get("text") or "").strip()[:500]
 
-    # Leading-run @mentions = who the post is directed at (reply target). Shared
-    # parser with bird so the first-party interaction signal fires for xquik too.
     from .query import leading_mentions
     mentioned_handles = leading_mentions(text)
 
-    # Build engagement dict with full metrics
     engagement = {
         "likes": _safe_int(tweet.get("likeCount")),
         "reposts": _safe_int(tweet.get("retweetCount")),

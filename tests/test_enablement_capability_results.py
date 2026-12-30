@@ -191,3 +191,41 @@ def test_judge_prompt_has_no_exception_without_capability_results():
     rerank._mark_capability_results([host], plan)
     prompt = rerank._build_prompt(TOPIC, plan, [host], "Grok")
     assert "capability_search" not in prompt
+
+
+def test_capability_subquery_check_rejects_queries_naming_the_host():
+    host_named = schema.SubQuery(
+        label="q1",
+        search_query="Grok MCP server desktop control",
+        ranking_query="Grok MCP server",
+        sources=list(SOURCES),
+        weight=1.0,
+    )
+    host_free = schema.SubQuery(
+        label="q2",
+        search_query="computer use MCP server",
+        ranking_query="computer use MCP server",
+        sources=list(SOURCES),
+        weight=0.7,
+    )
+    assert planner._has_capability_subquery([host_named], "grok") is False
+    assert planner._has_capability_subquery([host_free], "grok") is True
+
+    raw = {
+        "intent": "how_to",
+        "freshness_mode": "balanced_recent",
+        "subqueries": [
+            {
+                "label": "primary",
+                "search_query": "Grok MCP server desktop control",
+                "ranking_query": "Grok MCP server desktop control",
+                "sources": list(SOURCES),
+                "weight": 1.0,
+            }
+        ],
+    }
+    plan = planner._sanitize_plan(raw, TOPIC, SOURCES, None, "default")
+    cap_labels = fusion.capability_labels(plan)
+    assert cap_labels
+    injected = [sq for sq in plan.subqueries if sq.label in cap_labels]
+    assert injected and all("grok" not in sq.search_query.lower() for sq in injected)

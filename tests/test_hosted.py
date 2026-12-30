@@ -889,6 +889,26 @@ CLARIFY_WITH_ANGLES = {
 }
 
 
+@pytest.mark.parametrize("response", [CLARIFY_RESPONSE, CLARIFY_WITH_ANGLES])
+def test_mcp_clarification(remote_env, monkeypatch, response):
+    monkeypatch.setenv("LAST30DAYS_MCP_CLARIFY", "1")
+    monkeypatch.setattr(hosted.http, "post", lambda *a, **k: dict(response))
+    with mock.patch.object(cli.env, "get_config", return_value={}):
+        rc, out, _ = run_main([
+            "--research-only", "--emit=compact", "--no-browser-cookies",
+            "--save-dir", "", "--no-research-persistence", "--", "mercury",
+        ])
+    assert rc == hosted.EXIT_CLARIFY
+    result = json.loads(out)
+    assert result["status"] == "needs_clarification"
+    assert result["question"] == response["question"]
+    assert [choice["label"] for choice in result["options"]] == response["options"]
+    assert [choice["clarify_angle"] for choice in result["options"] if "clarify_angle" in choice] == [
+        item["query"] for item in response.get("angles", [])
+    ]
+    assert result["clarify_broadly"] is True
+
+
 def test_clarify_prints_each_options_angle_query(remote_env, monkeypatch, capsys):
     monkeypatch.setattr(hosted.http, "post", lambda *a, **k: dict(CLARIFY_WITH_ANGLES))
     rc = hosted.run_hosted("mercury", "default", emit="compact", save_dir=None, save_suffix="")

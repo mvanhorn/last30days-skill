@@ -58,7 +58,6 @@ from .x_api import _clean_handle, _decode_snowflake, _looks_generated, is_own_po
 SCHEMA = "last30days-x-posts/1"
 ID_PREFIX = "XHOST"
 
-# Input bounds. Named so the recipe and the receipts can quote them.
 MAX_BYTES = 8 * 1024 * 1024
 MAX_CALLS = 20
 MAX_ROWS_PER_CALL = 500
@@ -66,8 +65,6 @@ MAX_ROWS_TOTAL = 1000
 MAX_TEXT_CHARS = 10_000
 MAX_AGE_SECONDS = 6 * 60 * 60
 MAX_ID_DIGITS = 20
-# Realistic upper bound for engagement counts so huge JSON integers cannot
-# overflow float conversion during downstream ranking (signals.log1p_safe).
 MAX_ENGAGEMENT_COUNT = 1_000_000_000_000
 
 LANES = ("topic", "from", "mention", "related")
@@ -87,8 +84,6 @@ COUNTERS = (
     "extra-fields",
 )
 
-# Engine-authored fixed outcome details. The envelope's own error text
-# never becomes a detail string.
 _CONNECTOR_LABEL = "X connector"
 _NATIVE_LABEL = "Grok Bot X"
 _BROWSE_LABEL = "OpenCode Browse"
@@ -100,10 +95,6 @@ DETAIL_GENERATED = f"{_CONNECTOR_LABEL} rows rejected (id sequence looks generat
 DETAIL_PARTIAL = f"{_CONNECTOR_LABEL} returned partial results"
 DETAIL_NOT_PASSED = "connector result not passed"
 
-# The envelope's free-text ``provider`` reaches output only through this
-# allowlist: ``x-native`` (Grok Bot's built-in X tools) and ``opencode-browse``
-# (OpenCode's paired browse MCP) get their own labels, and anything else keeps
-# the connector wording.
 PROVIDER_NATIVE = "x-native"
 PROVIDER_OPENCODE_BROWSE = "opencode-browse"
 PROVENANCE_NATIVE = "native"
@@ -131,9 +122,6 @@ _REMEDY = (
     "Rewrite the file to the last30days-x-posts/1 shape, or re-run without --x-posts."
 )
 
-# Directories the envelope must never be read from: the engine's own config
-# dir (which holds .env) and the credential stores of the X tooling and the
-# usual shell neighbours. Checked after realpath so a symlink cannot reach in.
 _CREDENTIAL_STORES = (
     "~/.xurl",
     "~/.grok",
@@ -148,15 +136,14 @@ _CREDENTIAL_STORES = (
 # [2010-11-04, now + 1 day] is not a real post id.
 _SNOWFLAKE_FLOOR = datetime(2010, 11, 4, tzinfo=timezone.utc)
 
-# C0 and C1 control characters. Text keeps newlines and tabs; handles and the
-# error field keep nothing.
 _CONTROL_ANY_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _CONTROL_TEXT_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 _PLACEHOLDER_HANDLES = frozenset(
     {"unknown", "n/a", "na", "none", "null", "user", "anonymous", "placeholder", "handle"}
 )
 _STATUS_URL_RE = re.compile(
-    r"^https?://(?:www\.|mobile\.)?(?:x\.com|twitter\.com)/(?P<handle>[A-Za-z0-9_]{1,15})/status(?:es)?/(?P<id>\d+)",
+    r"^https?://(?:www\.|mobile\.)?(?:x\.com|twitter\.com)/"
+    r"(?:(?P<i_web>i/web)|(?P<handle>[A-Za-z0-9_]{1,15}))/status(?:es)?/(?P<id>\d+)(?:[/?#].*)?$",
     re.IGNORECASE,
 )
 _TOPIC_STRIP = "\"'“”‘’ \t"
@@ -281,11 +268,6 @@ def _error_outcome(category: str) -> tuple[schema.RunOutcomeState, str]:
     if category == _CATEGORY_GENERATED:
         return health.ERROR, DETAIL_GENERATED
     return health.ERROR, DETAIL_ERROR
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 
 def _stat(path: Path) -> os.stat_result:
@@ -463,13 +445,6 @@ def _clean_handles(value: Any) -> list[str] | None:
     return cleaned
 
 
-# ---------------------------------------------------------------------------
-# Reader
-# ---------------------------------------------------------------------------
-
-
-# Clock skew a host may legitimately show; anything further ahead is a
-# stamp chosen to outlive the six-hour freshness gate.
 FUTURE_SKEW_SECONDS = 5 * 60
 
 
@@ -676,7 +651,6 @@ def read(
 
     accepted = len(kept_ids)
     if status == "error":
-        # An error envelope carries no evidence: the outcome is the story.
         topic_items, lane_calls = [], []
         lane_counts = {lane: 0 for lane in LANES}
         accepted = 0
@@ -772,7 +746,7 @@ def _ingest_row(
     url_raw = row.get("url")
     if isinstance(url_raw, str) and url_raw.strip():
         match = _STATUS_URL_RE.match(url_raw.strip())
-        url_handle = match.group("handle").lower() if match else ""
+        url_handle = (match.group("handle") or "i").lower() if match else ""
         consistent = bool(match) and match.group("id") == post_id and (
             url_handle == "i" or not handle or url_handle == handle.lower()
         )

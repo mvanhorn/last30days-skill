@@ -106,7 +106,6 @@ def _get_firefox_profiles_dir() -> Optional[Path]:
     if system == "Darwin":
         path = Path.home() / "Library" / "Application Support" / "Firefox"
     elif system == "Linux":
-        # Default location for most distros
         path = Path.home() / ".mozilla" / "firefox"
         denied = None
         try:
@@ -114,14 +113,12 @@ def _get_firefox_profiles_dir() -> Optional[Path]:
                 return path
         except PermissionError as exc:
             denied = exc
-        # Some distros (e.g. Fedora) honour $XDG_CONFIG_HOME
         xdg_config = os.environ.get("XDG_CONFIG_HOME")
         if xdg_config and os.path.isabs(xdg_config):
             path = Path(xdg_config) / "mozilla" / "firefox"
         else:
             path = Path.home() / ".config" / "mozilla" / "firefox"
     else:
-        # Windows: %APPDATA%\Mozilla\Firefox — best-effort
         appdata = Path.home() / "AppData" / "Roaming" / "Mozilla" / "Firefox"
         path = appdata
     if path_is_dir(path):
@@ -139,32 +136,11 @@ def _zen_profiles_dir_candidates() -> list[Path]:
     if system == "Linux":
         xdg_config = os.environ.get("XDG_CONFIG_HOME")
         config_home = Path(xdg_config) if xdg_config and os.path.isabs(xdg_config) else home / ".config"
-        return [
-            home / ".zen",
-            config_home / "zen",
-            home / ".var" / "app" / "app.zen_browser.zen" / ".zen",
-        ]
-    return [home / "AppData" / "Roaming" / "zen"]
-
-
-def _get_zen_profiles_dir() -> Optional[Path]:
-    """Return the Zen Browser profiles directory, or None.
-
-    Zen is a Firefox fork with the same profiles.ini and cookies.sqlite
-    layout. On Linux, older and tarball builds use ~/.zen, current builds
-    use $XDG_CONFIG_HOME/zen, and the Flatpak keeps ~/.zen inside its sandbox.
-    """
-    denied = None
-    for path in _zen_profiles_dir_candidates():
-        try:
-            if path_is_dir(path):
-                return path
-        except PermissionError as exc:
-            if denied is None:
-                denied = exc
-    if denied is not None:
-        raise denied
-    return None
+        flatpak_root = home / ".var" / "app" / "app.zen_browser.zen"
+        return [home / ".zen", config_home / "zen", flatpak_root / "zen", flatpak_root / ".zen"]
+    appdata = os.environ.get("APPDATA")
+    roaming = Path(appdata) if appdata and os.path.isabs(appdata) else home / "AppData" / "Roaming"
+    return [roaming / "zen"]
 
 
 def _load_profiles_ini(ini_path: Path) -> configparser.ConfigParser:
@@ -212,7 +188,6 @@ def _find_default_profile(
                             denials.extend(denied)
                         return candidate
 
-            # Second pass: Profile section with Default=1
             for section in config.sections():
                 if section.startswith("Profile") and config.has_option(section, "Default") and config.get(section, "Default") == "1":
                     try:
@@ -225,7 +200,6 @@ def _find_default_profile(
                             denials.extend(denied)
                         return resolved
 
-            # Third pass: first Profile section that exists on disk
             for section in config.sections():
                 if section.startswith("Profile"):
                     try:
@@ -242,7 +216,6 @@ def _find_default_profile(
         except (configparser.Error, OSError, UnicodeDecodeError) as exc:
             logger.debug("Failed to parse profiles.ini: %s", exc)
 
-    # Fallback: scan directory for anything that looks like a profile
     profile = _fallback_find_profile(profiles_dir, denied)
     if denials is not None:
         denials.extend(denied)
@@ -513,7 +486,6 @@ def _try_firefox_dir(
                 return result
             fallback = result
         profiles_tried = 1
-    # Fallback: scan every profile directory for matching cookies
     try:
         for child in sorted(profiles_dir.iterdir()):
             try:
@@ -572,12 +544,27 @@ def extract_firefox_cookies(
 def extract_zen_cookies(
     domain: str, cookie_names: List[str]
 ) -> Optional[Dict[str, str]]:
-    """Extract cookies from Zen Browser, read the same way as Firefox."""
-    profiles_dir = _get_zen_profiles_dir()
-    if profiles_dir is None:
-        logger.debug("Zen profiles directory not found")
-        return None
-    return _try_firefox_dir(profiles_dir, domain, cookie_names)
+    """Search Zen's Firefox-format roots for one complete login."""
+    fallback = None
+    first_denial = None
+    for profiles_dir in dict.fromkeys(_zen_profiles_dir_candidates()):
+        try:
+            if not path_is_dir(profiles_dir):
+                continue
+            result = _try_firefox_dir(profiles_dir, domain, cookie_names)
+        except PermissionError as exc:
+            if first_denial is None:
+                first_denial = exc
+            continue
+        if has_complete_pair(result, cookie_names):
+            return result
+        if fallback is None and result is not None:
+            fallback = result
+    if fallback is not None:
+        return fallback
+    if first_denial is not None:
+        raise first_denial
+    return None
 
 
 def extract_chrome_cookies(
@@ -676,6 +663,11 @@ def extract_dia_cookies(domain: str, cookie_names: List[str]) -> Optional[Dict[s
     return _extract_chromium_family_cookies("dia", domain, cookie_names)
 
 
+def extract_ardia_cookies(domain: str, cookie_names: List[str]) -> Optional[Dict[str, str]]:
+    """Extract cookies from Ardia (Chromium-based)."""
+    return _extract_chromium_family_cookies("ardia", domain, cookie_names)
+
+
 def extract_chromium_cookies(domain: str, cookie_names: List[str]) -> Optional[Dict[str, str]]:
     """Extract cookies from open-source Chromium for the given domain (macOS only)."""
     return _extract_chromium_family_cookies("chromium", domain, cookie_names)
@@ -713,9 +705,9 @@ def extract_cookies(
 
     Args:
         browser: One of 'firefox', 'zen', 'chrome', 'brave', 'edge', 'vivaldi',
-            'opera', 'arc', 'dia', 'chromium', 'safari', or 'auto'.
+            'opera', 'arc', 'dia', 'ardia', 'chromium', 'safari', or 'auto'.
             'auto' tries browsers in platform-appropriate order:
-            - macOS: Chrome -> Brave -> Edge -> Vivaldi -> Opera -> Arc -> Dia -> Chromium -> Firefox -> Zen -> Safari
+            - macOS: Chrome -> Brave -> Edge -> Vivaldi -> Opera -> Arc -> Dia -> Ardia -> Chromium -> Firefox -> Zen -> Safari
             - Linux and Windows: Firefox -> Zen
         domain: The cookie domain to match (e.g. ".x.com").
         cookie_names: List of cookie names to extract.
@@ -797,7 +789,7 @@ def extract_cookies_with_source(
 
     Args:
         browser: One of 'firefox', 'zen', 'chrome', 'brave', 'edge', 'vivaldi',
-            'opera', 'arc', 'dia', 'chromium', 'safari', or 'auto'.
+            'opera', 'arc', 'dia', 'ardia', 'chromium', 'safari', or 'auto'.
         domain: Bare or dot-prefixed cookie domain (e.g. "x.com" or ".x.com").
         cookie_names: List of cookie names to extract.
 
@@ -821,6 +813,7 @@ def extract_cookies_with_source(
         "opera": extract_opera_cookies,
         "arc": extract_arc_cookies,
         "dia": extract_dia_cookies,
+        "ardia": extract_ardia_cookies,
         "chromium": extract_chromium_cookies,
         "safari": extract_safari_cookies,
     }
@@ -835,14 +828,9 @@ def extract_cookies_with_source(
         result = extractor(domain, cookie_names)
         return (result, browser) if result is not None else None
 
-    # Auto mode: try browsers in platform-appropriate order.
-    # Note: the skill's own entry point (env.extract_browser_credentials) builds
-    # its own list that tries the SILENT browsers first to
-    # avoid macOS Keychain prompts. This standalone "auto" is Chromium-first; the
-    # two orderings are intentional for their respective callers.
     system = platform.system()
     if system == "Darwin":
-        order = ["chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "chromium", "firefox", "zen", "safari"]
+        order = ["chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium", "firefox", "zen", "safari"]
     else:
         order = ["firefox", "zen"]
 

@@ -16,7 +16,7 @@ use last30days_core::markdown::{
 use last30days_core::relevance::{PreparedQuery, token_overlap_relevance, tokenize};
 use last30days_core::signals::{
     DateKind, FreshnessMode, GithubItemKind, GroundingPolicy, SignalItem, annotate_stream,
-    engagement_raw, engagement_score,
+    engagement_raw, engagement_score, parse_ymd_days, recency_score_from_days,
 };
 
 fn str_set(items: &[&str]) -> BTreeSet<String> {
@@ -115,6 +115,44 @@ fn dedupe_normalize_text() {
     );
     assert_eq!(normalize_text("a   b\t\nc"), "a b c", "collapses ws");
     assert_eq!(normalize_text(""), "", "empty");
+}
+
+#[test]
+fn dedupe_normalize_text_matches_python_word_class() {
+    // Python's `\w` excludes combining marks and circled letters that
+    // Unicode `Alphabetic` includes; letters and numbers outside ASCII stay.
+    assert_eq!(
+        normalize_text("\u{92d}\u{93e}\u{930}\u{924}"),
+        "\u{92d} \u{930}\u{924}",
+        "Devanagari vowel sign is a separator, as in Python"
+    );
+    assert_eq!(
+        normalize_text("\u{24b6}b \u{2460}"),
+        "b \u{2460}",
+        "circled letter dropped, circled digit kept"
+    );
+    assert_eq!(
+        normalize_text("\u{2177} caf\u{e9}_x"),
+        "\u{2177} caf\u{e9}_x",
+        "letter numbers, accented letters and underscore kept"
+    );
+
+    // Python's dedupe_items (similarity 0.76) collapses these two headlines.
+    let entries = vec![
+        DedupeEntry {
+            mode: DedupeMode::Fuzzy,
+            text: "\u{92d}\u{93e}\u{930}\u{924} \u{928}\u{947} \u{911}\u{938}\u{94d}\u{91f}\u{94d}\u{930}\u{947}\u{932}\u{93f}\u{92f}\u{93e} \u{915}\u{94b} \u{939}\u{930}\u{93e}\u{92f}\u{93e}".to_owned(),
+        },
+        DedupeEntry {
+            mode: DedupeMode::Fuzzy,
+            text: "\u{92d}\u{93e}\u{930}\u{924} \u{928} \u{906}\u{938}\u{94d}\u{91f}\u{94d}\u{930}\u{947}\u{932}\u{93f}\u{92f}\u{93e} \u{915} \u{939}\u{930}\u{93e}\u{92f}\u{93e}".to_owned(),
+        },
+    ];
+    assert_eq!(
+        dedupe_kept_indices(&entries, 0.7).unwrap(),
+        vec![0],
+        "near-duplicate Hindi headline dropped, as in Python"
+    );
 }
 
 #[test]
@@ -298,6 +336,41 @@ fn relevance_scoring_and_hashtags() {
     );
 }
 
+#[test]
+fn relevance_hashtag_edges_and_adjacent_query_words() {
+    for (query, tag, expected) in [
+        ("claude", "claudecode", 1.0),
+        ("code", "claudecode", 1.0),
+        ("ai", "mountains", 0.0),
+        ("claude code", "best_claude_code", 0.93),
+        ("OpenAI", "best_OpenAI_tools", 1.0),
+        ("ChatGPT", "new_ChatGPT_tips", 1.0),
+        ("OpenAI", "bestOpenAITools", 1.0),
+        ("ChatGPT", "newChatGPTTips", 1.0),
+        ("GitHubCopilot", "dailyGitHubCopilotNews", 1.0),
+        ("OpenAI", "bestReopenAITools", 0.0),
+        ("OpenAI", "bestOpenAirtime", 0.0),
+        ("OpenAI", "İstanbulOpenAITools", 1.0),
+        ("ai", "best_OpenAI_tools", 0.47),
+        ("ai", "open_ai_tools", 0.47),
+        ("ai", "open_mountains_tools", 0.0),
+        ("claude", "bestClaudeCode", 1.0),
+        ("ai", "openAITools", 0.47),
+        ("code claude", "bestClaudeCodeTips", 0.93),
+        ("claude code", "bestclaudecode", 0.93),
+        ("latest claude code", "bestclaudecodetips", 0.70),
+        ("code claude", "bestclaudecodetips", 0.0),
+        ("ai tools", "mountains", 0.0),
+    ] {
+        let query = PreparedQuery::new(query);
+        approx_eq(
+            token_overlap_relevance(&query, &format!("#{tag}"), &[tag.to_owned()]),
+            expected,
+            1e-9,
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Ported from tests/test_signals_v3.py
 // ---------------------------------------------------------------------------
@@ -318,6 +391,14 @@ fn make_signal_item(source: &str, title: &str, body: &str) -> SignalItem {
         has_stars_key: false,
         top_comment_score: None,
     }
+}
+
+#[test]
+fn trendshift_rank_is_not_engagement() {
+    let mut item = make_signal_item("trendshift", "example/rocket", "Rocket");
+    item.engagement.insert("rank".to_owned(), 50.0);
+    assert_eq!(engagement_raw(&item), None);
+    assert_eq!(engagement_score(&item), None);
 }
 
 #[test]
@@ -368,6 +449,54 @@ fn signals_engagement_formulas() {
 }
 
 #[test]
+fn signals_parse_ymd_days_rejects_noncanonical_dates() {
+    for raw in [
+        "2026-+1-01",
+        "+026-01-01",
+        "2026-01-+1",
+        "0000-01-01",
+        "2026-00-01",
+        "2026-01-00",
+        "2023-02-29",
+    ] {
+        assert!(parse_ymd_days(raw).is_err(), "accepted {raw}");
+    }
+    assert!(parse_ymd_days("2024-02-29").is_ok(), "leap day rejected");
+
+    let reference = parse_ymd_days("2026-01-10").expect("reference date");
+    assert_eq!(
+        recency_score_from_days(Some("2026-+1-03"), 30, reference),
+        0,
+        "signed month should not score as fresh"
+    );
+}
+
+#[test]
+fn signals_same_day_lookback_scores_the_end_date() {
+    let reference = parse_ymd_days("2026-01-10").expect("reference date");
+    assert_eq!(
+        recency_score_from_days(Some("2026-01-10"), 0, reference),
+        100
+    );
+    assert_eq!(recency_score_from_days(Some("2026-01-09"), 0, reference), 0);
+}
+
+#[test]
+fn signals_recency_floors_the_exact_percentage() {
+    let reference = parse_ymd_days("2026-11-30").expect("reference date");
+    assert_eq!(
+        recency_score_from_days(Some("2026-11-03"), 30, reference),
+        10,
+        "a whole percentage should not be rounded down by floating-point error"
+    );
+    assert_eq!(
+        recency_score_from_days(Some("2026-11-04"), 30, reference),
+        13,
+        "a fractional percentage should still be rounded down"
+    );
+}
+
+#[test]
 fn signals_annotate_stream_orders_relevant_above_noise() {
     let mut relevant = make_signal_item(
         "reddit",
@@ -396,6 +525,48 @@ fn signals_annotate_stream_orders_relevant_above_noise() {
     )
     .unwrap();
     assert_eq!(ranked[0].index, 1, "relevant item must rank first");
+}
+
+#[test]
+fn signals_podcasts_matches_python_parity() {
+    let mut pod_on_topic = make_signal_item(
+        "podcasts",
+        "Deep Dive on Fly.io Deployments",
+        "Deploying apps to Fly.io with zero downtime.",
+    );
+    pod_on_topic.engagement.insert("views".to_owned(), 25_000.0);
+    pod_on_topic.engagement.insert("likes".to_owned(), 900.0);
+    pod_on_topic.engagement.insert("comments".to_owned(), 80.0);
+
+    let mut pod_off_topic_viral = make_signal_item(
+        "podcasts",
+        "Cooking Pasta From Scratch",
+        "Unrelated culinary episode with huge viewership.",
+    );
+    pod_off_topic_viral
+        .engagement
+        .insert("views".to_owned(), 500_000.0);
+    pod_off_topic_viral
+        .engagement
+        .insert("likes".to_owned(), 20_000.0);
+
+    let ranked = annotate_stream(
+        &[pod_off_topic_viral, pod_on_topic],
+        "Fly.io deployments",
+        FreshnessMode::EvergreenOk,
+        "2026-12-06",
+        30,
+    )
+    .unwrap();
+    assert_eq!(
+        ranked[0].index, 1,
+        "on-topic podcast must outrank off-topic viral podcast"
+    );
+    approx_eq(ranked[0].source_quality, 0.88, 1e-9);
+    assert!(
+        ranked[0].engagement_score.unwrap_or(0) > 0,
+        "podcast engagement must be computed from views/likes/comments"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -715,5 +886,191 @@ fn markdown_unicode_case_variants_from_your_files_are_redacted() {
             "private note leaked for {heading:?}: {redacted:?}"
         );
         assert_eq!(redacted, "## Public\nVisible\n", "mismatch for {heading:?}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Ported from tests/test_library_badge_and_dates.py
+// ---------------------------------------------------------------------------
+
+fn finished_brief_meta(doc: &str) -> markdown::MarkdownFileMeta {
+    markdown::parse_markdown_meta(
+        doc,
+        "/tmp/brief.md",
+        "brief",
+        "finished-brief",
+        "2026-06-01",
+    )
+    .expect("finished brief has a topic")
+}
+
+#[test]
+fn markdown_badge_topic_keeps_separators_inside_the_topic() {
+    let cases = [
+        (
+            "🌐 last30days · US · China trade · Oct 22 to Nov 21, 2026 · v4.5.0",
+            "US · China trade",
+            "us-china-trade",
+        ),
+        (
+            "🌐 last30days · AI · agents · 2026 outlook · Oct 22 to Nov 21, 2026 · v4.5.0",
+            "AI · agents · 2026 outlook",
+            "ai-agents-2026-outlook",
+        ),
+        (
+            "🌐 last30days · US · China trade · Oct 22 to Nov 21, 2026 · v4.5.0 · cached",
+            "US · China trade",
+            "us-china-trade",
+        ),
+        (
+            "🌐 last30days · Anthropic · Oct 22 to Nov 21, 2026 · v4.5.0",
+            "Anthropic",
+            "anthropic",
+        ),
+        (
+            "🌐 last30days · C# · Oct 22 to Nov 21, 2026 · v4.5.0",
+            "C#",
+            "c",
+        ),
+        (
+            "🌐 last30days · Codex vs Cursor · Oct 22 to Nov 21, 2026 · v4.5.0",
+            "Codex vs Cursor",
+            "codex-vs-cursor",
+        ),
+    ];
+    for (badge, topic, slug) in cases {
+        let meta = finished_brief_meta(&format!("{badge}\n\nIntro paragraph.\n"));
+        assert_eq!(meta.topic, topic, "topic for {badge:?}");
+        assert_eq!(meta.slug, slug, "slug for {badge:?}");
+        assert_eq!(meta.published_date, "2026-11-21", "date for {badge:?}");
+    }
+}
+
+#[test]
+fn markdown_badge_with_unknown_version_keeps_topic_and_date() {
+    for badge in [
+        "🌐 last30days · Anthropic · Oct 22 to Nov 21, 2026 · v?",
+        "🌐 last30days · US · China trade · Oct 22 to Nov 21, 2026 · v?",
+    ] {
+        let meta = finished_brief_meta(&format!("{badge}\n\nIntro paragraph.\n"));
+        assert!(
+            !meta.topic.contains("v?") && !meta.topic.contains("Nov 21"),
+            "version or window leaked into topic for {badge:?}: {:?}",
+            meta.topic
+        );
+        assert_eq!(meta.published_date, "2026-11-21", "date for {badge:?}");
+    }
+    let meta = finished_brief_meta(
+        "🌐 last30days · US · China trade · Oct 22 to Nov 21, 2026 · v?\n\nIntro.\n",
+    );
+    assert_eq!(meta.topic, "US · China trade");
+}
+
+#[test]
+fn markdown_badge_without_topic_or_window_matches_python() {
+    let synced =
+        finished_brief_meta("🌐 last30days v3.32.0 · synced 2026-11-09\n\n# Rust\n\nBody.\n");
+    assert_eq!(
+        synced.topic, "Rust",
+        "synced badge has no topic; heading wins"
+    );
+    assert_eq!(synced.published_date, "2026-11-09");
+
+    let no_window = finished_brief_meta("🌐 last30days · Anthropic\n\nBody.\n");
+    assert_eq!(no_window.topic, "Anthropic");
+    assert_eq!(
+        no_window.published_date, "2026-06-01",
+        "falls back to the given date"
+    );
+
+    let impossible_window = finished_brief_meta(
+        "🌐 last30days · US · China trade · Feb 1 to Feb 30, 2026 · v4.5.0\n\nBody.\n",
+    );
+    assert_eq!(
+        impossible_window.topic, "US · China trade",
+        "a window with an off-calendar date is still the window"
+    );
+    assert_eq!(impossible_window.published_date, "2026-06-01");
+}
+
+#[test]
+fn markdown_invalid_iso_dates_fall_back_to_the_next_source() {
+    let doc = "# last30days v4.8.1: AI agents\n\n- Date range: 2026-01-01 to 2026-02-30\n";
+    let filename = markdown::parse_markdown_meta(
+        doc,
+        "/tmp/ai-agents-2026-03-04.md",
+        "ai-agents-2026-03-04",
+        "markdown",
+        "2026-07-10",
+    )
+    .unwrap();
+    assert_eq!(filename.published_date, "2026-03-04", "filename date used");
+
+    let mtime = markdown::parse_markdown_meta(
+        doc,
+        "/tmp/ai-agents-2026-02-30.md",
+        "ai-agents-2026-02-30",
+        "markdown",
+        "2026-07-10",
+    )
+    .unwrap();
+    assert_eq!(mtime.published_date, "2026-07-10", "mtime fallback used");
+}
+
+/// Python's `\s` (and so `library._markdown_summary`) accepts these around
+/// the Evidence bullet and the "What I learned" heading.
+const PYTHON_ONLY_AND_UNICODE_SPACES: [&str; 9] = [
+    "\u{00a0}", "\u{2003}", "\u{3000}", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x1f",
+];
+
+#[test]
+fn markdown_evidence_bullet_accepts_python_whitespace() {
+    for space in PYTHON_ONLY_AND_UNICODE_SPACES {
+        for doc in [
+            format!("# Topic\n\n{space}- Evidence: Anchored by unicode whitespace.\n"),
+            format!("# Topic\n\n-{space}Evidence:{space}Anchored by unicode whitespace.{space}\n"),
+        ] {
+            let meta = markdown::parse_markdown_meta(
+                &doc,
+                "/tmp/sample.md",
+                "sample",
+                "markdown",
+                "2026-11-26",
+            )
+            .unwrap();
+            assert_eq!(
+                meta.summary, "Anchored by unicode whitespace.",
+                "evidence summary for {space:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn markdown_learned_heading_accepts_python_whitespace() {
+    for space in PYTHON_ONLY_AND_UNICODE_SPACES {
+        for heading in [
+            format!("## What I learned{space}"),
+            format!("##{space}What I learned"),
+            format!("**What I learned:**{space}"),
+        ] {
+            // The introductory paragraph is what `brief_prose_summary` would
+            // return if the heading were missed, so a regression cannot hide
+            // behind the prose fallback.
+            let doc =
+                format!("# Topic\n\nIntroductory paragraph.\n\n{heading}\n\nLearned paragraph.\n");
+            let meta = markdown::parse_markdown_meta(
+                &doc,
+                "/tmp/sample.md",
+                "sample",
+                "markdown",
+                "2026-11-26",
+            )
+            .unwrap();
+            assert_eq!(
+                meta.summary, "Learned paragraph.",
+                "learned summary for {heading:?}"
+            );
+        }
     }
 }

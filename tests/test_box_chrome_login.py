@@ -73,6 +73,33 @@ def test_extras_without_box_chrome_guides_pin():
     assert "BROWSER_CDP_URL" in recipe["note"]
 
 
+def test_main_exec_keeps_explicit_zen_selection_native():
+    for selection in ("zen", "zen,firefox"):
+        config = {"FROM_BROWSER": selection, "BROWSER_CONSENT": "true"}
+        with (
+            mock.patch("lib.env.x_extras_enabled", return_value=True),
+            mock.patch.object(bcl.env, "get_config", return_value=config),
+            mock.patch.object(bcl, "_ensure_private_profile_dir") as profile_dir,
+            mock.patch("shutil.which", side_effect=AssertionError("native selection must skip helper lookup")) as which,
+            mock.patch("subprocess.Popen") as popen,
+        ):
+            assert bcl.main(["--exec", "--json"]) == 0
+        which.assert_not_called()
+        profile_dir.assert_not_called()
+        popen.assert_not_called()
+
+
+def test_zen_and_explicit_chrome_allow_the_extras_recipe():
+    config = {"FROM_BROWSER": "zen,chrome", "BROWSER_CONSENT": "true"}
+    with (
+        mock.patch("lib.env.x_extras_enabled", return_value=True),
+        mock.patch("shutil.which", return_value="/usr/local/bin/box-chrome"),
+    ):
+        recipe = bcl.build_recipe(config)
+    assert recipe["applies"]
+    assert recipe["command"] == ["/usr/local/bin/box-chrome", "--new-window", "https://x.com/login"]
+
+
 def test_main_exec_never_spawns_on_macbook():
     with (
         mock.patch("lib.env.x_extras_enabled", return_value=False),
@@ -131,18 +158,31 @@ def test_grok_bot_host_gets_no_launch_command_even_when_extras_apply():
     """U6: an official-only host gets the same no-launch recipe as a MacBook
     even when the extras signals (Linux / box-chrome on PATH) are present."""
     with (
-        mock.patch("lib.env.x_extras_enabled", return_value=True),
+        mock.patch("lib.env.x_extras_enabled", return_value=True) as extras_enabled,
         mock.patch("shutil.which", return_value="/usr/local/bin/box-chrome"),
     ):
         recipe = bcl.build_recipe(dict(GROK_BOT_CONFIG))
+    extras_enabled.assert_not_called()
     assert recipe["applies"] is False
     assert recipe["command"] is None
     assert recipe["env"] is None
+    note = recipe["note"].lower()
     rendered = bcl.render_recipe(recipe).lower()
     assert "no launch needed" in rendered
     # R4: nothing in the Grok Bot output names the cookie machinery.
     for banned in ("cookie", "cdp", "bird", "auth_token", "ct0", "keychain"):
+        assert banned not in note, f"{banned!r} leaked into Grok Bot note"
         assert banned not in rendered, f"{banned!r} leaked into Grok Bot output"
+
+
+def test_grok_bot_bird_pin_reenables_box_chrome_recipe():
+    with (
+        mock.patch("lib.env.x_extras_enabled", return_value=True),
+        mock.patch("shutil.which", return_value="/usr/local/bin/box-chrome"),
+    ):
+        recipe = bcl.build_recipe({**GROK_BOT_CONFIG, "LAST30DAYS_X_BACKEND": "bird"})
+    assert recipe["applies"] is True
+    assert recipe["command"] == ["/usr/local/bin/box-chrome", "--new-window", "https://x.com/login"]
 
 
 def test_main_exec_never_spawns_on_grok_bot_host():
@@ -181,6 +221,16 @@ def test_skill_md_references_helper_in_flows_and_repair():
     # Auto Modal flow, Non-Modal Prose flow, and the repair section each point
     # at the helper.
     assert text.count("box_chrome_login.py") >= 3
+
+
+def test_skill_md_keeps_zen_native_in_onboarding_and_repair():
+    route = "`FROM_BROWSER` selects `zen` without `chrome` or `chromium`"
+    lines = _skill().splitlines()
+    paths = [line for line in lines if line.startswith((
+        "**Extras-host X login", "     - **Extras hosts", "- **Live Chrome login over CDP",
+    ))]
+    assert len(paths) == 3
+    assert all(route in line for line in paths)
 
 
 def test_skill_md_documents_18800_launch_and_macbook_skip():

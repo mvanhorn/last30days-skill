@@ -71,7 +71,7 @@ def test_large_board_stays_under_the_role_cap_and_character_ceiling():
     assert len(selected) == jobs_digest.DIGEST_MAX_ROLES
     assert all(len(entry["text"]) <= jobs_digest.DIGEST_ROLE_CHARS for entry in digest["roles"])
     report = _report({"company": "Acme", "provider": "greenhouse", "open_roles": 2900, "digest": digest})
-    block = "\n".join(render._render_jobs_digest(report))
+    block = "\n".join(render._jobs_digest_block(report)[0])
     assert block.startswith("## Jobs Digest")
     assert len(block) <= jobs_digest.DIGEST_MAX_CHARS
 
@@ -177,7 +177,7 @@ def test_story_tagged_rows_render_their_term_and_the_search_status():
     board = {"company": "Acme", "provider": "greenhouse", "open_roles": 80, "digest": digest,
              "story_search": {"ran": True, "terms": ["kuiper", "humanoid"], "matches": 1,
                               "story_partial": False}}
-    block = render._render_jobs_digest(_report(board))
+    block = render._jobs_digest_block(_report(board))[0]
     assert "story search: 2 terms, 1 match" in block[3]
     assert "story term: kuiper" in block[4] and "Software Engineer 10" in block[4]
     assert sum("story term:" in line for line in block) == 1
@@ -191,7 +191,7 @@ def test_the_roles_listed_line_says_when_story_search_found_nothing_or_did_not_r
         board = {"company": "Acme", "provider": "greenhouse", "open_roles": 80, "digest": digest}
         if record is not None:
             board["story_search"] = record
-        return render._render_jobs_digest(_report(board))[3]
+        return render._jobs_digest_block(_report(board))[0][3]
 
     assert "story search: no matches" in listed(
         {"ran": True, "terms": ["kuiper"], "matches": 0, "story_partial": False})
@@ -213,7 +213,7 @@ def test_board_without_descriptions_yields_titles_and_no_passages():
     assert len(digest["roles"]) == 4
     assert all(entry["text"] == "" for entry in digest["roles"])
     report = _report({"company": "Acme", "provider": "smartrecruiters", "open_roles": 4, "digest": digest})
-    block = render._render_jobs_digest(report)
+    block = render._jobs_digest_block(report)[0]
     assert block[2].startswith("- Board: Acme | smartrecruiters | 4 open roles")
     assert sum("Account Executive" in line for line in block) == 4
     assert not any(line.rstrip().endswith(":") for line in block[2:])
@@ -281,7 +281,7 @@ def test_guessed_slug_board_naming_another_company_is_unowned_and_has_no_digest(
     assert artifact["board_company"] == "Acme Pest Control"
     assert artifact["open_roles"] == 5
     assert "digest" not in artifact
-    assert render._render_jobs_digest(_report(artifact)) == []
+    assert render._jobs_digest_block(_report(artifact))[0] == []
 
 
 def test_guessed_slug_board_naming_the_company_is_owned():
@@ -455,7 +455,7 @@ def _digest_block(**entry):
                   "url": "https://boards.greenhouse.io/acme/jobs/1", "text": "", **entry}
     report = _report({"company": "Acme", "provider": "greenhouse", "open_roles": 1,
                       "digest": {"distinct_roles": 1, "roles": [role_entry]}})
-    return render._render_jobs_digest(report)
+    return render._jobs_digest_block(report)[0]
 
 
 def test_posting_url_with_a_newline_cannot_forge_a_heading_or_the_evidence_end():
@@ -578,6 +578,32 @@ def test_smartrecruiters_board_over_the_ceiling_is_a_floor_with_no_new_count():
     assert render._jobs_board_footer_line(_report(artifact)) == "💼 Jobs: 2,000+ open roles"
 
 
+def test_smartrecruiters_short_second_page_preserves_roles_as_floor():
+    board = FakeSmartRecruiters(200)
+    get = board.get
+
+    def short(url, **kwargs):
+        payload = get(url, **kwargs)
+        if payload["offset"]:
+            payload["content"] = payload["content"][:1]
+        return payload
+
+    board.get = short
+    items, artifact = _smartrecruiters(board)
+    assert len(items) == 101
+    assert artifact["open_roles_floor"] is True
+    assert artifact["new_in_window"] is None
+
+
+def test_smartrecruiters_full_but_unusable_page_is_incomplete():
+    first = FakeSmartRecruiters(200).get("", params={"limit": 100})
+    for bad in (None, {}):
+        with patch("lib.jobs.http.get", side_effect=[first, {"content": [bad] * 100}]):
+            items, info = jobs.read_smartrecruiters_board("Acme")
+        assert len(items) == 100
+        assert info["board_cut_short"]
+
+
 def test_smartrecruiters_page_that_fails_makes_the_count_a_floor():
     items, artifact = _smartrecruiters(FakeSmartRecruiters(250, failing_offsets={100}))
     assert len(items) == 150
@@ -649,7 +675,7 @@ def test_board_read_only_on_the_thin_source_retry_keeps_its_counts_and_digest(mo
     assert len(kept["digest"]["roles"]) == 5
     report = _report(kept)
     assert "💼 Jobs: 5 open roles │ 2 new in the L30" in "\n".join(render._render_emoji_footer(report, None))
-    assert render._render_jobs_digest(report)[0] == "## Jobs Digest"
+    assert render._jobs_digest_block(report)[0][0] == "## Jobs Digest"
 
 
 def test_a_caller_that_asked_for_no_digest_keeps_the_board_counts_only(monkeypatch):

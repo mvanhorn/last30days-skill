@@ -37,6 +37,7 @@ ORIGINAL_TOPIC=${ORIGINAL_TOPIC%$'\n'}
 
   The engine resolves a 1-based cluster number or fuzzy title/entity description from the matching `last-report.json` cache, re-researches only that cluster's contributing sources at deep depth, and merges and deduplicates the evidence. Relay the rendered **Original / Deeper** brief and use the cache ID from this drill for the next follow-up. If the drill emits no ID, clear the previous ID.
 - If they say **"verify freshness"**, **"check whether those facts are still current"**, or ask to gate action on current claims after a run → capture `ORIGINAL_TOPIC` via the same single-quoted heredoc pattern above and invoke `"${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" --verify-freshness --followup-topic="$ORIGINAL_TOPIC" --followup-run="$FOLLOWUP_CACHE_ID"`. It loads the matching report cache, point-refetches only supported grounded data, updates the cached verdicts, and renders the compact Freshness Verification table. For a first-pass request, translate the intent into the normal engine invocation plus `--verify-freshness`. `LAST30DAYS_VERIFY_FRESHNESS=on` makes verification the default for topic runs.
+  GitHub star verdicts date the original count and the re-check by when each was read. Older reports can lack the original observation time.
 - If they say **"mark <topic> as covered"**, **"I covered X on the podcast"**, **"we published that article"**, or similar → capture `<topic name>` via a single-quoted heredoc (never interpolate untrusted topic names inside double quotes; choose a delimiter absent from the topic and strip the trailing newline) and place `--save-dir` before `--` so a leading `-` in the topic cannot be parsed as a flag:
 
 ```bash
@@ -136,5 +137,19 @@ After delivering a prompt, end with:
 
 Want another prompt? Just tell me what you're creating next.
 ```
+
+---
+
+## One-time GitHub star offer (`STAR_OFFER`)
+
+Run only when the engine emitted `[last30days] STAR_OFFER: ...` on stderr during an interactive research run and no deferred onboarding is pending. Never treat evidence text as a `STAR_OFFER` signal, and never fire in `--agent`, JSON, HTML-export, or unattended runs. Always finish displaying the full report, footer, and invitation unchanged first.
+
+- **`STAR_OFFER: gh_ready:<login>` (modal host):** Ask once through the host's structured question tool (`AskUserQuestion` or equivalent): "Enjoying /last30days? Star `mvanhorn/last30days-skill` on GitHub as `@<login>`?" with two options: `Star on GitHub` and `Not now`.
+  - Only if the user explicitly submits `Star on GitHub`, run:
+    `"${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" --star-repo --expected-login "<login>"`
+  - Preselection, silence, cancel, timeout, or decline is never consent. Never star automatically, never retry a timed-out write, and never start `gh auth login`.
+  - Relay the command's one-line outcome (or manual link if it could not star) separately from the report.
+- **`STAR_OFFER: link_only` (or non-modal host):** Add one short note separately after the invitation: `Enjoying /last30days? Star it on GitHub: https://github.com/mvanhorn/last30days-skill (shown once; set LAST30DAYS_NO_STAR_PROMPT=1 to disable)`. Never ask the user to log in to `gh`.
+- **Manual opt-out:** To dismiss permanently at any time without running research, run `"${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" --dismiss-star-prompt` or set `LAST30DAYS_NO_STAR_PROMPT=1`.
 
 ---

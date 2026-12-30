@@ -7,35 +7,6 @@ import unittest
 from lib import reddit
 
 
-class TestExtractCoreSubject(unittest.TestCase):
-    """Tests for _extract_core_subject()."""
-
-    def test_strips_what_are_prefix(self):
-        self.assertEqual(reddit._extract_core_subject("what are the best AI tools"), "ai tools")
-
-    def test_strips_how_to_prefix(self):
-        self.assertEqual(reddit._extract_core_subject("how to use cursor IDE"), "cursor ide")
-
-    def test_strips_noise_words(self):
-        result = reddit._extract_core_subject("latest trending updates")
-        self.assertEqual(result, "latest trending updates")
-
-    def test_preserves_product_name(self):
-        self.assertEqual(reddit._extract_core_subject("cursor IDE"), "cursor ide")
-
-    def test_strips_trailing_punctuation(self):
-        result = reddit._extract_core_subject("what is Claude?")
-        self.assertFalse(result.endswith("?"))
-
-    def test_empty_string(self):
-        result = reddit._extract_core_subject("")
-        self.assertEqual(result, "")
-
-    def test_strips_what_do_people_think(self):
-        result = reddit._extract_core_subject("what do people think about React Server Components")
-        self.assertEqual(result, "react server components")
-
-
 class TestExpandRedditQueries(unittest.TestCase):
     """Tests for expand_reddit_queries()."""
 

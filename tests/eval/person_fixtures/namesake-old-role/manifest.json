@@ -1,0 +1,60 @@
+{
+  "name": "namesake-old-role",
+  "description": "The only LinkedIn profile with this name left the named employer more than two years ago and now runs a bakery: a namesake, rejected. Everything here is hand-written and fictional.",
+  "topic": "Mirela Castanho",
+  "as_of_date": "2026-07-10",
+  "lookback_days": 30,
+  "depth": "quick",
+  "fixture_sources": [
+    "grounding",
+    "linkedin_profile"
+  ],
+  "web_backend": "brave",
+  "config": {
+    "BRAVE_API_KEY": "fixture-key",
+    "TREG_API_KEY": "fixture-treg-key",
+    "INCLUDE_SOURCES": "linkedin"
+  },
+  "person": {
+    "employer": "Halvard Robotics:halvard.example"
+  },
+  "public_hosts": [],
+  "plan": {
+    "intent": "general",
+    "freshness_mode": "balanced_recent",
+    "cluster_mode": "none",
+    "raw_topic": "Mirela Castanho",
+    "subqueries": [
+      {
+        "label": "primary",
+        "search_query": "Mirela Castanho",
+        "ranking_query": "What has Mirela Castanho done lately?",
+        "sources": [
+          "grounding"
+        ],
+        "weight": 1
+      }
+    ],
+    "source_weights": {
+      "grounding": 1
+    },
+    "notes": [
+      "person-fixture-plan"
+    ]
+  },
+  "expect": {
+    "identity_status": "not checked",
+    "linkedin_status": "match rejected",
+    "no_role": true,
+    "profile_contains": [
+      "- LinkedIn: match rejected; LinkedIn activity unknown."
+    ],
+    "forbidden": [
+      "Copper Pot Bakery",
+      "Pastry Chef",
+      "mirela-castanho-bakes",
+      "https://web.example.test/person-fixtures/pastry-prize",
+      "copperpot-bakery.example"
+    ]
+  }
+}

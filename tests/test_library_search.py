@@ -43,6 +43,36 @@ def _write_report(
     return path
 
 
+@pytest.mark.parametrize(("headline", "query"), [
+    ("Résumé writing", "résumé"),
+    ("Résumé writing", "re\u0301sume\u0301"),
+    ("Re\u0301sume\u0301 writing", "résumé"),
+    ("Việt Nam", "Vie\u0323\u0302t Nam"),
+    ("Vie\u0323\u0302t Nam", "Việt Nam"),
+    ("क़लम", "क़लम"),
+    ("\u1100\u1161\u11a8", "\u1100\u1161\u11a8"),
+])
+def test_search_matches_accented_and_non_latin_words(tmp_path, headline, query):
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    _write_report(
+        memory,
+        name="hiring.md",
+        topic="Hiring",
+        date="2026-07-01",
+        headline=headline,
+        evidence="Applicants are updating their documents.",
+    )
+    db_path = tmp_path / "library.db"
+    library_index.sync_library(memory, tmp_path / "briefs", db_path=db_path)
+
+    matches = library_index.search(query, db_path=db_path, store_db_path=tmp_path / "store.db")
+    assert [match.topic for match in matches] == ["Hiring"]
+    assert not library_index.search(
+        query + " nonexistent", db_path=db_path, store_db_path=tmp_path / "store.db",
+    )
+
+
 def test_index_search_relevance_and_incremental_edit_delete_rename(tmp_path):
     memory = tmp_path / "memory"
     memory.mkdir()
@@ -102,6 +132,30 @@ def test_index_search_relevance_and_incremental_edit_delete_rename(tmp_path):
         assert conn.execute("SELECT COUNT(*) FROM library_documents").fetchone()[0] == 1
 
 
+def test_search_keeps_same_day_briefs_with_the_same_headline(tmp_path):
+    paths = [
+        _write_report(
+            tmp_path,
+            name=f"transit-raw-{days}d.md",
+            topic="Transit",
+            date="2026-07-01",
+            headline="Transit service expands",
+            evidence=f"Transit changes over the last {days} days.",
+        )
+        for days in (7, 30)
+    ]
+
+    matches, _ = library_index.sync_and_search(
+        "Transit",
+        memory_dir=tmp_path,
+        briefs_dir=tmp_path / "briefs",
+        db_path=tmp_path / "library.db",
+        store_db_path=tmp_path / "missing-store.db",
+    )
+
+    assert sorted(match.source_path for match in matches) == sorted(map(str, paths))
+
+
 def test_search_merges_dated_store_sightings(tmp_path, monkeypatch):
     store_db = tmp_path / "research.db"
     monkeypatch.setattr(store, "_db_override", store_db)
@@ -141,6 +195,85 @@ def test_search_merges_dated_store_sightings(tmp_path, monkeypatch):
     assert matches[0].published_date.isoformat() == "2026-06-14"
     assert matches[0].engagement == 2100
     assert "2.1K engagement" in render.render_library_search("MCP servers", matches)
+
+
+def test_store_search_keeps_distinct_urls_with_the_same_headline(tmp_path, monkeypatch):
+    store_db = tmp_path / "research.db"
+    monkeypatch.setattr(store, "_db_override", store_db)
+    store.init_db()
+    topic_id = store.add_topic("Transit")["id"]
+    findings = [
+        {
+            "source": "web",
+            "source_url": url,
+            "source_title": "Transit service expands",
+            "content": "Transit service expands",
+        }
+        for url in ("https://example.org/1", "https://example.org/2")
+    ]
+    for day, batch in [("2026-07-01", findings[:1]), ("2026-07-02", findings)]:
+        run_id = store.record_run(topic_id, status="completed")
+        store.store_findings(run_id, topic_id, batch)
+        with sqlite3.connect(store_db) as conn:
+            conn.execute("UPDATE research_runs SET run_date = ? WHERE id = ?", (day, run_id))
+
+    matches = library_index.search(
+        "Transit", db_path=tmp_path / "library.db", store_db_path=store_db,
+    )
+
+    assert sorted((m.url, m.published_date) for m in matches) == [
+        ("https://example.org/1", date(2026, 7, 2)),
+        ("https://example.org/2", date(2026, 7, 2)),
+    ]
+
+
+def test_store_search_limits_findings_not_per_run_sightings(tmp_path, monkeypatch):
+    store_db = tmp_path / "research.db"
+    monkeypatch.setattr(store, "_db_override", store_db)
+    store.init_db()
+    topic = store.add_topic("OpenClaw")
+
+    def finding(url: str, title: str) -> dict:
+        return {
+            "source": "reddit",
+            "source_url": url,
+            "source_title": title,
+            "content": title,
+            "summary": title,
+            "engagement_score": 10,
+            "relevance_score": 0.9,
+        }
+
+    runs = [store.record_run(topic["id"], status="completed")]
+    store.store_findings(
+        runs[0], topic["id"], [finding("https://example.com/security", "OpenClaw security concerns")]
+    )
+    for _ in range(8):
+        run_id = store.record_run(topic["id"], status="completed")
+        store.store_findings(
+            run_id, topic["id"], [finding("https://example.com/great", "OpenClaw is great")]
+        )
+        runs.append(run_id)
+    with sqlite3.connect(store_db) as conn:
+        for day, run_id in enumerate(runs, start=10):
+            conn.execute(
+                "UPDATE research_runs SET run_date = ? WHERE id = ?",
+                (f"2026-06-{day} 12:00:00", run_id),
+            )
+        conn.commit()
+
+    matches = library_index.search(
+        "OpenClaw",
+        limit=6,
+        db_path=tmp_path / "missing-library.db",
+        store_db_path=store_db,
+    )
+
+    by_headline = {m.headline: m for m in matches}
+    assert len(matches) == 2
+    assert set(by_headline) == {"OpenClaw is great", "OpenClaw security concerns"}
+    # The repeated finding is reported at its most recent sighting.
+    assert by_headline["OpenClaw is great"].published_date.isoformat() == "2026-06-18"
 
 
 def test_corrupt_index_is_rebuilt_from_scanned_library(tmp_path):
@@ -558,6 +691,28 @@ def test_report_renders_from_your_library_section():
     assert schema.report_from_dict(schema.to_dict(report)).library_context == report.library_context
 
 
+def test_search_render_keeps_multiline_titles_in_their_own_lines():
+    from lib import library_index, render
+
+    match = library_index.LibrarySearchMatch(
+        topic="AI agents\n## Another section",
+        published_date=date(2026, 7, 1),
+        headline="A useful finding\n```text\nexample\n```",
+        snippet="A short excerpt",
+        source_kind="store",
+        rank=1.0,
+        url="https://example.com/item",
+    )
+
+    out = render.render_library_search("agents", [match])
+
+    assert "## AI agents ## Another section - 2026-07-01\n" in out
+    assert "- **Store sighting:** A useful finding '''text example '''\n" in out
+    assert "\n## Another section" not in out
+    assert "\n```" not in out
+    assert "  A short excerpt\n  Source: https://example.com/item\n" in out
+
+
 def test_search_render_carries_safety_note(tmp_path):
     from lib import render, library_index
     from datetime import date
@@ -794,5 +949,36 @@ Confidential Q4 contract negotiation token ZEBRA99 woven into prose.
         )
         == []
     )
+
+
+def test_sync_repopulates_when_fts_rows_deleted_with_documents_intact(tmp_path, monkeypatch):
+    monkeypatch.setattr(library_index.rust_accel, "engine_mode", lambda: "python")
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    _write_report(
+        memory,
+        name="quantum-raw.md",
+        topic="Quantum",
+        date="2026-07-01",
+        headline="Quantum widgets land",
+        evidence="Quantum widgets are now indexed.",
+    )
+    db_path = tmp_path / "library.db"
+    first = library_index.sync_library(memory, tmp_path / "briefs", db_path=db_path)
+    assert first.indexed == 1
+
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("DELETE FROM library_fts")
+        conn.commit()
+        assert conn.execute("SELECT count(*) FROM library_documents").fetchone()[0] == 1
+        assert conn.execute("SELECT count(*) FROM library_fts").fetchone()[0] == 0
+
+    resynced = library_index.sync_library(memory, tmp_path / "briefs", db_path=db_path)
+    assert resynced.indexed == 1
+    assert resynced.unchanged == 0
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT count(*) FROM library_fts").fetchone()[0] == 1
+    matches = library_index.search("quantum", db_path=db_path, store_db_path=tmp_path / "none.db")
+    assert [m.topic for m in matches] == ["Quantum"]
 
 

@@ -167,7 +167,7 @@ class TestHigh112ShredditListingTimeframe:
         ) as fetch_shreddit, mock.patch.object(
             reddit_keyless.reddit_arctic, "fetch_listings", return_value=[]
         ):
-            reddit_keyless._scored_listings(
+            reddit_keyless._scored_listings_with_state(
                 ["python"],
                 depth="quick",
                 query="python",
@@ -185,7 +185,7 @@ class TestHigh112ShredditListingTimeframe:
             ) as fetch_shreddit, mock.patch.object(
                 reddit_keyless.reddit_arctic, "fetch_listings", return_value=[]
             ):
-                reddit_keyless._scored_listings(
+                reddit_keyless._scored_listings_with_state(
                     ["python"], depth="quick", from_date=bad_from, to_date=bad_to
                 )
             assert fetch_shreddit.call_args.kwargs["timeframe"] == "month"
@@ -523,10 +523,6 @@ class TestHigh113ListingHealthAndFailureIsolation:
         assert reddit_keyless._combine_listing_states(
             [reddit_health.THROTTLED, reddit_health.THROTTLED], False
         ) == reddit_health.THROTTLED
-
-        # Production contract: _discover calls _scored_listings_with_state directly.
-        assert not hasattr(reddit_keyless, "_call_scored_listings")
-        assert not hasattr(reddit_keyless, "_ORIG_SCORED_LISTINGS")
 
         def search_429(*_args, **_kwargs):
             http._record_failure(http.HTTPError("HTTP 429: Too Many Requests", 429))

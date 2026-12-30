@@ -42,10 +42,6 @@ from .entity_extract import ENTITY_STOPWORDS
 _MAX_NAME_WORDS = 6
 _MAX_NAME_CHARS = 80
 
-# Extends the shared entity stopwords with pronouns, auxiliaries, contractions
-# and musing filler that read as capitalized sentence-openers in titles but are
-# never entities ("My", "Everyone", "Don't", ...). Deliberate casualty: the
-# acronyms "US" and "IT" are swallowed by their pronoun homographs.
 _ANCHOR_STOPWORDS = frozenset(ENTITY_STOPWORDS) | frozenset({
     "i", "i'm", "i've", "i'd", "i'll", "me", "my", "mine", "myself",
     "we", "we're", "we've", "our", "ours", "us",
@@ -64,9 +60,8 @@ _ANCHOR_STOPWORDS = frozenset(ENTITY_STOPWORDS) | frozenset({
     "today", "yesterday", "tomorrow",
 })
 
-# Characters stripped from token edges for display (internal hyphens/dots in
-# "open-source" / "example.com" survive). Includes unicode dashes/ellipsis.
 _EDGE_CHARS = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~–—…"
+_LANGUAGE_EDGE_CHARS = _EDGE_CHARS.replace("+", "").replace("#", "")
 _TRAILING_JUNK = ".,;:!?…'\"`- "
 
 _POSSESSIVE_RE = re.compile(r"(?<=\w)'s\b", re.IGNORECASE)
@@ -74,10 +69,6 @@ _DOUBLE_QUOTE_RE = re.compile(r"[\"“”„«»]")
 _LONE_APOSTROPHE_RE = re.compile(r"(?<!\w)'|'(?!\w)")
 _SENTENCE_END_RE = re.compile(r"[.!?;:,]$")
 
-# Framing scaffolding stripped (iteratively) from the start of a title before
-# naming: forum labels, interrogative openers, first-person setup, politeness
-# filler, and leading articles. Junk *classification* has its own patterns
-# below; these only clean the string we name from.
 _SCAFFOLD_RES = [re.compile(p, re.IGNORECASE) for p in (
     r"^(show hn|ask hn|tell hn|launch hn|psa|eli5|tifu|til|discussion|"
     r"question|help|advice|update|rant|vent|meta)\s*[:\-–—]\s*",
@@ -96,11 +87,7 @@ _SCAFFOLD_RES = [re.compile(p, re.IGNORECASE) for p in (
     r"^(a|an|the)\s+",
 )]
 
-# --- junk-shape markers (matched against the cleaned, lowercased title) -----
-
 _LAUNCH_RE = re.compile(r"^(show hn|launch hn)\b")
-# Leading interrogatives: wh-words count only with a question follow-through
-# ("What is the best..." is junk; "What Gemma 4 means..." is an explainer).
 _WH_JUNK_RE = re.compile(
     r"^(how|what|why|when|where|which|who)\s+"
     r"(do|does|did|is|are|was|were|am|can|could|should|would|will|to|i|we|you|your|my|one)\b"
@@ -129,10 +116,10 @@ _EVERYONE_RE = re.compile(
 
 
 class _Token(NamedTuple):
-    display: str      # edge-punctuation-stripped, original casing
+    display: str
     lower: str
-    is_anchor: bool   # proper-noun / digit / acronym entity signal
-    breaks_after: bool  # sentence/clause boundary follows this token
+    is_anchor: bool
+    breaks_after: bool
 
 
 def distill_topic_name(title: str, snippet: str = "") -> str:
@@ -156,8 +143,6 @@ def distill_topic_name(title: str, snippet: str = "") -> str:
             return ""
     words = [t.display for t in tokens]
 
-    # Already-short titles pass through unless a stronger entity phrase is
-    # buried mid-title (first word not an anchor while anchors exist).
     if len(words) <= _MAX_NAME_WORDS and (tokens[0].is_anchor or not any(t.is_anchor for t in tokens)):
         return _finalize(words)
 
@@ -165,14 +150,12 @@ def distill_topic_name(title: str, snippet: str = "") -> str:
     if phrase:
         return _finalize(phrase)
 
-    # Title had no entity anchors: try the snippet's leading entity phrase.
     if snippet:
         snippet_tokens = _tokenize(_strip_scaffolding(_normalize(snippet)))
         snippet_phrase = _entity_phrase(snippet_tokens)
         if snippet_phrase:
             return _finalize(snippet_phrase)
 
-    # Final fallback: cleaned title truncated to the word cap.
     return _finalize(words[:_MAX_NAME_WORDS])
 
 
@@ -188,7 +171,7 @@ def is_junk_shape(title: str, snippet: str = "") -> bool:
     if not cleaned:
         cleaned = _normalize(snippet)
         if not cleaned:
-            return True  # nothing nameable at all
+            return True
     lower = cleaned.lower()
 
     if _LAUNCH_RE.search(lower):
@@ -207,9 +190,6 @@ def is_junk_shape(title: str, snippet: str = "") -> bool:
                 or _AUX_JUNK_RE.search(snippet_lower) or _EVERYONE_RE.search(snippet_lower)):
             return True
     return False
-
-
-# ---------------------------------------------------------------------------
 
 
 def _normalize(text: str) -> str:
@@ -246,23 +226,26 @@ def _is_anchor(display: str) -> bool:
         return False
     if display[0].isupper():
         return True
-    return any(c.isupper() for c in display[1:])  # iPhone, gpt4all-style
+    return any(c.isupper() for c in display[1:])
 
 
 def _tokenize(text: str) -> List[_Token]:
     """Split into display tokens, tagging entity anchors and clause boundaries."""
     tokens: List[_Token] = []
     for raw in text.split():
-        display = raw.strip(_EDGE_CHARS)
+        # Keep suffixes only when the entire token names the language.
+        display = raw.strip(_LANGUAGE_EDGE_CHARS)
+        is_language = display.lower() in {"c++", "c#"}
+        if not is_language:
+            display = raw.strip(_EDGE_CHARS)
         if not display:
-            # Pure-punctuation token (a bare dash, "..."): clause boundary.
             if tokens:
                 tokens[-1] = tokens[-1]._replace(breaks_after=True)
             continue
         tokens.append(_Token(
             display=display,
             lower=display.lower(),
-            is_anchor=_is_anchor(display),
+            is_anchor=is_language or _is_anchor(display),
             breaks_after=bool(_SENTENCE_END_RE.search(raw)),
         ))
     return tokens
@@ -276,7 +259,7 @@ def _entity_phrase(tokens: List[_Token]) -> Optional[List[str]]:
     phrase stays readable ("AI agent handle Slack", not "AI Slack"). Runs are
     then concatenated in title order up to the word cap.
     """
-    runs: List[tuple[int, int]] = []  # inclusive (start, end) token indices
+    runs: List[tuple[int, int]] = []
     i = 0
     while i < len(tokens):
         if tokens[i].is_anchor:
@@ -315,7 +298,6 @@ def _entity_phrase(tokens: List[_Token]) -> Optional[List[str]]:
         words.extend(span)
         last_index = end
 
-    # Readability extension: pull in one attached plural noun ("Slack replies").
     if words and len(words) < _MAX_NAME_WORDS and last_index is not None:
         nxt = tokens[last_index + 1] if last_index + 1 < len(tokens) else None
         if (

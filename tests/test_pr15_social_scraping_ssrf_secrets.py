@@ -342,7 +342,9 @@ class TestHigh183TokenValidationAndSecretScrubbing:
                 ) == []
 
                 # 6. Bluesky (search with malformed session JWT + refresh JWT)
-                bs_refresh_tok, bs_refresh_err, _bs_refresh_status = bluesky._refresh_session(malformed_token)
+                bs_refresh_tok, bs_refresh_err, _bs_refresh_status = bluesky._execute_refresh_request(
+                    malformed_token, cred_key=None, generation=None,
+                )
                 assert bs_refresh_tok is None
                 assert "SECRET_TOK_12345" not in (bs_refresh_err or "")
                 with mock.patch.object(bluesky, "_create_session", return_value=(malformed_token, None, None)):

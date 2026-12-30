@@ -421,7 +421,7 @@ class TestSlotPriority:
 
 
 class TestScoredListingsFallback:
-    """_scored_listings falls back to the arctic-shift archive when the
+    """_scored_listings_with_state falls back to the arctic-shift archive when the
     shreddit listing partials return nothing (datacenter egress 403)."""
 
     def test_arctic_fallback_when_shreddit_empty(self):
@@ -430,7 +430,7 @@ class TestScoredListingsFallback:
                                return_value=[]), \
              mock.patch.object(reddit_keyless.reddit_arctic, "fetch_listings",
                                return_value=[arctic_post]) as arctic:
-            out = reddit_keyless._scored_listings(["tea"], depth="quick", query="matcha")
+            out, _state = reddit_keyless._scored_listings_with_state(["tea"], depth="quick", query="matcha")
         assert out == [arctic_post]
         arctic.assert_called_once_with(
             ["tea"], depth="quick", query="matcha", sorts=None,
@@ -447,7 +447,7 @@ class TestScoredListingsFallback:
                                return_value=[shreddit_post]), \
              mock.patch.object(reddit_keyless.reddit_arctic, "fetch_listings",
                                return_value=[arctic_post]) as arctic:
-            out = reddit_keyless._scored_listings(["tea"], depth="quick", query="matcha")
+            out, _state = reddit_keyless._scored_listings_with_state(["tea"], depth="quick", query="matcha")
         # Both shreddit and arctic posts should be in the result (deduped by URL).
         assert len(out) == 2
         urls = {p["url"] for p in out}
@@ -465,7 +465,7 @@ class TestScoredListingsFallback:
              mock.patch.object(reddit_keyless.reddit_arctic, "fetch_listings",
                                return_value=[fresh, old]), \
              mock.patch.object(reddit_keyless.time, "time", return_value=1_000_000):
-            out = reddit_keyless._scored_listings(["tea"], depth="quick", query="matcha")
+            out, _state = reddit_keyless._scored_listings_with_state(["tea"], depth="quick", query="matcha")
         by_id = {p["metadata"]["post_id"]: p for p in out}
         assert by_id["000002"]["engagement_source"] == reddit_keyless.reddit_refs.ARCTIC_PENDING
         assert by_id["000002"]["engagement"]["score"] is None
@@ -477,7 +477,7 @@ class TestScoredListingsFallback:
                                return_value=[]), \
              mock.patch.object(reddit_keyless.reddit_arctic, "fetch_listings",
                                return_value=[]):
-            out = reddit_keyless._scored_listings(["tea"], depth="quick", query="matcha")
+            out, _state = reddit_keyless._scored_listings_with_state(["tea"], depth="quick", query="matcha")
         assert out == []
 
     def test_never_raises_when_arctic_fails(self):
@@ -485,7 +485,7 @@ class TestScoredListingsFallback:
                                return_value=[]), \
              mock.patch.object(reddit_keyless.reddit_arctic, "fetch_listings",
                                side_effect=Exception("boom")):
-            out = reddit_keyless._scored_listings(["tea"], depth="quick", query="matcha")
+            out, _state = reddit_keyless._scored_listings_with_state(["tea"], depth="quick", query="matcha")
         assert out == []
 
     def test_dedicated_sorts_passed_through(self):
@@ -493,7 +493,7 @@ class TestScoredListingsFallback:
                                return_value=[]), \
              mock.patch.object(reddit_keyless.reddit_arctic, "fetch_listings",
                                return_value=[]) as arctic:
-            reddit_keyless._scored_listings(
+            reddit_keyless._scored_listings_with_state(
                 ["Kanye"], depth="default", query="Kanye", sorts=["top", "hot", "new"]
             )
         arctic.assert_called_once_with(
@@ -518,7 +518,7 @@ class TestScoredListingsFallback:
                                side_effect=shreddit_side_effect), \
              mock.patch.object(reddit_keyless.reddit_arctic, "fetch_listings",
                                return_value=[arctic_post_tea, arctic_post_coffee]) as arctic:
-            out = reddit_keyless._scored_listings(
+            out, _state = reddit_keyless._scored_listings_with_state(
                 ["tea", "coffee"], depth="quick", query="beverages"
             )
         # Arctic is called for ALL requested subreddits to supplement any failed sorts.
@@ -709,6 +709,3 @@ class TestLaneNotesReachTheSourceDetail:
         assert len(items) == 1
         assert artifact["_source_outcome_detail"] == (
             "reddit served 1; 2 of 5 threads dropped for not naming the topic (web search)")
-
-    def test_notes_outside_a_sink_are_ignored(self):
-        reddit_keyless._note("nobody listening")  # never raises

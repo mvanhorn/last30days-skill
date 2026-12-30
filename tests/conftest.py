@@ -79,6 +79,16 @@ def pytest_configure(config):
     config.add_cleanup(home.cleanup)
     patch = pytest.MonkeyPatch()
     config.add_cleanup(patch.undo)
+
+    # Local test servers are owned by the offline network guard. Keep ambient
+    # developer proxies from intercepting those requests, while preserving any
+    # effective existing bypasses. Individual proxy tests can still override this.
+    bypass = os.environ.get("no_proxy", os.environ.get("NO_PROXY", ""))
+    local_bypass = bypass if bypass == "*" else ",".join(
+        filter(None, (bypass, "localhost", "127.0.0.1", "::1", "[::1]"))
+    )
+    patch.setenv("NO_PROXY", local_bypass)
+    patch.setenv("no_proxy", local_bypass)
     _isolate_environment(patch, Path(home.name))
 
 
@@ -125,6 +135,18 @@ def _no_arctic_network():
     with mock.patch("lib.reddit_arctic.fetch_scores", return_value={}), \
          mock.patch("lib.reddit_arctic.fetch_listings", return_value=[]), \
          mock.patch("lib.reddit_arctic.fetch_post_comments", return_value=[]):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _no_podcasts_network():
+    """Prevent offline pipeline tests from launching live yt-dlp/VTT fetches
+    when a host plan backfills ``podcasts`` on machines with yt-dlp on PATH.
+    Adapter tests override this fixture."""
+    with mock.patch(
+        "lib.podcasts.search_podcasts",
+        return_value={"items": [], "error": None, "meta": {}},
+    ):
         yield
 
 
@@ -192,6 +214,17 @@ def _no_reddit_kept_thread_comments():
         "lib.reddit_keyless.enrich_source_items", side_effect=lambda items, **_kwargs: items,
     ):
         yield
+
+
+@pytest.fixture(autouse=True)
+def _treg_calls_are_paid(monkeypatch):
+    """treg tries ``<route>:free`` before the paid call on its free routes,
+    which would add a request to every recorded treg exchange. Default to the
+    paid call alone; the free calls' own tests in ``test_treg.py`` open the
+    routes again."""
+    from lib import treg
+
+    monkeypatch.setattr(treg, "FREE_ROUTES", frozenset())
 
 
 @pytest.fixture(autouse=True)

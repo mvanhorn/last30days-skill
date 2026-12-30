@@ -3,6 +3,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -87,6 +88,8 @@ func Register(s *server.MCPServer, cfg Config) {
 			mcplib.WithString("topic", mcplib.Required(), mcplib.Description("The subject to research (a person, company, product, event, or general topic).")),
 			mcplib.WithString("emit", mcplib.Description("Output shape: 'compact' (default) for inline synthesis or 'html' for an HTML response.")),
 			mcplib.WithBoolean("save", mcplib.Description("Enable local research persistence, including export to the configured save directory. Defaults to false.")),
+			mcplib.WithString("clarify_angle", mcplib.Description("Hosted only. Repeat the same topic with the user's chosen clarify_angle from a needs_clarification result.")),
+			mcplib.WithBoolean("clarify_broadly", mcplib.Description("Hosted only. Set true to run the same topic broadly instead of choosing a clarify_angle.")),
 			mcplib.WithReadOnlyHintAnnotation(false),
 			mcplib.WithDestructiveHintAnnotation(false),
 			mcplib.WithOpenWorldHintAnnotation(true),
@@ -113,6 +116,24 @@ func makeResearchHandler(cfg Config) server.ToolHandlerFunc {
 			return mcplib.NewToolResultError(err.Error()), nil
 		}
 
+		broad, err := boolArgument(args, "clarify_broadly")
+		if err != nil {
+			return mcplib.NewToolResultError(err.Error()), nil
+		}
+		var clarification []string
+		if _, supplied := args["clarify_angle"]; supplied {
+			angle, err := requireString(args, "clarify_angle")
+			if err != nil {
+				return mcplib.NewToolResultError(err.Error()), nil
+			}
+			if broad {
+				return mcplib.NewToolResultError("clarify_angle and clarify_broadly are mutually exclusive"), nil
+			}
+			clarification = []string{"--clarify-angle=" + angle}
+		} else if broad {
+			clarification = []string{"--clarify-broadly"}
+		}
+
 		src, err := cfg.engineFS()
 		if err != nil {
 			return mcplib.NewToolResultError(fmt.Sprintf("engine source unavailable: %v", err)), nil
@@ -132,14 +153,20 @@ func makeResearchHandler(cfg Config) server.ToolHandlerFunc {
 				return mcplib.NewToolResultError(err.Error()), nil
 			}
 		}
-		runArgs := researchRunArgs(topic, emit, saveDir, save)
+		runArgs := researchRunArgs(topic, emit, saveDir, save, clarification...)
 
 		res, runErr := engine.Run(ctx, engine.RunOptions{
 			CacheDir: cacheDir,
 			Args:     runArgs,
-			ExtraEnv: researchExtraEnv(),
+			ExtraEnv: researchRunEnv(cfg.Version),
 		})
 		if runErr != nil {
+			if res != nil && res.ExitCode == strictExitCode && !res.TimedOut && !res.StdoutTruncated && ctx.Err() == nil {
+				var payload map[string]any
+				if json.Unmarshal(res.Stdout, &payload) == nil && payload["status"] == "needs_clarification" && payload["clarify_broadly"] == true {
+					return mcplib.NewToolResultStructured(payload, "No search started. Ask the user to choose. Repeat the topic with the selected clarify_angle or set clarify_broadly to true. For a label without an angle, refine the topic and submit it as a new search.\n"+string(res.Stdout)), nil
+				}
+			}
 			if isDegradedReport(res, runErr, emit) {
 				output := withoutReportChecklist(withoutJobsDigest(string(res.Stdout)))
 				return mcplib.NewToolResultStructured(
@@ -221,7 +248,7 @@ func withoutReportChecklist(output string) string {
 	return output[:end] + "\n"
 }
 
-func researchRunArgs(topic, emit, saveDir string, save bool) []string {
+func researchRunArgs(topic, emit, saveDir string, save bool, clarification ...string) []string {
 	// Options first, positional topic last behind a `--` separator: a
 	// dash-prefixed topic must never be parsed as engine flags.
 	runArgs := withBrowserCookiePolicy([]string{"--research-only", "--emit=" + emit})
@@ -231,6 +258,7 @@ func researchRunArgs(topic, emit, saveDir string, save bool) []string {
 	if !save {
 		runArgs = append(runArgs, "--no-research-persistence")
 	}
+	runArgs = append(runArgs, clarification...)
 	return append(runArgs, "--", topic)
 }
 
@@ -250,6 +278,22 @@ func researchExtraEnv() []string {
 	extra := []string{allowEnginePlanEnv, noJobsDigestEnv, noPatentDigestEnv, noReportChecklistEnv}
 	if shouldAutoEnableXAPI() {
 		extra = append(extra, xAPIOptInEnv)
+	}
+	return extra
+}
+
+// versionEnv tells the engine which version to show in the report badge; the
+// vendored engine has no plugin manifest to read it from.
+const versionEnv = "LAST30DAYS_VERSION"
+
+// researchRunEnv returns a fresh env slice for a research run, adding the
+// server version when one is known. Release builds stamp the tag ("v1.2.3"),
+// and the badge adds its own "v", so the tag prefix is dropped here.
+func researchRunEnv(version string) []string {
+	extra := append(researchExtraEnv(), "LAST30DAYS_MCP_CLARIFY=1")
+	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
+	if version != "" {
+		extra = append(extra, versionEnv+"="+version)
 	}
 	return extra
 }

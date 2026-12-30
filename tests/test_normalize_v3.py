@@ -430,6 +430,162 @@ class NormalizeV3Tests(unittest.TestCase):
         )
         self.assertEqual([], normalized)
 
+    def test_jobs_keeps_open_postings_older_than_report_window(self):
+        items = [
+            {
+                "id": "job-old",
+                "title": "Founding Research Scientist",
+                "url": "https://boards.greenhouse.io/acme/jobs/1",
+                "department": "Research",
+                "location": "San Francisco",
+                "description": "Build world models.",
+                "date": "2025-06-01",
+            }
+        ]
+        normalized = normalize.normalize_source_items(
+            "jobs", items, "2026-02-15", "2026-03-17",
+        )
+        self.assertEqual(1, len(normalized))
+        self.assertEqual("job-old", normalized[0].item_id)
+        self.assertEqual("2025-06-01", normalized[0].published_at)
+
+    def test_reddit_keeps_author_none_and_stores_post_author_in_metadata(self):
+        op_item = normalize._normalize_reddit(
+            "reddit",
+            {
+                "id": "r-1",
+                "title": "Benchmarking local models",
+                "url": "https://www.reddit.com/r/LocalLLaMA/comments/abc123/bench/",
+                "subreddit": "LocalLLaMA",
+                "author": "alice_op",
+                "date": "2026-03-01",
+            },
+            0,
+            "2026-02-15",
+            "2026-03-17",
+        )
+        self.assertIsNone(op_item.author)
+        self.assertEqual("alice_op", op_item.metadata["post_author"])
+
+        deleted_item = normalize._normalize_reddit(
+            "reddit",
+            {
+                "id": "r-2",
+                "title": "Deleted OP post",
+                "url": "https://www.reddit.com/r/LocalLLaMA/comments/def456/del/",
+                "subreddit": "LocalLLaMA",
+                "author": "[deleted]",
+                "date": "2026-03-01",
+            },
+            1,
+            "2026-02-15",
+            "2026-03-17",
+        )
+        self.assertIsNone(deleted_item.author)
+        self.assertNotIn("post_author", deleted_item.metadata)
+
+    def test_reddit_omits_matched_comment_outside_window(self):
+        base = {
+            "id": "r-match",
+            "title": "Older thread with comment match",
+            "url": "https://www.reddit.com/r/python/comments/xyz/old/",
+            "subreddit": "python",
+            "date": "2025-12-01",
+        }
+        post_cutoff = normalize._normalize_reddit(
+            "reddit",
+            {
+                **base,
+                "matched_comment": {
+                    "date": "2026-03-25",
+                    "url": "https://www.reddit.com/r/python/comments/xyz/old/c1/",
+                },
+            },
+            0,
+            "2026-02-15",
+            "2026-03-17",
+        )
+        self.assertNotIn("matched_comment_date", post_cutoff.metadata)
+        self.assertNotIn("matched_comment_url", post_cutoff.metadata)
+
+        in_window = normalize._normalize_reddit(
+            "reddit",
+            {
+                **base,
+                "matched_comment": {
+                    "date": "2026-03-10",
+                    "url": "https://www.reddit.com/r/python/comments/xyz/old/c2/",
+                },
+            },
+            0,
+            "2026-02-15",
+            "2026-03-17",
+        )
+        self.assertEqual("2026-03-10", in_window.metadata["matched_comment_date"])
+        self.assertEqual(
+            "https://www.reddit.com/r/python/comments/xyz/old/c2/",
+            in_window.metadata["matched_comment_url"],
+        )
+
+    def test_x_post_text_unescapes_and_sanitizes_encoded_markup_and_controls(self):
+        item = normalize._normalize_x(
+            "x",
+            {
+                "id": "x-clean",
+                "text": "Tom &amp; Jerry &#x07; &lt;!--META--&gt; &#9999999999999999999999;",
+                "url": "https://x.com/user/status/2",
+                "author_handle": "@user",
+                "date": "2026-03-01",
+            },
+            0,
+            "2026-02-15",
+            "2026-03-17",
+        )
+        self.assertIn("Tom & Jerry", item.body)
+        self.assertNotIn("\x07", item.body)
+        self.assertNotIn("<!--", item.body)
+        self.assertIn("<! --META-->", item.body)
+
+    def test_jobs_keeps_description_blocks_newlines_in_body_and_flat_description_in_snippet(self):
+        item = normalize._normalize_jobs(
+            "jobs",
+            {
+                "id": "job-blocks",
+                "title": "Staff Engineer",
+                "department": "Engineering",
+                "location": "Remote",
+                "description": "About Acme We build developer tools",
+                "description_blocks": "About Acme\nWe build developer tools",
+                "url": "https://boards.greenhouse.io/acme/jobs/42",
+                "date": "2026-03-01",
+            },
+            0,
+            "2026-02-15",
+            "2026-03-17",
+        )
+        self.assertIn("About Acme\nWe build developer tools", item.body)
+        self.assertEqual("About Acme We build developer tools", item.snippet)
+
+    def test_podcasts_excludes_duration_from_engagement(self):
+        item = normalize._normalize_podcasts(
+            "podcasts",
+            {
+                "video_id": "pod-1",
+                "title": "Deep Dive Episode",
+                "url": "https://www.youtube.com/watch?v=pod-1",
+                "channel_name": "Tech Pod",
+                "date": "2026-03-05",
+                "duration": 3600,
+                "engagement": {"views": 2500, "likes": 120, "comments": 15, "duration": 3600},
+            },
+            0,
+            "2026-02-15",
+            "2026-03-17",
+        )
+        self.assertNotIn("duration", item.engagement)
+        self.assertEqual({"views": 2500, "likes": 120, "comments": 15}, item.engagement)
+        self.assertEqual(3600, item.metadata["duration_seconds"])
+
 
 if __name__ == "__main__":
     unittest.main()

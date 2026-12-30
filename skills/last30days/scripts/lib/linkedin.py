@@ -1,10 +1,12 @@
-"""LinkedIn post search via ScrapeCreators API.
+"""LinkedIn post search via ScrapeCreators API, or treg without it.
 
 Searches public LinkedIn posts by keyword using the ScrapeCreators
 /v1/linkedin/search/posts endpoint, which uses Google-indexed LinkedIn
 content to bypass auth requirements.
 
-Requires SCRAPECREATORS_API_KEY environment variable.
+Requires SCRAPECREATORS_API_KEY. Without it, TREG_API_KEY runs the same
+search on treg (``search_linkedin_treg``); ScrapeCreators keeps priority
+when both keys are set.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ import time
 from typing import Any, Dict, List
 from urllib.parse import unquote, urlsplit
 
-from . import auth_safety, http, log
+from . import auth_safety, http, log, proxy, treg
 
 SC_BASE = "https://api.scrapecreators.com/v1/linkedin"
 
@@ -71,7 +73,6 @@ def _is_no_posts_found_404(exc: http.HTTPError) -> bool:
             return True
     return False
 
-# Each cursor page returns ~10 posts; this bounds a runaway pagination loop.
 MAX_PAGES = 10
 
 # Consecutive all-duplicate pages tolerated before a bucket is abandoned. The
@@ -80,10 +81,6 @@ MAX_PAGES = 10
 # bucket exists to fetch.
 MAX_EMPTY_ADD_PAGES = 3
 
-# Whole-call wall-clock budget. Pagination bounds the request COUNT, not time:
-# 2 buckets x MAX_PAGES pages x (30s timeout + retry) is ~10 minutes against a
-# slow-but-alive endpoint, with no error to attribute the stall to. Each request
-# is additionally clamped to the remaining budget so the bound actually holds.
 SEARCH_BUDGET_SECONDS = 120.0
 PAGE_TIMEOUT = 30.0
 MIN_PAGE_TIMEOUT = 5.0
@@ -139,8 +136,6 @@ def _buckets_for_window(
         return [fallback]
 
     today = today or datetime.date.today()
-    # Age of the OLDEST requested post, which is what the bucket must reach
-    # back to. +1 because the window is inclusive of from_date.
     age_days = (today - start).days + 1
     if age_days < 0:
         _log(f"Window starts in the future ({from_date}), using {fallback}")
@@ -159,13 +154,11 @@ def _buckets_for_window(
         )
 
     buckets = [covering]
-    # Backfill the dense recent block that the wider bucket skips over.
     for _, bucket in DATE_POSTED_BUCKETS:
         if bucket == covering:
             break
         if bucket not in buckets:
             buckets.insert(-1, bucket)
-    # Only the immediately-narrower bucket is worth the extra calls.
     return buckets[-2:]
 
 
@@ -223,8 +216,6 @@ def search_linkedin(
         _log("Empty query — skipping")
         return {"posts": []}
 
-    # max_results bounds the RETURNED collection, not each retrieval lane, so
-    # split it across buckets rather than granting each the full budget.
     quota = max(1, -(-max_results // len(buckets)))
     deadline = time.monotonic() + SEARCH_BUDGET_SECONDS
 
@@ -256,11 +247,6 @@ def search_linkedin(
                 errors.append(f"{date_posted}: search budget of {SEARCH_BUDGET_SECONDS}s exceeded")
                 break
 
-            # Clamp the request to what is left of the budget, and drop the
-            # retry when there is not room for one. Checking the deadline only
-            # BETWEEN requests does not bound the call: a request starting a
-            # second before the deadline could still run its full
-            # timeout-times-retries budget past it.
             page_timeout = max(MIN_PAGE_TIMEOUT, min(PAGE_TIMEOUT, remaining))
             page_retries = 2 if remaining > (page_timeout * 2 + 2) else 1
 
@@ -279,9 +265,6 @@ def search_linkedin(
                     )
             except http.HTTPError as exc:
                 if _is_no_posts_found_404(exc):
-                    # "No posts found" — a legitimate empty result, not a
-                    # failure. Keep it out of the outer failure sink so an
-                    # empty search does not brand LinkedIn as ERROR.
                     stop = "no posts found"
                     break
                 for failure in (local_failures or [exc]):
@@ -291,8 +274,6 @@ def search_linkedin(
                 errors.append(f"{date_posted}: {safe_err}")
                 stop = f"HTTP {exc.status_code}"
                 if exc.status_code in FATAL_STATUS_CODES:
-                    # Credential- or account-scoped: the next bucket would fail
-                    # identically, and retrying a 429 deepens the rate limit.
                     fatal = True
                 break
             except Exception as exc:
@@ -313,8 +294,10 @@ def search_linkedin(
 
             added = 0
             for post in page:
-                if len(posts) >= max_results:
+                if len(posts) >= max_results or bucket_count >= quota:
                     break
+                if not isinstance(post, dict):
+                    continue
                 key = _dedupe_key(post)
                 if key and key in seen:
                     continue
@@ -331,8 +314,6 @@ def search_linkedin(
                 stop = "window quota reached"
                 break
 
-            # An all-duplicate page is expected where buckets overlap; only a
-            # run of them means the cursor has stopped yielding anything new.
             empty_adds = empty_adds + 1 if added == 0 else 0
             if empty_adds >= MAX_EMPTY_ADD_PAGES:
                 stop = f"{empty_adds} consecutive all-duplicate pages"
@@ -355,9 +336,6 @@ def search_linkedin(
 
     result: Dict[str, Any] = {"posts": posts}
     if errors:
-        # A window that failed after another succeeded must not read as a
-        # complete result — downstream would treat thin coverage as a finding
-        # about LinkedIn rather than about the request that never landed.
         result["partial"] = True
         result["error"] = errors[0]
         _log(f"PARTIAL — {len(errors)} window/page failure(s); first: {errors[0]}")
@@ -410,7 +388,6 @@ def _is_article(url: str) -> bool:
     return "/pulse/" in (url or "").lower()
 
 
-# Relevance hints: articles outrank ordinary posts at rerank time.
 _ARTICLE_RELEVANCE = 0.9
 _POST_RELEVANCE = 0.5
 
@@ -586,6 +563,14 @@ def _is_valid_linkedin_profile_url(url: Any) -> bool:
     return True
 
 
+def _subject_profile_url(items: List[Dict[str, Any]], topic: str, person_url: str | None) -> str:
+    """The pinned person profile when a person run supplied one, else the
+    post author whose name matches the topic."""
+    if person_url is not None:
+        return person_url if _is_valid_linkedin_profile_url(person_url) else ""
+    return _best_author_match(items, topic)
+
+
 def _best_author_match(items: List[Dict[str, Any]], topic: str) -> str:
     """Return the profile URL of the post author whose name matches the topic.
 
@@ -684,8 +669,15 @@ def enrich_articles(
     token: str,
     from_date: str | None = None,
     to_date: str | None = None,
+    *,
+    person_url: str | None = None,
 ) -> List[Dict[str, Any]]:
     """Surface a person's LinkedIn articles as high-signal items.
+
+    ``person_url`` is the profile a person run already confirmed: it is read
+    instead of guessing from post authors, and "" (a person run with no
+    confirmed profile) reads nothing, so a same-name author is never taken
+    for the subject.
 
     Bounded: fires only on person topics (a returned post author matches the
     topic) and makes at most ONE profile API call. No-ops gracefully when
@@ -694,7 +686,7 @@ def enrich_articles(
     clean_token, token_err = auth_safety.normalize_header_token(token)
     if token_err or not clean_token:
         return []
-    profile_url = _best_author_match(items, topic)
+    profile_url = _subject_profile_url(items, topic, person_url)
     if not profile_url:
         return []
     _log(f"Person topic — enriching articles from {profile_url}")
@@ -707,15 +699,196 @@ def enrich_articles(
     return articles
 
 
-# --- Person-run profile read ----------------------------------------------
-#
-# A person run without a Deepline key can read the person's profile here,
-# under the LinkedIn consent rule (the caller checks it). This endpoint masks
-# job titles, so the parse keeps the person's own posts and listed links and
-# never reports a role: a masked title must not read as a current position.
+SCRAPECREATORS = "scrapecreators"
+TREG = "treg"
+_BACKEND_KEY = "_linkedin_backend"
+
+
+def _opted_in(config: Dict[str, Any], requested_sources=None) -> bool:
+    include = {
+        token.strip()
+        for token in str(config.get("INCLUDE_SOURCES") or "").lower().split(",")
+        if token.strip()
+    }
+    return "linkedin" in include or "linkedin" in set(requested_sources or ())
+
+
+def search_backend(config: Dict[str, Any], requested_sources=None) -> str | None:
+    """Which backend serves the LinkedIn topic search: "scrapecreators",
+    "treg", or None. Shared by the run and doctor.
+
+    A personal ScrapeCreators key keeps priority. The hosted proxy sentinel
+    does too when the user opted LinkedIn in, but when LinkedIn is on only
+    because the treg disclosure was accepted, treg serves it: that consent
+    covers treg, not the proxy.
+    """
+    sc_key = config.get("SCRAPECREATORS_API_KEY")
+    if not sc_key:
+        return TREG if treg.is_available(config) else None
+    if (
+        proxy.is_sentinel(sc_key)
+        and treg.is_accepted(config)
+        and not _opted_in(config, requested_sources)
+    ):
+        return TREG
+    return SCRAPECREATORS
+
+
+def run_search_backend(config: Dict[str, Any], requested_sources=None) -> str | None:
+    """The run's backend, picked once (with the run's --search list) and kept
+    on ``config`` so every stream copy agrees."""
+    if _BACKEND_KEY not in config:
+        config[_BACKEND_KEY] = search_backend(config, requested_sources)
+    return config[_BACKEND_KEY]
+
+
+_TREG_ERRORS = {
+    treg.OUT_OF_CREDITS: "treg out of credits (HTTP 402)",
+    treg.AUTH_FAILED: "treg authentication failed",
+    treg.RATE_LIMITED: "treg rate limit (HTTP 429)",
+    treg.TIMEOUT: "treg request timed out",
+    treg.OVER_BUDGET: "treg per-run call cap reached",
+}
+
+
+def treg_date_posted(
+    from_date: str,
+    to_date: str,
+    today: datetime.date | None = None,
+) -> str:
+    """The smallest datePosted bucket that covers the run window.
+
+    Sized by how old the window start is, as ``_buckets_for_window`` does:
+    up to 1 day last-day, 7 last-week, 31 last-month, else last-year.
+    """
+    return _buckets_for_window(from_date, to_date, "last-month", today)[-1]
+
+
+def _treg_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    """A routed treg post row in the shape parse_linkedin_response reads."""
+    return {
+        "id": row.get("url"),
+        "url": row.get("url"),
+        "text": row.get("text"),
+        "author": {"name": row.get("author_name") or "", "url": row.get("author_url") or ""},
+        "datePublished": row.get("posted_at"),
+        "likes": row.get("reactions"),
+        "comments": row.get("comments"),
+    }
+
+
+def search_linkedin_treg(
+    topic: str,
+    from_date: str,
+    to_date: str,
+    config: Dict[str, Any],
+    *,
+    deadline_monotonic: float | None = None,
+) -> Dict[str, Any]:
+    """Search LinkedIn posts on treg. Same envelope as ``search_linkedin``.
+
+    Never raises: a treg failure comes back as ``error`` text the pipeline
+    classifies, so a 402 ends the lane as payment-required.
+    """
+    query = topic.strip()
+    if not query:
+        _log("Empty query, skipping")
+        return {"posts": []}
+    client = treg.shared(config)
+    if client is None:
+        _log("No TREG_API_KEY, skipping")
+        return {"posts": []}
+    date_posted = treg_date_posted(from_date, to_date)
+    if deadline_monotonic is None:
+        deadline_monotonic = time.monotonic() + SEARCH_BUDGET_SECONDS
+    _log(f"Searching via treg (date_posted={date_posted})")
+    result = client.linkedin_search(query, date_posted, deadline_monotonic=deadline_monotonic)
+    status = result.get("status")
+    if status != treg.OK:
+        error = _TREG_ERRORS.get(str(status), "treg request failed")
+        detail = str(result.get("detail") or "")
+        if detail:
+            error = f"{error}: {detail}"
+        _log(f"Search failed: {error}")
+        return {"posts": [], "error": error}
+    posts = [_treg_row(row) for row in result.get("data") or [] if isinstance(row, dict)]
+    _log(f"Found {len(posts)} posts via treg")
+    return {"posts": posts}
+
+
+def enrich_author_posts_treg(
+    items: List[Dict[str, Any]],
+    topic: str,
+    config: Dict[str, Any],
+    from_date: str | None = None,
+    to_date: str | None = None,
+    *,
+    deadline_monotonic: float | None = None,
+    person_url: str | None = None,
+) -> List[Dict[str, Any]]:
+    """The treg stand-in for ``enrich_articles``, with the same ``person_url``.
+
+    Same rule: fires only when a returned post's author name matches the
+    topic, and makes at most ONE call, reading that author's recent posts.
+    Their own in-window posts come back as items (reshares skipped, items
+    already present skipped), a ``/pulse/`` URL flagged as an article.
+    """
+    profile_url = _subject_profile_url(items, topic, person_url)
+    if not profile_url:
+        return []
+    handle = treg.handle_from_url(profile_url)
+    client = treg.shared(config) if handle else None
+    if client is None:
+        return []
+    _log("Person topic: reading the matched author's posts via treg")
+    if deadline_monotonic is None:
+        deadline_monotonic = time.monotonic() + SEARCH_BUDGET_SECONDS
+    result = client.get_posts(handle, deadline_monotonic=deadline_monotonic)
+    if result.get("status") != treg.OK or not isinstance(result.get("data"), dict):
+        _log(f"Author posts read failed: {result.get('status')}")
+        return []
+
+    seen = {str(item.get("url") or "") for item in items}
+    author_name = next(
+        (str(item.get("author") or "") for item in items if item.get("author_url") == profile_url),
+        "",
+    )
+    out: List[Dict[str, Any]] = []
+    for i, post in enumerate(result["data"].get("posts") or []):
+        if not isinstance(post, dict) or post.get("is_reshare"):
+            continue
+        text = str(post.get("text") or "").strip()
+        url = str(post.get("url") or "").strip()
+        date = post.get("date") or None
+        if not text or (url and url in seen):
+            continue
+        if from_date and to_date and not (date and from_date <= date <= to_date):
+            continue
+        if url:
+            seen.add(url)
+        engagement = post.get("engagement") if isinstance(post.get("engagement"), dict) else {}
+        is_article = _is_article(url)
+        out.append({
+            "id": str(post.get("id") or f"LIP{i + 1}"),
+            "text": text,
+            "url": url,
+            "author": str(post.get("author") or "") or author_name,
+            "author_url": profile_url,
+            "date": date,
+            "engagement": {
+                "likes": int(engagement.get("likes") or 0),
+                "comments": int(engagement.get("comments") or 0),
+                "reposts": int(engagement.get("shares") or 0),
+            },
+            "relevance": _ARTICLE_RELEVANCE if is_article else _POST_RELEVANCE,
+            "is_article": is_article,
+        })
+    if out:
+        _log(f"Found {len(out)} post(s) by the matched author")
+    return out
+
 
 PROFILE_TIMEOUT = 30.0
-# Recent-post entries whose activity says someone else posted them.
 _OTHERS_ACTIVITY = ("liked by", "commented on", "reacted")
 
 
@@ -741,7 +914,7 @@ def read_profile(
             return {"status": "failed", "data": None, "detail": "not enough time left to start"}
     try:
         response = http.get(
-            f"{SC_BASE}/profile",
+            f"{_sc_base()}/profile",
             params={"url": clean_url},
             headers=http.scrapecreators_headers(clean_token),
             timeout=timeout,

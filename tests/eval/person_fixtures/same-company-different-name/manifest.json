@@ -1,0 +1,59 @@
+{
+  "name": "same-company-different-name",
+  "description": "The employer-scoped people search returns a colleague with a different name; the name gate drops the row before any profile read. Everything here is hand-written and fictional.",
+  "topic": "Oskar Brennholt",
+  "as_of_date": "2026-07-10",
+  "lookback_days": 30,
+  "depth": "quick",
+  "fixture_sources": [
+    "grounding",
+    "linkedin_profile"
+  ],
+  "web_backend": "brave",
+  "config": {
+    "BRAVE_API_KEY": "fixture-key",
+    "TREG_API_KEY": "fixture-treg-key",
+    "INCLUDE_SOURCES": "linkedin"
+  },
+  "person": {
+    "employer": "Halvard Robotics:halvard.example"
+  },
+  "public_hosts": [],
+  "plan": {
+    "intent": "general",
+    "freshness_mode": "balanced_recent",
+    "cluster_mode": "none",
+    "raw_topic": "Oskar Brennholt",
+    "subqueries": [
+      {
+        "label": "primary",
+        "search_query": "Oskar Brennholt",
+        "ranking_query": "What has Oskar Brennholt done lately?",
+        "sources": [
+          "grounding"
+        ],
+        "weight": 1
+      }
+    ],
+    "source_weights": {
+      "grounding": 1
+    },
+    "notes": [
+      "person-fixture-plan"
+    ]
+  },
+  "expect": {
+    "identity_status": "not checked",
+    "linkedin_status": "profile not found",
+    "no_role": true,
+    "max_profile_reads": 0,
+    "profile_contains": [
+      "- LinkedIn: profile not found; LinkedIn activity unknown."
+    ],
+    "forbidden": [
+      "Oskar Brennan",
+      "Firmware Lead",
+      "oskar-brennan-halvard"
+    ]
+  }
+}

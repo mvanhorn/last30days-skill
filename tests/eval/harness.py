@@ -9,7 +9,7 @@ import json
 import socket
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -19,7 +19,7 @@ SCRIPTS = ROOT / "skills" / "last30days" / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-from lib import entity_extract, fetch_memo, http, pipeline, public_host, schema  # noqa: E402
+from lib import entity_extract, fetch_memo, http, pipeline, public_host, schema
 
 FIXTURES_DIR = Path(__file__).with_name("fixtures")
 BASELINE_PATH = Path(__file__).with_name("baseline.json")
@@ -38,7 +38,7 @@ FIXTURE_PUBLIC_ADDRESS = "93.184.216.34"
 class _FrozenDateTime(datetime):
     @classmethod
     def now(cls, tz=None):
-        fixed = cls(2026, 7, 10, 12, 0, 0, tzinfo=timezone.utc)
+        fixed = cls(2026, 7, 10, 12, 0, 0, tzinfo=UTC)
         return fixed if tz is not None else fixed.replace(tzinfo=None)
 
 
@@ -139,7 +139,8 @@ def _resolve_person(
     """Run the CLI's person resolve step for a person-run fixture.
 
     The manifest's ``person`` object carries the person flags (``employer``,
-    ``linkedin``, ``email``). The resolved context joins ``config`` as the
+    ``linkedin``, ``linkedin_candidate``, ``email``, and ``person: true`` for
+    a name-only person topic). The resolved context joins ``config`` as the
     CLI's does; the returned (x_handle, github_user) are the handles the step
     derived from the person's own links. A fixture without ``person`` is not
     a person run: nothing changes and both handles are None.
@@ -152,6 +153,8 @@ def _resolve_person(
     args = argparse.Namespace(
         employer=flags.get("employer"),
         linkedin=flags.get("linkedin"),
+        linkedin_candidate=flags.get("linkedin_candidate"),
+        person=flags.get("person") is True,
         email=flags.get("email"),
         mock=False,
         x_handle=None,
@@ -310,7 +313,7 @@ def baseline_failures(
     ]
 
 
-def per_fixture_failures(results: list["EvalResult"]) -> list[str]:
+def per_fixture_failures(results: list[EvalResult]) -> list[str]:
     """Enforce per-fixture floors so one broken archetype cannot hide in the
     cross-fixture average (a total clustering failure on breaking-event scores
     0.0 but averages to 0.857 across seven fixtures)."""

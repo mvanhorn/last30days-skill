@@ -136,7 +136,7 @@ class JobsFooterTests(unittest.TestCase):
 def _board_report(board, *, range_to="2026-06-16"):
     return schema.Report(
         topic="Acme",
-        range_from="2026-05-16",
+        range_from="2026-05-17",
         range_to=range_to,
         generated_at="2026-06-16T00:00:00Z",
         provider_runtime=schema.ProviderRuntime("mock", "mock", "mock"),
@@ -180,6 +180,11 @@ class DistinctHiringExamplesRenderTests(unittest.TestCase):
 class JobsBoardFooterTests(unittest.TestCase):
     def _footer(self, board):
         return "\n".join(render._render_emoji_footer(_board_report(board), "/tmp/x.md"))
+
+    def test_custom_window_names_the_counted_dates(self):
+        report = _board_report({"open_roles": 8, "new_in_window": 3}, range_to="2026-05-24")
+        self.assertEqual(render._jobs_board_footer_line(report),
+                         "💼 Jobs: 8 open roles │ 3 new from 2026-05-17 to 2026-05-24")
 
     def test_board_with_true_dates_shows_open_roles_and_new_in_the_window(self):
         footer = self._footer({"tier": "ats", "provider": "greenhouse", "open_roles": 2904, "new_in_window": 658})
@@ -226,10 +231,10 @@ class JobsDigestRenderTests(unittest.TestCase):
         }
 
     def test_digest_block_carries_header_and_one_line_per_role(self):
-        block = render._render_jobs_digest(_board_report(self._board()))
+        block = render._jobs_digest_block(_board_report(self._board()))[0]
         self.assertEqual("## Jobs Digest", block[0])
         self.assertEqual(
-            "- Board: Acme | greenhouse | 2,904 open roles | 658 posted 2026-05-16 to 2026-06-16",
+            "- Board: Acme | greenhouse | 2,904 open roles | 658 posted 2026-05-17 to 2026-06-16",
             block[2],
         )
         self.assertIn("2 of 1,800 distinct roles", block[3])
@@ -261,7 +266,7 @@ class JobsDigestRenderTests(unittest.TestCase):
             "mode": "standard", "include": False, "signals": [],
             "rejected_job_keys": [fusion.candidate_key(report.items_by_source["jobs"][0])],
         }
-        block = "\n".join(render._render_jobs_digest(report))
+        block = "\n".join(render._jobs_digest_block(report)[0])
         self.assertNotIn("Analyst", block)
         self.assertIn("Money as a Service", block)
 

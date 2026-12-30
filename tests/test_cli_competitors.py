@@ -24,6 +24,46 @@ def _parse(*argv: str):
 
 
 class CompetitorsCliTests(unittest.TestCase):
+    def test_mock_rejects_live_discovery_before_provider_calls(self):
+        for flags, hint in [(["--auto-resolve"], "--auto-resolve"),
+                            (["--competitors", "2"], "--competitors-list")]:
+            argv = ["last30days", "Acme", "--mock", *flags]
+            error = io.StringIO()
+            with self.subTest(flags=flags), mock.patch.object(sys, "argv", argv), \
+                    mock.patch.object(cli.env, "get_config", return_value={"BRAVE_API_KEY": "dummy"}), \
+                    mock.patch.object(cli.pipeline, "diagnose", return_value={}), \
+                    mock.patch("lib.resolve.auto_resolve", return_value={}) as resolve, \
+                    mock.patch("lib.competitors.discover_competitors", return_value=[]) as peers, \
+                    mock.patch.object(cli.pipeline, "run", side_effect=AssertionError("unexpected research")), \
+                    redirect_stderr(error):
+                self.assertEqual(cli.main(), 2)
+                resolve.assert_not_called()
+                peers.assert_not_called()
+                self.assertIn(hint, error.getvalue())
+
+    def test_historical_peer_lookup_uses_the_requested_research_window(self):
+        argv = ["last30days", "Acme", "--competitors", "2", "--days", "7", "--as-of", "2024-01-15"]
+        windows = []
+
+        def search(_query, window, _config):
+            windows.append(window)
+            label = "Historic" if window == ("2024-01-08", "2024-01-15") else "Current"
+            return [{"title": label + " Alpha"}, {"title": label + " Beta"}], {}
+
+        with mock.patch.object(cli.pipeline, "diagnose", return_value={}), \
+                mock.patch("lib.rust_accel.ensure_installed_for_run", return_value=None), \
+                mock.patch.object(cli, "_law7_host_plan_gate", return_value=None), \
+                mock.patch("lib.resolve.auto_resolve", return_value={}), \
+                mock.patch.object(cli, "_resolved_company", return_value={}), \
+                mock.patch.object(sys, "argv", argv), mock.patch.object(
+            cli.env, "get_config", return_value={"BRAVE_API_KEY": "fixture"},
+        ), mock.patch("lib.grounding.web_search", side_effect=search), mock.patch.object(
+            fanout, "run_competitor_fanout", return_value=[],
+        ) as dispatch, redirect_stderr(io.StringIO()):
+            cli.main()
+        self.assertEqual(windows, [("2024-01-08", "2024-01-15")] * 3)
+        self.assertEqual(dispatch.call_args.kwargs["competitors"], ["Historic Alpha", "Historic Beta"])
+
     def test_flag_absent_returns_disabled(self):
         args = _parse("Kanye West")
         enabled, count, explicit = cli.resolve_competitors_args(args)

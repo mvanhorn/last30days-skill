@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import io
 import threading
-import time
 import unittest
 from contextlib import redirect_stderr
 from unittest import mock
@@ -130,36 +129,21 @@ class FanoutOrchestratorTests(unittest.TestCase):
         self.assertNotIn(stale_key, youtube_yt._search_cache)
 
     def test_sub_runs_execute_in_parallel(self):
-        """Wall clock should be closer to max(latency) than sum(latency)."""
-        delay = 0.2
-        call_count = 3  # main + 2 competitors
+        """The main run and its two peers can all start before any of them finishes."""
+        started = threading.Barrier(3, timeout=10)
 
-        def make_runner(_label):
-            def runner():
-                time.sleep(delay)
-                return _fake_report(_label)
-            return runner
+        def runner(entity):
+            started.wait()
+            return _fake_report(entity)
 
-        def comp_runner(entity):
-            return make_runner(entity)()
-
-        start = time.monotonic()
         with redirect_stderr(io.StringIO()):
             results = fanout.run_competitor_fanout(
                 main_topic="OpenAI",
-                main_runner=make_runner("OpenAI"),
+                main_runner=lambda: runner("OpenAI"),
                 competitors=["Anthropic", "xAI"],
-                competitor_runner=comp_runner,
+                competitor_runner=runner,
             )
-        elapsed = time.monotonic() - start
-        self.assertEqual(len(results), 3)
-        # Generous margin: parallel execution should finish well under
-        # sum(call_count * delay) == 0.6s. We accept anything under 0.5s.
-        self.assertLess(
-            elapsed, delay * call_count,
-            f"Expected parallel execution < {delay * call_count:.2f}s, "
-            f"got {elapsed:.2f}s (sub-runs likely serialized)",
-        )
+        self.assertEqual([label for label, _report in results], ["OpenAI", "Anthropic", "xAI"])
 
     def test_all_competitors_fail_leaves_main_only(self):
         def main_runner():

@@ -156,4 +156,4 @@ def test_watchlist_reports_unsupported_hosted_backend_before_submission(watch_st
     assert "Watchlist requires structured local reports" in result["error"]
     assert "LAST30DAYS_API_BASE" in result["error"]
     assert store.list_topics()[0]["last_status"] == "failed"
-    assert store.get_daily_unknown_cost_runs() == 0
+    assert store.get_daily_usage()[1] == 0

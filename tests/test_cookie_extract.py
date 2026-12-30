@@ -47,7 +47,7 @@ def standalone_browsers(monkeypatch):
     """Replace every browser boundary, including Firefox's source label."""
     calls = []
     results = {}
-    order = ["chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "chromium", "firefox", "zen", "safari"]
+    order = ["chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium", "firefox", "zen", "safari"]
     monkeypatch.setattr(cookie_extract.platform, "system", lambda: "Darwin")
 
     def extractor(name):
@@ -232,12 +232,18 @@ def test_linux_firefox_directory_tries_xdg_after_default_denial(tmp_path, monkey
         ("Windows", Path("AppData") / "Roaming" / "zen"),
     ],
 )
-def test_zen_profiles_dir_on_macos_and_windows(tmp_path, system, relative):
-    (tmp_path / relative).mkdir(parents=True)
+def test_zen_profile_on_macos_and_windows(
+    tmp_path, monkeypatch, mock_firefox_env, system, relative,
+):
+    monkeypatch.delenv("APPDATA", raising=False)
+    mock_firefox_env(profiles_dir=tmp_path / relative)
     with patch("lib.cookie_extract.Path.home", return_value=tmp_path), patch(
         "lib.cookie_extract.platform.system", return_value=system
     ):
-        assert cookie_extract._get_zen_profiles_dir() == tmp_path / relative
+        assert extract_cookies("zen", ".x.com", ["auth_token", "ct0"]) == {
+            "auth_token": "tok_abc123",
+            "ct0": "ct0_xyz789",
+        }
 
 
 @pytest.mark.parametrize(
@@ -246,52 +252,126 @@ def test_zen_profiles_dir_on_macos_and_windows(tmp_path, system, relative):
         ([".zen", "xdg/zen", ".var/app/app.zen_browser.zen/.zen"], ".zen"),
         (["xdg/zen", ".var/app/app.zen_browser.zen/.zen"], "xdg/zen"),
         ([".var/app/app.zen_browser.zen/.zen"], ".var/app/app.zen_browser.zen/.zen"),
+        ([".var/app/app.zen_browser.zen/zen", ".var/app/app.zen_browser.zen/.zen"],
+         ".var/app/app.zen_browser.zen/zen"),
         ([], None),
     ],
 )
-def test_linux_zen_profiles_dir_prefers_legacy_then_xdg_then_flatpak(
+def test_linux_zen_prefers_first_root_with_complete_cookies(
     tmp_path, monkeypatch, present, expected,
 ):
     for relative in present:
         (tmp_path / relative).mkdir(parents=True)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-    with patch("lib.cookie_extract.Path.home", return_value=tmp_path), patch(
-        "lib.cookie_extract.platform.system", return_value="Linux"
+    with (
+        patch("lib.cookie_extract.Path.home", return_value=tmp_path),
+        patch("lib.cookie_extract.platform.system", return_value="Linux"),
+        patch("lib.cookie_extract._try_firefox_dir", return_value={"ct0": "dummy-ct0"}) as read,
     ):
-        found = cookie_extract._get_zen_profiles_dir()
-    assert found == (tmp_path / expected if expected else None)
+        found = extract_cookies("zen", ".x.com", ["ct0"])
+    if expected is None:
+        assert found is None
+        read.assert_not_called()
+    else:
+        assert found == {"ct0": "dummy-ct0"}
+        read.assert_called_once_with(tmp_path / expected, ".x.com", ["ct0"])
 
 
-def test_linux_zen_profiles_dir_tries_next_candidate_after_denial(tmp_path, monkeypatch):
+@pytest.mark.parametrize("later_cookie", [None, {"ct0": "dummy-ct0"}])
+def test_linux_zen_tries_next_candidate_after_denial(tmp_path, monkeypatch, later_cookie):
     blocked = tmp_path / ".zen"
     available = tmp_path / "xdg" / "zen"
     available.mkdir(parents=True)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     real_is_dir = cookie_extract.path_is_dir
+    denial = PermissionError(1, "Operation not permitted", str(blocked))
 
     def guarded_is_dir(path):
         if path == blocked:
-            raise PermissionError(1, "Operation not permitted", str(path))
+            raise denial
         return real_is_dir(path)
 
-    with patch("lib.cookie_extract.Path.home", return_value=tmp_path), patch(
-        "lib.cookie_extract.platform.system", return_value="Linux"
-    ), patch("lib.cookie_extract.path_is_dir", guarded_is_dir):
-        assert cookie_extract._get_zen_profiles_dir() == available
+    with (
+        patch("lib.cookie_extract.Path.home", return_value=tmp_path),
+        patch("lib.cookie_extract.platform.system", return_value="Linux"),
+        patch("lib.cookie_extract.path_is_dir", guarded_is_dir),
+        patch("lib.cookie_extract._try_firefox_dir", return_value=later_cookie) as read,
+    ):
+        if later_cookie is None:
+            with pytest.raises(PermissionError) as caught:
+                extract_cookies("zen", ".x.com", ["ct0"])
+            assert caught.value is denial
+        else:
+            assert extract_cookies("zen", ".x.com", ["ct0"]) == later_cookie
+        read.assert_called_once_with(available, ".x.com", ["ct0"])
 
 
 def test_zen_cookies_are_read_from_the_default_profile(mock_firefox_env):
     profiles = mock_firefox_env()
-    with patch("lib.cookie_extract._get_zen_profiles_dir", return_value=profiles):
+    with patch("lib.cookie_extract._zen_profiles_dir_candidates", return_value=[profiles]):
         assert extract_cookies("zen", ".x.com", ["auth_token", "ct0"]) == {
             "auth_token": "tok_abc123",
             "ct0": "ct0_xyz789",
         }
 
 
-def test_zen_without_a_profiles_dir_returns_none():
-    with patch("lib.cookie_extract._get_zen_profiles_dir", return_value=None):
-        assert extract_cookies("zen", ".x.com", ["auth_token", "ct0"]) is None
+def test_zen_keeps_first_partial_without_combining_roots(tmp_path, mock_firefox_env):
+    legacy = tmp_path / "legacy"
+    xdg = tmp_path / "xdg"
+    mock_firefox_env(
+        profiles_dir=legacy,
+        profiles={"abc123.default-release": [(".x.com", "ct0", "dummy-first-partial")]},
+    )
+    mock_firefox_env(
+        profiles_dir=xdg,
+        profiles={"abc123.default-release": [(".x.com", "auth_token", "dummy-other-partial")]},
+    )
+    with patch("lib.cookie_extract._zen_profiles_dir_candidates", return_value=[legacy, xdg]):
+        assert extract_cookies("zen", ".x.com", ["auth_token", "ct0"]) == {
+            "ct0": "dummy-first-partial",
+        }
+
+
+@pytest.mark.parametrize("flatpak_layout", ["zen", ".zen"])
+def test_zen_finds_linux_flatpak_after_old_and_partial_roots(
+    tmp_path, monkeypatch, mock_firefox_env, flatpak_layout,
+):
+    home = tmp_path / "home"
+    (home / ".zen").mkdir(parents=True)
+    xdg = tmp_path / "xdg"
+    partial = xdg / "zen"
+    mock_firefox_env(
+        profiles_dir=partial,
+        profiles={"abc123.default-release": [(".x.com", "ct0", "dummy-stale")]},
+    )
+    flatpak = home / ".var" / "app" / "app.zen_browser.zen" / flatpak_layout
+    mock_firefox_env(profiles_dir=flatpak)
+    monkeypatch.setattr(cookie_extract.Path, "home", lambda: home)
+    monkeypatch.setattr(cookie_extract.platform, "system", lambda: "Linux")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+
+    assert cookie_extract.extract_cookies_with_source(
+        "zen", ".x.com", ["auth_token", "ct0"],
+    ) == ({"auth_token": "tok_abc123", "ct0": "ct0_xyz789"}, "zen")
+
+
+def test_zen_uses_redirected_windows_appdata(tmp_path, monkeypatch, mock_firefox_env):
+    home = tmp_path / "home"
+    default = home / "AppData" / "Roaming" / "zen"
+    mock_firefox_env(
+        profiles_dir=default,
+        profiles={"abc123.default-release": [(".x.com", "ct0", "dummy-stale")]},
+    )
+    redirected = tmp_path / "redirected"
+    mock_firefox_env(profiles_dir=redirected / "zen")
+    monkeypatch.setattr(cookie_extract.Path, "home", lambda: home)
+    monkeypatch.setattr(cookie_extract.platform, "system", lambda: "Windows")
+    monkeypatch.setenv("APPDATA", str(redirected))
+
+    assert extract_cookies("zen", ".x.com", ["auth_token", "ct0"]) == {
+        "auth_token": "tok_abc123",
+        "ct0": "ct0_xyz789",
+    }
 
 
 @pytest.fixture
@@ -306,8 +386,10 @@ def mock_firefox_env(tmp_path):
         profiles_ini=None,        # type: Optional[str]
         profiles=None,             # type: Optional[Dict[str, List[Tuple[str, str, str]]]]
         default_profile="abc123.default-release",  # type: str
+        profiles_dir=None,
     ):
-        profiles_dir = tmp_path / "Firefox"
+        if profiles_dir is None:
+            profiles_dir = tmp_path / "Firefox"
         profiles_dir.mkdir(parents=True, exist_ok=True)
 
         # Default: one profile with X cookies

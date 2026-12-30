@@ -9,7 +9,6 @@ Covers:
 
 from __future__ import annotations
 
-import ast
 import io
 import json
 import os
@@ -126,17 +125,25 @@ class TestHigh175YouTubeDirectTranscriptSSRF:
         guard = getattr(sent, http._REDIRECT_GUARD_ATTR, None)
         assert guard is youtube_yt._is_allowed_youtube_transcript_url
 
-    def test_youtube_yt_has_no_direct_urlopen_calls(self) -> None:
-        source = Path(youtube_yt.__file__).read_text(encoding="utf-8")
-        tree = ast.parse(source)
-        direct_calls = [
-            node.lineno
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "urlopen"
-        ]
-        assert direct_calls == []
+    def test_fetch_transcript_direct_routes_through_http_open_request(self) -> None:
+        captured_reqs: list[urllib.request.Request] = []
+
+        def fake_open_request(req, timeout):
+            captured_reqs.append(req)
+            if "/watch?" in req.full_url:
+                html = _watch_html_with_base_url("https://www.youtube.com/api/timedtext?v=abc123")
+                return io.BytesIO(html.encode("utf-8"))
+            return io.BytesIO(b"WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nhello\n")
+
+        with mock.patch("urllib.request.urlopen", side_effect=AssertionError("direct urlopen bypass")), \
+             mock.patch.object(http, "open_request", side_effect=fake_open_request):
+            result = youtube_yt._fetch_transcript_direct("abc12345678")
+
+        assert result is not None and "hello" in result
+        assert len(captured_reqs) == 2
+        for sent in captured_reqs:
+            assert getattr(sent, http._PUBLIC_ONLY_ATTR, False) is True
+            assert getattr(sent, http._REDIRECT_GUARD_ATTR, None) is youtube_yt._is_allowed_youtube_transcript_url
 
     @pytest.mark.parametrize(
         "redirect_target",
@@ -390,36 +397,6 @@ class TestHigh175YouTubeDirectTranscriptSSRF:
             server.shutdown()
             server.server_close()
             thread.join(2)
-
-    def test_redirect_handler_closes_without_draining_redirect_body(self) -> None:
-        handler = http._StripAuthOnCrossOriginRedirect()
-        followed: list[urllib.request.Request] = []
-
-        class _FakeParent:
-            def open(self, new_req, timeout=None):
-                followed.append(new_req)
-                return io.BytesIO(b"destination-ok")
-
-        class _SpyFP:
-            def __init__(self):
-                self.closed = False
-
-            def read(self, *args, **kwargs):
-                raise AssertionError("redirect handler must not drain redirect body via fp.read()")
-
-            def close(self):
-                self.closed = True
-
-        handler.parent = _FakeParent()
-        req = urllib.request.Request("https://www.youtube.com/watch?v=abc123")
-        req.timeout = 5
-        fp = _SpyFP()
-        resp = handler.http_error_302(
-            req, fp, 302, "Found", {"location": "https://www.youtube.com/api/timedtext?v=abc123"},
-        )
-        assert fp.closed is True
-        assert resp.read() == b"destination-ok"
-        assert len(followed) == 1
 
     def test_redirect_with_oversized_body_followed_without_draining_unmocked(self) -> None:
         redirect_body_bytes = 16 * 1024 * 1024
@@ -954,7 +931,9 @@ class TestHigh176TranscribeHardening:
             upstream_srv.close()
             thread.join(2)
 
-    def test_media_proxy_blocks_http_and_connect_ssrf_and_redirects(self) -> None:
+    def test_media_proxy_blocks_http_and_connect_ssrf_and_redirects(self, monkeypatch) -> None:
+        # This test deliberately sends loopback redirects through its proxy.
+        monkeypatch.setattr(urllib.request, "proxy_bypass", lambda host: False)
         secret_hits: list[str] = []
 
         class SecretHandler(BaseHTTPRequestHandler):

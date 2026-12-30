@@ -33,8 +33,6 @@ _API_BASE = "https://api.x.com/2"
 _SEARCH_ALL_URL = f"{_API_BASE}/tweets/search/all"
 _SEARCH_RECENT_URL = f"{_API_BASE}/tweets/search/recent"
 
-# Depth configurations: number of posts to collect per query (shared with
-# xurl_x, which re-imports this table). The API minimum per page is 10.
 DEPTH_CONFIG = {
     "quick": 10,
     "default": 30,
@@ -51,31 +49,17 @@ RECENT_WINDOW_DAYS = 7
 END_TIME_SAFETY_SECONDS = 30
 TIMEOUT_SECONDS = 30
 RETRIES = 2
-# Wall-clock budget for one search (all pages, including the recent-search
-# fallback). A throttled or slow walk returns what it has instead of holding
-# the whole run; the source's per-request timeout still bounds each page.
 DEADLINE_SECONDS = 90
-# One budget shared by every supplemental handle lane of a run (explicit
-# from, extracted from, about, related), started once by the caller: the
-# point is to bound the total, not each part.
 LANE_BUDGET_SECONDS = 150.0
 
 TRUNCATION_DETAIL = "window truncated to 7 days"
-# Receipt when the lane budget stopped a search before ``count`` posts were
-# collected: the posts kept are real, the coverage is not complete.
 DEADLINE_DETAIL = "search stopped at the lane deadline; results may be incomplete"
 
-# The one description of what an app-only bearer can reach. Doctor and the
-# prescriptions quote it; the bearer path is never described as parity with
-# the connector lane.
 BEARER_COVERAGE_NOTE = (
     "recent posts, about the last week, unless your X developer project has "
     "full-archive access"
 )
 
-# Engine-authored fixed error strings. Each carries a marker that
-# http.classify_failure recognizes, because the X retrieval branch classifies
-# by message text only.
 ERR_PAYMENT_REQUIRED = "xapi: payment required (X API credits exhausted)"
 ERR_UNAUTHORIZED = "xapi: unauthorized (bearer token rejected)"
 ERR_FORBIDDEN = "xapi: forbidden (bearer token lacks access)"
@@ -85,12 +69,8 @@ ERR_UNREACHABLE = "xapi: connection error (X API unreachable)"
 ERR_NO_TOKEN = "No X_BEARER_TOKEN configured"
 ERR_EMPTY_QUERY = "xapi: empty query after sanitizing"
 
-# Failures that end every remaining lane for the run (the key itself is the
-# problem, not this request).
 _FATAL_ERRORS = frozenset({ERR_PAYMENT_REQUIRED, ERR_UNAUTHORIZED, ERR_FORBIDDEN})
 
-# A 403 whose body carries one of these is "this project is not enrolled for
-# full-archive search", which recent search can still serve.
 _ENROLLMENT_MARKERS = (
     "client-not-enrolled",
     "not enrolled",
@@ -112,10 +92,6 @@ _SNOWFLAKE_EPOCH_MS = 1288834974657
 # @mentions.
 _HANDLE_RE = re.compile(r"[A-Za-z0-9_]{1,15}")
 
-# Grouping syntax that carries no lexical meaning in a topic, mirroring
-# bird_x. Double quotes are handled separately: xapi strips them all and
-# wraps the core in exactly one phrase pair, so a planner quote can never
-# close the phrase early.
 _GROUPING_CHARS = "“”()[]{}"
 _QUOTE_CHARS = "\"„‟"
 _APOSTROPHES = "'‘’"
@@ -128,11 +104,6 @@ def _log(msg: str) -> None:
 def _utcnow() -> datetime:
     """Current UTC time; a seam tests patch to pin the window arithmetic."""
     return datetime.now(timezone.utc)
-
-
-# ---------------------------------------------------------------------------
-# Shared helpers (moved here from grok_x; grok_x imports them back)
-# ---------------------------------------------------------------------------
 
 
 def _decode_snowflake(post_id: str) -> Optional[datetime]:
@@ -174,7 +145,6 @@ def _looks_generated(ids: List[str]) -> bool:
     mean = sum(gaps) / len(gaps)
     if mean <= 0:
         return False
-    # Every gap within 5% of the mean is not something real timelines do.
     return all(abs(g - mean) / mean < 0.05 for g in gaps)
 
 
@@ -182,11 +152,6 @@ def _clean_handle(value: str) -> str:
     """Return a grammar-valid handle, or '' when the value is not one."""
     candidate = str(value or "").strip().lstrip("@")
     return candidate if _HANDLE_RE.fullmatch(candidate) else ""
-
-
-# ---------------------------------------------------------------------------
-# Parser
-# ---------------------------------------------------------------------------
 
 
 def _safe_int(value: Any) -> Optional[int]:
@@ -309,11 +274,6 @@ def parse_v2_response(
     return items
 
 
-# ---------------------------------------------------------------------------
-# Query compilation
-# ---------------------------------------------------------------------------
-
-
 def _topic_tokens(topic: str, *, preserve_trailing_colon: bool = False) -> List[str]:
     """Sanitized topic tokens: no quotes, grouping, operators, or negation."""
     separators = str.maketrans({char: " " for char in _GROUPING_CHARS + _QUOTE_CHARS})
@@ -351,7 +311,6 @@ def _fit(tokens: List[str], compile_tokens: Callable[[List[str]], str]) -> str:
         tokens.pop()
         compiled = compile_tokens(tokens)
     if len(compiled) > MAX_QUERY_CHARS:
-        # One token longer than the whole budget: keep as much of it as fits.
         overhead = len(compile_tokens([""]))
         tokens = [tokens[0][: MAX_QUERY_CHARS - overhead]]
         compiled = compile_tokens(tokens)
@@ -360,6 +319,10 @@ def _fit(tokens: List[str], compile_tokens: Callable[[List[str]], str]) -> str:
 
 def build_query(topic: str) -> str:
     """Compile a topic into one quoted phrase plus ``-is:retweet``.
+
+    Note: :func:`search_x` now compiles space-joined keyword queries via
+    :func:`_compile_keywords` instead of calling this function, so multi-word
+    topics match non-verbatim posts consistently with ``xurl_x``.
 
     Mirrors ``bird_x.build_topic_query`` (grouping characters become spaces,
     quotes are balanced) and additionally drops every operator-shaped token
@@ -370,6 +333,24 @@ def build_query(topic: str) -> str:
     "" when nothing lexical survives.
     """
     return _fit(_topic_tokens(topic), _compile)
+
+
+MAX_RELAXATION_ATTEMPTS = 3
+
+
+def _relaxations(
+    tokens: List[str],
+    max_attempts: int = MAX_RELAXATION_ATTEMPTS,
+) -> List[List[str]]:
+    """Yield progressively shorter token prefixes down to 1 token, bounded by max_attempts."""
+    if not tokens or max_attempts < 1:
+        return []
+    candidates: List[List[str]] = []
+    end = len(tokens)
+    while end >= 1 and len(candidates) < max_attempts:
+        candidates.append(tokens[:end])
+        end -= 1
+    return candidates
 
 
 def build_keyword_query(topic: str) -> str:
@@ -385,11 +366,6 @@ def build_keyword_query(topic: str) -> str:
     when nothing lexical survives.
     """
     return _fit(_topic_tokens(topic, preserve_trailing_colon=True), _compile_keywords)
-
-
-# ---------------------------------------------------------------------------
-# Window
-# ---------------------------------------------------------------------------
 
 
 def _parse_day(value: str) -> Optional[datetime]:
@@ -428,11 +404,6 @@ def _recent_floor() -> str:
     return _iso(
         _utcnow() - timedelta(days=RECENT_WINDOW_DAYS) + timedelta(seconds=END_TIME_SAFETY_SECONDS)
     )
-
-
-# ---------------------------------------------------------------------------
-# Transport
-# ---------------------------------------------------------------------------
 
 
 class _XApiFailure(Exception):
@@ -526,9 +497,9 @@ def _search_pages(
     data: List[Dict[str, Any]] = []
     users: Dict[str, Dict[str, Any]] = {}
     truncated = False
+    page_error = None
     page_params = dict(params)
     page_params["max_results"] = _page_size(count)
-    # Bound the walk even when every page carries a next_token.
     max_pages = max(1, -(-count // MIN_PAGE_RESULTS))
     for page_index in range(max_pages):
         if cancel is not None and cancel.is_set():
@@ -540,18 +511,18 @@ def _search_pages(
             _log(f"search deadline ({DEADLINE_SECONDS}s) reached; keeping {len(data)} posts")
             truncated = True
             break
-        # A fresh dict per page: the transport must never see a later
-        # page's next_token on an earlier request.
         try:
             response = _get(token, url, dict(page_params), deadline, **({"cancel": cancel} if cancel is not None else {}))
         except _XApiFailure as exc:
-            if data and str(exc) == ERR_TIMED_OUT:
-                # The budget ran out mid-walk: the pages already collected
-                # are the result, reported as truncated, not a failure.
+            if not data:
+                raise
+            if str(exc) == ERR_TIMED_OUT:
                 _log(f"search deadline reached mid-walk; keeping {len(data)} posts")
                 truncated = True
-                break
-            raise
+            else:
+                page_error = str(exc)
+                _log(f"pagination stopped; keeping {len(data)} posts: {page_error}")
+            break
         page = response.get("data") or []
         if isinstance(page, list):
             data.extend(t for t in page if isinstance(t, dict))
@@ -566,6 +537,7 @@ def _search_pages(
         "data": data[:count],
         "includes": {"users": list(users.values())},
         "truncated": truncated,
+        "page_error": page_error,
     }
 
 
@@ -583,15 +555,42 @@ def _run_search(
     cancel: Any = None,
     deadline_is_warning: bool = False,
 ) -> Dict[str, Any]:
-    """Full-archive search with the recent-search fallback.
+    """Full-archive search with the recent-search fallback."""
+    result, _ = _run_search_with_status(
+        token,
+        query,
+        from_date,
+        to_date,
+        count,
+        topic=topic,
+        id_prefix=id_prefix,
+        label=label,
+        deadline=deadline,
+        cancel=cancel,
+        deadline_is_warning=deadline_is_warning,
+    )
+    return result
 
-    ``deadline`` (a ``time.monotonic()`` instant) is shared with the caller's
-    other lanes; without one the search gets its own ``DEADLINE_SECONDS``.
-    A shared deadline that has already passed sends no request at all.
 
-    Returns ``{"items": [...]}`` (plus ``"warning"`` when the window was
-    truncated or the deadline stopped the walk early) or ``{"items": [],
-    "error": <fixed string>}``.
+def _run_search_with_status(
+    token: str,
+    query: str,
+    from_date: str,
+    to_date: str,
+    count: int,
+    *,
+    topic: str,
+    id_prefix: str,
+    label: str,
+    deadline: Optional[float] = None,
+    cancel: Any = None,
+    deadline_is_warning: bool = False,
+) -> tuple[Dict[str, Any], bool]:
+    """Full-archive search with fallback; returns ``(result, stop_relaxing)``.
+
+    ``stop_relaxing`` is True when retrying with looser keywords cannot help
+    (e.g. an API error, an exhausted deadline before starting, a truncated
+    window or response, or any matching items).
     """
     start, end = _window(from_date, to_date)
     params = {
@@ -608,24 +607,20 @@ def _run_search(
     if cancelled or expired:
         if deadline_is_warning:
             _log(f"{label}: lane budget ({LANE_BUDGET_SECONDS:.0f}s) exhausted before the search started")
-            return {"items": [], "warning": DEADLINE_DETAIL}
+            return {"items": [], "warning": DEADLINE_DETAIL}, True
         _log(f"{label}: {ERR_TIMED_OUT}")
-        return {"items": [], "error": ERR_TIMED_OUT}
+        return {"items": [], "error": ERR_TIMED_OUT}, True
     _log(f"Searching: {label}")
     warnings: List[str] = []
     if deadline is None:
         deadline = time.monotonic() + DEADLINE_SECONDS
     try:
-        # Full-archive search returns HTTP 403 on Basic/Pro projects that are
-        # not enrolled; exclude that probe 403 from http._failure_sink so a
-        # clean recent-search fallback is never misreported as AUTH_FAILED.
-        # Non-enrollment 403s still surface via ERR_FORBIDDEN below.
         with http.expected_misses(403):
             response = _search_pages(token, _SEARCH_ALL_URL, params, count, deadline, **({"cancel": cancel} if cancel is not None else {}))
     except _XApiFailure as exc:
         if not exc.enrollment:
             _log(f"{label}: {exc}")
-            return {"items": [], "error": str(exc)}
+            return {"items": [], "error": str(exc)}, True
         floor = _recent_floor()
         truncated_window = floor > start
         if truncated_window:
@@ -633,30 +628,25 @@ def _run_search(
         else:
             _log(f"{label}: full-archive search not enrolled; retrying recent search")
         if floor >= end:
-            # The whole window predates what recent search can reach: an
-            # empty, truncated result, never a start_time after end_time.
             _log(f"{label}: window ends before the recent-search floor; nothing to fetch")
-            return {"items": [], "warning": TRUNCATION_DETAIL}
+            return {"items": [], "warning": TRUNCATION_DETAIL}, True
         params["start_time"] = max(start, floor)
         try:
             response = _search_pages(token, _SEARCH_RECENT_URL, params, count, deadline, **({"cancel": cancel} if cancel is not None else {}))
         except _XApiFailure as exc2:
             _log(f"{label}: {exc2}")
-            return {"items": [], "error": str(exc2)}
+            return {"items": [], "error": str(exc2)}, True
         if truncated_window:
             warnings.append(TRUNCATION_DETAIL)
     if response.get("truncated"):
         warnings.append(DEADLINE_DETAIL)
     items = parse_v2_response(response, topic, (from_date, to_date), id_prefix=id_prefix)
     result: Dict[str, Any] = {"items": items}
+    if response.get("page_error"):
+        result["error"] = response["page_error"]
     if warnings:
         result["warning"] = "; ".join(warnings)
-    return result
-
-
-# ---------------------------------------------------------------------------
-# Public search entry points
-# ---------------------------------------------------------------------------
+    return result, bool(items or warnings or result.get("error"))
 
 
 def search_x(
@@ -679,15 +669,29 @@ def search_x(
     if not token:
         return {"items": [], "error": ERR_NO_TOKEN}
     count = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["default"])
-    compiled = build_query(query)
-    if not compiled:
+    tokens = _topic_tokens(query, preserve_trailing_colon=True)
+    initial = _fit(tokens, _compile_keywords)
+    if not initial:
         _log("topic compiled to an empty query after sanitizing")
         return {"items": [], "error": ERR_EMPTY_QUERY}
-    return _run_search(
-        token, compiled, from_date, to_date, count,
-        topic=query, id_prefix="XAPI", label="topic", deadline=deadline,
-        **({"cancel": cancel} if cancel is not None else {}),
-    )
+    candidates = _relaxations(initial.split())
+    result: Dict[str, Any] = {"items": []}
+    seen: set[str] = set()
+    for attempt, candidate in enumerate(candidates):
+        compiled = _fit(candidate, _compile_keywords)
+        if not compiled or compiled in seen:
+            continue
+        seen.add(compiled)
+        if attempt > 0:
+            _log(f"topic: no posts; loosening the keyword AND ({compiled})")
+        result, stop_relaxing = _run_search_with_status(
+            token, compiled, from_date, to_date, count,
+            topic=query, id_prefix="XAPI", label="topic", deadline=deadline,
+            **({"cancel": cancel} if cancel is not None else {}),
+        )
+        if stop_relaxing:
+            return result
+    return result
 
 
 def is_own_post(url: str, handle: str) -> bool:
@@ -755,7 +759,7 @@ def _run_handle_lanes(
                     result = future.result()
                     results[index] = result
                     if result.get("error") in _FATAL_ERRORS:
-                        fatal = True  # the key itself failed; keep what we have
+                        fatal = True
 
     items: List[Dict[str, Any]] = []
     seen_ids: set[str] = set()

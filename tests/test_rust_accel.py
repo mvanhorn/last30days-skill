@@ -7,6 +7,7 @@ import http.client
 import os
 import random
 import stat
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -25,6 +26,22 @@ requires_rust = pytest.mark.skipif(
     not _has_rust_binary(),
     reason="last30days-core release binary not built",
 )
+
+
+# Built from this checkout; find_binary() may return an older installed release.
+_BUILT_BINARY = Path(__file__).parents[1] / "rust" / "target" / "release" / "last30days-core"
+
+
+def test_shallow_install_keeps_binary_override_and_hook_status(monkeypatch, tmp_path):
+    from lib import hook_installer
+
+    prefix = Path(tmp_path.anchor) / "app" / "scripts" / "lib"
+    monkeypatch.setattr(rust_accel, "__file__", str(prefix / "rust_accel.py"))
+    monkeypatch.setattr(hook_installer, "__file__", str(prefix / "hook_installer.py"))
+    monkeypatch.setenv("LAST30DAYS_RUST_BIN", sys.executable)
+    monkeypatch.delenv("CLAUDE_PLUGIN_ROOT", raising=False)
+    assert rust_accel.find_binary() == str(Path(sys.executable))
+    assert hook_installer.hook_status(home=tmp_path)["claude"]["status"] == "not-installed"
 
 
 def test_python_fallback_works_when_binary_missing(monkeypatch):
@@ -98,6 +115,7 @@ def test_annotate_stream_differential_parity(monkeypatch):
     sources = [
         "reddit", "x", "youtube", "tiktok", "instagram", "hackernews",
         "github", "digg", "polymarket", "amazon", "jobs", "grounding",
+        "fxmacrodata",
     ]
     base_items: list[schema.SourceItem] = []
     for i, src in enumerate(sources * 3):
@@ -438,6 +456,28 @@ def test_rust_scan_rejects_fifo_without_blocking(tmp_path: Path, monkeypatch):
     assert outcomes[0]["status"] == "skipped"
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX pseudo-terminal required")
+@pytest.mark.skipif(not _BUILT_BINARY.is_file(), reason="last30days-core release binary not built")
+def test_direct_launch_from_terminal_explains_itself_and_exits():
+    """A person opening the binary gets an answer, not a silent JSON worker (#1932)."""
+    main_fd, terminal_fd = os.openpty()
+    try:
+        proc = subprocess.run(
+            [str(_BUILT_BINARY)],
+            stdin=terminal_fd,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    finally:
+        os.close(terminal_fd)
+        os.close(main_fd)
+
+    assert proc.returncode == 0, proc.stderr
+    assert "It is not an installer" in proc.stdout
+
+
 def test_platform_asset_name_and_checksums_and_url_validation():
     assert rust_accel.platform_asset_name("darwin", "arm64") == "last30days-core-darwin-arm64"
     assert rust_accel.platform_asset_name("darwin", "x86_64") == "last30days-core-darwin-amd64"
@@ -655,6 +695,30 @@ def test_library_sync_rust_preserves_distinct_topics_sharing_slug(tmp_path: Path
 
 
 @requires_rust
+def test_trendshift_signal_parity(monkeypatch):
+    items = [
+        schema.SourceItem(
+            item_id=f"ts-{rank}", source="trendshift", title="example/rocket",
+            body="Rocket", url=f"https://trendshift.io/repositories/{rank}",
+            published_at="2026-11-25", engagement={"rank": rank},
+        )
+        for rank in (1, 50)
+    ]
+    monkeypatch.setenv("LAST30DAYS_ENGINE", "python")
+    expected = signals.annotate_stream(items, "rocket", "balanced_recent", reference_date="2026-11-26")
+    monkeypatch.setenv("LAST30DAYS_ENGINE", "rust")
+    actual = rust_accel.annotate_stream(
+        [signals._item_to_rust_signal(item) for item in items],
+        "rocket", "balanced_recent", "2026-11-26", 30,
+    )
+    assert actual is not None
+    for result, item in zip(actual, expected, strict=True):
+        assert result["source_quality"] == item.source_quality == 0.7
+        assert result["engagement_score"] is item.engagement_score is None
+        assert result["local_rank_score"] == pytest.approx(item.local_rank_score, abs=1e-9)
+
+
+@requires_rust
 def test_v2ex_signal_parity(monkeypatch):
     items_py = [
         schema.SourceItem(
@@ -702,6 +766,36 @@ def test_juejin_signal_parity(monkeypatch):
     assert rs_res[0].source_quality == pytest.approx(py_res[0].source_quality, abs=1e-9)
     assert rs_res[0].engagement_score == py_res[0].engagement_score
     assert rs_res[0].local_rank_score == pytest.approx(py_res[0].local_rank_score, abs=1e-9)
+
+
+@requires_rust
+@pytest.mark.parametrize("source", ["bilibili", "douyin", "weibo", "zhihu"])
+def test_regional_signal_parity(monkeypatch, source):
+    items = [
+        schema.SourceItem(
+            item_id=f"{source}-{index}", source=source, title="Rust async runtime",
+            body="Comparing Tokio and smol.", url=f"https://example.org/{index}",
+            published_at="2026-11-25", engagement=engagement,
+        )
+        for index, engagement in enumerate([
+            {}, {"likes": 83}, {"comments": 1024}, {"views": 20000}, {"favorites": 128},
+            {"likes": 120, "comments": 6, "views": 9300, "favorites": 14},
+        ])
+    ]
+    query, mode, day = "Rust async runtime", "balanced_recent", "2026-11-26"
+    monkeypatch.setenv("LAST30DAYS_ENGINE", "python")
+    signals.annotate_stream(items, query, mode, reference_date=day)
+    monkeypatch.setenv("LAST30DAYS_ENGINE", "rust")
+    native = rust_accel.annotate_stream(
+        [signals._item_to_rust_signal(item) for item in items], query, mode, day, 30
+    )
+    assert native is not None
+    assert sorted(row["index"] for row in native) == list(range(len(items)))
+    for row in native:
+        expected = items[row["index"]]
+        assert row["source_quality"] == pytest.approx(expected.source_quality, abs=1e-9)
+        assert row["engagement_score"] == expected.engagement_score
+        assert row["local_rank_score"] == pytest.approx(expected.local_rank_score, abs=1e-9)
 
 
 def test_setup_status_and_doctor_render_rust_core(monkeypatch):
@@ -859,3 +953,80 @@ def test_preflight_discloses_native_core_auto_install_when_missing(tmp_path: Pat
     assert cli.main() == 0
     py_payload = json.loads(capsys.readouterr().out)
     assert not any(w.get("kind") == "native_core_on_first_run" for w in py_payload["conditional_writes"])
+
+
+def test_shutdown_kills_worker_without_deadlocking_when_lock_held(monkeypatch):
+    import threading
+
+    rust_accel.shutdown()
+    fake_proc = mock.MagicMock()
+    terminated: list[tuple[object, bool]] = []
+    monkeypatch.setattr(
+        rust_accel._POOL,
+        "_terminate_proc",
+        lambda proc, *, force=False: terminated.append((proc, force)),
+    )
+
+    locked = threading.Event()
+    release = threading.Event()
+
+    def hold_lock() -> None:
+        with rust_accel._POOL._lock:
+            locked.set()
+            release.wait(timeout=5.0)
+
+    rust_accel._POOL._proc = fake_proc
+    holder = threading.Thread(target=hold_lock)
+    holder.start()
+    try:
+        assert locked.wait(timeout=2.0)
+        start = time.monotonic()
+        rust_accel.shutdown()
+        elapsed = time.monotonic() - start
+        assert elapsed < 1.5
+        assert terminated == [(fake_proc, True)]
+    finally:
+        release.set()
+        holder.join(timeout=2.0)
+        rust_accel._POOL._proc = None
+
+
+def test_ensure_started_locked_drops_parent_handle_after_fork_without_terminating(monkeypatch):
+    import subprocess
+
+    pool = rust_accel._WorkerPool()
+    parent_proc = mock.MagicMock()
+    parent_pid = pool._pid
+    pool._proc = parent_proc
+    pool._bin_path = "/fake/last30days-core"
+    pool._disabled_for_bin = "/fake/last30days-core"
+    pool._verified_bin = "/fake/last30days-core"
+    pool._last_error = "stale"
+    pool._read_buf.extend(b"buffered")
+
+    terminated: list[object] = []
+    monkeypatch.setattr(
+        pool,
+        "_terminate_proc",
+        lambda proc, *, force=False: terminated.append(proc),
+    )
+    monkeypatch.setattr(os, "getpid", lambda: parent_pid + 1)
+    monkeypatch.setattr(
+        subprocess,
+        "Popen",
+        mock.MagicMock(side_effect=RuntimeError("stop-before-spawn")),
+    )
+
+    with pytest.raises(RuntimeError, match="stop-before-spawn"):
+        pool._ensure_started_locked("/fake/last30days-core", timeout=1.0)
+
+    assert parent_proc not in terminated
+    parent_proc.terminate.assert_not_called()
+    parent_proc.kill.assert_not_called()
+    assert pool._proc is None
+    assert pool._pid == parent_pid + 1
+    assert pool._bin_path is None
+    assert pool._disabled_for_bin is None
+    assert pool._verified_bin is None
+    assert pool._last_error is None
+    assert pool._read_buf == bytearray()

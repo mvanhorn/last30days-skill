@@ -243,12 +243,55 @@ class TestRetrievalBranch:
 
 
 class TestCompetitorIsolation:
-    def test_page_override_is_dropped_for_competitor_sub_runs(self):
+    def test_page_override_is_dropped_for_competitor_sub_runs(self, monkeypatch):
         # Left in place, one brand's advertiser page would be fetched for
         # every peer in a comparison and rendered as that peer's ads.
-        import inspect
+        from unittest import mock
 
-        import last30days as engine
+        import last30days as cli
+        from lib import env, schema
 
-        source = inspect.getsource(engine)
-        assert 'entity_config.pop("_meta_ads_page", None)' in source
+        monkeypatch.setenv("LAST30DAYS_ALLOW_ENGINE_PLAN", "1")
+        monkeypatch.setenv("LAST30DAYS_NO_PATENT_DIGEST", "1")
+        seen_configs: dict[str, dict] = {}
+
+        def fake_run(**kwargs):
+            seen_configs[kwargs["topic"]] = dict(kwargs["config"])
+            return schema.Report(
+                topic=kwargs["topic"],
+                range_from="2026-07-01",
+                range_to="2026-07-31",
+                generated_at="2026-07-31T00:00:00Z",
+                provider_runtime=schema.ProviderRuntime(
+                    reasoning_provider="mock", planner_model="mock", rerank_model="mock",
+                ),
+                query_plan=schema.QueryPlan(
+                    intent="comparison",
+                    freshness_mode="balanced_recent",
+                    cluster_mode="none",
+                    raw_topic=kwargs["topic"],
+                    subqueries=[],
+                    source_weights={},
+                ),
+                clusters=[],
+                ranked_candidates=[],
+                items_by_source={},
+                errors_by_source={},
+            )
+
+        with mock.patch.object(env, "get_config", return_value={"_BROWSER_COOKIE_MODE": "off"}), \
+             mock.patch.object(cli.pipeline, "diagnose", return_value={"available_sources": ["reddit", "meta_ads"]}), \
+             mock.patch.object(cli.pipeline, "run", side_effect=fake_run), \
+             mock.patch.object(cli, "_show_runtime_ui"), \
+             mock.patch.object(cli, "_render_save_and_print", return_value=0), \
+             mock.patch("sys.argv", [
+                 "last30days", "Acme",
+                 "--competitors-list", "RivalOne",
+                 "--meta-ads-page", "123456789012345",
+                 "--mock", "--quick",
+             ]):
+            rc = cli.main()
+
+        assert rc == 0
+        assert seen_configs["Acme"]["_meta_ads_page"] == "123456789012345"
+        assert "_meta_ads_page" not in seen_configs["RivalOne"]

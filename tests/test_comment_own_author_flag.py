@@ -10,7 +10,7 @@ reads it before falling back to names. A comment without the key is unknown.
 import json
 from unittest import mock
 
-from lib import instagram, normalize, reddit_enrich, render, schema, tiktok, youtube_yt
+from lib import instagram, normalize, reddit, reddit_enrich, reddit_hydrate, render, schema, tiktok, youtube_yt
 from lib.subproc import SubprocResult
 
 FROM_DATE, TO_DATE = "2026-10-11", "2026-11-10"
@@ -21,7 +21,7 @@ def _ytdlp(comments, **video):
     result = SubprocResult(returncode=0, stdout=json.dumps(payload), stderr="")
     with mock.patch.object(youtube_yt, "is_ytdlp_installed", return_value=True), \
          mock.patch.object(youtube_yt.subproc, "run_with_timeout", return_value=result):
-        return youtube_yt._fetch_video_comments_ytdlp("abc123", max_comments=5)
+        return youtube_yt._ytdlp_comments_result("abc123", max_comments=5)[0]
 
 
 def test_ytdlp_comment_keeps_the_uploader_flag_it_carries():
@@ -149,3 +149,24 @@ def test_pool_trusts_the_flag_before_the_names():
     assert render._is_community_comment(item, cleared, "A viewer reaction") is True
     assert render._is_community_comment(item, unknown_same, "A pinned note") is False
     assert render._is_community_comment(item, unknown_other, "A viewer reaction") is True
+
+
+def test_reddit_backfill_marks_own_comments_and_preserves_provider_flags():
+    post = {"author": "Thread_OP"}
+    reddit_hydrate.merge_post(post, {"top_comments": [
+        {"id": "a", "author": "u/thread_op", "score": 80, "excerpt": "Thanks for the support"},
+        {"id": "b", "author": "thread_op", "score": 40, "excerpt": "Different person", "is_uploader": False},
+        {"id": "c", "author": "viewer", "score": 30, "excerpt": "An independent reaction"},
+    ]})
+    assert {c["id"]: c["is_uploader"] for c in post["top_comments"]} == {
+        "a": True, "b": False, "c": False,
+    }
+
+
+def test_reddit_pool_uses_saved_post_author_only_for_unflagged_comments():
+    post = reddit._normalize_post({"author": "Thread_OP", "title": "Example", "id": "abc"}, 1)
+    item = normalize._normalize_reddit("reddit", post, 0, FROM_DATE, TO_DATE)
+    comment = {"author": "u/thread_op"}
+    assert not render._is_community_comment(item, comment, "My own comment")
+    assert render._is_community_comment(item, {**comment, "is_uploader": False}, "Not the OP")
+    assert render._is_community_comment(item, {"author": "viewer"}, "A reader replies")

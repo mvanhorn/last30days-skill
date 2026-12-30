@@ -1,10 +1,4 @@
 #!/bin/bash
-# A/B test runner: public release vs private beta
-# Usage: bash skills/last30days/scripts/compare.sh "Kanye West"
-#
-# Runs /last30days (public release) and /last30days-beta (private beta)
-# sequentially with a 30s gap, saves raw results with distinct suffixes,
-# prints file paths for comparison.
 
 set -e
 
@@ -25,7 +19,6 @@ echo " Date: $DATE"
 echo "=============================================="
 echo ""
 
-# Run 1: public release
 echo "[1/2] Running /last30days (public release)..."
 echo "  This takes 2-4 minutes..."
 claude -p "/last30days $TOPIC" > /dev/null 2>&1 || true
@@ -36,7 +29,6 @@ echo ""
 echo "  Waiting 30s for API rate limits..."
 sleep 30
 
-# Run 2: private beta
 echo "[2/2] Running /last30days-beta (private beta)..."
 echo "  This takes 2-4 minutes..."
 claude -p "/last30days-beta $TOPIC" > /dev/null 2>&1 || true

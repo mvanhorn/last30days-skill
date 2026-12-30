@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/last30days/scripts/capture_brief_hook.py\"",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/skills/last30days/scripts/run-python.sh\" \"${CLAUDE_PLUGIN_ROOT}/skills/last30days/scripts/capture_brief_hook.py\"",
             "timeout": 5
           }
         ]

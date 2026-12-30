@@ -4,34 +4,27 @@ extraction, and compound term detection. Used by all search modules."""
 import re
 from typing import FrozenSet, List, Optional, Set
 
-# Common multi-word prefixes stripped from all queries (identical across modules)
 PREFIXES = [
     'what are the best', 'what is the best', 'what are the latest',
     'what are people saying about', 'what do people think about',
     'how do i use', 'how do you use', 'how can i use', 'how to use',
     'how do you', 'how can i', 'how to',
     'what are', 'what is', 'tips for', 'best practices for',
-    # Hebrew question/meta prefixes
     'מה יש חדש ב', 'מה יש חדש על', 'מה אנשים אומרים על',
     'מה חדש ב', 'מה חדש על', 'איך להשתמש ב',
     'מהם המוצרים של', 'מה הם', 'מהם',
 ]
 
-# Multi-word suffixes (used by bird_x)
 SUFFIXES = [
     'best practices', 'use cases', 'prompt techniques',
     'prompting techniques', 'prompting tips',
 ]
 
-# Base noise words shared across most modules
 NOISE_WORDS = frozenset({
-    # Articles/prepositions/conjunctions
     'a', 'an', 'the', 'is', 'are', 'was', 'were', 'and', 'or',
     'of', 'in', 'on', 'for', 'with', 'about', 'to',
-    # Question words
     'how', 'what', 'which', 'who', 'why', 'when', 'where',
     'does', 'should', 'could', 'would',
-    # Research/meta descriptors
     'best', 'top', 'good', 'great', 'awesome', 'killer',
     'latest', 'new', 'news', 'update', 'updates',
     'trendiest', 'trending', 'hottest', 'hot', 'popular', 'viral',
@@ -39,14 +32,10 @@ NOISE_WORDS = frozenset({
     'recommendations', 'advice', 'review', 'reviews',
     'usecases', 'examples', 'comparison', 'versus', 'vs',
     'plugin', 'plugins', 'skill', 'skills', 'tool', 'tools',
-    # Prompting meta words
     'prompt', 'prompts', 'prompting', 'techniques', 'tips',
     'tricks', 'methods', 'strategies', 'approaches',
-    # Action words
     'using', 'uses', 'use',
-    # Misc filler
     'people', 'saying', 'think', 'said', 'lately',
-    # Hebrew function words / prepositions / filler
     'מה', 'מי', 'איך', 'למה', 'איפה', 'מתי', 'כמה', 'האם',
     'של', 'על', 'עם', 'אל', 'את', 'בין', 'כי', 'כן', 'לא',
     'יש', 'אין', 'כבר', 'רק', 'גם', 'אבל', 'כך', 'זה', 'זו',
@@ -55,10 +44,6 @@ NOISE_WORDS = frozenset({
 })
 
 
-# Shared noise sets for adapter `_extract_core_subject` wrappers.
-#
-# SOCIAL_NOISE: short-form micro-social platforms (Bluesky, Threads, Truth Social)
-# where research/meta words rarely appear in the body of a post.
 SOCIAL_NOISE = frozenset({
     'best', 'top', 'good', 'great', 'awesome',
     'latest', 'new', 'news', 'update', 'updates',
@@ -67,9 +52,6 @@ SOCIAL_NOISE = frozenset({
     'or', 'and',
 })
 
-# VIRAL_NOISE: viral / discovery platforms (TikTok, Instagram, Pinterest) and
-# the base for YouTube. Adds 'killer', the prompt-meta cluster, and the
-# methodology cluster on top of SOCIAL_NOISE.
 VIRAL_NOISE = SOCIAL_NOISE | frozenset({
     'killer',
     'prompt', 'prompts', 'prompting',
@@ -101,30 +83,23 @@ def extract_core_subject(
     text = topic.lower().strip()
     if not text:
         return text
-    # Drop the question's closing punctuation first, so that it neither keeps
-    # the last word from matching a suffix or noise word nor survives the
-    # max_words path ("What is Claude Code?" -> "claude code", not "claude code?")
     text = text.rstrip('?!.').strip() or text
 
-    # Phase 1: Strip multi-word prefixes (longest first, stop after first match)
     for p in PREFIXES:
         if text.startswith(p + ' '):
             text = text[len(p):].strip()
             break
 
-    # Phase 2: Strip multi-word suffixes (opt-in)
     if strip_suffixes:
         for s in SUFFIXES:
             if text.endswith(' ' + s):
                 text = text[:-len(s)].strip()
                 break
 
-    # Phase 3: Filter individual noise words
     noise_set = noise if noise is not None else NOISE_WORDS
     words = text.split()
     filtered = [w for w in words if w not in noise_set]
 
-    # Apply word cap if requested
     if max_words is not None and filtered:
         filtered = filtered[:max_words]
 
@@ -168,11 +143,6 @@ def infer_query_intent(topic: str) -> str:
 
 _COMPOUND_BRAND_TOKEN = r'(?:[A-Z][A-Za-z0-9]*|[a-z]+[A-Z][A-Za-z0-9]*)'
 _COMPOUND_BRAND_TOKEN_RE = re.compile(rf'^{_COMPOUND_BRAND_TOKEN}$')
-# Unicode- and symbol-safe boundaries: reject mid-word slices across non-ASCII
-# letters (\w), dotted brands (Next.JS), straight/curly apostrophes (O'Reilly,
-# O’Reilly), ampersands (AT&T), hyphens (Multi-Agent), and symbol suffixes
-# (C++, C#), while still allowing trailing sentence punctuation like periods
-# not followed by a word character.
 _COMPOUND_CAPITALIZED_RUN_RE = re.compile(
     rf"(?<![\w'.\u2019+#&-])(?:{_COMPOUND_BRAND_TOKEN}\s+)+{_COMPOUND_BRAND_TOKEN}"
     rf"(?![\w'\u2019+#&-]|\.\w)"
@@ -191,8 +161,6 @@ _COMPOUND_EDGE_NOISE = NOISE_WORDS | frozenset({
     'practice', 'production',
     'case', 'cases',
 })
-# Question and research/meta words that never open a brand name and are always
-# trimmed from the start of a capitalized run.
 _UNAMBIGUOUS_LEADING_PROMPT_WORDS = frozenset({
     'how', 'what', 'which', 'who', 'why', 'when', 'where',
     'does', 'do', 'did', 'should', 'could', 'would', 'can',
@@ -207,11 +175,6 @@ _UNAMBIGUOUS_LEADING_PROMPT_WORDS = frozenset({
     'news', 'update', 'updates',
 })
 _QUESTION_STARTERS = frozenset({'how', 'what', 'which', 'who', 'why', 'when', 'where'})
-# Soft leading fillers trimmed only when 3+ words remain (e.g. "Best GitHub
-# Actions" -> "GitHub Actions", "Best React Native Tips" -> "React Native"),
-# keeping 2-word brands ("Best Buy", "Best Egg", "The Verge") and "New"/"On"-
-# prefixed multi-word brands ("New Balance", "New York Times", "On Running",
-# "On Running Cloudmonster") intact.
 _SOFT_LEADING_NOISE = (
     _COMPOUND_EDGE_NOISE - _UNAMBIGUOUS_LEADING_PROMPT_WORDS - frozenset({'new', 'on'})
 )
@@ -284,14 +247,12 @@ def extract_compound_terms(topic: str) -> List[str]:
     """
     terms: List[str] = []
 
-    # Hyphenated terms
     for match in re.finditer(r'\b\w+-\w+(?:-\w+)*\b', topic):
         terms.append(match.group())
 
     if _is_title_cased_prompt(topic):
         return terms
 
-    # Word-bounded capitalized / brand sequences (2-3 words after edge trim)
     for match in _COMPOUND_CAPITALIZED_RUN_RE.finditer(topic):
         words = match.group().split()
         while words and (

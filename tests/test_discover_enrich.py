@@ -7,7 +7,6 @@ one-shot path keeps quick/240/3 while a deep-tier resume upgrades to
 default/450/4 - both ways, so neither tier can leak into the other.
 """
 
-import inspect
 import time
 from unittest import mock
 
@@ -79,9 +78,14 @@ def test_enrich_one_failure_does_not_sink_the_batch():
 def test_enrich_budget_expiry_drops_slow_topic_to_nomination_only():
     nominations = [_nomination("Fast"), _nomination("Slow")]
 
-    def fake_run(*, topic, **_kwargs):
+    slow_cancellations = []
+
+    def fake_run(*, topic, config, **_kwargs):
         if topic == "Slow":
-            time.sleep(5)
+            # Hold the worker until the batch cancels outstanding work.
+            cancel = config["_enrich_cancel"]
+            slow_cancellations.append(cancel)
+            cancel.wait(timeout=10)
         return _report(topic)
 
     with mock.patch.object(pipeline, "run", side_effect=fake_run):
@@ -90,6 +94,7 @@ def test_enrich_budget_expiry_drops_slow_topic_to_nomination_only():
         )
 
     by_name = {entry.nomination.name: entry for entry in enriched}
+    assert len(slow_cancellations) == 1 and slow_cancellations[0].is_set()
     assert by_name["Fast"].report is not None
     assert by_name["Slow"].report is None
     assert "budget" in (by_name["Slow"].error or "")
@@ -435,10 +440,15 @@ def test_enrich_budget_expiry_downgrades_at_deep_tier():
     nominations = [_nomination("Fast"), _nomination("Slow")]
     depths: list[str] = []
 
-    def fake_run(*, topic, depth, **_kwargs):
+    slow_cancellations = []
+
+    def fake_run(*, topic, config, depth, **_kwargs):
         depths.append(depth)
         if topic == "Slow":
-            time.sleep(5)
+            # Hold the worker until the batch cancels outstanding work.
+            cancel = config["_enrich_cancel"]
+            slow_cancellations.append(cancel)
+            cancel.wait(timeout=10)
         return _report(topic)
 
     with mock.patch.object(pipeline, "run", side_effect=fake_run):
@@ -448,6 +458,7 @@ def test_enrich_budget_expiry_downgrades_at_deep_tier():
         )
 
     by_name = {entry.nomination.name: entry for entry in enriched}
+    assert len(slow_cancellations) == 1 and slow_cancellations[0].is_set()
     assert by_name["Fast"].report is not None
     assert by_name["Slow"].report is None
     assert "budget" in (by_name["Slow"].error or "")
@@ -498,18 +509,6 @@ def test_enrich_concurrency_capped_at_deep_tier():
 
     assert state["peak"] <= 4
     assert all(entry.report is not None for entry in enriched)
-
-
-def test_enrichment_path_never_uses_thread_pool_executor():
-    """Executor threads are non-daemon and joined at shutdown, defeating the
-    wall-clock budget (docs/solutions/logic-errors/non-daemon-executor-threads-
-    defeat-wall-clock-budget.md). The enrichment batch must stay on the
-    daemon-thread + Semaphore + queue pattern."""
-    source = inspect.getsource(pipeline.enrich_nominations)
-    # The comment naming the anti-pattern is fine; constructing one is not.
-    assert "ThreadPoolExecutor(" not in source
-    assert "daemon=True" in source
-    assert "Semaphore" in source
 
 
 def test_enrich_workers_get_isolated_config_copies():

@@ -9,9 +9,9 @@ import os
 import re
 import tempfile
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
-from typing import Iterator
+from typing import Iterator, Literal
 
 from . import html_render, library
 
@@ -24,7 +24,6 @@ _RAW_DUMP_MARKERS = (
     "<!-- EVIDENCE FOR SYNTHESIS",
     "# END OF last30days CANONICAL OUTPUT",
 )
-_SYNCED_DATE = library._BADGE_SYNCED_DATE
 _VERSION_TOKEN = re.compile(r"\bv(\d+\.\d+(?:\.\d+)*(?:[-+][A-Za-z0-9._-]+)?)\b")
 _FIRST_HEADING = re.compile(r"^#{1,2}\s+(.+?)\s*$", re.MULTILINE)
 _RAW_SAVED_PATH = re.compile(r"Raw results saved to\s+([^\r\n]+?\.md)\s*$", re.MULTILINE)
@@ -49,7 +48,7 @@ class CapturedBrief:
 class SaveResult:
     """Outcome of persisting a captured finished brief."""
 
-    status: str  # "saved" | "duplicate"
+    status: Literal["saved", "duplicate"]
     path: Path
     brief: CapturedBrief
 
@@ -79,7 +78,6 @@ def _topic_from_raw_footer(body: str) -> tuple[str, str]:
     if not raw_str:
         return "", ""
     raw_path = Path(raw_str).expanduser()
-    # Read only the header of an existing local raw report to recover exact topic text.
     try:
         if raw_path.is_file():
             with raw_path.open("r", encoding="utf-8", errors="replace") as handle:
@@ -91,7 +89,6 @@ def _topic_from_raw_footer(body: str) -> tuple[str, str]:
                     return full_topic, library.slugify(full_topic)
     except OSError:
         pass
-    # Fallback when the raw file is gone: recover full slug from its filename stem.
     stem_match = _RAW_STEM_PREFIX.match(raw_path.stem)
     if stem_match:
         recovered_slug = library.slugify(stem_match.group(1))
@@ -127,21 +124,7 @@ def parse_badge_metadata(
     version_match = _VERSION_TOKEN.search(badge_line)
     version = version_match.group(1) if version_match else ""
 
-    parts = [part.strip() for part in badge_line.split("·") if part.strip()]
-    badge_topic = ""
-    published: date | None = None
-
-    if synced := _SYNCED_DATE.search(badge_line):
-        published = _safe_iso_date(synced.group(1))
-    else:
-        for segment in parts[1:]:
-            if published is None:
-                parsed = _parse_date_segment(segment)
-                if parsed is not None:
-                    published = parsed
-                    continue
-            if not badge_topic and not _is_meta_segment(segment):
-                badge_topic = segment
+    badge_topic, published = library._parse_badge_line(badge_line)
 
     raw_topic, raw_slug = _topic_from_raw_footer(body)
 
@@ -198,9 +181,6 @@ def extract_finished_brief(
         fallback_date=fallback_date,
     )
 
-    # Carry the complete topic in an HTML comment whenever the badge truncated
-    # or omitted it, so library scanning and raw-report supersession match the
-    # full query identity instead of a 60-char prefix.
     badge_topic_only, _ = library._parse_badge_line(badge_line)
     if topic and topic != badge_topic_only:
         final_content = normalize_brief_text(
@@ -256,8 +236,6 @@ def save_finished_brief(brief: CapturedBrief, save_dir: Path | str) -> SaveResul
     stem_prefix = f"{library.filename_slug(brief.slug)}-{brief.published_date.isoformat()}"
     candidates = [finished_dir / f"{stem_prefix}.md"]
     candidates.extend(finished_dir / f"{stem_prefix}-{idx}.md" for idx in range(2, 100))
-    # Briefs saved before filenames were shortened kept the full slug. Check
-    # those names too so re-saving one is still reported as a duplicate.
     legacy_prefix = f"{brief.slug}-{brief.published_date.isoformat()}"
     legacy = []
     if legacy_prefix != stem_prefix:
@@ -337,15 +315,6 @@ def _write_exclusive(path: Path, content: str, *, private: bool) -> bool:
         staged_path.unlink(missing_ok=True)
 
 
-def _is_meta_segment(segment: str) -> bool:
-    lowered = segment.lower()
-    if _VERSION_TOKEN.fullmatch(segment):
-        return True
-    if lowered in {"quick", "default", "deep", "cached"}:
-        return True
-    return _SYNCED_DATE.search(segment) is not None
-
-
 def _topic_from_body(body: str) -> str:
     for match in _FIRST_HEADING.finditer(body):
         raw_heading = library._COMPARISON_TITLE_SUFFIX.sub("", match.group(1))
@@ -361,10 +330,3 @@ def _topic_from_body(body: str) -> str:
 
 def _parse_date_segment(text: str) -> date | None:
     return library._parse_badge_date(text)
-
-
-def _safe_iso_date(value: str) -> date | None:
-    try:
-        return datetime.strptime(value, "%Y-%m-%d").date()
-    except ValueError:
-        return None

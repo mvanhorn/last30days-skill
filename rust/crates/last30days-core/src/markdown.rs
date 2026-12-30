@@ -997,8 +997,9 @@ static BADGE_SYNCED_DATE_RE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("BADGE_SYNCED_DATE_RE is a valid literal regex")
 });
 
+/// A version segment, including `v?` from an install with no readable version.
 static BADGE_VERSION_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^v\d+\.\d+(?:\.\d+)*(?:[-+][A-Za-z0-9._-]+)?$")
+    Regex::new(r"^v(?:\?|\d+\.\d+(?:\.\d+)*(?:[-+][A-Za-z0-9._-]+)?)$")
         .expect("BADGE_VERSION_RE is a valid literal regex")
 });
 
@@ -1041,14 +1042,22 @@ static PROSE_LABEL_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
     .expect("PROSE_LABEL_LINE_RE is a valid literal regex")
 });
 
+/// Python's `\s` for `str` patterns: Rust's Unicode `\s` plus the four
+/// information separators U+001C..U+001F, which Python also counts as space.
+const PY_SPACE: &str = r"[\s\x1C-\x1F]";
+
 static EVIDENCE_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?im)^[ \t]*-\s*Evidence:\s*(.+?)\s*$")
-        .expect("EVIDENCE_LINE_RE is a valid literal regex")
+    Regex::new(&format!(
+        r"(?im)^{PY_SPACE}*-{PY_SPACE}*Evidence:{PY_SPACE}*(.+?){PY_SPACE}*$"
+    ))
+    .expect("EVIDENCE_LINE_RE is a valid regex")
 });
 
 static LEARNED_HEADING_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?im)^(?:##\s+What I learned|(?:\*\*|__)?What I learned:?(?:\*\*|__)?)[ \t]*$")
-        .expect("LEARNED_HEADING_RE is a valid literal regex")
+    Regex::new(&format!(
+        r"(?im)^(?:##{PY_SPACE}+What I learned|(?:\*\*|__)?What I learned:?(?:\*\*|__)?){PY_SPACE}*$"
+    ))
+    .expect("LEARNED_HEADING_RE is a valid regex")
 });
 
 /// Sanitizes and fingerprints a batch of Markdown documents in parallel using Rayon.
@@ -1148,6 +1157,12 @@ fn parse_badge_date(text: &str) -> Option<String> {
     None
 }
 
+/// Topic and window end date from the badge line (`library._parse_badge_line`).
+///
+/// The renderer joins topic, window and version with `" · "`, and a topic may
+/// contain that separator itself (`US · China trade`), so the line is read
+/// from the right: trailing version and depth segments, then the window, and
+/// every segment left is the topic.
 fn parse_badge_line(content: &str) -> (String, Option<String>) {
     if !content.contains('🌐') {
         return (String::new(), None);
@@ -1156,37 +1171,42 @@ fn parse_badge_line(content: &str) -> (String, Option<String>) {
         return (String::new(), None);
     };
     let line = m.as_str().trim();
-    let parts: Vec<&str> = line
+    if let Some(caps) = BADGE_SYNCED_DATE_RE.captures(line) {
+        let published = crate::signals::parse_ymd_days(&caps[1])
+            .is_ok()
+            .then(|| caps[1].to_owned());
+        return (String::new(), published);
+    }
+    let mut segments: Vec<&str> = line
         .split('·')
         .map(str::trim)
         .filter(|p| !p.is_empty())
+        .skip(1)
         .collect();
-    let mut topic = String::new();
-    let mut published: Option<String> = None;
-    if let Some(caps) = BADGE_SYNCED_DATE_RE.captures(line) {
-        if crate::signals::parse_ymd_days(&caps[1]).is_ok() {
-            published = Some(caps[1].to_owned());
+    while let Some(&last) = segments.last() {
+        let depth = matches!(
+            last.to_ascii_lowercase().as_str(),
+            "quick" | "default" | "deep" | "cached"
+        );
+        if !(BADGE_VERSION_RE.is_match(last) || depth) {
+            break;
         }
-    } else {
-        for &segment in parts.iter().skip(1) {
-            if published.is_none() {
-                if let Some(parsed) = parse_badge_date(segment) {
-                    published = Some(parsed);
-                    continue;
-                }
-            }
-            if topic.is_empty()
-                && !BADGE_VERSION_RE.is_match(segment)
-                && !matches!(
-                    segment.to_ascii_lowercase().as_str(),
-                    "quick" | "default" | "deep" | "cached"
-                )
-            {
-                segment.clone_into(&mut topic);
-            }
+        segments.pop();
+    }
+    let mut published = None;
+    if let Some(&last) = segments.last() {
+        if looks_like_badge_date(last) {
+            published = parse_badge_date(last);
+            segments.pop();
         }
     }
-    (topic, published)
+    (segments.join(" · "), published)
+}
+
+/// Whether `text` is shaped like the badge's window, whether or not its dates
+/// are on the calendar (`library._looks_like_badge_date`).
+fn looks_like_badge_date(text: &str) -> bool {
+    BADGE_MONTH_DAY_YEAR_RE.is_match(text) || BADGE_ISO_DATE_RE.is_match(text)
 }
 
 /// Strips inline Markdown emphasis/code/links and collapses whitespace (`library._clean_inline`).
@@ -1645,6 +1665,12 @@ pub fn scan_markdown_files_batch(requests: &[MarkdownFileRequest]) -> Vec<Markdo
                     };
                 }
             };
+            if content.starts_with("<!-- LAST30DAYS_MOCK_REPORT -->") {
+                return MarkdownScanOutcome::Skipped {
+                    path: req.path.clone(),
+                    reason: "mock report".to_owned(),
+                };
+            }
             match parse_markdown_meta(
                 &content,
                 &req.path,

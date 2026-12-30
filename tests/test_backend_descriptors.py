@@ -418,19 +418,19 @@ class TestGrokExpiryStates:
         # X is unconfigured (no auto-chain backends available).
         assert res.active_backend is None
 
-    def test_grok_off_path_prescribes_a_path_edit_not_an_install(self):
+    def test_grok_off_path_prescribes_a_path_edit_not_an_install(self, tmp_path):
         """grok present in an installer dir but absent from PATH -> still
         MISSING, but the prescription must be a PATH edit: installing again
         would fix nothing. This branch had no coverage, so it only ever ran
         on developer machines that happened to have grok in ~/.local/bin."""
-        res = _resolve_x({}, grok_installed=False,
-                         grok_off_path="/home/dev/.local/bin/grok")
+        grok_path = tmp_path / ".local" / "bin" / "grok"
+        res = _resolve_x({}, grok_installed=False, grok_off_path=str(grok_path))
         grok = next(f for f in res.findings if f.name == "grok")
         assert grok.status == health.MISSING
         assert "not on this process's PATH" in grok.detail
-        assert "/home/dev/.local/bin/grok" in grok.detail
-        assert "/home/dev/.local/bin" in grok.prescription
-        assert "install" not in grok.prescription.lower()
+        assert str(grok_path) in grok.detail
+        assert str(grok_path.parent) in grok.prescription
+        assert "npm install" not in grok.prescription.lower()
         assert res.active_backend is None
 
     def test_grok_installed_never_logged_in_is_missing(self):

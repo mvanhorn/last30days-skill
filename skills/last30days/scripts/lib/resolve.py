@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import date
 from html.parser import HTMLParser
 from typing import Optional
 from urllib.parse import urlsplit
 
-from . import categories, dates, grounding, http, log, public_host
+from . import categories, dates, env, grounding, http, log, public_host
 
 MAX_SUBS = 10
 
@@ -72,13 +72,14 @@ def _merge_category_peers(topic: str, subreddits: list[str]) -> tuple[list[str],
 
 def _has_backend(config: dict) -> bool:
     """Require a configured search API; the keyless floor is not peer discovery."""
+    selected = env.web_backend(config)
+    if selected == "none":
+        return False
+    if selected != "auto":
+        return True
     return grounding.configured_backend(config) is not None
 
 
-# Prose URL / mention path-segment terminator: allows next path segment (/),
-# query/fragment (?/#), whitespace, end-of-string, prose delimiters, or a
-# trailing sentence period NOT followed by another URL path character. Rejects
-# dotted segments like "github.com/team.example/project" or "@alice.bsky.social".
 _PROSE_SEG_END = r"(?=[/?#\s)\]\"'\u2019\u201d`,;:!]|$|\.(?=$|[\s)\]\"'\u2019\u201d`,;:!?]))"
 
 _REDDIT_URL_SUBREDDIT_RE = re.compile(
@@ -145,9 +146,7 @@ def _extract_x_handle(items: list[dict]) -> str:
             counts[lower] = counts.get(lower, 0) + 1
         for match in _X_URL_HANDLE_RE.findall(url):
             lower = match.lower()
-            # URL matches are stronger signals
             counts[lower] = counts.get(lower, 0) + 3
-    # Filter out generic handles
     skip = {"twitter", "x", "search", "hashtag", "intent", "share", "i", "home", "explore", "settings"}
     counts = {k: v for k, v in counts.items() if k not in skip}
     if not counts:
@@ -167,22 +166,18 @@ def _extract_github_user(items: list[dict]) -> str:
         for match in _GITHUB_TEXT_USER_RE.findall(text):
             lower = match.lower()
             counts[lower] = counts.get(lower, 0) + 1
-    # Filter out org/repo-like names and generic pages
-    skip = {"topics", "explore", "settings", "orgs", "search", "features", "about", "pricing", "enterprise"}
-    counts = {k: v for k, v in counts.items() if k not in skip}
+    counts = {k: v for k, v in counts.items() if k not in _GITHUB_NON_OWNERS}
     if not counts:
         return ""
     return max(counts, key=counts.get)
 
 
-# Hosts that can never be a brand's own site; their presence in results is
-# platform noise, not an official-domain signal.
 _PLATFORM_HOSTS = {
     "reddit.com", "x.com", "twitter.com", "github.com", "youtube.com",
     "facebook.com", "instagram.com", "tiktok.com", "linkedin.com",
     "wikipedia.org", "medium.com", "trustpilot.com", "crunchbase.com",
     "bloomberg.com", "apple.com", "play.google.com", "google.com",
-    "threads.com", "pinterest.com", "glassdoor.com", "indeed.com",
+    "threads.com", "threads.net", "pinterest.com", "glassdoor.com", "indeed.com",
     "news.ycombinator.com", "substack.com", "amazon.com", "ebay.com",
 }
 
@@ -274,9 +269,6 @@ def _extract_official_domain(topic: str, items: list[dict]) -> str:
     return ""
 
 
-# Profile links only: x.com/{handle} with nothing after the handle but a slash,
-# query or fragment. /status/, /intent/ and /share links name someone else's
-# post or a share widget, never the site's own account.
 _X_PROFILE_LINK = re.compile(
     r"^(?:https?:)?//(?:www\.|mobile\.)?(?:x|twitter)\.com/([A-Za-z0-9_]{1,15})/?(?:[?#].*)?$",
     re.IGNORECASE,
@@ -293,7 +285,7 @@ _X_NON_ACCOUNTS = {
 _GITHUB_NON_OWNERS = {
     "topics", "explore", "settings", "orgs", "search", "features", "about",
     "pricing", "enterprise", "login", "join", "sponsors", "marketplace",
-    "apps", "collections", "trending", "site", "security", "customer-stories",
+    "apps", "collections", "trending", "site", "security", "customer-stories", "notifications",
 }
 
 
@@ -360,8 +352,6 @@ def _own_account(links: list[tuple[str, bool]], site_label: str) -> str:
     else's. Accept an account only when it is the sole one linked, the sole
     one in the page's header/footer/nav, or the sole one named after the site.
     """
-    # X and GitHub names are case-insensitive: TypeSafeAI and typesafeai are
-    # one account. Keep the first spelling the page uses.
     spelling: dict[str, str] = {}
     for name, _ in links:
         spelling.setdefault(name.lower(), name)
@@ -435,7 +425,6 @@ def official_site_socials(site: str, *, timeout: int = 10) -> dict[str, str]:
 
 def _extract_github_repos(items: list[dict]) -> list[str]:
     """Extract owner/repo strings from search results."""
-    skip_owners = {"topics", "explore", "settings", "orgs", "search", "features", "about", "pricing", "enterprise"}
     seen: set[str] = set()
     repos: list[str] = []
     for item in items:
@@ -444,13 +433,13 @@ def _extract_github_repos(items: list[dict]) -> list[str]:
         for pattern, source in ((_GITHUB_URL_REPO_RE, url), (_GITHUB_TEXT_REPO_RE, text)):
             for match in pattern.findall(source):
                 owner = match.split("/")[0].lower()
-                if owner in skip_owners:
+                if owner in _GITHUB_NON_OWNERS:
                     continue
                 lower = match.lower()
                 if lower not in seen:
                     seen.add(lower)
                     repos.append(match)
-    return repos[:5]  # cap at 5 repos
+    return repos[:5]
 
 
 _INTEGRATION_SUFFIX_KEYWORDS: dict[str, set[str]] = {
@@ -549,19 +538,28 @@ def _build_context_summary(items: list[dict]) -> str:
             snippets.append(snippet)
     if not snippets:
         return ""
-    # Take the first two meaningful snippets and truncate to keep it concise
     combined = " ".join(snippets[:2])
     if len(combined) > 300:
         combined = combined[:297] + "..."
     return combined
 
 
-def auto_resolve(topic: str, config: dict) -> dict:
-    """Discover subreddits, X handles, and current events context for a topic.
+def _in_historical_window(item: dict, date_range: tuple[str, str]) -> bool:
+    """Accept a dated result or an undated result bounded on both ends by its provider."""
+    published = grounding._normalize_date(item.get("date"))
+    if published is not None:
+        return grounding._in_date_range(published, date_range)
+    metadata = item.get("metadata")
+    return isinstance(metadata, dict) and metadata.get("date_window_basis") == "server_bounds"
+
+
+def auto_resolve(topic: str, config: dict, *, date_range: tuple[str, str] | None = None) -> dict:
+    """Discover subreddits, X handles, and news context for a topic's research window.
 
     Args:
         topic: The research topic.
         config: Dict with a Brave, Exa, Serper, or Parallel API key.
+        date_range: Inclusive research dates. Defaults to the last 30 days.
 
     Returns:
         Dict with keys: subreddits, x_handle, github_user, github_repos,
@@ -583,15 +581,17 @@ def auto_resolve(topic: str, config: dict) -> dict:
         _log("No web search backend available, skipping resolve")
         return empty
 
-    from_date, to_date = dates.get_date_range(30)
-    date_range = (from_date, to_date)
-    now = datetime.now(timezone.utc)
-    current_month = now.strftime("%B")
-    current_year = now.strftime("%Y")
+    if date_range is None:
+        date_range = dates.get_date_range(30)
+    start, end = date_range
+    historical = dates.historical_cutoff(end)
+    news_query = f"{topic} news"
+    if start[:7] == end[:7]:
+        news_query += f" {date.fromisoformat(end):%B %Y}"
 
     queries = {
         "subreddit": f"{topic} subreddit reddit",
-        "news": f"{topic} news {current_month} {current_year}",
+        "news": news_query,
         "x_handle": f"{topic} X twitter handle",
         "github": f"{topic} github profile site:github.com",
     }
@@ -601,6 +601,8 @@ def auto_resolve(topic: str, config: dict) -> dict:
 
     def _search(label: str, query: str) -> tuple[str, list[dict]]:
         items, _artifact = grounding.web_search(query, date_range, config)
+        if historical:
+            items = [item for item in items if _in_historical_window(item, date_range)]
         return label, items
 
     with ThreadPoolExecutor(max_workers=3) as executor:
@@ -623,9 +625,6 @@ def auto_resolve(topic: str, config: dict) -> dict:
     github_user = _extract_github_user(results.get("github", []))
     github_repos = canonicalize_github_repos(topic, _extract_github_repos(results.get("github", [])))
     context = _build_context_summary(results.get("news", []))
-    # Official-site domain doubles as the Trustpilot targeting hint (review
-    # pages are keyed by domain). Scan news first (official sites surface in
-    # coverage), then the handle query's profile-adjacent results.
     trustpilot_domain = _extract_official_domain(
         topic, (results.get("news") or []) + (results.get("x_handle") or [])
     )

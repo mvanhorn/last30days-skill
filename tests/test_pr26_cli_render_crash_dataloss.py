@@ -314,7 +314,8 @@ def test_high011_comparison_run_persists_all_entities_to_sqlite_store(
     err = capsys.readouterr().err
     assert "[last30days] Stored 6 new, 0 updated findings" in err
 
-    db_path = tmp_path / "research.db"
+    assert not (tmp_path / "research.db").exists()
+    db_path = tmp_path / "mock-research.db"
     assert db_path.exists()
     with sqlite3.connect(db_path) as conn:
         topics = {row[0] for row in conn.execute("SELECT name FROM topics").fetchall()}
@@ -940,23 +941,9 @@ def test_review_huge_integers_do_not_overflow_or_exceed_str_digit_limit():
     assert render._polymarket_top_markets([pm_overflow]) == ["Acme overflow 42%"]
 
 
-@pytest.mark.parametrize(
-    "raw,expected",
-    [
-        ("u/@bot", "bot"),
-        ("/u/@AutoModerator", "AutoModerator"),
-        ("@u/@bot", "bot"),
-        ("u/@Alice", "Alice"),
-        ("  /u/u/@dependabot  ", "dependabot"),
-    ],
-)
-def test_review_strip_author_prefix_loops_until_stable(raw: str, expected: str):
-    assert render._strip_author_prefix(raw) == expected
-
-
 def test_review_chained_bot_prefixes_blocked_and_author_key_normalized():
     item = _make_item("r1", "reddit", "Acme release", author="Alice", container="python")
-    for bot_author in ("u/@bot", "/u/@AutoModerator", "@u/@dependabot"):
+    for bot_author in ("u/@bot", "/u/@AutoModerator", "@u/@dependabot", "  /u/u/@dependabot  "):
         assert render._is_community_comment(item, {"author": bot_author}, "Automated note.") is False
     assert render._author_key("u/@Alice") == "alice"
     assert render._is_community_comment(item, {"author": "u/@Alice"}, "OP reply here.") is False

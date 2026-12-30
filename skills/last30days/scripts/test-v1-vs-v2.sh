@@ -1,15 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
-# === V1 vs V2 Skill Test Harness ===
-# Runs all 17 test queries through both v1 and v2 SKILL.md
-# using `claude --print` to capture real end-to-end output.
-
 SKILL_DIR="$HOME/.claude/skills/last30days"
 REPO_DIR="${REPO_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
 CLAUDE="${CLAUDE:-$(command -v claude || echo claude)}"
 
-# Safety: always restore V2 SKILL.md on exit/crash
 cleanup() {
   if [ -f "$SKILL_DIR/SKILL.md.v2.bak" ]; then
     echo ""
@@ -30,7 +25,6 @@ mkdir -p "$V1_DIR" "$V2_DIR"
 echo "📁 Output directory: $OUT_DIR"
 echo ""
 
-# All 17 test queries
 QUERIES=(
   "prompting techniques for chatgpt for legal questions"
   "best clawdbot use cases"
@@ -100,8 +94,6 @@ run_version() {
     local start_time
     start_time=$(date +%s)
 
-    # Run claude --print with the skill invocation
-    # No timeout — claude --print exits on its own; kill manually if stuck
     if "$CLAUDE" --print \
       "/last30days $query" \
       > "$outfile" 2>"$errfile"; then
@@ -116,12 +108,10 @@ run_version() {
       echo "  ❌ Failed (exit $exit_code)" | tee -a "$outfile"
     fi
 
-    # Brief pause between queries to avoid rate limits
     sleep 3
   done
 }
 
-# === Phase 1: Test V1 ===
 echo "📦 Backing up current V2 SKILL.md..."
 cp "$SKILL_DIR/SKILL.md" "$SKILL_DIR/SKILL.md.v2.bak"
 
@@ -133,7 +123,6 @@ echo "  ✅ V1 installed (stripped: context:fork, agent:Explore, disable-model-i
 
 run_version "V1" "$V1_DIR"
 
-# === Phase 2: Test V2 ===
 echo ""
 echo "📥 Restoring V2 SKILL.md..."
 cp "$SKILL_DIR/SKILL.md.v2.bak" "$SKILL_DIR/SKILL.md"
@@ -142,7 +131,6 @@ echo "  ✅ V2 restored"
 
 run_version "V2" "$V2_DIR"
 
-# === Phase 3: Generate summary ===
 echo ""
 echo "=========================================="
 echo "  Generating comparison summary"
@@ -205,7 +193,6 @@ Write the final analysis to docs/test-results/v1-vs-v2-*/analysis.md
 ```
 EOF
 
-# Cleanup backup
 rm -f "$SKILL_DIR/SKILL.md.v2.bak"
 
 echo ""

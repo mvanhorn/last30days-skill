@@ -9,9 +9,10 @@ reader semantics, TTL and version gating, sanitation, collision handling,
 and the host-facing digest.
 """
 
-import inspect
+import io
 import json
 import os
+import sys
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -614,6 +615,31 @@ def test_error_unreadable_judgments_path(tmp_path):
         handoff.read_judgments(tmp_path / "missing.json", bundle)
 
 
+@pytest.mark.parametrize("label,row,reader", [
+    ("judgments", {"id": "n1", "name": "Café 東京", "junk": False, "worthiness": 82}, handoff.read_judgments),
+    ("angles", {"id": "n1", "podcast": "Café 東京?", "x_article": "A host's angle."}, handoff.read_angles),
+])
+def test_host_stdin_and_file_share_the_discovery_contract(tmp_path, monkeypatch, label, row, reader):
+    bundle = _write(tmp_path)
+    path = tmp_path / f"{label}.json"
+    payload = {"bundle_id": bundle.bundle_id, label: [row]}
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    path.write_bytes(data)
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(data), encoding="ascii"))
+    assert reader("-", bundle) == reader(path, bundle)
+    for invalid, message in [
+        (dict(payload, bundle_id="old"), "re-run this same leg"),
+        ({**payload, label: {}}, f'"{label}" list'),
+    ]:
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(invalid)))
+        with pytest.raises(handoff.HandoffContractError, match=message):
+            reader("-", bundle)
+    for raw in (b"\xff", b"{", b"[]", b" " * (1024 * 1024 + 1)):
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw)))
+        with pytest.raises(handoff.HandoffContractError, match="stdin"):
+            reader("-", bundle)
+
+
 def test_error_judgments_top_level_strict(tmp_path):
     bundle = _write(tmp_path)
     # Missing the "judgments" list entirely: strict at top level.
@@ -1031,14 +1057,3 @@ def test_angles_bundle_id_mismatch_against_pending_report(tmp_path):
     assert "re-run this same leg" in message
     assert "--discover --judgments" not in message
     assert "--discover --nominate-only" not in message
-
-
-# --- Hygiene ---------------------------------------------------------------------
-
-
-def test_handoff_module_does_not_reference_the_engine_judge():
-    """The legacy engine-judge module is deleted (U6); the handoff module
-    ports its sanitizers and must never reference the module by name."""
-    source = inspect.getsource(handoff)
-    needle = "discovery" + "_judge"  # split so this pin never matches itself
-    assert needle not in source

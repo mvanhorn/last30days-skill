@@ -61,11 +61,8 @@ BLOCKED = "blocked"
 SKIPPED_CACHED = "skipped-cached"
 SESSION_EXPIRED = "session-expired"
 DOWN = "down"
-# States that persist (pass and fail); the rest stay in this run's memory.
 _PERSISTED = frozenset({OK, BLOCKED})
-# States that take a path out of the rest of the run.
 _RUN_DOWN = frozenset({BLOCKED, THROTTLED})
-# Failure tokens the detail line uses, per state.
 _FAILURE_TOKEN = {
     BLOCKED: BLOCKED,
     THROTTLED: THROTTLED,
@@ -260,8 +257,6 @@ def record(
         return
     with _LOCK:
         current = _RUN.get(path)
-        # A path already down this run stays down for it; never let a stale
-        # in-flight OK clobber a persisted BLOCKED cooldown on disk.
         if current in _RUN_DOWN and state == OK:
             return
         if current == BLOCKED and state != BLOCKED:
@@ -276,7 +271,6 @@ def record(
             paths = _read()
             previous = paths.get(path) or {}
             if state == OK and previous.get("state") == OK:
-                # Re-dating a good answer on every run is churn; one write a TTL is plenty.
                 at = _parse_at(previous.get("at"))
                 if at is not None and _now(now) - at < timedelta(seconds=SKIP_TTL_SECONDS):
                     return
@@ -342,8 +336,6 @@ def reset_run_state() -> None:
         _RUN.clear()
         _seeded = False
 
-
-# --- served-path detail -----------------------------------------------------
 
 def served_paths(items: Iterable[Mapping[str, Any]]) -> set[str]:
     """The paths that delivered ``items``: their discovery provenance, plus
@@ -434,12 +426,6 @@ def parse_detail(detail: Optional[str]) -> dict[str, str]:
             out.setdefault(words[0], words[1])
     return out
 
-
-# --- doctor's live check ----------------------------------------------------
-#
-# The keyless floor's two halves, probed the way the lane asks them: Brave's
-# HTML results for a month-filtered site:reddit.com query (discovery), and an
-# Arctic Shift /posts/ids lookup (hydration). Neither reads a cookie.
 
 PROBE_THREAD_ID = "1gzqsxk"
 

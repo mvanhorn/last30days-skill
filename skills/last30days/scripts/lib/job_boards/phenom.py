@@ -19,6 +19,7 @@ from . import detect
 from .detect import PROVIDER_PHENOM
 
 PAGE_SIZE = 500
+_MAX_JSON_NESTING = 256
 _DDO = re.compile(r"phApp\.ddo\s*=\s*")
 
 
@@ -148,6 +149,28 @@ def page_object(html: str) -> dict[str, Any] | None:
     start = bounded.find("{", match.end())
     if start < 0:
         return None
+    depth = 0
+    in_string = False
+    escaped = False
+    for char in bounded[start:]:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+            if depth > _MAX_JSON_NESTING:
+                return None
+        elif char in "]}":
+            depth -= 1
+            if depth == 0:
+                break
     try:
         found, _end = json.JSONDecoder().raw_decode(bounded, start)
     except (ValueError, RecursionError):

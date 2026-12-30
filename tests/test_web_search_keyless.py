@@ -6,7 +6,7 @@ from unittest import mock
 
 import pytest
 
-from lib import health, http, web_search_keyless
+from lib import grounding, health, http, normalize, web_search_keyless
 
 _DDG_HTML = """
 <div class="result">
@@ -73,6 +73,168 @@ class TestKeylessSearch:
         assert len(items) == 1
         assert items[0]["url"] == "https://searxng.example/a"
         assert artifact["keyless_backend"] == "searxng"
+
+    def test_undated_html_does_not_block_historical_searxng(self):
+        window = ("2020-02-25", "2020-03-26")
+        cfg = {"LAST30DAYS_SEARXNG_URL": "https://sx.example"}
+        payload = {"results": [{"title": "In range", "url": "https://example.org/story",
+                                "publishedDate": "2020-03-01"}]}
+        with mock.patch.object(http, "get_text", return_value=_DDG_HTML), \
+             mock.patch.object(http, "get", return_value=payload) as get:
+            items, artifact = grounding.web_search("topic", window, cfg, backend="keyless")
+        get.assert_called_once()
+        assert artifact["keyless_backend"] == "searxng"
+        assert artifact["keyless_rungs"]["ddg"] == "empty"
+        kept = normalize.normalize_source_items("grounding", items, *window)
+        assert [item.url for item in kept] == ["https://example.org/story"]
+
+    def test_searxng_first_historical_window_requires_dates(self):
+        window = ("2020-02-25", "2020-03-26")
+        payload = {"results": [
+            {"url": "https://sx.example/a", "title": "A", "publishedDate": "2020-03-10T12:00:00"},
+            {"url": "https://sx.example/b", "title": "B"},
+            {"url": "https://sx.example/c", "title": "C", "publishedDate": "2020-02-01"},
+        ]}
+        cfg = {"LAST30DAYS_SEARXNG_URL": "https://sx.example", "LAST30DAYS_SEARXNG_FIRST": "1"}
+        with mock.patch.object(http, "get_text") as get_text, \
+             mock.patch.object(http, "get", return_value=payload) as get:
+            items, artifact = web_search_keyless.keyless_search("topic", window, cfg)
+        get_text.assert_not_called()
+        assert "time_range" not in get.call_args[0][0]
+        assert artifact["keyless_backend"] == "searxng"
+        assert [item["id"] for item in items] == ["WK1", "WK2", "WK3"]
+        assert [item["date"] for item in items] == ["2020-03-10", None, "2020-02-01"]
+        assert "metadata" not in items[1]
+        kept = normalize.normalize_source_items("grounding", items, *window)
+        assert [item.url for item in kept] == ["https://sx.example/a"]
+
+    @pytest.mark.parametrize("historical", [True, False])
+    def test_grounding_filters_before_searxng_limit(self, historical):
+        end = _dt.date(2020, 3, 26) if historical else _dt.datetime.now(_dt.timezone.utc).date()
+        window = ((end - _dt.timedelta(days=2)).isoformat(), end.isoformat())
+        rows = [{"url": f"https://sx.example/{i}", "title": "Old", "publishedDate": "2010-01-01"}
+                for i in range(5)]
+        if historical:
+            rows.append({"url": "https://sx.example/undated", "title": "Undated"})
+        rows.append({"url": "https://sx.example/current", "title": "Current", "publishedDate": end.isoformat()})
+        cfg = {"LAST30DAYS_SEARXNG_URL": "https://sx.example", "LAST30DAYS_SEARXNG_FIRST": "1"}
+        with mock.patch.object(http, "get_text") as get_text, \
+             mock.patch.object(http, "get", return_value={"results": rows}):
+            items, artifact = grounding.web_search("topic", window, cfg, backend="keyless")
+        get_text.assert_not_called()
+        assert artifact["resultCount"] == 1
+        assert [item["id"] for item in items] == ["WK1"]
+        kept = normalize.normalize_source_items("grounding", items, *window)
+        assert [item.url for item in kept] == ["https://sx.example/current"]
+
+    @pytest.mark.parametrize("day,expected", [("2020-03-25", "searxng"), ("2019-01-01", "ddg")])
+    def test_historical_reddit_dates_from_archive_before_fallback(self, day, expected):
+        window = ("2020-03-24", "2020-03-26")
+        cfg = {"LAST30DAYS_SEARXNG_URL": "https://sx.example", "LAST30DAYS_SEARXNG_FIRST": "1"}
+        thread = "https://www.reddit.com/r/python/comments/abc123/test/"
+        post = {"id": "abc123", "title": "Python test", "score": 12, "num_comments": 0,
+                "created_utc": _dt.datetime.fromisoformat(day + "T12:00:00+00:00").timestamp(),
+                "subreddit": "python", "permalink": "/r/python/comments/abc123/test/",
+                "author": "op", "selftext": "Archived post"}
+
+        def respond(url, **kwargs):
+            if "/posts/ids" in url:
+                return {"data": [post]}
+            if "/comments/tree" in url:
+                return {"data": []}
+            assert url.startswith("https://sx.example/search?")
+            return {"results": [{"url": thread, "title": "Python test"}]}
+
+        with mock.patch.object(http, "get_text", return_value=_DDG_HTML) as get_text, \
+             mock.patch.object(http, "get", side_effect=respond) as get:
+            items, artifact = grounding.web_search("topic", window, cfg, backend="keyless")
+        assert sum("/posts/ids" in call.args[0] for call in get.call_args_list) == 1
+        assert artifact["keyless_backend"] == expected
+        kept = normalize.normalize_source_items("grounding", items, *window)
+        if expected == "searxng":
+            get_text.assert_not_called()
+            assert items[0]["date"] == day
+            assert items[0]["snippet"] == "Archived post"
+            assert [item.url for item in kept] == [thread]
+        else:
+            get_text.assert_called_once()
+            assert artifact["keyless_searxng"] == "empty"
+            assert kept == []
+
+    def test_historical_searxng_respects_reddit_exclusion(self):
+        cfg = {"LAST30DAYS_SEARXNG_URL": "https://sx.example", "LAST30DAYS_SEARXNG_FIRST": "1",
+               "EXCLUDE_SOURCES": "reddit"}
+        thread = "https://www.reddit.com/r/python/comments/abc123/test/"
+        payload = {"results": [{"url": thread, "title": "Python test"}]}
+        with mock.patch.object(http, "get_text", return_value=_DDG_HTML), \
+             mock.patch.object(http, "get", return_value=payload) as get:
+            _, artifact = grounding.web_search("topic", ("2020-03-24", "2020-03-26"), cfg, backend="keyless")
+        get.assert_called_once()
+        assert artifact["keyless_backend"] == "ddg"
+
+    def test_stale_only_searxng_falls_back_to_current_undated_html(self):
+        today = _dt.datetime.now(_dt.timezone.utc).date().isoformat()
+        payload = {"results": [{"url": "https://sx.example/old", "title": "Old", "publishedDate": "2010-01-01"}]}
+        cfg = {"LAST30DAYS_SEARXNG_URL": "https://sx.example", "LAST30DAYS_SEARXNG_FIRST": "1"}
+        with mock.patch.object(http, "get_text", return_value=_DDG_HTML), \
+             mock.patch.object(http, "get", return_value=payload) as get:
+            items, artifact = grounding.web_search("topic", (today, today), cfg, backend="keyless")
+        get.assert_called_once()
+        assert artifact["keyless_searxng"] == "empty"
+        assert artifact["keyless_backend"] == "ddg"
+        kept = normalize.normalize_source_items("grounding", items, today, today)
+        assert len(kept) == 2
+        assert all(item.date_confidence == "low" for item in kept)
+
+    def test_searxng_first_current_hint_is_not_a_date_guarantee(self):
+        today = _dt.datetime.now(_dt.timezone.utc).date()
+        window = ((today - _dt.timedelta(days=2)).isoformat(), today.isoformat())
+        payload = {"results": [{"url": "https://sx.example/a", "title": "A"}]}
+        cfg = {"LAST30DAYS_SEARXNG_URL": "https://sx.example", "LAST30DAYS_SEARXNG_FIRST": "yes"}
+        with mock.patch.object(http, "get_text") as get_text, \
+             mock.patch.object(http, "get", return_value=payload) as get:
+            items, artifact = grounding.web_search("site:reddit.com topic", window, cfg, backend="keyless")
+        get_text.assert_not_called()
+        assert "time_range=month" in get.call_args[0][0]
+        assert artifact["keyless_rungs"] == {}
+        assert items[0]["metadata"] == {"date_window_basis": "keyless_current"}
+        kept = normalize.normalize_source_items("grounding", items, *window)
+        assert len(kept) == 1 and kept[0].date_confidence == "low"
+
+    @pytest.mark.parametrize("html", [_DDG_HTML, None])
+    def test_searxng_first_falls_back_only_once(self, html):
+        cfg = {"LAST30DAYS_SEARXNG_URL": "https://sx.example", "LAST30DAYS_SEARXNG_FIRST": "true"}
+        with mock.patch.object(http, "get_text", return_value=html), \
+             mock.patch.object(http, "get", return_value={"results": []}) as get:
+            items, artifact = web_search_keyless.keyless_search("topic", ("2020-01-01", "2020-01-02"), cfg)
+        get.assert_called_once()
+        assert artifact["keyless_searxng"] == "empty"
+        assert artifact["keyless_backend"] == ("ddg" if html else "startpage")
+        assert len(items) == (2 if html else 0)
+
+    def test_searxng_first_ignored_without_url(self):
+        with mock.patch.object(http, "get_text", return_value=_DDG_HTML), \
+             mock.patch.object(http, "get") as get:
+            _, artifact = web_search_keyless.keyless_search(
+                "topic", ("2020-01-01", "2020-01-02"), {"LAST30DAYS_SEARXNG_FIRST": "1"})
+        get.assert_not_called()
+        assert artifact["keyless_backend"] == "ddg"
+
+    def test_searxng_time_range_buckets(self):
+        tr = web_search_keyless._searxng_time_range
+        today = _dt.datetime.now(_dt.timezone.utc).date()
+        for age, expected in [(0, "day"), (7, "month"), (27, "month"), (28, "year"),
+                              (30, "year"), (364, "year"), (365, None)]:
+            assert tr(((today - _dt.timedelta(days=age)).isoformat(), today.isoformat())) == expected
+        assert tr(None) is None
+        assert tr(("bad", today.isoformat())) is None
+
+    def test_searxng_without_window_has_no_server_bounds(self):
+        payload = {"results": [{"url": "https://sx.example/a", "title": "A", "content": ""}]}
+        with mock.patch.object(http, "get", return_value=payload) as get:
+            items = web_search_keyless._search_searxng("q", 5, "https://sx.example")
+        assert "time_range" not in get.call_args[0][0]
+        assert "metadata" not in items[0]
 
     @staticmethod
     def _thread_only(item):
@@ -397,3 +559,21 @@ class TestBraveRung:
              mock.patch.object(web_search_keyless.http, "get_text", side_effect=side_effect):
             web_search_keyless.keyless_search(_REDDIT_QUERY, _WINDOW, {})
         assert [f.status_code for f in failures] == [429]
+
+
+def test_domain_matches_grounding_domain_normalization():
+    from lib import grounding
+
+    samples = [
+        "https://WWW.Reddit.COM/r/python",
+        "https://Example.ORG/path?q=1",
+        "  https://Sub.Domain.IO/page  ",
+        "https://Spaced.Example.COM /path",
+        "",
+        "not-a-url",
+        "://missing-scheme",
+    ]
+    for url in samples:
+        assert web_search_keyless._domain(url) == grounding._domain(url), url
+
+    assert web_search_keyless._domain("http://[invalid") == ""

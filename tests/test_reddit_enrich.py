@@ -32,7 +32,7 @@ class TestExtractRedditPath(unittest.TestCase):
 
     def test_old_reddit(self):
         url = "https://old.reddit.com/r/test/comments/xyz/"
-        self.assertIsNotNone(reddit_enrich.extract_reddit_path(url))
+        self.assertEqual(reddit_enrich.extract_reddit_path(url), "/r/test/comments/xyz/")
 
 
 class TestParseThreadData(unittest.TestCase):

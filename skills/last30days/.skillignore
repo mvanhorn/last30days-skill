@@ -13,12 +13,11 @@ scripts/build-skill.sh
 scripts/compare.sh
 scripts/evaluate_search_quality.py
 scripts/reddit_canary.py
-scripts/setup-keychain.sh
-scripts/setup-pass.sh
 scripts/test_device_auth.py
 scripts/test-v1-vs-v2.sh
 scripts/verify_v3.py
 scripts/x_lane_parity.py
 
-# Vendored third-party X-search client (node_modules analog); excluded from scan, still installed.
-scripts/lib/vendor/
+# Keep visible to install-time security scans: installed credential helpers
+# (`scripts/setup-keychain.sh`, `scripts/setup-pass.sh`) and the vendored X
+# client (`scripts/lib/vendor/`).

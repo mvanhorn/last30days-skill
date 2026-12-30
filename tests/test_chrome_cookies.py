@@ -15,13 +15,11 @@ OPENSSL_AVAILABLE = shutil.which("openssl") is not None
 
 from lib import chrome_cookies
 from lib.chrome_cookies import (
-    CHROME_COOKIES_DB,
-    CHROME_IV_HEX,
     CHROME_KEY_LENGTH,
     CHROME_PBKDF2_ITERATIONS,
     CHROME_SALT,
     _derive_aes_key,
-    _get_chrome_encryption_key,
+    _get_chromium_encryption_key,
     _get_db_version,
     _remove_pkcs7_padding,
     _extract_chromium_cookies_macos,
@@ -134,7 +132,7 @@ def _encrypt_value_v10(plaintext: str, aes_key: bytes) -> bytes:
         [
             "openssl", "enc", "-aes-128-cbc", "-e",
             "-K", hex_key,
-            "-iv", CHROME_IV_HEX,
+            "-iv", "20" * 16,
         ],
         input=plaintext.encode("utf-8"),
         capture_output=True,
@@ -152,7 +150,7 @@ def _encrypt_value_v10_with_sha_prefix(plaintext: str, aes_key: bytes) -> bytes:
         [
             "openssl", "enc", "-aes-128-cbc", "-e",
             "-K", hex_key,
-            "-iv", CHROME_IV_HEX,
+            "-iv", "20" * 16,
         ],
         input=raw,
         capture_output=True,
@@ -393,12 +391,12 @@ class TestKeychainDenied:
             mock_run.return_value = subprocess.CompletedProcess(
                 args=[], returncode=44, stdout="", stderr="security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain."
             )
-            result = _get_chrome_encryption_key()
+            result = _get_chromium_encryption_key("Chrome Safe Storage")
             assert result is None
 
     def test_security_command_not_found(self):
         with mock.patch("lib.chrome_cookies.subprocess.run", side_effect=FileNotFoundError):
-            result = _get_chrome_encryption_key()
+            result = _get_chromium_encryption_key("Chrome Safe Storage")
             assert result is None
 
 # ---------------------------------------------------------------------------

@@ -18,10 +18,6 @@ RRF_K = 60
 
 
 def _candidate_sort_key(c: schema.Candidate) -> tuple:
-    # Out-of-window evidence sorts strictly below anything in the window. A
-    # "last 30 days" brief that ranks a nine-month-old video at #1 breaks its
-    # own contract, however relevant that video is; it still appears, just
-    # never above in-window evidence.
     return (
         1 if schema.candidate_out_of_window(c) else 0,
         -c.rrf_score,
@@ -48,8 +44,6 @@ def _normalize_url(url: str) -> str:
             if netloc.startswith(prefix):
                 netloc = netloc[len(prefix):]
                 changed = True
-    # Strip tracking params and canonicalize parameter name order while
-    # preserving value order for repeated parameter names.
     params = parse_qs(parsed.query, keep_blank_values=True)
     clean_params = sorted(
         (
@@ -63,18 +57,72 @@ def _normalize_url(url: str) -> str:
     return urlunparse((parsed.scheme.lower(), netloc, parsed.path.rstrip("/"), "", query, ""))
 
 
+_YT_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def youtube_video_id_from_url(url: str) -> str | None:
+    """Extract a video ID from YouTube links, including privacy-enhanced embeds."""
+    if not url:
+        return None
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        return None
+    netloc = parsed.netloc.lower()
+    for prefix in ("www.", "m.", "music."):
+        if netloc.startswith(prefix):
+            netloc = netloc[len(prefix):]
+    path = parsed.path.rstrip("/")
+    vid: str | None = None
+    if netloc == "youtu.be":
+        seg = path.lstrip("/").split("/", 1)[0]
+        vid = seg or None
+    elif parsed.netloc.lower() in ("youtube-nocookie.com", "www.youtube-nocookie.com"):
+        if path.startswith("/embed/"):
+            vid = path.removeprefix("/embed/")
+    elif netloc == "youtube.com":
+        if path == "/watch":
+            vals = parse_qs(parsed.query).get("v")
+            vid = vals[0] if vals else None
+        elif path.startswith(("/live/", "/shorts/", "/embed/")):
+            parts = path.strip("/").split("/")
+            vid = parts[1] if len(parts) >= 2 else None
+    if vid and _YT_VIDEO_ID_RE.fullmatch(vid):
+        return vid
+    return None
+
+
+def _canonical_youtube_url(url: str) -> str | None:
+    """Canonicalize YouTube video URLs to ``https://youtube.com/watch?v=<id>``.
+
+    Strips ``t=``, ``si=``, ``feature=`` while keeping the exact normalized
+    candidate ID shape used by existing cached reports.
+    """
+    vid = youtube_video_id_from_url(url)
+    if not vid:
+        return None
+    return f"https://youtube.com/watch?v={vid}"
+
+
 def candidate_key(
     item: schema.SourceItem,
     *,
     polymarket_eids_by_url: dict[str, set[str]] | None = None,
 ) -> str:
+    # An FXMacroData item cites its publisher's page, and one page serves many
+    # events (every scheduled release on a calendar, each print of a series),
+    # so the release event is the identity and the URL stays the citation.
+    if item.source == "fxmacrodata" and item.metadata.get("event_key"):
+        return f"fxmacrodata:{item.metadata['event_key']}"
     if item.url:
         if item.source == "polymarket" and polymarket_eids_by_url:
             poly_key = polymarket_url_key(item, polymarket_eids_by_url)
             if poly_key is not None:
                 return poly_key
-        # Every URL form of one Reddit thread (old., redd.it, a comment
-        # permalink) is one candidate, keyed by the thread id.
+        if item.source in ("youtube", "podcasts"):
+            yt_key = _canonical_youtube_url(item.url)
+            if yt_key is not None:
+                return yt_key
         return reddit_refs.thread_key(item.url) or _normalize_url(item.url)
     return f"{item.source}:{item.item_id}"
 
@@ -91,6 +139,7 @@ def source_item_key(
     several times as distinct stories with their own points and comments, so
     HN identity is the discussion URL. ``candidate_key`` still clusters those
     submissions (and other sources linking the article) into one candidate.
+    FXMacroData items are keyed by release event in ``candidate_key`` itself.
     """
     if item.source == "hackernews":
         hn_url = item.metadata.get("hn_url")
@@ -99,15 +148,17 @@ def source_item_key(
     return (item.source, candidate_key(item, polymarket_eids_by_url=polymarket_eids_by_url))
 
 
-# Enrichment that one copy of a thread may carry and another may lack. When
-# the same URL arrives from two subquery streams (each stream enriches its own
-# top-N), the copy that won a comment slot must survive de-duplication.
 _ENRICHMENT_KEYS = (
     "top_comments",
+    "github_search_body",
+    "github_review",
+    "github_merge_actor",
     "comment_insights",
     "transcript_highlights",
     "transcript_snippet",
     "transcript",
+    "chapters",
+    "timestamped_highlights",
 )
 
 
@@ -199,9 +250,6 @@ def _sanitize_reddit_matched_comment(
         item.metadata.pop("matched_comment_url", None)
 
 
-# Polymarket display and ranking fields that belong to a matched-market verdict
-# and must move together so a merged item never mixes one market's price with
-# another market's question/odds/close date or loses its selection ranking.
 _POLYMARKET_MATCH_BUNDLE_KEYS = (
     "matched_market",
     "odds",
@@ -211,6 +259,7 @@ _POLYMARKET_MATCH_BUNDLE_KEYS = (
     "outcome_prices",
     "outcome_questions",
     "outcome_market_ids",
+    "lead_market_id",
     "outcomes_remaining",
     "price_movement",
     "selection_score",
@@ -311,6 +360,44 @@ def _merge_polymarket_match_bundle(
     return True
 
 
+def _keep_github_repo_snapshot(existing: schema.SourceItem, incoming: schema.SourceItem) -> schema.SourceItem | None:
+    """Keep one inventory reading and return the other copy for independent enrichment."""
+    if existing.source != "github" or incoming.source != "github":
+        return None
+    mine = schema.GITHUB_REPO_COUNTERS.intersection(existing.engagement or {})
+    theirs = schema.GITHUB_REPO_COUNTERS.intersection(incoming.engagement or {})
+    if not mine and not theirs:
+        return None
+
+    if not mine or not theirs:
+        unmeasured = incoming if mine else existing
+        if not schema.github_repo_counter_fields(unmeasured):
+            return None
+        prefer_incoming = bool(theirs)
+    else:
+        before = schema.github_repo_count_time(existing)
+        after = schema.github_repo_count_time(incoming)
+        if before == after:
+            prefer_incoming = len(theirs) > len(mine)
+        else:
+            prefer_incoming = after is not None and (before is None or after > before)
+    if not prefer_incoming:
+        return incoming
+
+    previous = _clone_source_item(existing)
+    existing.title = incoming.title
+    existing.body = incoming.body
+    existing.snippet = incoming.snippet
+    existing.author = incoming.author
+    existing.container = incoming.container
+    existing.published_at = incoming.published_at
+    existing.date_confidence = incoming.date_confidence
+    existing.why_relevant = incoming.why_relevant
+    existing.metadata = copy.deepcopy(incoming.metadata or {})
+    existing.engagement = dict(incoming.engagement or {})
+    return previous
+
+
 def merge_source_items(
     existing: schema.SourceItem,
     incoming: schema.SourceItem,
@@ -337,6 +424,10 @@ def merge_source_items(
     eng_before = dict(existing.engagement)
     eng_src_before = existing.metadata.get("engagement_source")
     comments_before = existing.metadata.get("top_comments")
+
+    other_repo_snapshot = _keep_github_repo_snapshot(existing, incoming)
+    if other_repo_snapshot is not None:
+        incoming = other_repo_snapshot
 
     reddit = existing.source == "reddit" and incoming.source == "reddit"
     if reddit:
@@ -386,6 +477,8 @@ def merge_source_items(
                 else theirs
             )
     for field_name, value in (incoming.engagement or {}).items():
+        if other_repo_snapshot is not None and field_name in schema.GITHUB_REPO_COUNTERS:
+            continue
         if reddit and field_name == "score":
             continue
         if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -403,14 +496,9 @@ def merge_source_items(
         from . import signals
 
         existing.engagement_score = signals.engagement_score(existing)
-    if not polymarket_match_preserved:
+    if not polymarket_match_preserved and other_repo_snapshot is None:
         if len(incoming.body or "") > len(existing.body or ""):
             existing.body = incoming.body
-        # A reel or TikTok fetched twice can come back once with its spoken
-        # transcript and once with only its written description. `spoken_caption`
-        # says which one the snippet is, so the two move together: the transcript
-        # wins whatever its length, and a longer written description never takes
-        # its place.
         theirs_spoken = bool(incoming.metadata.get("spoken_caption"))
         mine_spoken = bool(existing.metadata.get("spoken_caption"))
         if theirs_spoken != mine_spoken:
@@ -446,8 +534,6 @@ def _reddit_score_key(score: object, source: str | None) -> tuple[int, float]:
     if source == reddit_refs.LIVE:
         return (3, float(score)) if numeric else (0, 0.0)
     if not source:
-        # Unlabeled copy: a non-zero number is treated as live (matching
-        # reddit_hydrate._effective_score_rank); placeholder 0 or None is unmeasured.
         return (3, float(score)) if (numeric and score != 0) else (0, 0.0)
     return (reddit_refs.score_rank(source), float(score)) if numeric else (0, 0.0)
 
@@ -534,23 +620,13 @@ def collapse_duplicate_urls(items: list[schema.SourceItem]) -> list[schema.Sourc
 
 _DIVERSITY_RELEVANCE_THRESHOLD = 0.25
 
-# Reddit engagement reservation: pool slots held for the highest-engagement
-# entity-grounded in-window Reddit candidates, scaled by pool size (quick 15
-# -> 2, default 40 -> 3, deep 60 -> 4). The fused order is RRF-first and each
-# stream is relevance-first, so the month's most-discussed on-topic thread can
-# otherwise lose its slot to a one-upvote post with better title overlap.
 _REDDIT_RESERVE_BY_POOL = ((15, 2), (40, 3))
 _REDDIT_RESERVE_MAX = 4
 
 
-# Capability reservation: on an enablement plan ("X control my computer"),
-# pool slots held for the best results of the searches for the capability
-# alone ("computer use MCP server"). Posts naming the host match several
-# searches and outrank them on RRF, so the tools that answer the question
-# would otherwise never reach the reranker.
 _CAPABILITY_RESERVE = 6
 _CAPABILITY_RESERVE_PER_SOURCE = 3
-ENABLEMENT_HOST_NOTE = "enablement-host:"  # planner.ENABLEMENT_HOST_NOTE
+ENABLEMENT_HOST_NOTE = schema.ENABLEMENT_HOST_NOTE
 
 
 def enablement_host(plan: schema.QueryPlan) -> str:
@@ -663,25 +739,20 @@ def reddit_thread_qualifies(
         return True
     return rerank._entity_grounded(f"{item.title or ''} {item.body or ''}", entity)
 
-# Per-author cap: no single author/handle should dominate the pool.
-_MAX_ITEMS_PER_AUTHOR = 3
+MAX_ITEMS_PER_AUTHOR = 3
+_MAX_ITEMS_PER_AUTHOR = MAX_ITEMS_PER_AUTHOR
 
-# Raised cap for the subject of the topic (a handle in the run's
-# resolved_handles). On a person or company topic the subject is what the user
-# asked about, so the flat cap discards exactly the evidence the run worked
-# hardest to retrieve -- the measured 'Peter Steinberger steipete' baseline
-# recovered 8 subject-authored posts and would have kept 3. Still bounded: a
-# prolific subject must not crowd out commentary about them, which is the other
-# half of the answer a user wants.
 _MAX_ITEMS_PER_FIRST_PARTY_AUTHOR = 8
 
 
-def _extract_author(candidate: schema.Candidate) -> str | None:
+def _extract_author(candidate: schema.Candidate) -> tuple[str, str] | None:
     """Return a normalized author key from a candidate's source items."""
     for item in candidate.source_items:
-        # Jobs use the ATS provider as author, not an individual contributor.
-        if item.source != "jobs" and item.author:
-            return item.author.strip().lower()
+        # Jobs use the ATS provider as author, not an individual contributor;
+        # FXMacroData uses the statistics office or central bank publishing
+        # the release, which is one source of record, not a voice to cap.
+        if item.source not in {"jobs", "fxmacrodata"} and item.author:
+            return item.source, item.author.strip().lstrip("@").lower()
     return None
 
 
@@ -700,12 +771,12 @@ def _apply_per_author_cap(
     Candidates are assumed to already be sorted by quality (rrf_score etc.),
     so the first N encountered per author are the best ones.
     """
-    first_party = {
+    first_party = first_party_handles if isinstance(first_party_handles, dict) else {
         h.strip().lstrip("@").lower()
         for h in (first_party_handles or ())
         if h and h.strip()
     }
-    author_counts: dict[str, int] = {}
+    author_counts: dict[tuple[str, str], int] = {}
     result: list[schema.Candidate] = []
     for c in candidates:
         author = _extract_author(c)
@@ -714,7 +785,7 @@ def _apply_per_author_cap(
             continue
         limit = (
             max_per_first_party_author
-            if author.strip().lstrip("@").lower() in first_party
+            if schema.first_party_on(first_party, *author)
             else max_per_author
         )
         count = author_counts.get(author, 0)
@@ -810,10 +881,6 @@ def _diversify_pool(
             pool.append(c)
     pool.sort(key=_candidate_sort_key)
     if len(pool) > pool_limit:
-        # The per-source buckets can overfill a small pool. The Reddit
-        # reservation is low-RRF by construction, so a plain slice would cut
-        # exactly the threads it exists to keep: trim unprotected candidates
-        # from the sorted tail instead.
         keep_unprotected = pool_limit - len(protected_ids)
         trimmed: list[schema.Candidate] = []
         for c in pool:
@@ -830,18 +897,20 @@ def _pin_snippet_to_primary_submission(candidate: schema.Candidate) -> None:
     """Keep a card's Evidence on the item whose metrics it shows.
 
     The card renders :func:`schema.candidate_primary_item`'s metrics beside
-    ``candidate.snippet``. When the candidate also holds a distinct
-    same-source sibling (two HN submissions of one article), the longest- or
-    best-snippet rule above can pick the sibling's text, so one story's
-    numbers would sit beside another story's words. Other candidates keep
-    their snippet unchanged.
+    ``candidate.snippet``. A longer description or a spoken caption can come
+    from a different submission of the same URL, on the same or another
+    source. Copies of one submission have already merged their enrichment.
     """
     primary = schema.candidate_primary_item(candidate)
     if primary is None:
         return
+    if primary.source == "github" and schema.GITHUB_REPO_COUNTERS.intersection(primary.engagement or {}):
+        candidate.title = primary.title
+        candidate.snippet = primary.snippet or ""
+        return
     primary_key = source_item_key(primary)
     if any(
-        item.source == primary.source and source_item_key(item) != primary_key
+        source_item_key(item) != primary_key
         for item in candidate.source_items
     ):
         candidate.snippet = primary.snippet or ""
@@ -870,10 +939,6 @@ def weighted_rrf(
     candidates: dict[str, schema.Candidate] = {}
     primary_scores: dict[str, float] = {}
     candidate_spoken: dict[str, bool] = {}
-    # Track source items already attached to each candidate, keyed by
-    # source_item_key (source + normalized URL, or the HN discussion URL):
-    # per-stream ids collide across subqueries, and
-    # a repeat copy may carry enrichment the first one lacks.
     seen_source_items: dict[str, dict[tuple[str, str], schema.SourceItem]] = {}
     poly_eids = polymarket_event_ids_by_url(
         item
@@ -890,8 +955,6 @@ def weighted_rrf(
         subquery = subqueries[label]
         weight = subquery.weight * plan.source_weights.get(source, 1.0)
         for rank, item in enumerate(items, start=1):
-            # Reject only the unqualified copy before combining its text,
-            # provenance, or votes with qualified evidence at the same URL.
             if not entity_extract.matches_person_identity(
                 item, plan.person_identity_anchors, primary_handle,
                 person_run=getattr(plan, "person_run", False),

@@ -122,28 +122,27 @@ def search(
 
     per_root_limit, extra_slots = divmod(MAX_FILES, len(readable_roots) or 1)
     scan_limit_reached = False
+    window = None if all_time else (from_date, to_date)
     for root_index, root in enumerate(readable_roots):
         root_limit = per_root_limit + (1 if root_index < extra_slots else 0)
         root_files_scanned = 0
-        for path in _iter_files(root, notes=notes):
-            if root_files_scanned >= root_limit:
-                scan_limit_reached = True
-                break
+        for path in _iter_files(root, notes=notes, window=window):
             key = os.path.normcase(str(path))
             if key in seen_files:
                 continue
+            if root_files_scanned >= root_limit:
+                scan_limit_reached = True
+                break
             seen_files.add(key)
             root_files_scanned += 1
             files_scanned += 1
 
             try:
                 stat = path.stat()
-            except OSError as exc:
+                published_at = _modified_day(stat.st_mtime_ns)
+            except (OSError, OverflowError, ValueError) as exc:
                 notes.append(f"Skipped {_display_path(path, root)}: {_safe_error(exc)}")
                 continue
-            published_at = datetime.fromtimestamp(
-                stat.st_mtime, tz=timezone.utc
-            ).date().isoformat()
             if not all_time and not (from_date <= published_at <= to_date):
                 continue
 
@@ -190,9 +189,6 @@ def search(
                 date_confidence="high",
                 relevance_hint=score,
                 why_relevant=f"Matched local file {relative_path}",
-                # Leave empty so extract_best_snippet derives the matching
-                # window; a file-prefix snippet is preserved verbatim and can
-                # show unrelated intro text (and draw entity-miss demotion).
                 snippet="",
                 metadata={
                     "path": str(path),
@@ -203,7 +199,7 @@ def search(
             )
             candidates.append((score, stat.st_mtime_ns, item))
     if scan_limit_reached:
-        notes.append(f"Stopped after the {MAX_FILES}-file corpus scan limit")
+        notes.append(f"Some eligible files exceeded the corpus scan limit ({MAX_FILES} files shared across roots)")
 
     cache["schema_version"] = CACHE_SCHEMA_VERSION
     cache["entries"] = _bounded_entries(cache_entries)
@@ -241,14 +237,18 @@ def _display_path(path: Path | str, root: Path | None = None) -> str:
     return candidate.name
 
 
-def _iter_files(root: Path, notes: list[str] | None = None) -> Iterable[Path]:
-    # Bounded newest-first selection: keep only the newest MAX_FILES paths in a
-    # heap while walking, so registering a huge tree does not materialize every
-    # path before the caller's extraction cap applies.
+def _modified_day(mtime_ns: int) -> str:
+    return datetime.fromtimestamp(mtime_ns // 1_000_000_000, tz=timezone.utc).date().isoformat()
+
+
+def _iter_files(
+    root: Path, notes: list[str] | None = None, *, window: tuple[str, str] | None = None,
+) -> Iterable[Path]:
     import heapq
 
     heap: list[tuple[int, str]] = []
     walk_errors = 0
+    unreadable_files = 0
 
     def _on_walk_error(error: OSError) -> None:
         nonlocal walk_errors
@@ -271,23 +271,27 @@ def _iter_files(root: Path, notes: list[str] | None = None) -> Iterable[Path]:
                 continue
             path = current_path / name
             if path.suffix.lower() in SUPPORTED_SUFFIXES and not path.is_symlink():
-                entry = (_safe_mtime_ns(path), str(path))
-                if len(heap) < MAX_FILES:
+                try:
+                    mtime = path.stat().st_mtime_ns
+                    day = _modified_day(mtime)
+                except (OSError, OverflowError, ValueError):
+                    unreadable_files += 1
+                    continue
+                if window and not window[0] <= day <= window[1]:
+                    continue
+                entry = (mtime, str(path))
+                # Keep one overflow candidate so a single root can report truncation.
+                if len(heap) < MAX_FILES + 1:
                     heapq.heappush(heap, entry)
                 else:
                     heapq.heappushpop(heap, entry)
+    if notes is not None and unreadable_files:
+        notes.append(f"corpus: skipped {unreadable_files} file(s) with unreadable modification times")
     if notes is not None and walk_errors > 3:
         notes.append(f"corpus: {walk_errors - 3} more unreadable directories suppressed")
     ordered = sorted(heap, key=lambda item: (-item[0], item[1].casefold()))
     for _mtime, raw_path in ordered:
         yield Path(raw_path)
-
-
-def _safe_mtime_ns(path: Path) -> int:
-    try:
-        return path.stat().st_mtime_ns
-    except OSError:
-        return 0
 
 
 def _terminate_pdf_proc(

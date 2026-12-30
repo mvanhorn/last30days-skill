@@ -138,6 +138,16 @@ def _parse_date(item: dict[str, Any]) -> str | None:
     return None
 
 
+def _count(value: Any) -> int:
+    """Parse an engagement count, treating malformed or negative input as absent."""
+    if isinstance(value, bool):
+        return 0
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def _parse_post(
     raw: dict[str, Any],
     channel: dict[str, Any],
@@ -153,9 +163,9 @@ def _parse_post(
     handle = str(raw.get("channel_handle") or channel.get("handle") or "")
     author_name = str(raw.get("author_name") or channel.get("name") or handle)
 
-    view_count = raw.get("view_count") or 0
-    reaction_count = raw.get("reaction_count") or 0
-    subscriber_count = channel.get("subscriber_count") or 0
+    view_count = _count(raw.get("view_count"))
+    reaction_count = _count(raw.get("reaction_count"))
+    subscriber_count = _count(channel.get("subscriber_count"))
 
     text_relevance = _compute_relevance(topic, text)
     rank_score = max(0.3, 1.0 - (index * 0.02))
@@ -257,23 +267,31 @@ def _fetch_channel_posts(
                 errors_out.append((_error_severity(safe_msg), f"@{handle}: {safe_msg}"))
             break
 
-        channel = data.get("channel") or {}
-        posts = data.get("posts") or []
+        channel = data.get("channel")
+        if not isinstance(channel, dict):
+            channel = {}
+        posts = data.get("posts")
+        if not isinstance(posts, list):
+            posts = []
 
         if not posts:
             _log(f"No posts returned for @{handle}")
             break
 
         page_all_old = True
-        for idx, raw_post in enumerate(posts):
-            parsed = _parse_post(raw_post, channel, topic, len(items) + idx)
+        saw_valid_post = False
+        for raw_post in posts:
+            if not isinstance(raw_post, dict):
+                continue
+            saw_valid_post = True
+            parsed = _parse_post(raw_post, channel, topic, len(items))
             items.append(parsed)
-            if parsed["date"] and parsed["date"] >= from_date:
+            if not parsed["date"] or parsed["date"] >= from_date:
                 page_all_old = False
 
         pages_fetched += 1
 
-        if page_all_old:
+        if saw_valid_post and page_all_old:
             _log(f"All posts on page older than {from_date}, stopping pagination")
             break
 
@@ -300,7 +318,7 @@ def search_telegram(
         to_date: End date (YYYY-MM-DD)
         depth: 'quick', 'default', or 'deep'
         token: ScrapeCreators API key
-        config: Config dict (for TELEGRAM_SOURCES)
+        config: Config dict for TELEGRAM_SOURCES and TELEGRAM_MAX_PAGES
 
     Returns:
         Dict with 'items' list and optional 'error'.
@@ -320,13 +338,10 @@ def search_telegram(
         return {"items": [], "error": "No TELEGRAM_SOURCES configured (channel list required)"}
 
     base_cap = DEPTH_PAGE_CAPS.get(depth, DEPTH_PAGE_CAPS["default"])
-    override = config.get("TELEGRAM_MAX_PAGES")
-    if override:
-        try:
-            max_pages = max(base_cap, int(override))
-        except (ValueError, TypeError):
-            max_pages = base_cap
-    else:
+    override = config.get("TELEGRAM_MAX_PAGES", os.environ.get("TELEGRAM_MAX_PAGES", base_cap))
+    try:
+        max_pages = max(1, int(override))
+    except (ValueError, TypeError):
         max_pages = base_cap
 
     _log(f"Searching {len(channels)} channel(s) for '{topic}' (depth={depth}, max_pages={max_pages})")

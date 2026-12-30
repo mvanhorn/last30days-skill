@@ -1489,25 +1489,3 @@ class TestGreptileFixes:
         # Cache stayed strictly bounded at CACHE_MAX == 1.
         assert len(reddit_arctic._cache) == 1
         assert "fresh1" not in reddit_arctic._cache
-
-    def test_no_reflection_helpers_and_direct_kwarg_forwarding(self):
-        assert not hasattr(reddit_search, "_accepts_kwarg")
-        assert not hasattr(reddit_shreddit, "_accepts_kwarg")
-        assert not hasattr(reddit_shreddit, "_accepts_named_kwarg")
-        assert not hasattr(reddit_keyless, "_accepts_kwarg")
-
-        # Direct post_author forwarding from reddit_keyless._fetch_enrichment.
-        with mock.patch.object(
-            reddit_keyless.reddit_shreddit, "fetch_comments",
-            return_value={"top_comments": [], "comment_insights": [], "num_comments": None},
-        ) as fc:
-            reddit_keyless._fetch_enrichment(
-                "https://www.reddit.com/r/test/comments/abc123/slug/",
-                deadline=1234.5,
-                post_author="Alice",
-            )
-        fc.assert_called_once_with(
-            "https://www.reddit.com/r/test/comments/abc123/slug/",
-            deadline=1234.5,
-            post_author="Alice",
-        )

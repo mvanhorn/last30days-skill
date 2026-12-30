@@ -22,6 +22,7 @@ CONFIGURATION_MD = REPO_ROOT / "CONFIGURATION.md"
 # assignment (optionally exported), or a documented binary name.
 RUNNABLE = re.compile(
     r"^(?:python3 \S*last30days\.py\b"
+    r"|python3 -c "
     r"|[A-Z][A-Z0-9_]*="
     r"|export [A-Z][A-Z0-9_]*="
     r"|(?:brew|pipx|pip|scoop|npx|npm|xurl|yt-dlp|docker|grok) )"

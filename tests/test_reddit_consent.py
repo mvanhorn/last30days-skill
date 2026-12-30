@@ -157,6 +157,16 @@ class TestVetoesAndContexts:
         source = Path(watchlist.__file__).read_text(encoding="utf-8")
         assert '"LAST30DAYS_SCHEDULED_RUN": "1"' in source
 
+    def test_briefing_main_marks_run_as_scheduled(self, monkeypatch):
+        import briefing
+
+        monkeypatch.setattr(briefing, "show_briefing", lambda date=None: {"status": "not_found"})
+        monkeypatch.setattr(sys, "argv", ["briefing.py", "show", "--date", "2026-07-01"])
+        with mock.patch.dict(os.environ, {}, clear=False), redirect_stdout(io.StringIO()):
+            os.environ.pop("LAST30DAYS_SCHEDULED_RUN", None)
+            briefing.main()
+            assert os.environ.get("LAST30DAYS_SCHEDULED_RUN") == "1"
+
 
 class TestBrowserChoice:
     def test_reads_only_the_recorded_reddit_browser(self, spy, monkeypatch):

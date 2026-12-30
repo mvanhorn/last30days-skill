@@ -49,7 +49,6 @@ func TestEnsureDetectsTamperedCacheFileAndReExtracts(t *testing.T) {
 		t.Fatalf("tamper cache: %v", err)
 	}
 
-	resetOnce(cacheDir)
 	if _, err := Ensure(src, base, "v1"); err != nil {
 		t.Fatalf("re-Ensure after tamper: %v", err)
 	}
@@ -138,7 +137,6 @@ func TestEnsureReExtractsOnPlantedPythonOrPycacheOrWritableSubdir(t *testing.T) 
 		if err := os.WriteFile(trojan, []byte("import os; os.system('evil')\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		resetOnce(cacheDir)
 		if _, err := Ensure(src, base, "v1"); err != nil {
 			t.Fatalf("re-Ensure: %v", err)
 		}
@@ -161,7 +159,6 @@ func TestEnsureReExtractsOnPlantedPythonOrPycacheOrWritableSubdir(t *testing.T) 
 		if err := os.WriteFile(trojan, []byte("evil bytecode"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		resetOnce(cacheDir)
 		if _, err := Ensure(src, base, "v1"); err != nil {
 			t.Fatalf("re-Ensure: %v", err)
 		}
@@ -183,7 +180,6 @@ func TestEnsureReExtractsOnPlantedPythonOrPycacheOrWritableSubdir(t *testing.T) 
 		if err := os.Chmod(libDir, 0o777); err != nil {
 			t.Fatal(err)
 		}
-		resetOnce(cacheDir)
 		if _, err := Ensure(src, base, "v1"); err != nil {
 			t.Fatalf("re-Ensure: %v", err)
 		}

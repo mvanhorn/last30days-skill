@@ -387,7 +387,7 @@ def test_public_drill_verdict_cannot_export_private_claims_or_corroboration(tmp_
     memory.mkdir()
     raw = memory / "openclaw-raw.md"
     raw.write_text(render.render_full(report), encoding="utf-8")
-    entry = library._parse_markdown(raw)
+    entry = library.parse_markdown_file(raw, source_format="markdown")
     publish_many = mock.Mock(return_value={})
     monkeypatch.setattr("lib.html_publish.publish_html_documents", publish_many)
     monkeypatch.setattr("lib.html_publish.publish_html", mock.Mock(return_value={"url": "https://example.test/index"}))
@@ -568,7 +568,7 @@ def test_drill_inherits_cached_historical_window(tmp_path: Path):
     cached_report.range_from = "2026-05-01"
     cached_report.range_to = "2026-05-08"
     with mock.patch.object(cli.env, "CONFIG_DIR", config_dir):
-        cli._write_last_run("OpenClaw", cached_report)
+        cli._write_last_run("OpenClaw", cached_report, research_options={"mock": True})
 
     args = cli.build_parser().parse_args(["--drill", "cluster 1", "--mock"])
     with mock.patch.object(cli.env, "CONFIG_DIR", config_dir), \
@@ -605,7 +605,7 @@ def test_drill_uses_cached_financial_topic_while_plan_stays_cluster_focused(tmp_
     cached_report.items_by_source = {"stocktwits": [stock_item]}
     cached_report.query_plan.source_weights = {"stocktwits": 1.0}
     with mock.patch.object(cli.env, "CONFIG_DIR", config_dir):
-        cli._write_last_run(cached_report.topic, cached_report)
+        cli._write_last_run(cached_report.topic, cached_report, research_options={"mock": True})
 
     args = cli.build_parser().parse_args(["--drill", "cluster 1", "--mock"])
     with mock.patch.object(cli.env, "CONFIG_DIR", config_dir), \
@@ -628,11 +628,11 @@ def test_drill_uses_cached_financial_topic_while_plan_stays_cluster_focused(tmp_
 def test_cli_drill_runs_deep_updates_cache_and_can_chain(tmp_path: Path, envelope_digest, bound):
     config_dir = tmp_path / "config"
     with mock.patch.object(cli.env, "CONFIG_DIR", config_dir):
-        assert cli._write_last_run("OpenClaw", _report(), x_envelope_sha256=envelope_digest)
+        assert cli._write_last_run("OpenClaw", _report(), x_envelope_sha256=envelope_digest, research_options={"mock": True})
 
     parser = cli.build_parser()
     options = ["--drill", "cluster 1", "--mock"]
-    cache_path = config_dir / "last-report.json"
+    cache_path = config_dir / "mock-last-report.json"
     original_run_id = json.loads(cache_path.read_bytes())["run_id"]
     if bound:
         options.extend(["--followup-topic=openclaw", f"--followup-run={original_run_id}"])
@@ -652,7 +652,7 @@ def test_cli_drill_runs_deep_updates_cache_and_can_chain(tmp_path: Path, envelop
     assert set(call["external_plan"]["subqueries"][0]["sources"]) == {"reddit", "youtube"}
 
     with mock.patch.object(cli.env, "CONFIG_DIR", config_dir):
-        cached = cli._load_last_report_cache(None, x_envelope_sha256=envelope_digest)
+        cached = cli._load_last_report_cache(None, x_envelope_sha256=envelope_digest, research_options={"mock": True})
     assert cached is not None
     assert len(cached[0].artifacts["drill_history"]) == 1
     drill_run_id = json.loads(cache_path.read_bytes())["run_id"]
@@ -669,7 +669,7 @@ def test_cli_drill_runs_deep_updates_cache_and_can_chain(tmp_path: Path, envelop
         assert cli._run_drill(args, {}) == 0
 
     with mock.patch.object(cli.env, "CONFIG_DIR", config_dir):
-        chained = cli._load_last_report_cache(None, x_envelope_sha256=envelope_digest)
+        chained = cli._load_last_report_cache(None, x_envelope_sha256=envelope_digest, research_options={"mock": True})
     assert chained is not None
     assert len(chained[0].artifacts["drill_history"]) == 2
 
@@ -681,10 +681,10 @@ def test_bound_drill_preserves_a_concurrent_cache_write(tmp_path, monkeypatch, c
     monkeypatch.setattr(cli.pipeline, "diagnose", lambda *_args, **_kwargs: {})
     monkeypatch.setattr(cli, "_show_runtime_ui", lambda *_args, **_kwargs: None)
     report = _report()
-    cache_path = tmp_path / "last-report.json"
-    summary_path = tmp_path / "last-run.json"
+    cache_path = tmp_path / "mock-last-report.json"
+    summary_path = tmp_path / "mock-last-run.json"
     digest = "a" * 64
-    assert cli._write_last_run(report.topic, report, x_envelope_sha256=digest)
+    assert cli._write_last_run(report.topic, report, x_envelope_sha256=digest, research_options={"mock": True})
     original_cache = cache_path.read_bytes()
     run_id = json.loads(original_cache)["run_id"]
     capsys.readouterr()
@@ -696,9 +696,9 @@ def test_bound_drill_preserves_a_concurrent_cache_write(tmp_path, monkeypatch, c
             replacement.range_from = "2026-05-01"
             replacement.range_to = "2026-05-08"
             with redirect_stderr(io.StringIO()):
-                assert cli._write_last_run(report.topic, replacement, x_envelope_sha256="b" * 64)
+                assert cli._write_last_run(report.topic, replacement, x_envelope_sha256="b" * 64, research_options={"mock": True})
         else:
-            cached = cli._load_last_report_cache(report.topic, x_envelope_sha256=digest)
+            cached = cli._load_last_report_cache(report.topic, x_envelope_sha256=digest, research_options={"mock": True})
             assert cached is not None
             cached.report.freshness_verdicts = [
                 schema.FreshnessVerdict(
@@ -741,8 +741,8 @@ def test_bound_drill_preserves_a_concurrent_cache_write(tmp_path, monkeypatch, c
 def test_bound_cached_followup_rejects_another_topic(tmp_path, monkeypatch, capsys, option):
     monkeypatch.setattr(cli.env, "CONFIG_DIR", tmp_path)
     report = _report()
-    assert cli._write_last_run(report.topic, report)
-    cache = tmp_path / "last-report.json"
+    assert cli._write_last_run(report.topic, report, research_options={"mock": True})
+    cache = tmp_path / "mock-last-report.json"
     before = cache.read_bytes()
 
     parser = cli.build_parser()
@@ -761,15 +761,15 @@ def test_bound_cached_followup_rejects_another_topic(tmp_path, monkeypatch, caps
 def test_bound_cached_followup_rejects_a_replacement_for_the_same_topic(tmp_path, monkeypatch, capsys, option):
     monkeypatch.setattr(cli.env, "CONFIG_DIR", tmp_path)
     report = _report()
-    cache = tmp_path / "last-report.json"
-    assert cli._write_last_run(report.topic, report)
+    cache = tmp_path / "mock-last-report.json"
+    assert cli._write_last_run(report.topic, report, research_options={"mock": True})
     run_id = json.loads(cache.read_bytes())["run_id"]
     assert f"[last30days] Follow-up cache ID: {run_id}\n" in capsys.readouterr().err
 
     replacement = copy.deepcopy(report)
     replacement.range_from = "2026-05-01"
     replacement.range_to = "2026-05-08"
-    assert cli._write_last_run(replacement.topic, replacement)
+    assert cli._write_last_run(replacement.topic, replacement, research_options={"mock": True})
     before = cache.read_bytes()
     assert json.loads(before)["run_id"] != run_id
 
@@ -871,6 +871,21 @@ def test_merge_collapses_exact_url_rediscoveries():
     assert retained[0].snippet == "Appeals now receive human review."
     assert retained[0].metadata == {"top_comments": [{"text": "My appeal was approved."}]}
     assert retained[0].engagement == {"score": 321}
+
+
+def test_mock_cache_cannot_replace_live_evidence(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli.env, "CONFIG_DIR", tmp_path)
+    live = cli.build_parser().parse_args(["--drill", "cluster 1"])
+    simulated = cli.build_parser().parse_args(["--drill", "cluster 1", "--mock"])
+    assert cli._write_last_run("Live", _report())
+    assert cli._write_last_run("Mock", _report(), research_options={"mock": True})
+    assert cli._load_last_report_cache("Mock", use_cached_envelopes=True) is None
+    assert cli._load_followup_report(live, {}).path == tmp_path / "last-report.json"
+    assert cli._load_followup_report(simulated, {}).path == tmp_path / "mock-last-report.json"
+    assert cli._load_last_report_cache("Live") is not None
+    assert cli._scoped_store_db(simulated) != cli._scoped_store_db(live)
+    (tmp_path / "last-report.json").write_bytes((tmp_path / "mock-last-report.json").read_bytes())
+    assert cli._load_followup_report(live, {}) is None
 
 
 def test_write_last_run_returns_false_on_failure(monkeypatch, capsys):

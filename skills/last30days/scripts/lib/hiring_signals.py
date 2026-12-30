@@ -9,9 +9,6 @@ from typing import Any
 from . import job_boilerplate, schema
 
 
-# Bare words a company's own text uses on every role ("growth", "design",
-# "solutions", "platform", "model", "insights", "admin", "warehouse") are
-# left out or narrowed to the role phrase that carries them.
 THEME_KEYWORDS: dict[str, tuple[str, ...]] = {
     "enterprise readiness": (
         "enterprise", "soc 2", "sso", "security", "compliance", "procurement",
@@ -40,34 +37,27 @@ THEME_KEYWORDS: dict[str, tuple[str, ...]] = {
     ),
 }
 
-# Phrases a keyword must not be followed by: a "Data Center Technician" works on
-# infrastructure, not data and analytics.
 _KEYWORD_EXCLUSIONS: dict[str, str] = {
     "data": r"(?!\s+cent(?:er|re)s?\b)",
 }
 
 SENIORITY_TERMS = ("head of", "director", "vp", "principal", "staff", "lead", "founding")
 
-# Leadership markers that establish/own a function (a first-of-function hire).
 LEADERSHIP_TERMS = (
     "head of", "chief", "global head", "svp", "vp of", "vp,", "director of",
     "general manager", "vice president",
 )
 
-# Title qualifiers that are level/logistics noise, not a specialized capability.
 _GENERIC_QUALIFIERS = {
     "senior", "staff", "principal", "lead", "junior", "mid", "sr", "jr",
     "i", "ii", "iii", "iv", "remote", "hybrid", "onsite", "on-site",
     "contract", "intern", "full-time", "part-time", "us", "uk", "emea",
 }
-# Words a title tail made only of says a level or a team, not a capability:
-# "Engineer, Entry Level", "Engineer, Multiple Teams".
 _LEVEL_AND_TEAM_WORDS = {
     *_GENERIC_QUALIFIERS, "entry", "level", "new", "grad", "graduate", "associate",
     "experienced", "internship", "team", "teams", "multiple", "various", "all", "any",
     "org", "organization", "group", "department", "division", "general",
 }
-# Regions a title tail names that are places, not specialties.
 _REGION_WORDS = {
     "apac", "latam", "americas", "north america", "europe", "global", "worldwide",
     "usa", "united states",
@@ -97,10 +87,6 @@ def analyze(
     signals = [signal for signal in signals if signal["evidence_count"] > 0]
     signals.sort(key=lambda s: (s["confidence_score"], s["evidence_count"]), reverse=True)
 
-    # Strategic single-role signals are NOT count-gated: a founding or
-    # first-of-function role can outweigh a department's worth of headcount.
-    # The engine only FLAGS these; the reasoning model judges true novelty
-    # (e.g. whether "Human Simulation" is a new bet for this company).
     strategic_candidates = _strategic_candidates(items)
 
     include = (
@@ -141,10 +127,6 @@ def infer_company_size(items: list[schema.SourceItem], *, topic: str = "") -> st
         for item in items
     ).lower()
     count = len(items)
-    # Brand-name shortcut must match the COMPANY being researched (the topic),
-    # never the job-description body - JDs list enterprise customers (e.g.
-    # "trusted by Microsoft, Google"), which would misclassify a startup as
-    # mega-cap and suppress its real signals.
     if re.search(r"\b(apple|uber|google|microsoft|amazon|meta|netflix)\b", topic_lower):
         return "mega-cap"
     if count >= 200 or re.search(r"\b(fortune 500|thousands of employees)\b", firmographic_text):
@@ -156,8 +138,6 @@ def infer_company_size(items: list[schema.SourceItem], *, topic: str = "") -> st
     return "mid-market"
 
 
-# Keywords match as whole words (plural "s" allowed), so "ai" does not match "retail" or
-# "training" and "ml" does not match "html".
 _THEME_PATTERNS: dict[str, re.Pattern[str]] = {
     theme: re.compile(r"\b(?:" + "|".join(
         re.escape(keyword) + r"s?\b" + _KEYWORD_EXCLUSIONS.get(keyword, "")
@@ -173,11 +153,8 @@ def _keyword(matched: str) -> str:
     return matched if matched in _ALL_KEYWORDS else matched[:-1]
 
 
-# Where a theme keyword was found, strongest first. A title says what the role
-# is; a department says where it sits; a description sentence only hints.
 _TITLE_MATCH, _DEPARTMENT_MATCH, _BODY_MATCH = 3, 2, 1
 
-# Examples kept per theme.
 EVIDENCE_PER_THEME = 5
 
 
@@ -208,7 +185,8 @@ def _match_strength(
     best = 0
     keywords: set[str] = set()
     for field, text in ((_TITLE_MATCH, title), (_DEPARTMENT_MATCH, department), (_BODY_MATCH, body)):
-        hits = {_keyword(match.group()) for match in pattern.finditer(text)}
+        # Hyphens read as spaces so "Machine-Learning" themes like "Machine Learning".
+        hits = {_keyword(match.group()) for match in pattern.finditer(text.replace("-", " "))}
         if hits:
             best = max(best, field)
             keywords |= hits
@@ -242,7 +220,6 @@ def _ranked_theme_items(
         if not matched:
             fallback = department or "general hiring"
             themed[fallback].append(((0, 0), item))
-    # sort is stable: equal strengths keep the board's order.
     return {
         theme: sorted(ranked, key=lambda pair: pair[0], reverse=True)
         for theme, ranked in themed.items()
@@ -328,9 +305,6 @@ def _confidence_score(
     size_tier: str,
     strategic_count: int = 0,
 ) -> int:
-    # Count no longer dominates: founding/first-of-function and seniority can
-    # let a small cluster outrank a large generic one (a "new bet" beating
-    # "doubling down"). The reasoning model still makes the final novelty call.
     score = count * 12 + min(department_count, 3) * 6 + senior_count * 10 + strategic_count * 14
     if size_tier == "startup":
         score += 20
@@ -381,8 +355,6 @@ def _strategic_candidates(items: list[schema.SourceItem]) -> list[dict[str, Any]
     of being averaged away by count-weighting.
     """
     item_locations = [(item, _norm_location(item)) for item in items]
-    # A place counts once however the board spells it: "Seattle, WA" is
-    # the "Seattle" another role names.
     place_counts = Counter(place_key(loc) for _item, loc in item_locations if place_key(loc))
     dominant = max(place_counts.values()) if place_counts else 0
     places = set(place_counts)

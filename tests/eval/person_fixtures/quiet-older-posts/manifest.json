@@ -1,0 +1,59 @@
+{
+  "name": "quiet-older-posts",
+  "description": "A confirmed analytics lead who posted nothing in the window; her older LinkedIn posts show under the Person Profile with their dates. Everything here is hand-written and fictional.",
+  "topic": "Ilse Tamberg",
+  "as_of_date": "2026-07-10",
+  "lookback_days": 30,
+  "depth": "quick",
+  "fixture_sources": [
+    "grounding",
+    "linkedin_profile"
+  ],
+  "web_backend": "brave",
+  "config": {
+    "BRAVE_API_KEY": "fixture-key",
+    "TREG_API_KEY": "fixture-treg-key",
+    "INCLUDE_SOURCES": "linkedin"
+  },
+  "person": {
+    "employer": "Corvel Analytics:corvel.example"
+  },
+  "public_hosts": [],
+  "plan": {
+    "intent": "general",
+    "freshness_mode": "balanced_recent",
+    "cluster_mode": "none",
+    "raw_topic": "Ilse Tamberg",
+    "subqueries": [
+      {
+        "label": "primary",
+        "search_query": "Ilse Tamberg",
+        "ranking_query": "What has Ilse Tamberg done lately?",
+        "sources": [
+          "grounding"
+        ],
+        "weight": 1
+      }
+    ],
+    "source_weights": {
+      "grounding": 1
+    },
+    "notes": [
+      "person-fixture-plan"
+    ]
+  },
+  "expect": {
+    "identity_status": "confirmed",
+    "linkedin_status": "checked",
+    "profile_contains": [
+      "- Current role: Head of Forecasting at Corvel Analytics, since Apr 2022 (LinkedIn)",
+      "- LinkedIn: checked, posts read",
+      "- LinkedIn posts in the window: 0.",
+      "- Older activity on LinkedIn, from before this window opened on 2026-06-10",
+      "2026-04-18",
+      "2026-02-03",
+      "2025-11-21"
+    ],
+    "forbidden": []
+  }
+}

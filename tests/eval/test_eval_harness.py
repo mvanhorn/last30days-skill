@@ -205,11 +205,16 @@ def test_hn_comment_replay_follows_firebase_kids_order(tmp_path):
     payload = json.loads((source.path / "http.json").read_text(encoding="utf-8"))
     story_id = "breaking-event-hn-1"
     algolia_children = [
-        {"id": 41000101, "author": "posted_first", "text": "<p>First reply.</p>", "points": None},
-        {"id": 41000102, "author": "posted_second", "text": "<p>Second reply.</p>", "points": None},
-        {"id": 41000103, "author": "posted_third", "text": "<p>Third reply.</p>", "points": None},
+        {"id": 41000101, "author": "posted_first", "text": "<p>First reply.</p>", "points": None,
+         "created_at": "2026-07-09T12:00:00Z"},
+        {"id": 41000102, "author": "posted_second", "text": "<p>Second reply.</p>", "points": None,
+         "created_at": "2026-07-09T12:15:00Z"},
+        {"id": 41000103, "author": "posted_third", "text": "<p>Third reply.</p>", "points": None,
+         "created_at": "2026-07-10T23:59:59Z"},
+        {"id": 41000104, "author": "posted_later", "text": "<p>Later reply.</p>", "points": None,
+         "created_at": "2026-07-11T00:00:00Z"},
     ]
-    kids = [41000103, 41000101, 41000102]
+    kids = [41000104, 41000103, 41000101, 41000102]
     patched = {"algolia": False, "firebase": False}
     for exchange in payload["exchanges"]:
         url = exchange["request"]["url"]

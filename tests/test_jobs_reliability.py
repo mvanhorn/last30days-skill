@@ -491,7 +491,7 @@ def test_footer_and_digest_name_the_company_whose_board_it_is():
     assert render._jobs_board_footer_line(_report("Jensen Huang", nvidia)) == (
         "💼 Jobs at Nvidia: 2,000+ open roles"
     )
-    assert "- Board: SpaceX | greenhouse | 1,234 open roles" in "\n".join(render._render_jobs_digest(report))
+    assert "- Board: SpaceX | greenhouse | 1,234 open roles" in "\n".join(render._jobs_digest_block(report)[0])
     # The topic's own board keeps the line it always had.
     del board["board_of"]
     assert render._jobs_board_footer_line(report) == "💼 Jobs: 1,234 open roles │ 56 new in the L30"
@@ -728,7 +728,7 @@ def test_pipeline_adds_the_ranked_roles_to_the_boards_digest_and_drops_the_rows(
     assert len(roles) == 40
     assert bundle.jobs_board_rows == []
 
-    text = "\n".join(render._render_jobs_digest(_report("Waymo", bundle.artifacts["jobs"])))
+    text = "\n".join(render._jobs_digest_block(_report("Waymo", bundle.artifacts["jobs"]))[0])
     assert "- Roles listed: 40 of 60 distinct roles, the first 2 are the roles this run's own ranking" in text
     assert text.index("Engineer 58") < text.index("Role 0")
 

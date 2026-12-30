@@ -249,14 +249,17 @@ class TestWindowedFetchListings:
         assert reddit_arctic.time.time() <= reddit_arctic._LISTING_DEADLINE_SECONDS
 
     @pytest.mark.parametrize(("start", "end", "boundaries"), [
-        # Newest slice first, so a deadline drops the oldest week.
+        # Newest slice first, so a deadline drops the oldest week. to_date is
+        # inclusive and `before` is exclusive, so the last slice ends a day later.
         ("2026-09-20", "2026-10-20", [
-            ("2026-10-14", "2026-10-20"),
+            ("2026-10-14", "2026-10-21"),
             ("2026-10-06", "2026-10-14"),
             ("2026-09-28", "2026-10-06"),
             ("2026-09-20", "2026-09-28"),
         ]),
-        ("2026-10-19", "2026-10-20", [("2026-10-19", "2026-10-20")]),
+        ("2026-10-19", "2026-10-20", [("2026-10-19", "2026-10-21")]),
+        # A same-day window still asks for that day.
+        ("2026-10-20", "2026-10-20", [("2026-10-20", "2026-10-21")]),
     ])
     def test_slices_cover_requested_boundaries(self, listing_clock, start, end, boundaries):
         with mock.patch.object(reddit_arctic.http, "get", return_value=_resp([])) as get:
@@ -265,6 +268,26 @@ class TestWindowedFetchListings:
         queries = [parse_qs(urlsplit(call.args[0]).query) for call in get.call_args_list]
         assert [(query["after"][0], query["before"][0]) for query in queries] == boundaries
         assert all(query["limit"] == ["100"] and query["sort"] == ["desc"] for query in queries)
+
+    def test_last_representable_day_does_not_overflow(self, listing_clock):
+        with mock.patch.object(reddit_arctic.http, "get", return_value=_resp([])) as get:
+            out = reddit_arctic.fetch_listings(
+                ["tea"], from_date="9999-12-31", to_date="9999-12-31",
+            )
+
+        assert out == []
+        query = parse_qs(urlsplit(get.call_args.args[0]).query)
+        assert query["after"] == ["9999-12-31"]
+        assert "before" not in query
+
+    def test_slices_near_the_last_representable_day_do_not_overflow(self, listing_clock):
+        with mock.patch.object(reddit_arctic.http, "get", return_value=_resp([])) as get:
+            reddit_arctic.fetch_listings(["tea"], from_date="9999-12-16", to_date="9999-12-30")
+
+        queries = [parse_qs(urlsplit(call.args[0]).query) for call in get.call_args_list]
+        assert [(query["after"][0], query["before"][0]) for query in queries] == [
+            ("9999-12-24", "9999-12-31"), ("9999-12-16", "9999-12-24"),
+        ]
 
     def test_visits_every_subreddit_before_the_next_slice(self, listing_clock):
         with mock.patch.object(reddit_arctic.http, "get", return_value=_resp([])) as get:
@@ -384,7 +407,7 @@ class TestWindowedFetchListings:
         for sub in ("matcha", "tea"):
             sub_queries = [query for query in queries if query["subreddit"] == [sub]]
             assert len(sub_queries) == 4
-            assert sub_queries[0]["before"] == ["2026-10-20"]
+            assert sub_queries[0]["before"] == ["2026-10-21"]
             assert sub_queries[-1]["after"] == ["2026-09-20"]
 
 

@@ -1,0 +1,89 @@
+{
+  "format": "person-fixture/v1",
+  "deepline": {
+    "profiles": {
+      "https://www.linkedin.com/in/hollis-varga-pm": {
+        "publicIdentifier": "hollis-varga-pm",
+        "linkedinUrl": "https://www.linkedin.com/in/hollis-varga-pm",
+        "firstName": "Hollis",
+        "lastName": "Varga",
+        "headline": "Chief Actuary at Pinecrest Mutual",
+        "currentPosition": [
+          {
+            "position": "Chief Actuary",
+            "companyName": "Pinecrest Mutual",
+            "startDate": {
+              "text": "Jan 2020"
+            },
+            "endDate": {
+              "text": "Present"
+            }
+          }
+        ],
+        "experience": [
+          {
+            "position": "Chief Actuary",
+            "companyName": "Pinecrest Mutual",
+            "startDate": {
+              "text": "Jan 2020"
+            },
+            "endDate": {
+              "text": "Present"
+            }
+          }
+        ],
+        "education": [],
+        "websites": []
+      }
+    },
+    "posts": {
+      "": {
+        "elements": [
+          {
+            "id": "7410000000000000051",
+            "linkedinUrl": "https://www.linkedin.com/posts/hollis-varga-pm_fixture-activity-7410000000000000051",
+            "content": "Pinecrest Mutual's mid-year reserve review is done.",
+            "author": {
+              "name": "Hollis Varga",
+              "publicIdentifier": "hollis-varga-pm"
+            },
+            "postedAt": {
+              "date": "2026-07-02T09:00:00.000Z"
+            },
+            "engagement": {
+              "likes": 12,
+              "comments": 2,
+              "shares": 0
+            }
+          },
+          {
+            "id": "7410000000000000052",
+            "linkedinUrl": "https://www.linkedin.com/posts/hollis-varga-pm_fixture-activity-7410000000000000052",
+            "content": "What the new mortality tables mean for us.",
+            "author": {
+              "name": "Hollis Varga",
+              "publicIdentifier": "hollis-varga-pm"
+            },
+            "postedAt": {
+              "date": "2026-06-20T09:00:00.000Z"
+            },
+            "engagement": {
+              "likes": 12,
+              "comments": 2,
+              "shares": 0
+            }
+          }
+        ],
+        "pagination": {
+          "paginationToken": "page-2"
+        }
+      },
+      "page-2": {
+        "error": {
+          "message": "timed out",
+          "outcome_state": "timeout"
+        }
+      }
+    }
+  }
+}

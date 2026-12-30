@@ -150,6 +150,8 @@ def test_from_browser_off_skips_endpoints():
     {},
     {"BROWSER_CDP_URL": "ws://127.0.0.1:18800/devtools/page/test"},
     {"FROM_BROWSER": "firefox"},
+    {"FROM_BROWSER": "zen", "BROWSER_CONSENT": "true"},
+    {"FROM_BROWSER": "zen,firefox", "BROWSER_CONSENT": "true"},
     {"FROM_BROWSER": "chrome", "BROWSER_CONSENT": "false"},
     {"FROM_BROWSER": "chrome", "BROWSER_CONSENT": "unknown"},
     {"FROM_BROWSER": "off", "BROWSER_CONSENT": "true"},

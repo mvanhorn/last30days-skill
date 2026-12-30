@@ -1,0 +1,70 @@
+{
+  "name": "past-employer",
+  "description": "The user names his former employer. The employer-scoped search finds nothing; the name-only search returns a ski instructor namesake (rejected) and the right profile, whose fourth role is the named employer, ended nine months before the run. Everything here is hand-written and fictional.",
+  "topic": "Teodor Lindqvist",
+  "as_of_date": "2026-07-10",
+  "lookback_days": 30,
+  "depth": "quick",
+  "fixture_sources": [
+    "grounding",
+    "linkedin_profile"
+  ],
+  "web_backend": "brave",
+  "config": {
+    "BRAVE_API_KEY": "fixture-key",
+    "TREG_API_KEY": "fixture-treg-key",
+    "INCLUDE_SOURCES": "linkedin"
+  },
+  "person": {
+    "employer": "Brightline Kinetics:brightline-kinetics.example"
+  },
+  "public_hosts": [
+    "lumenfold.example"
+  ],
+  "plan": {
+    "intent": "general",
+    "freshness_mode": "balanced_recent",
+    "cluster_mode": "none",
+    "raw_topic": "Teodor Lindqvist",
+    "subqueries": [
+      {
+        "label": "primary",
+        "search_query": "Teodor Lindqvist",
+        "ranking_query": "What has Teodor Lindqvist done lately?",
+        "sources": [
+          "grounding"
+        ],
+        "weight": 1
+      }
+    ],
+    "source_weights": {
+      "grounding": 1
+    },
+    "notes": [
+      "person-fixture-plan"
+    ]
+  },
+  "expect": {
+    "identity_status": "confirmed",
+    "linkedin_status": "checked",
+    "profile_contains": [
+      "profile recent position matches Brightline Kinetics (Senior Director, Engineering at Brightline Kinetics, Jan 2017 to Oct 2025)",
+      "- Current role: Founder at Lumen Fold Studio, since Nov 2025 (LinkedIn)",
+      "Senior Director, Engineering at Brightline Kinetics (Jan 2017 - Oct 2025)",
+      "Engineering Manager at Pellucid Devices (Jun 2012 - Dec 2016)",
+      "- Education: Northfield Institute of Technology, BS, Mechanical Engineering (2006-2010)",
+      "- Location: Portland",
+      "- Bio from the person's own site",
+      "https://lumenfold.example/notes/hinge",
+      "- LinkedIn: checked, posts read",
+      "- LinkedIn posts in the window: 0.",
+      "2026-03-09"
+    ],
+    "forbidden": [
+      "Alpenrose Resort",
+      "Ski Instructor",
+      "teodor-lindqvist-ski",
+      "Innsbruck"
+    ]
+  }
+}

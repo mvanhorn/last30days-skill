@@ -1,0 +1,63 @@
+{
+  "name": "name-only-ambiguous",
+  "description": "A bare name marked as a person. Two LinkedIn profiles share the exact name, so the identity is uncertain and no profile is read. Everything here is hand-written and fictional.",
+  "topic": "Cyrus Pembrook",
+  "as_of_date": "2026-07-10",
+  "lookback_days": 30,
+  "depth": "quick",
+  "fixture_sources": [
+    "grounding",
+    "linkedin_profile"
+  ],
+  "web_backend": "brave",
+  "config": {
+    "BRAVE_API_KEY": "fixture-key",
+    "TREG_API_KEY": "fixture-treg-key",
+    "INCLUDE_SOURCES": "linkedin"
+  },
+  "person": {
+    "person": true
+  },
+  "public_hosts": [],
+  "plan": {
+    "intent": "general",
+    "freshness_mode": "balanced_recent",
+    "cluster_mode": "none",
+    "raw_topic": "Cyrus Pembrook",
+    "subqueries": [
+      {
+        "label": "primary",
+        "search_query": "Cyrus Pembrook",
+        "ranking_query": "What has Cyrus Pembrook done lately?",
+        "sources": [
+          "grounding"
+        ],
+        "weight": 1
+      }
+    ],
+    "source_weights": {
+      "grounding": 1
+    },
+    "notes": [
+      "person-fixture-plan"
+    ]
+  },
+  "expect": {
+    "identity_status": "uncertain",
+    "no_role": true,
+    "max_profile_reads": 0,
+    "no_posts_read": true,
+    "no_background": true,
+    "profile_contains": [
+      "- Identity: uncertain: 2 LinkedIn profiles share this exact name."
+    ],
+    "forbidden": [
+      "Ledger and Vale",
+      "Fennel House",
+      "cyrus-pembrook-tax",
+      "cyrus-pembrook-cook",
+      "Tax attorney",
+      "Line cook"
+    ]
+  }
+}

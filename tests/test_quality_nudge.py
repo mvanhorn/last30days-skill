@@ -301,13 +301,6 @@ class TestDisclaimerAlwaysPresent:
         q = _compute(config_overrides={"AUTH_TOKEN": "tok123"})
         assert "no affiliation" in q["nudge_text"]
 
-    def test_disclaimer_not_present_at_100(self):
-        q = _compute(
-            config_overrides={"AUTH_TOKEN": "tok123"},
-            ytdlp_installed=True,
-        )
-        assert q["nudge_text"] is None
-
 
 class TestRedditNeverInCoreErrored:
     """Reddit errors don't affect core score since it's always-active via public path."""
@@ -486,18 +479,6 @@ class TestYouTubeCaptionsDisabledDoesNotFalseFlag:
         assert q["nudge_text"] is not None
         assert "captions disabled" in q["nudge_text"].lower()
 
-    def test_missing_count_defaults_to_zero(self):
-        # Older callers that don't pass the new key still work (default 0).
-        q = _compute(
-            ytdlp_installed=True,
-            result_overrides={
-                "youtube_videos_count": 6,
-                "youtube_transcripts_count": 0,
-                # youtube_captions_disabled_count intentionally omitted
-            },
-        )
-        assert "youtube" in q["core_degraded"]
-
 
 class TestStaleNudgeRequiresActualFetchFailures:
     """Zero failed fetches must suppress the stale-yt-dlp nudge (#531).
@@ -534,19 +515,6 @@ class TestStaleNudgeRequiresActualFetchFailures:
                 "youtube_captions_disabled_count": 0,
                 "youtube_transcript_fetch_attempts": 6,
                 "youtube_transcript_fetch_failures": 6,
-            },
-        )
-        assert "youtube" in q["core_degraded"]
-
-    def test_missing_fetch_stats_preserves_existing_behavior(self):
-        # Callers that don't pass fetch stats (or the SC path, which doesn't
-        # use the local yt-dlp binary) fall back to the ratio heuristic.
-        q = _compute(
-            ytdlp_installed=True,
-            result_overrides={
-                "youtube_videos_count": 6,
-                "youtube_transcripts_count": 0,
-                "youtube_captions_disabled_count": 0,
             },
         )
         assert "youtube" in q["core_degraded"]

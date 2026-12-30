@@ -26,6 +26,7 @@ def test_hermes_skillignore_excludes_non_runtime_scan_surface() -> None:
         "scripts/test_device_auth.py",
         "scripts/test-v1-vs-v2.sh",
         "scripts/verify_v3.py",
+        "scripts/x_lane_parity.py",
     }
 
     assert expected <= entries
@@ -43,6 +44,9 @@ def test_hermes_skillignore_keeps_runtime_contract_scannable() -> None:
         "references/save-html-brief.md",
         "scripts/last30days.py",
         "scripts/lib/",
+        "scripts/lib/vendor/",
+        "scripts/setup-keychain.sh",
+        "scripts/setup-pass.sh",
     }
 
     for entry in sorted(expected_scannable):

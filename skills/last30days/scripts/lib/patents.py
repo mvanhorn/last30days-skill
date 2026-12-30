@@ -53,29 +53,23 @@ from typing import Any
 
 from . import env, http, log, schema
 from .company_names import CONFIRMED, NAME_MATCHED, classify_applicant, name_key
+from .http import DeadlineExceeded
 
 SOURCE = "patents"
 
 BASE_URL = "https://ppubs.uspto.gov"
 PDF_URL = "https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/"
-# A browser-style agent, sent with the Referer and Origin the site's own web app uses.
 USER_AGENT = "Mozilla/5.0 (research-cli)"
 
 APPLICATIONS = "US-PGPUB"
 GRANTS = "USPAT"
-# database -> (search field, the row field holding the filed-under names)
 _NAME_FIELDS = {APPLICATIONS: ("aanm", "applicantName"), GRANTS: ("asnm", "assigneeName")}
 
-# Everything one run spends on the lane, measured from ``start``. The lane
-# runs beside a pipeline that takes minutes, so this rarely lengthens a run.
 LANE_BUDGET_SECONDS = 90.0
-# The most of the lane's budget the year-back baseline search may take.
 BASELINE_SHARE = 1 / 3
 COLLECT_GRACE_SECONDS = 2.0
 REQUEST_TIMEOUT_SECONDS = 8.0
 REQUEST_ATTEMPTS = 2
-# lib.http gives up on the 429 that brings its count to this number, so one
-# wait named by the host is honoured and the second 429 is the answer.
 MAX_429_ATTEMPTS = 2
 
 PAGE_SIZE = 500
@@ -92,9 +86,6 @@ MIN_BASELINE_ROWS = 20
 CONTINUING_AFTER_DAYS = 396
 ABSTRACT_CHARS = 1_000
 FIRST_CLAIM_CHARS = 1_200
-# Confirmed filers other than the company's own name (a subsidiary named by
-# Wikidata) that are each given one of the detailed slots, so the parent's
-# filings cannot take every slot.
 MAX_RESERVED_FILERS = 3
 MAX_CPC_CODES = 5
 
@@ -118,12 +109,6 @@ class _SignInRequired(Exception):
 
 class _OutOfTime(Exception):
     """The lane's budget ran out before a request could be sent."""
-
-
-# lib.http raises this when a request's deadline passes; every document read
-# carries the lane's own deadline. Bound here so a test transport standing in
-# for ``http`` does not have to provide it.
-_LANE_DEADLINE_PASSED = http.DeadlineExceeded
 
 
 def _log(message: str) -> None:
@@ -207,8 +192,6 @@ def start(
     budget = LANE_BUDGET_SECONDS
     handle: dict[str, Any] = {
         "company": str(company["company"]),
-        # A little past the fetch's own budget, so a fetch that ran out of time
-        # reports that itself rather than racing the collector.
         "deadline": time.monotonic() + budget + COLLECT_GRACE_SECONDS,
         "outcome": None,
     }
@@ -297,9 +280,6 @@ def _fetch(company: dict, date_from: str, date_to: str, budget: _Budget) -> dict
             and classify_applicant(group["name"], company.get("company")) != CONFIRMED
         )
 
-    # The company's own counts are of confirmed groups. Of a name-matched
-    # group, which may be a stranger's, only the first publications are
-    # counted, under their own key.
     counts: Counter[str] = Counter()
     candidates = []
     for group in groups:
@@ -365,9 +345,6 @@ def _fetch(company: dict, date_from: str, date_to: str, budget: _Budget) -> dict
         "partial": {"missing_text": missing} if missing else None,
         "status": "digest" if entries or index else "counts-only",
     }}
-
-
-# --- requests ---------------------------------------------------------------
 
 
 def _headers(token: str | None) -> dict[str, str]:
@@ -509,7 +486,7 @@ def _baseline(
     the company has been filing lately, not what it filed all year."""
     try:
         start = day_from.replace(year=day_from.year - 1)
-    except ValueError:  # 29 February
+    except ValueError:
         start = day_from.replace(year=day_from.year - 1, day=28)
     query = _query(phrases, APPLICATIONS, start, day_from - timedelta(days=1))
     try:
@@ -580,7 +557,7 @@ def _read_details(
                 raise
             _log(f"stopped reading documents after {len(entries)}: sign-in required")
             break
-        except (_OutOfTime, _LANE_DEADLINE_PASSED) as exc:
+        except (_OutOfTime, DeadlineExceeded) as exc:
             _log(f"stopped reading documents after {len(entries)}: {exc}")
             break
         except (http.HTTPError, TypeError) as exc:
@@ -600,9 +577,6 @@ def _read_details(
             entries.append(_entry(candidate, document))
             filled.add(candidate["group_key"])
     return entries, demoted, failed + ordered[position:]
-
-
-# --- whose filing -----------------------------------------------------------
 
 
 def _classifier(company: Any) -> Callable[[str], str | None]:
@@ -663,8 +637,6 @@ def _group(
     ranked = sorted(
         groups.items(), key=lambda item: (item[1]["kind"] != CONFIRMED, -len(item[1]["rows"])),
     )
-    # Every confirmed name is kept, however many there are: the company's
-    # counts are of all of them. The cap only limits name-matched names.
     confirmed = sum(1 for _key, group in ranked if group["kind"] == CONFIRMED)
     kept = ranked[:max(MAX_GROUPS, confirmed)]
     largest = sorted(others.values(), key=lambda spellings: -sum(spellings.values()))
@@ -678,9 +650,6 @@ def _group(
             for spellings in largest[:MAX_OTHER_NAMES]
         ],
     )
-
-
-# --- what a row is ----------------------------------------------------------
 
 
 def _bucket(database: str, row: dict) -> str:
@@ -765,8 +734,6 @@ def _order(
         slots = ordered[:DETAIL_SLOTS]
         if any(candidate["group_key"] == key for candidate in slots):
             continue
-        # The lowest-ranked slot that is not a rare-class pick and is not a
-        # reserved filer's only slot; a reserved filer's extra slots can go.
         held = Counter(candidate["group_key"] for candidate in slots)
         replaceable = [
             position for position, candidate in enumerate(slots)
@@ -840,9 +807,6 @@ def _first_claim(claims_html: Any) -> str:
     end = _CLAIM_TWO.search(claims, start.end())
     claim = claims[start.start():end.start() if end else len(claims)]
     return _text(claim)[:FIRST_CLAIM_CHARS].rstrip()
-
-
-# --- field shapes -----------------------------------------------------------
 
 
 def _strings(value: Any) -> list[str]:
