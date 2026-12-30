@@ -627,12 +627,13 @@ Point a provider at a gateway (LiteLLM, an enterprise proxy, a self-hosted OpenA
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1/chat/completions` |
 | `SCRAPECREATORS_BASE_URL` | `https://api.scrapecreators.com` |
 
-These redirect the request that carries the provider's `Authorization: Bearer <key>` header, so they are a credential boundary, not just a URL setting:
+These settings redirect the request that carries the provider credential, including Bearer authorization or ScrapeCreators' `X-api-key` header.
 
-- **`https://` is required for remote hosts.** An `http://` override to anything other than loopback is refused with a stderr warning and the vendor endpoint is used instead - otherwise the API key would go over the wire in cleartext.
-- **`http://` on loopback is allowed** (`localhost`, `127.0.0.0/8`, `::1`) so a local gateway or SSH tunnel keeps working. These provider requests bypass HTTP proxy settings for the request, keeping the bearer token on the local connection.
+- **Use `https://` for remote hosts.** An unrecognized `http://` hostname is refused with a warning and the vendor endpoint is used.
+- **Local HTTP endpoints** can use `localhost`, `127.0.0.0/8`, `::1`, or the exact Docker aliases `host.docker.internal` and `gateway.docker.internal`. Requests bypass the configured HTTP proxy and send the provider credential directly in cleartext. Use these names only for a gateway you control.
+- Docker Desktop provides these aliases. On Docker Engine, configure the name explicitly when needed, for example `--add-host host.docker.internal=host-gateway` for a gateway on the host.
 - A host or API root ending in a version segment (for example, `/v1` or `/api/v1`) gets the provider's route appended. A complete custom gateway route is used unchanged, including its query string.
-- **`--preflight` reports all three** under `endpoint_overrides` / `ignored_endpoint_overrides`, so you can see before a run whether a config file is redirecting a key. Rejected values appear only by variable name, never by URL or embedded credentials.
+- **`--preflight` reports provider overrides** under `endpoint_overrides` / `ignored_endpoint_overrides`, so you can see before a run whether a config file is redirecting a key. Rejected values appear only by variable name, never by URL or embedded credentials.
 - A per-project `.claude/last30days.env` can set them only when project config is trusted (`LAST30DAYS_TRUST_PROJECT_CONFIG=1`); untrusted project files are ignored and listed by `--preflight`.
 
 ---
