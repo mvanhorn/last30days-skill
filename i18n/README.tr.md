@@ -1,9 +1,9 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | Türkçe | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
+[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | Türkçe | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
 
 <p align="center">
-  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - the #1 agentic social search engine that searches people, not editors" />
+  <img src="../media/pr-assets/last30days-ad.gif" width="720" alt="last30days - the #1 agentic social search engine that searches people, not editors" />
 </p>
 
 <p align="center">
@@ -21,11 +21,14 @@
   <a href="https://github.com/mvanhorn/last30days-skill/actions/workflows/validate.yml">
     <img src="https://github.com/mvanhorn/last30days-skill/actions/workflows/validate.yml/badge.svg" alt="Validate status" />
   </a>
+  <a href="https://x.com/mvanhorn">
+    <img src="https://img.shields.io/badge/Built%20by-@mvanhorn-000?style=flat&logo=x" alt="Built by @mvanhorn on X" />
+  </a>
 </p>
 
 **1 numaralı ajantik sosyal arama motoru — editörlerin değil; artı oyların, beğenilerin, izlenmelerin ve gerçek paranın belirlediği arama.**
 
-Bu README güncel v5 işlem hattını anlatır. En güncel komut ve kurulum davranışı için esas kaynak olan çalışma zamanı beceri tanımı [skills/last30days/SKILL.md](skills/last30days/SKILL.md) dosyasındadır.
+Bu README güncel v5 işlem hattını anlatır. En güncel komut ve kurulum davranışı için esas kaynak olan çalışma zamanı beceri tanımı [skills/last30days/SKILL.md](../skills/last30days/SKILL.md) dosyasındadır.
 
 **Claude Code (önerilen — pazar yeri üzerinden otomatik güncellenir):**
 ```
@@ -108,7 +111,7 @@ Bir CEO ile görüşecekseniz son 30 gündeki tüm gönderilerini ve YouTube dö
 | **Yerel belge koleksiyonu** | Yerel Markdown ve metin dosyalarınız; `pdftotext` PATH üzerindeyse PDF'ler de. `--corpus` veya `LAST30DAYS_CORPUS_DIRS` ile etkinleştirin. |
 | **Web** | Editoryal haberler ve blog karşılaştırmaları. Tek kaynak değil, birçok sinyalden biri. |
 
-`/last30days` becerisinden gereken kaynakları dahil etmesini isteyin. Kullanılabilirlik kimlik bilgilerine, kurulu araçlara, konuya ve açık tercihlere bağlıdır. Yapılandırma için [kaynak gereksinimlerine](CONFIGURATION.md#source-requirements) bakın.
+`/last30days` becerisinden gereken kaynakları dahil etmesini isteyin. Kullanılabilirlik kimlik bilgilerine, kurulu araçlara, konuya ve açık tercihlere bağlıdır. Yapılandırma için [kaynak gereksinimlerine](../CONFIGURATION.md#source-requirements) bakın.
 
 1.500 artı oyu olan bir Reddit başlığı kimsenin okumadığı blog yazısından güçlü sinyaldir. 3,6 milyon izlenmiş TikTok, kültürel ilgiyi basın bülteninden iyi anlatır. 66 bin dolar işlem hacmiyle desteklenen Polymarket olasılıklarına, yorumcu tahmininden daha zor karşı çıkılır.
 
@@ -142,6 +145,7 @@ v5 iki iş için yapıldı: bir ürünü satın almadan önce kontrol etmek ve b
 - Maliyet: çağrılar treg ekip bakiyenizden düşülür. Katalog fiyatlarıyla yaklaşık olarak LinkedIn kişi araması başına 0,001-0,004 $, LinkedIn gönderi araması başına 0,002-0,004 $, Amazon ürün araması başına 0,0135 $ ve yorum çekme başına 0,00015 $. 10 $ yaklaşık 2.500 kişi aramasına ya da varsayılan derinlikte 650-700 Amazon sorgusuna (bir arama artı üç yorum çekme) yeter.
 - Zaten bir treg anahtarınız varsa: ilk v5 çalıştırması bir kez sorar. Cevap `~/.config/last30days/.env` dosyasına `TREG_DISCLOSURE` (`accepted` veya `declined`) olarak kaydedilir; değiştirmek için o satırı düzenleyin. Reddetmek v4 davranışını korur.
 - Güncellemeden önce: `EXCLUDE_SOURCES=linkedin` artık Deepline aramaları dahil, kişiyle ilgili her LinkedIn okumasını durdurur.
+- Güncellemeden önce (ajan oturumlarındaki betikler): Bir ajan oturumundan `--plan` olmadan başlatılan olağan yerel araştırmalar artık dahili planlama yapmak yerine çıkış kodu 2 ile durur; başsız veya cron betikleri için süreç ortamında `LAST30DAYS_ALLOW_ENGINE_PLAN=1` ayarlayın (`--auto-resolve`, karşılaştırmalar, barındırılan araştırma, watchlist ve MCP muaftır).
 
 v4, şirketin ne yaptığını duyurmadan önce okur ve raporlardan alıntı yapmayı kolaylaştırır:
 
@@ -154,7 +158,7 @@ v4, şirketin ne yaptığını duyurmadan önce okur ve raporlardan alıntı yap
 - Sizin adınıza Reddit: Onayınızla kendi açık Reddit hesabınız üzerinden arar.
 - Digg artık yalnızca yapay zekâ ve teknolojiyi değil, tüm konuları kapsar.
 
-Güncel yayımlanmış sürüm için [son sürüme](https://github.com/mvanhorn/last30days-skill/releases/latest), sürüm bazındaki değişiklikler için [CHANGELOG.md](CHANGELOG.md) dosyasına bakın. Varsayılan daldaki yayımlanmamış değişiklikler [changelog.d/](changelog.d/) içindedir.
+Güncel yayımlanmış sürüm için [son sürüme](https://github.com/mvanhorn/last30days-skill/releases/latest), sürüm bazındaki değişiklikler için [CHANGELOG.md](../CHANGELOG.md) dosyasına bakın. Varsayılan daldaki yayımlanmamış değişiklikler [changelog.d/](../changelog.d/) içindedir.
 
 Bu README güncel kaynak ağacını anlatır; kurulu sürümünüz farklı olabilir.
 
@@ -170,7 +174,7 @@ Bu README güncel kaynak ağacını anlatır; kurulu sürümünüz farklı olabi
 | **Claude Desktop** | [Platformunuzun `.mcpb` dosyasını indirin](https://github.com/mvanhorn/last30days-skill/releases/latest) ve Settings > Extensions alanına sürükleyin | Yeni paketi indirip sürükleyin |
 | **OpenClaw** | `clawhub install last30days-official` | `clawhub update last30days-official` |
 
-Proje ekibi henüz [**ChatGPT Work**](CONFIGURATION.md#chatgpt-work) için bir kurulum yöntemi doğrulamadı. Bir kullanıcı, v3.31.0 sürümünün değiştirilmiş bir kopyasını yüklerken HTTP 422 (`skill did not pass the safety scan`) hatası aldığını bildirdi. Hatanın nedeni bilinmiyor. Yukarıdaki tablodan bir platform seçin.
+Proje ekibi henüz [**ChatGPT Work**](../CONFIGURATION.md#chatgpt-work) için bir kurulum yöntemi doğrulamadı. Bir kullanıcı, v3.31.0 sürümünün değiştirilmiş bir kopyasını yüklerken HTTP 422 (`skill did not pass the safety scan`) hatası aldığını bildirdi. Hatanın nedeni bilinmiyor. Yukarıdaki tablodan bir platform seçin.
 
 ### Claude Code (önerilen)
 
@@ -309,7 +313,7 @@ Bu platformlar birbirine bağlı değil. X, Reddit'in ne düşündüğünü bilm
 | YouTube | `brew install yt-dlp` | Ücretsiz |
 | Bluesky | bsky.app uygulama parolası | Ücretsiz |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + YouTube yorumları | ScrapeCreators anahtarı | İlk 10.000 çağrı ücretsiz, sonra kullandıkça öde |
-| Threads | ScrapeCreators anahtarı olmadan · [Chrome / Chromium + (Playwright / `uv`)](CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
+| Threads | ScrapeCreators anahtarı olmadan · [Chrome / Chromium + (Playwright / `uv`)](../CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn (gönderiler ve kişiler) + Amazon yorumları (amazon.com) | Bir treg anahtarı: ilk kurulum `treg login --github --source last30days` önerir | Çağrı başına treg ekip bakiyenizden: LinkedIn araması başına yaklaşık 0,001-0,004 $, Amazon araması başına 0,0135 $, yorum çekme başına 0,00015 $ |
 | Anahtarsız TikTok (Instagram sınırlı) | `yt-dlp`; ScrapeCreators anahtarı yoksa kullanılır; daha az sonuç, yorum yok | Ücretsiz |
 | Xiaohongshu (RED) | Giriş yapılmış x-mcp tarayıcı eklentisi veya `xiaohongshu-mcp` çalıştırıp her çalışmada `--search xhs` ya da `.env` içinde `INCLUDE_SOURCES=xiaohongshu` ile açın. last30days önce `http://localhost:18060`, sonra `http://host.docker.internal:18060` adresini dener; özel URL için `XIAOHONGSHU_API_BASE` kullanın | last30days API anahtarı gerekmez; yerel tarayıcı oturumu hizmetinize bağlıdır |
@@ -335,9 +339,9 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 Öğeler geçerli kullanıcı için `last30days-<KEY>` hizmet adıyla saklanır. Darwin dışı platformlarda yükleyici işlem yapmaz; Linux/Windows davranışı değişmez.
 
-Anahtarlarınız farklı Anahtar Zinciri hizmet adları altında mı? Gizli değerleri kopyalamak yerine [CONFIGURATION.md](CONFIGURATION.md#reusing-existing-macos-keychain-items) içinde anlatılan, gizli olmayan `LAST30DAYS_KEYCHAIN_ALIASES` eşlemesini ayarlayın.
+Anahtarlarınız farklı Anahtar Zinciri hizmet adları altında mı? Gizli değerleri kopyalamak yerine [CONFIGURATION.md](../CONFIGURATION.md#reusing-existing-macos-keychain-items) içinde anlatılan, gizli olmayan `LAST30DAYS_KEYCHAIN_ALIASES` eşlemesini ayarlayın.
 
-Kaynak başına anahtar tablosu, akıl yürütme sağlayıcı önceliği ve web araması arka uç önceliği için [CONFIGURATION.md](CONFIGURATION.md) dosyasına bakın.
+Kaynak başına anahtar tablosu, akıl yürütme sağlayıcı önceliği ve web araması arka uç önceliği için [CONFIGURATION.md](../CONFIGURATION.md) dosyasına bakın.
 
 ## Yapılandırma
 
@@ -347,17 +351,17 @@ Kaynak başına anahtar tablosu, akıl yürütme sağlayıcı önceliği ve web 
 
 **Her turdan sonra brief kaydı.** Claude Code eklentisi, her turdan sonra `scripts/capture_brief_hook.py` çalıştıran bir `Stop` kancası (`.claude-plugin/hooks.json`) kaydeder. Yalnızca makinenizde çalışır: bir tur tamamlanmış bir last30days brief'iyle biterse bir kopyasını `LAST30DAYS_MEMORY_DIR` içine kaydeder, diğer turlarda hiçbir şey yazmaz. Kapatmak için `LAST30DAYS_AUTO_CAPTURE=off` ayarlayın. Diğer host'lar bu kancayı yalnızca `setup --install-hooks` çalıştırırsanız alır.
 
-**Ajanlar ve iş akışları için yapılandırılmış çıktı.** Kararlı, sürümlenmiş ajan profili almak için `/last30days` becerisinden makinece okunabilir JSON isteyin. Betik veya geliştirmede doğrudan motor kullanımı için `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json` çalıştırın. Sürümlenmemiş dahili `Report` dökümü gerektiğinde `--json-profile=raw` ekleyin. [JSON alanları ve sürümleme politikasını](docs/reference/json-export.md) inceleyin.
+**Ajanlar ve iş akışları için yapılandırılmış çıktı.** Kararlı, sürümlenmiş ajan profili almak için `/last30days` becerisinden makinece okunabilir JSON isteyin. Betik veya geliştirmede doğrudan motor kullanımı için `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json` çalıştırın. Sürümlenmemiş dahili `Report` dökümü gerektiğinde `--json-profile=raw` ekleyin. [JSON alanları ve sürümleme politikasını](../docs/reference/json-export.md) inceleyin.
 
 **Konu belirtmeden keşif.** Bilinen bir konuyu araştırmak yerine sıralı keşif özeti için `/last30days what's trending in AI agents?` diye sorun. Ajan ortamında üç komutlu değerlendirme protokolü çalışır: model konuları adlandırır, ilgisizleri eler, değeri puanlar ve içerik açıları yazar. Betik veya cron için `python3 skills/last30days/scripts/last30days.py --discover "AI agents"` çalıştırın (tek seferlik, belirlenimci konu adları; içerik açısı yok). Sürümlenmiş keşif sözleşmesi için `--emit=json` ekleyin. Keşif, konumla verilen konu ve `--drill` ile birlikte kullanılamaz.
 
-**Çalışmalar arasında trend izleme.** Varsayılan mod her çalışmada yeni Markdown özeti üretir. Bulguları zamanla biriktirmek için `--store` ile SQLite'a kaydedin. Zamanlanmış çalışmalar ve yeni bulgularda isteğe bağlı Slack/webhook teslimi için [`scripts/watchlist.py`](skills/last30days/scripts/watchlist.py), günlük/haftalık özetler için [`scripts/briefing.py`](skills/last30days/scripts/briefing.py) kullanın. Tam döngü [CONFIGURATION.md](CONFIGURATION.md#trend-monitoring-store--watchlist--briefings) içindedir.
+**Çalışmalar arasında trend izleme.** Varsayılan mod her çalışmada yeni Markdown özeti üretir. Bulguları zamanla biriktirmek için `--store` ile SQLite'a kaydedin. Zamanlanmış çalışmalar ve yeni bulgularda isteğe bağlı Slack/webhook teslimi için [`scripts/watchlist.py`](../skills/last30days/scripts/watchlist.py), günlük/haftalık özetler için [`scripts/briefing.py`](../skills/last30days/scripts/briefing.py) kullanın. Tam döngü [CONFIGURATION.md](../CONFIGURATION.md#trend-monitoring-store--watchlist--briefings) içindedir.
 
 **Abone olunabilen araştırma kütüphanesi.** `/last30days` becerisinden kütüphane akışınızı oluşturmasını isteyin. Betik ve geliştirmede doğrudan `python3 skills/last30days/scripts/last30days.py library feed` kullanın. Kayıtlı özetleri `index.html`, yerel Atom `feed.xml` ve okunabilir özet sayfalarına çevirir. Yalnızca HTML dizinini ve sayfaları barındırmak istiyorsanız `--publish` ekleyin; yayımlama açık tercihe bağlıdır ve varsayılan olarak herkese açıktır. Atom akışına abone olunabilmesi için çıktı dizinini GitHub Pages gibi statik barındırmada sunun.
 
 **Araştırdığınız her şeyi arayın.** `/last30days search my library for MCP servers` veya `/last30days have I researched MCP servers before?` diye sorun. Doğrudan motor için `python3 skills/last30days/scripts/last30days.py library search "MCP servers"` kullanın. Arama çevrimdışı ve belirlenimcidir; kütüphane akışındaki kayıtlı özetleri artımlı dizine ekler, eşleşen çalışma kayıtlarını birleştirir ve konu/tarihe göre gruplar. Önceki araştırmalar konuya uyuyorsa yeni çalışmada kısa **Kütüphanenizden** bölümü görünür; kapatmak için `LAST30DAYS_LIBRARY_CONTEXT=off` ayarlayın.
 
-İstemciye özel sarmalayıcı betikler, özel kategori alt toplulukları ve devam eden özelleştirmeler için deneysel beta kanalı da [CONFIGURATION.md](CONFIGURATION.md) içinde açıklanır.
+İstemciye özel sarmalayıcı betikler, özel kategori alt toplulukları ve devam eden özelleştirmeler için deneysel beta kanalı da [CONFIGURATION.md](../CONFIGURATION.md) içinde açıklanır.
 
 ## Vitrin: topluluğun araştırma akışları
 
@@ -385,11 +389,11 @@ last30days ile düzenli yapay zekâ güncellemesi, piyasa takibi veya çok özel
 
 MIT lisansı. İzleme yok. Analitik yok. Araştırmanız bilgisayarınızda kalır (aşağıdaki Veri işleme bölümüne bakın).
 
-Test komutları için [CONTRIBUTING.md](CONTRIBUTING.md#tests) dosyasına bakın.
+Test komutları için [CONTRIBUTING.md](../CONTRIBUTING.md#tests) dosyasına bakın.
 
 Python 3.12+, yt-dlp, Node.js (X araması için depoya dahil Bird istemcisi) ve ScrapeCreators API ile geliştirildi. v3 motor mimarisi: [@j-sperling](https://github.com/j-sperling).
 
-PR açmak için [CONTRIBUTING.md](CONTRIBUTING.md), tüm topluluk katkıcıları için [CONTRIBUTORS.md](CONTRIBUTORS.md), sürüm geçmişi için [CHANGELOG.md](CHANGELOG.md) dosyalarına bakın.
+PR açmak için [CONTRIBUTING.md](../CONTRIBUTING.md), tüm topluluk katkıcıları için [CONTRIBUTORS.md](../CONTRIBUTORS.md), sürüm geçmişi için [CHANGELOG.md](../CHANGELOG.md) dosyalarına bakın.
 
 ## Veri işleme
 
@@ -397,9 +401,9 @@ Beceri varsayılan olarak tamamen bilgisayarınızda çalışır; çağırdığ�
 
 **treg.** treg anahtarıyla treg (`treg.to`) arama sorgularınızı, kişi araştırmalarında ise isimleri, işverenleri ve LinkedIn kullanıcı adlarını alır. Çağrılar treg ekip bakiyenizden düşülür. `~/.config/last30days/.env` içindeki `TREG_DISCLOSURE=declined` LinkedIn ve Amazon'u yalnızca açıkça istendiğinde çalıştırır, `EXCLUDE_SOURCES=linkedin,amazon` ise ikisini de kapatır.
 
-**Yeniden sıralama.** Varsayılan `auto` modunda motor, bir akıl yürütme sağlayıcısı seçmek için mevcut kimlik bilgilerini kullanır. Buna başka bir araç için ayarladığınız anahtarlar da dahil olmak üzere kabuğunuzdan devralınan anahtarlar (`OPENAI_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`, `GOOGLE_API_KEY`, `GEMINI_API_KEY` veya `GOOGLE_GENAI_API_KEY`) dahildir. Bir sağlayıcı seçilirse motor, ilgi puanlaması için araştırma konunuzu ve ön elemeyi geçen içerik parçalarını o sağlayıcıya gönderir. Kullanılabilir akıl yürütme sağlayıcısı yoksa puanlama yerel kalır. Seçim sırası ve yeniden sıralamayı yerel tutma yöntemi için [akıl yürütme sağlayıcısı önceliği](CONFIGURATION.md#reasoning-provider-priority) bölümüne bakın.
+**Yeniden sıralama.** Varsayılan `auto` modunda motor, bir akıl yürütme sağlayıcısı seçmek için mevcut kimlik bilgilerini kullanır. Buna başka bir araç için ayarladığınız anahtarlar da dahil olmak üzere kabuğunuzdan devralınan anahtarlar (`OPENAI_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`, `GOOGLE_API_KEY`, `GEMINI_API_KEY` veya `GOOGLE_GENAI_API_KEY`) dahildir. Bir sağlayıcı seçilirse motor, ilgi puanlaması için araştırma konunuzu ve ön elemeyi geçen içerik parçalarını o sağlayıcıya gönderir. Kullanılabilir akıl yürütme sağlayıcısı yoksa puanlama yerel kalır. Seçim sırası ve yeniden sıralamayı yerel tutma yöntemi için [akıl yürütme sağlayıcısı önceliği](../CONFIGURATION.md#reasoning-provider-priority) bölümüne bakın.
 
-**Yerel depo.** `LAST30DAYS_STORE=1` olduğunda bulgular etkin kayıt dizinindeki `research.db` SQLite veritabanında tutulur (`--save-dir`, `LAST30DAYS_MEMORY_DIR` değerinden önceliklidir). Etkin kayıt dizini yoksa `~/.local/share/last30days/research.db` kullanılır. Depoyu etkinleştirmek veritabanını uzak hizmete yüklemez. Saklama ve silme ayrıntıları, silmeden önce veritabanını kullananları durdurma dahil, [CONFIGURATION.md](CONFIGURATION.md#--store-flag) içindedir.
+**Yerel depo.** `LAST30DAYS_STORE=1` olduğunda bulgular etkin kayıt dizinindeki `research.db` SQLite veritabanında tutulur (`--save-dir`, `LAST30DAYS_MEMORY_DIR` değerinden önceliklidir). Etkin kayıt dizini yoksa `~/.local/share/last30days/research.db` kullanılır. Depoyu etkinleştirmek veritabanını uzak hizmete yüklemez. Saklama ve silme ayrıntıları, silmeden önce veritabanını kullananları durdurma dahil, [CONFIGURATION.md](../CONFIGURATION.md#--store-flag) içindedir.
 
 **GitHub yıldız kontrolü.** Uygun etkileşimli çalıştırmalar ilk çalıştırmadan itibaren `~/.config/last30days/star-prompt.json` içinde yerel bir sayaç tutar. 2+ güne yayılan 5. ve sonraki çalıştırmalarda `gh` kişisel bir `github.com` hesabıyla oturum açmışsa, zaten yıldız vermiş hesapları atlamak için tek seferlik salt okunur `GET /user/starred/mvanhorn/last30days-skill` kontrolü yapılır (konu veya veri gönderilmez); aksi halde tek seferlik bağlantı gösterilir. `--star-repo` yalnızca açık onaydan sonra çalışır. `LAST30DAYS_NO_STAR_PROMPT=1`, `DO_NOT_TRACK=1` veya `--dismiss-star-prompt` ile kapatılır.
 
@@ -417,4 +421,4 @@ Beceri varsayılan olarak tamamen bilgisayarınızda çalışır; çağırdığ�
 
 ---
 
-**@slashlast30days** · [github.com/mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)
+[@slashlast30days](https://x.com/slashlast30days) · Built by [@mvanhorn](https://x.com/mvanhorn) · [github.com/mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)

@@ -252,6 +252,41 @@ _QUERY_SEPARATORS = str.maketrans({char: " " for char in "“”()[]{}\\" + _PHR
 MAX_QUERY_CHARS = 512
 
 
+def dropped_topic_operators(topic: str) -> list[str]:
+    """Return X search operator-shaped tokens that ``_topic_query_terms`` drops."""
+    sections = topic.split('"')
+    if len(sections) % 2 == 0:
+        sections = [" ".join(sections)]
+    dropped: list[str] = []
+    seen: set[str] = set()
+    for index, section in enumerate(sections):
+        if index % 2:
+            continue
+        for token in section.translate(_QUERY_SEPARATORS).split():
+            word = token.strip("'‘’")
+            if word.endswith(":") and word.count(":") == 1:
+                word = word[:-1]
+            if not word:
+                continue
+            if ":" in word or word.startswith("-"):
+                if word not in seen:
+                    seen.add(word)
+                    dropped.append(word)
+    return dropped
+
+
+def _dropped_operators_warning(dropped: list[str]) -> Optional[str]:
+    if not dropped:
+        return None
+    sample = ", ".join(dropped[:6])
+    if len(dropped) > 6:
+        sample += f", +{len(dropped) - 6} more"
+    return (
+        f"dropped X search operator(s) from topic ({sample}); "
+        "pass --min-likes N for a minimum likes floor"
+    )
+
+
 def _topic_query_terms(topic: str) -> list[str]:
     """Return safe keywords and whole quoted phrases for the Bird compiler."""
     sections = topic.split('"')
@@ -302,23 +337,36 @@ def _fit_query(terms: list[str], filters: str, *, disjunction: bool = False) -> 
     return f"{prefix}{separator.join(fitted)}{suffix}"
 
 
-def _date_filters(from_date: str, to_date: Optional[str] = None) -> str:
+def _date_filters(
+    from_date: str,
+    to_date: Optional[str] = None,
+    *,
+    min_likes: Optional[int] = None,
+) -> str:
     filters = f"since:{from_date}"
     if to_date is not None:
         end = date.fromisoformat(to_date)
-        if end == date.max:
-            return filters
-        # The research window includes to_date; X's until bound is exclusive.
-        until = end + timedelta(days=1)
-        filters += f" until:{until.isoformat()}"
+        if end != date.max:
+            # The research window includes to_date; X's until bound is exclusive.
+            until = end + timedelta(days=1)
+            filters += f" until:{until.isoformat()}"
+    if min_likes is not None and not isinstance(min_likes, bool) and int(min_likes) > 0:
+        filters += f" min_faves:{int(min_likes)}"
     return filters
 
 
 def build_topic_query(
-    topic: str, from_date: str, to_date: Optional[str] = None
+    topic: str,
+    from_date: str,
+    to_date: Optional[str] = None,
+    *,
+    min_likes: Optional[int] = None,
 ) -> str:
     """Build a bounded topic query with literal phrases and engine-owned dates."""
-    return _fit_query(_topic_query_terms(topic), _date_filters(from_date, to_date))
+    return _fit_query(
+        _topic_query_terms(topic),
+        _date_filters(from_date, to_date, min_likes=min_likes),
+    )
 
 
 def is_bird_installed() -> bool:
@@ -806,6 +854,8 @@ def search_x(
     depth: str = "default",
     deadline: Optional[float] = None,
     cancel: Any = None,
+    *,
+    min_likes: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Search X using Bird CLI with automatic retry on 0 results.
 
@@ -834,14 +884,26 @@ def search_x(
     if timeout is None:
         return {"error": "bird: chain budget exhausted", "items": []}
 
+    dropped = dropped_topic_operators(topic)
+    operator_warning = _dropped_operators_warning(dropped)
+    if operator_warning:
+        _log(f"Warning: {operator_warning}")
+
+    def _with_warning(payload: Dict[str, Any]) -> Dict[str, Any]:
+        if not operator_warning or payload.get("warning"):
+            return payload
+        return {**payload, "warning": operator_warning}
+
     terms = _topic_query_terms(topic)
     core_terms, exact_phrases = _extract_subject_preserving_phrases(terms)
     retry_keywords = exact_phrases + [term for term in core_terms if not term.startswith('"')]
     core_topic = " ".join(core_terms).replace('"', "")
-    date_filters = _date_filters(from_date, to_date)
+    date_filters = _date_filters(from_date, to_date, min_likes=min_likes)
     query = _fit_query(core_terms, date_filters)
     if not query:
-        return {"error": "bird: no searchable keywords fit the topic query", "items": []}
+        return _with_warning(
+            {"error": "bird: no searchable keywords fit the topic query", "items": []}
+        )
 
     _log(f"Searching: {query}")
     response = _run_bird_search(query, count, timeout, deadline=deadline, **search_kwargs)
@@ -903,11 +965,11 @@ def search_x(
             items = parse_bird_response(response, query=core_topic)
 
     if cancel is not None and cancel.is_set():
-        return {**response, "error": "bird: research cancelled"}
+        return _with_warning({**response, "error": "bird: research cancelled"})
     if response.get("error") and not items and last_clean_response is not None:
         _log("Optional retry failed after a clean empty response; preserving no-results outcome")
-        return last_clean_response
-    return response
+        return _with_warning(last_clean_response)
+    return _with_warning(response)
 
 
 def search_handles(

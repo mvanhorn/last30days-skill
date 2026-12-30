@@ -1,9 +1,9 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | Español | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
+[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | Español | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
 
 <p align="center">
-  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - the #1 agentic social search engine that searches people, not editors" />
+  <img src="../media/pr-assets/last30days-ad.gif" width="720" alt="last30days - the #1 agentic social search engine that searches people, not editors" />
 </p>
 
 <p align="center">
@@ -21,11 +21,14 @@
   <a href="https://github.com/mvanhorn/last30days-skill/actions/workflows/validate.yml">
     <img src="https://github.com/mvanhorn/last30days-skill/actions/workflows/validate.yml/badge.svg" alt="Validate status" />
   </a>
+  <a href="https://x.com/mvanhorn">
+    <img src="https://img.shields.io/badge/Built%20by-@mvanhorn-000?style=flat&logo=x" alt="Built by @mvanhorn on X" />
+  </a>
 </p>
 
 **El buscador social agéntico n.º 1 — puntuado por votos positivos, likes, reproducciones y dinero real, no por redacciones.**
 
-Este README documenta el pipeline v5 actual. La especificación de ejecución de la skill vive en [skills/last30days/SKILL.md](skills/last30days/SKILL.md), que es la referencia definitiva sobre el comportamiento de los comandos y la configuración.
+Este README documenta el pipeline v5 actual. La especificación de ejecución de la skill vive en [skills/last30days/SKILL.md](../skills/last30days/SKILL.md), que es la referencia definitiva sobre el comportamiento de los comandos y la configuración.
 
 **Claude Code (recomendado — actualizaciones automáticas vía marketplace):**
 ```
@@ -108,7 +111,7 @@ Si te vas a reunir con un CEO, ¿te has leído todos sus tuits y todas sus trans
 | **Corpus local** | Tus archivos locales Markdown y de texto, además de PDF si `pdftotext` está en el PATH. Actívalo con `--corpus` o `LAST30DAYS_CORPUS_DIRS`. |
 | **Web** | La cobertura editorial, las comparativas de los blogs. Una señal entre muchas, no la única. |
 
-Pide a `/last30days` que incluya las fuentes que necesitas. Su disponibilidad depende de las credenciales, las herramientas instaladas, el tema y la activación explícita. Consulta los [requisitos de las fuentes](CONFIGURATION.md#source-requirements) para configurarlas.
+Pide a `/last30days` que incluya las fuentes que necesitas. Su disponibilidad depende de las credenciales, las herramientas instaladas, el tema y la activación explícita. Consulta los [requisitos de las fuentes](../CONFIGURATION.md#source-requirements) para configurarlas.
 
 Un hilo de Reddit con 1.500 votos positivos es una señal más fuerte que una entrada de blog que no leyó nadie. Un TikTok con 3,6 millones de visualizaciones dice más sobre lo que es culturalmente relevante que cualquier nota de prensa. Unas cuotas de Polymarket respaldadas por 66.000 dólares de volumen son más difíciles de rebatir que la corazonada de un tertuliano.
 
@@ -142,6 +145,7 @@ v5 está pensada para dos tareas: revisar un producto antes de comprarlo y averi
 - Coste: las llamadas se cobran del saldo de tu equipo en treg. A precios de catálogo, aproximadamente 0,001-0,004 $ por búsqueda de persona en LinkedIn, 0,002-0,004 $ por búsqueda de publicaciones en LinkedIn, 0,0135 $ por búsqueda de producto en Amazon y 0,00015 $ por lectura de reseñas. 10 $ cubren unas 2.500 búsquedas de personas, o 650-700 consultas de Amazon con la profundidad por defecto (una búsqueda más tres lecturas de reseñas).
 - Si ya tienes una clave de treg: tu primera ejecución de v5 pregunta una vez. La respuesta se guarda como `TREG_DISCLOSURE` (`accepted` o `declined`) en `~/.config/last30days/.env`; edita esa línea para cambiarla. Si rechazas, se mantiene el comportamiento de v4.
 - Antes de actualizar: `EXCLUDE_SOURCES=linkedin` ahora detiene toda lectura de LinkedIn sobre una persona, incluidas las búsquedas de Deepline.
+- Antes de actualizar (scripts en sesiones de agente): las búsquedas locales normales ejecutadas desde una sesión de agente sin `--plan` ahora salen con código 2 en lugar de planificar internamente; define `LAST30DAYS_ALLOW_ENGINE_PLAN=1` en el entorno del proceso para scripts headless o cron (`--auto-resolve`, comparaciones, búsqueda alojada, watchlist y MCP están exentos).
 
 v4 lee lo que una empresa está haciendo antes de anunciarlo y hace que cada informe sea más fácil de citar:
 
@@ -154,7 +158,7 @@ v4 lee lo que una empresa está haciendo antes de anunciarlo y hace que cada inf
 - Reddit como tú: con tu permiso, Reddit busca con tu propia cuenta con sesión iniciada.
 - Digg cubre ahora todos los temas, no solo IA y tecnología.
 
-Consulta la [última versión](https://github.com/mvanhorn/last30days-skill/releases/latest) para ver la versión publicada actual y [CHANGELOG.md](CHANGELOG.md) para los cambios de cada versión. Los cambios de la rama predeterminada que aún no se han publicado están en [changelog.d/](changelog.d/).
+Consulta la [última versión](https://github.com/mvanhorn/last30days-skill/releases/latest) para ver la versión publicada actual y [CHANGELOG.md](../CHANGELOG.md) para los cambios de cada versión. Los cambios de la rama predeterminada que aún no se han publicado están en [changelog.d/](../changelog.d/).
 
 Este README describe el código fuente actual; tu versión instalada puede ser distinta.
 
@@ -170,7 +174,7 @@ Este README describe el código fuente actual; tu versión instalada puede ser d
 | **Claude Desktop** | [Descarga el `.mcpb` de tu plataforma](https://github.com/mvanhorn/last30days-skill/releases/latest) y arrástralo a Settings > Extensions | Volver a descargar y arrastrar el nuevo paquete |
 | **OpenClaw** | `clawhub install last30days-official` | `clawhub update last30days-official` |
 
-El equipo del proyecto aún no ha verificado ningún método de instalación en [**ChatGPT Work**](CONFIGURATION.md#chatgpt-work). Un usuario informó de un error HTTP 422 (`skill did not pass the safety scan`) al subir una copia modificada de v3.31.0. Se desconoce la causa. Elige una plataforma de la tabla anterior.
+El equipo del proyecto aún no ha verificado ningún método de instalación en [**ChatGPT Work**](../CONFIGURATION.md#chatgpt-work). Un usuario informó de un error HTTP 422 (`skill did not pass the safety scan`) al subir una copia modificada de v3.31.0. Se desconoce la causa. Elige una plataforma de la tabla anterior.
 
 ### Claude Code (recomendado)
 
@@ -310,7 +314,7 @@ Estas plataformas no tienen ninguna relación entre sí. X no sabe lo que piensa
 | YouTube | `brew install yt-dlp` | Gratis |
 | Bluesky | Una contraseña de aplicación de bsky.app | Gratis |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + comentarios de YouTube | Una clave de ScrapeCreators | 10.000 llamadas gratis y luego pago por uso |
-| Threads | Sin clave de ScrapeCreators · [Chrome / Chromium + (Playwright / `uv`)](CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
+| Threads | Sin clave de ScrapeCreators · [Chrome / Chromium + (Playwright / `uv`)](../CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn (publicaciones y personas) + reseñas de Amazon (amazon.com) | Una clave de treg: la configuración inicial ofrece `treg login --github --source last30days` | Cobro por llamada del saldo de tu equipo en treg: unos 0,001-0,004 $ por búsqueda en LinkedIn, 0,0135 $ por búsqueda en Amazon, 0,00015 $ por lectura de reseñas |
 | TikTok (e Instagram, con cobertura limitada) sin clave | `yt-dlp`, que se usa cuando no hay clave de ScrapeCreators; menos resultados y sin comentarios | Gratis |
 | Xiaohongshu (RED) | Ten corriendo un plugin de navegador x-mcp con sesión iniciada o un servicio `xiaohongshu-mcp`, y activa la fuente con `--search xhs` por ejecución o con `INCLUDE_SOURCES=xiaohongshu` en `.env`; last30days prueba automáticamente `http://localhost:18060` y después `http://host.docker.internal:18060`, o usa `XIAOHONGSHU_API_BASE` para una URL propia | No hace falta clave de API de last30days; depende de tu servicio local de sesión de navegador |
@@ -336,9 +340,9 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 Las entradas se guardan con el nombre de servicio `last30days-<KEY>` para el usuario actual. En plataformas que no son Darwin el cargador no hace nada, así que para quienes usan Linux o Windows no cambia el comportamiento.
 
-¿Ya tienes claves guardadas con otros nombres de servicio en el llavero? Define el mapeo no secreto `LAST30DAYS_KEYCHAIN_ALIASES` que se describe en [CONFIGURATION.md](CONFIGURATION.md#reusing-existing-macos-keychain-items), en lugar de copiar secretos.
+¿Ya tienes claves guardadas con otros nombres de servicio en el llavero? Define el mapeo no secreto `LAST30DAYS_KEYCHAIN_ALIASES` que se describe en [CONFIGURATION.md](../CONFIGURATION.md#reusing-existing-macos-keychain-items), en lugar de copiar secretos.
 
-Consulta [CONFIGURATION.md](CONFIGURATION.md) para ver la matriz completa de claves por fuente, el orden de prioridad de los proveedores de razonamiento y el de los backends de búsqueda web.
+Consulta [CONFIGURATION.md](../CONFIGURATION.md) para ver la matriz completa de claves por fuente, el orden de prioridad de los proveedores de razonamiento y el de los backends de búsqueda web.
 
 ## Configuración
 
@@ -348,17 +352,17 @@ Dos cosas que seguramente querrás saber desde el primer día:
 
 **Captura de briefs tras cada turno.** El plugin de Claude Code registra un hook `Stop` (`.claude-plugin/hooks.json`) que ejecuta `scripts/capture_brief_hook.py` después de cada turno. Todo queda en tu equipo: cuando un turno termina con un brief de last30days completo, guarda una copia en `LAST30DAYS_MEMORY_DIR`, y no escribe nada en los demás turnos. Define `LAST30DAYS_AUTO_CAPTURE=off` para desactivarlo. Los demás hosts solo tienen el hook si ejecutas `setup --install-hooks`.
 
-**Salida estructurada para agentes y flujos de trabajo.** Pídele a `/last30days` JSON legible por máquina y obtendrás el perfil de agente estable y versionado. Para usar el motor directamente en scripts o en desarrollo, ejecuta `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json`; añade `--json-profile=raw` solo si necesitas el volcado interno sin versionar de `Report`. Consulta la [referencia de campos de la exportación JSON y la política de versionado](docs/reference/json-export.md).
+**Salida estructurada para agentes y flujos de trabajo.** Pídele a `/last30days` JSON legible por máquina y obtendrás el perfil de agente estable y versionado. Para usar el motor directamente en scripts o en desarrollo, ejecuta `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json`; añade `--json-profile=raw` solo si necesitas el volcado interno sin versionar de `Report`. Consulta la [referencia de campos de la exportación JSON y la política de versionado](../docs/reference/json-export.md).
 
 **Descubrimiento sin tema.** Pregunta `/last30days what's trending in AI agents?` para obtener un informe de descubrimiento ordenado, en lugar de investigar un tema que ya conoces. En un host con agente esto ejecuta el protocolo de tres comandos arbitrado por el host (el modelo propone los temas, filtra el ruido, puntúa lo que merece la pena y escribe los enfoques de contenido). Para usar el motor directamente en scripts o en cron, ejecuta `python3 skills/last30days/scripts/last30days.py --discover "AI agents"` (una sola pasada: nombres de tema deterministas, sin enfoques); añade `--emit=json` para el contrato de descubrimiento versionado. El descubrimiento es incompatible con un tema posicional y con `--drill`.
 
-**Seguimiento de tendencias entre ejecuciones.** El modo por defecto genera una instantánea Markdown nueva en cada ejecución. Para ir acumulando hallazgos con el tiempo, añade `--store` y se guardarán en una base de datos SQLite; después usa [`scripts/watchlist.py`](skills/last30days/scripts/watchlist.py) para ejecuciones programadas (con envío opcional por Slack o webhook cuando aparezcan hallazgos nuevos) y [`scripts/briefing.py`](skills/last30days/scripts/briefing.py) para resúmenes diarios o semanales. El patrón de cadencia completo está en [CONFIGURATION.md](CONFIGURATION.md#trend-monitoring-store--watchlist--briefings).
+**Seguimiento de tendencias entre ejecuciones.** El modo por defecto genera una instantánea Markdown nueva en cada ejecución. Para ir acumulando hallazgos con el tiempo, añade `--store` y se guardarán en una base de datos SQLite; después usa [`scripts/watchlist.py`](../skills/last30days/scripts/watchlist.py) para ejecuciones programadas (con envío opcional por Slack o webhook cuando aparezcan hallazgos nuevos) y [`scripts/briefing.py`](../skills/last30days/scripts/briefing.py) para resúmenes diarios o semanales. El patrón de cadencia completo está en [CONFIGURATION.md](../CONFIGURATION.md#trend-monitoring-store--watchlist--briefings).
 
 **Una biblioteca de investigación a la que suscribirse.** Pídele a `/last30days` que genere el feed de tu biblioteca, o usa directamente `python3 skills/last30days/scripts/last30days.py library feed` para scripting y desarrollo. Convierte los informes guardados en un `index.html`, un `feed.xml` Atom local y páginas de informe legibles. Añade `--publish` solo cuando quieras alojar el índice HTML y las páginas de informe; publicar es una decisión explícita y por defecto es público. Para que el feed Atom se pueda seguir de verdad, aloja el directorio de salida generado en un alojamiento estático como GitHub Pages.
 
 **Busca en todo lo que ya has investigado.** Pregunta `/last30days search my library for MCP servers` o `/last30days have I researched MCP servers before?`. Para usar el motor directamente, ejecuta `python3 skills/last30days/scripts/last30days.py library search "MCP servers"`. La búsqueda es offline y determinista: indexa de forma incremental los mismos informes guardados que usa el feed de la biblioteca, fusiona las coincidencias registradas en el almacén de cada ejecución y agrupa los resultados por tema y fecha. Las ejecuciones nuevas muestran además una sección compacta **From your library** («desde tu biblioteca») cuando una investigación anterior se solapa con el tema actual; define `LAST30DAYS_LIBRARY_CONTEXT=off` para desactivar ese contexto pasivo.
 
-Los scripts envoltorio por cliente, los subreddits de categoría personalizados y el canal beta experimental para personalizaciones en curso también están documentados en [CONFIGURATION.md](CONFIGURATION.md).
+Los scripts envoltorio por cliente, los subreddits de categoría personalizados y el canal beta experimental para personalizaciones en curso también están documentados en [CONFIGURATION.md](../CONFIGURATION.md).
 
 ## Escaparate: feeds de investigación de la comunidad
 
@@ -386,11 +390,11 @@ Los scripts envoltorio por cliente, los subreddits de categoría personalizados 
 
 Licencia MIT. Sin rastreo. Sin analíticas. Tu investigación se queda en tu máquina (ver Manejo de datos más abajo).
 
-Consulta los comandos de prueba en [CONTRIBUTING.md](CONTRIBUTING.md#tests).
+Consulta los comandos de prueba en [CONTRIBUTING.md](../CONTRIBUTING.md#tests).
 
 Construido con Python 3.12+, yt-dlp, Node.js (cliente Bird incorporado para la búsqueda en X) y la API de ScrapeCreators. Arquitectura del motor v3 de [@j-sperling](https://github.com/j-sperling).
 
-Consulta [CONTRIBUTING.md](CONTRIBUTING.md) para abrir un PR, [CONTRIBUTORS.md](CONTRIBUTORS.md) para la lista completa de colaboradores de la comunidad y [CHANGELOG.md](CHANGELOG.md) para el historial de versiones.
+Consulta [CONTRIBUTING.md](../CONTRIBUTING.md) para abrir un PR, [CONTRIBUTORS.md](../CONTRIBUTORS.md) para la lista completa de colaboradores de la comunidad y [CHANGELOG.md](../CHANGELOG.md) para el historial de versiones.
 
 ## Manejo de datos
 
@@ -398,9 +402,9 @@ Por defecto, la herramienta funciona completamente en tu máquina — ningún da
 
 **treg.** Con una clave de treg, treg (`treg.to`) recibe tus consultas de búsqueda y, en las búsquedas de personas, nombres, empleadores e identificadores de LinkedIn. Las llamadas se cobran del saldo de tu equipo en treg. `TREG_DISCLOSURE=declined` en `~/.config/last30days/.env` deja LinkedIn y Amazon solo como opción explícita, y `EXCLUDE_SOURCES=linkedin,amazon` desactiva ambos.
 
-**Reranking.** En el modo `auto` predeterminado, el motor usa las credenciales disponibles para seleccionar un proveedor de razonamiento. Esto incluye claves heredadas de tu shell (`OPENAI_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`, `GOOGLE_API_KEY`, `GEMINI_API_KEY` o `GOOGLE_GENAI_API_KEY`), incluso las configuradas para otra herramienta. Si se selecciona un proveedor, el motor le envía tu tema de investigación y los fragmentos preseleccionados para puntuar la relevancia. Cuando no hay ningún proveedor de razonamiento disponible, la puntuación permanece local. Consulta [prioridad de proveedores de razonamiento](CONFIGURATION.md#reasoning-provider-priority) para ver el orden de selección y cómo mantener el reranking local.
+**Reranking.** En el modo `auto` predeterminado, el motor usa las credenciales disponibles para seleccionar un proveedor de razonamiento. Esto incluye claves heredadas de tu shell (`OPENAI_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`, `GOOGLE_API_KEY`, `GEMINI_API_KEY` o `GOOGLE_GENAI_API_KEY`), incluso las configuradas para otra herramienta. Si se selecciona un proveedor, el motor le envía tu tema de investigación y los fragmentos preseleccionados para puntuar la relevancia. Cuando no hay ningún proveedor de razonamiento disponible, la puntuación permanece local. Consulta [prioridad de proveedores de razonamiento](../CONFIGURATION.md#reasoning-provider-priority) para ver el orden de selección y cómo mantener el reranking local.
 
-**Almacenamiento local.** Con `LAST30DAYS_STORE=1`, los hallazgos se guardan en una base de datos SQLite local llamada `research.db` dentro del directorio de guardado efectivo (`--save-dir` tiene prioridad sobre `LAST30DAYS_MEMORY_DIR`). Si no se usa un directorio de guardado, la base de datos está en `~/.local/share/last30days/research.db`. Activar el almacenamiento no sube su base de datos a ningún servicio remoto. Consulta [CONFIGURATION.md](CONFIGURATION.md#--store-flag) para los detalles de retención e instrucciones de purga, incluido detener los procesos que usan la base de datos antes de borrarla.
+**Almacenamiento local.** Con `LAST30DAYS_STORE=1`, los hallazgos se guardan en una base de datos SQLite local llamada `research.db` dentro del directorio de guardado efectivo (`--save-dir` tiene prioridad sobre `LAST30DAYS_MEMORY_DIR`). Si no se usa un directorio de guardado, la base de datos está en `~/.local/share/last30days/research.db`. Activar el almacenamiento no sube su base de datos a ningún servicio remoto. Consulta [CONFIGURATION.md](../CONFIGURATION.md#--store-flag) para los detalles de retención e instrucciones de purga, incluido detener los procesos que usan la base de datos antes de borrarla.
 
 **Comprobación de estrella en GitHub.** Las ejecuciones interactivas elegibles llevan un contador local en `~/.config/last30days/star-prompt.json` desde la primera ejecución. En la 5.ª+ ejecución en 2+ días, si `gh` tiene sesión en una cuenta personal de `github.com`, el motor realiza una comprobación de solo lectura `GET /user/starred/mvanhorn/last30days-skill` (sin enviar temas ni datos) para omitir cuentas que ya dieron estrella; si no, muestra un enlace una sola vez. `--star-repo` solo se ejecuta tras confirmación explícita. Usa `LAST30DAYS_NO_STAR_PROMPT=1`, `DO_NOT_TRACK=1` o `--dismiss-star-prompt` para desactivarlo.
 
@@ -418,4 +422,4 @@ Si `/last30days` te ahorró tiempo de investigación, <a href="https://github.co
 
 ---
 
-**@slashlast30days** · [github.com/mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)
+[@slashlast30days](https://x.com/slashlast30days) · Built by [@mvanhorn](https://x.com/mvanhorn) · [github.com/mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)

@@ -1214,8 +1214,8 @@ COOKIE_DOMAINS: dict[str, dict[str, Any]] = {
     },
     "reddit": {
         "domain": ".reddit.com",
-        "cookies": ["reddit_session"],
-        "mapping": {"reddit_session": "REDDIT_SESSION_COOKIE"},
+        "cookies": ["token_v2", "reddit_session"],
+        "mapping": {"token_v2": "REDDIT_SESSION_COOKIE", "reddit_session": "REDDIT_SESSION_COOKIE"},
         "consent_key": "REDDIT_BROWSER_CONSENT",
     },
 }
@@ -1228,7 +1228,7 @@ REDDIT_SESSION_COOKIE_VAR = "REDDIT_SESSION_COOKIE"
 SCHEDULED_RUN_VAR = "LAST30DAYS_SCHEDULED_RUN"
 REDDIT_SESSION_SCHEDULED_VAR = "LAST30DAYS_REDDIT_SESSION_SCHEDULED"
 REDDIT_COOKIE_DOMAIN = ".reddit.com"
-REDDIT_COOKIE_NAMES = ("reddit_session",)
+REDDIT_COOKIE_NAMES = ("token_v2", "reddit_session")
 REDDIT_SETUP_BROWSERS = (
     "chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium", "firefox", "safari",
 )
@@ -1321,7 +1321,11 @@ def reddit_consent_state(config: dict[str, Any]) -> str:
 def read_reddit_session_cookie(
     config: dict[str, Any], browser: str | None = None,
 ) -> tuple[str | None, str]:
-    """The Reddit login from one browser: ``(cookie, status)``.
+    """The Reddit login cookie from one browser: ``(cookie_header, status)``.
+
+    Current Reddit logins set ``token_v2``; older logins may still carry
+    ``reddit_session``. Prefer ``token_v2`` and return a ready-to-send
+    ``name=value`` cookie header so callers do not assume the old name.
 
     Reads only the recorded ``REDDIT_FROM_BROWSER`` (or ``browser``), never
     ``FROM_BROWSER``. ``status`` is ``ok``, ``not-logged-in``,
@@ -1334,30 +1338,32 @@ def read_reddit_session_cookie(
         return None, "error"
     if os.name == "nt" and name != "firefox":
         return None, "unsupported-encryption"
-    value = None
+    login = None
     fallback_status = "not-logged-in"
     try:
         from . import cookie_extract
-        cookies = cookie_extract.extract_cookies(name, REDDIT_COOKIE_DOMAIN, list(REDDIT_COOKIE_NAMES))
-        value = (cookies or {}).get("reddit_session")
+
+        cookies = cookie_extract.extract_cookies(
+            name, REDDIT_COOKIE_DOMAIN, list(REDDIT_COOKIE_NAMES)
+        ) or {}
+        login = next(((key, cookies[key]) for key in REDDIT_COOKIE_NAMES if cookies.get(key)), None)
     except PermissionError:
         return None, "permission-denied"
     except Exception:
         fallback_status = "error"
-    if not value and name == "edge":
+    if login is None and name == "edge":
         from . import chrome_cdp
+
         login = chrome_cdp.read_reddit_cookie(config)
-        if login:
-            from . import http as _http
-            cookie_name, value = login
-            header = f"{cookie_name}={value}"
-            _http.add_fixture_redactions([header, value])
-            return header, "ok"
-    if not value:
+    if login is None:
         return None, fallback_status
+
     from . import http as _http
-    _http.add_fixture_redactions([value])
-    return value, "ok"
+
+    cookie_name, value = login
+    header = f"{cookie_name}={value}"
+    _http.add_fixture_redactions([header, value])
+    return header, "ok"
 
 COOKIE_BROWSER_NAMES = (
     "firefox", "safari", "chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium"

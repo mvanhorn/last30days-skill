@@ -1,6 +1,6 @@
 # /last30days
 
-English | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
+English | [Français](i18n/README.fr.md) | [Deutsch](i18n/README.de.md) | [Español](i18n/README.es.md) | [Português (Brasil)](i18n/README.pt-BR.md) | [日本語](i18n/README.ja.md) | [简体中文](i18n/README.zh-CN.md) | [العربية](i18n/README.ar.md) | [فارسی](i18n/README.fa.md) | [Türkçe](i18n/README.tr.md) | [Tiếng Việt](i18n/README.vi.md) | [Русский](i18n/README.ru.md) | [Українська](i18n/README.uk.md) | [Bahasa Indonesia](i18n/README.id.md) | [한국어](i18n/README.ko.md)
 
 <p align="center">
   <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - the #1 agentic social search engine that searches people, not editors" />
@@ -20,6 +20,9 @@ English | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](READM
   <br/>
   <a href="https://github.com/mvanhorn/last30days-skill/actions/workflows/validate.yml">
     <img src="https://github.com/mvanhorn/last30days-skill/actions/workflows/validate.yml/badge.svg" alt="Validate status" />
+  </a>
+  <a href="https://x.com/mvanhorn">
+    <img src="https://img.shields.io/badge/Built%20by-@mvanhorn-000?style=flat&logo=x" alt="Built by @mvanhorn on X" />
   </a>
 </p>
 
@@ -142,6 +145,7 @@ v5 is built for two jobs: checking a product before you buy it, and looking up a
 - Cost: calls are billed to your treg team balance. At catalog prices, approximately $0.001-0.004 per LinkedIn people lookup, $0.002-0.004 per LinkedIn post search, $0.0135 per Amazon product search, and $0.00015 per review pull. $10 covers about 2,500 people lookups, or 650-700 default Amazon lookups (one search plus three review pulls).
 - Already have a treg key: your first v5 run asks once. The answer is saved as `TREG_DISCLOSURE` (`accepted` or `declined`) in `~/.config/last30days/.env`; edit that line to change it. Declining keeps v4 behavior.
 - Before you upgrade: `EXCLUDE_SOURCES=linkedin` now stops every LinkedIn person read, including Deepline lookups.
+- Before you upgrade (agent-hosted scripts): ordinary local research runs launched from an agent session without `--plan` now exit with code 2 instead of planning internally; set `LAST30DAYS_ALLOW_ENGINE_PLAN=1` in the process environment for headless/cron scripts (`--auto-resolve`, comparisons, hosted research, watchlist, and MCP are exempt).
 
 v4 reads what a company is doing before it announces it, and makes every report easier to quote:
 
@@ -417,4 +421,4 @@ If `/last30days` saved you research time, <a href="https://github.com/mvanhorn/l
 
 ---
 
-**@slashlast30days** · [github.com/mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)
+[@slashlast30days](https://x.com/slashlast30days) · Built by [@mvanhorn](https://x.com/mvanhorn) · [github.com/mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)

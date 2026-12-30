@@ -1,9 +1,9 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | Bahasa Indonesia | [한국어](README.ko.md)
+[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | Bahasa Indonesia | [한국어](README.ko.md)
 
 <p align="center">
-  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days - mesin pencari sosial agentik #1 yang mencari dari orang, bukan dari editor" />
+  <img src="../media/pr-assets/last30days-ad.gif" width="720" alt="last30days - mesin pencari sosial agentik #1 yang mencari dari orang, bukan dari editor" />
 </p>
 
 <p align="center">
@@ -21,11 +21,14 @@
   <a href="https://github.com/mvanhorn/last30days-skill/actions/workflows/validate.yml">
     <img src="https://github.com/mvanhorn/last30days-skill/actions/workflows/validate.yml/badge.svg" alt="Status Validate" />
   </a>
+  <a href="https://x.com/mvanhorn">
+    <img src="https://img.shields.io/badge/Built%20by-@mvanhorn-000?style=flat&logo=x" alt="Built by @mvanhorn on X" />
+  </a>
 </p>
 
 **Mesin pencari sosial agentik #1 — dinilai berdasarkan upvote, like, view, dan uang sungguhan, bukan oleh editor.**
 
-README ini mengikuti pipeline v5 saat ini. Spesifikasi runtime skill ada di [skills/last30days/SKILL.md](skills/last30days/SKILL.md), yang menjadi sumber kebenaran untuk perilaku perintah dan setup terbaru.
+README ini mengikuti pipeline v5 saat ini. Spesifikasi runtime skill ada di [skills/last30days/SKILL.md](../skills/last30days/SKILL.md), yang menjadi sumber kebenaran untuk perilaku perintah dan setup terbaru.
 
 **Claude Code (direkomendasikan — update otomatis lewat marketplace):**
 ```
@@ -108,7 +111,7 @@ Jika Anda akan bertemu seorang CEO, sudahkah Anda membaca semua tweet dan transk
 | **Korpus lokal** | File Markdown dan teks lokal Anda, plus PDF jika `pdftotext` ada di PATH. Opt-in dengan `--corpus` atau `LAST30DAYS_CORPUS_DIRS`. |
 | **Web** | Liputan editorial, perbandingan di blog. Satu sinyal di antara banyak, bukan satu-satunya. |
 
-Minta `/last30days` untuk menyertakan sumber yang Anda butuhkan. Ketersediaan bergantung pada kredensial, tool yang terinstal, topik, dan opt-in eksplisit. Lihat [persyaratan sumber](CONFIGURATION.md#source-requirements) untuk konfigurasi.
+Minta `/last30days` untuk menyertakan sumber yang Anda butuhkan. Ketersediaan bergantung pada kredensial, tool yang terinstal, topik, dan opt-in eksplisit. Lihat [persyaratan sumber](../CONFIGURATION.md#source-requirements) untuk konfigurasi.
 
 Thread Reddit dengan 1.500 upvote adalah sinyal yang lebih kuat daripada post blog yang tidak dibaca siapa pun. TikTok dengan 3,6 juta view lebih banyak menunjukkan apa yang relevan secara budaya daripada siaran pers. Peluang Polymarket yang didukung volume $66K lebih sulit dibantah daripada tebakan seorang pengamat.
 
@@ -142,6 +145,7 @@ v5 dibuat untuk dua pekerjaan: memeriksa produk sebelum membelinya, dan mencari 
 - Biaya: panggilan ditagihkan ke saldo tim treg Anda. Dengan harga katalog, kira-kira $0.001-0.004 per pencarian orang di LinkedIn, $0.002-0.004 per pencarian post LinkedIn, $0.0135 per pencarian produk Amazon, dan $0.00015 per pengambilan ulasan. $10 cukup untuk sekitar 2.500 pencarian orang, atau 650-700 pencarian Amazon dengan kedalaman default (satu pencarian plus tiga pengambilan ulasan).
 - Sudah punya key treg: run v5 pertama akan bertanya sekali. Jawabannya disimpan sebagai `TREG_DISCLOSURE` (`accepted` atau `declined`) di `~/.config/last30days/.env`; ubah baris itu untuk menggantinya. Menolak mempertahankan perilaku v4.
 - Sebelum upgrade: `EXCLUDE_SOURCES=linkedin` sekarang menghentikan setiap pembacaan LinkedIn tentang seseorang, termasuk pencarian Deepline.
+- Sebelum upgrade (skrip dalam sesi agen): riset lokal biasa yang dijalankan dari sesi agen tanpa `--plan` kini keluar dengan kode 2 alih-alih merencanakan secara internal; setel `LAST30DAYS_ALLOW_ENGINE_PLAN=1` di environment proses untuk skrip headless atau cron (`--auto-resolve`, perbandingan, riset hosted, watchlist, dan MCP dikecualikan).
 
 v4 membaca apa yang dilakukan sebuah perusahaan sebelum diumumkan, dan membuat setiap laporan lebih mudah dikutip:
 
@@ -154,7 +158,7 @@ v4 membaca apa yang dilakukan sebuah perusahaan sebelum diumumkan, dan membuat s
 - Reddit sebagai Anda: dengan izin Anda, Reddit mencari sebagai akun Anda yang sedang login.
 - Digg kini mencakup semua topik, tidak hanya AI dan teknologi.
 
-Lihat [rilis terbaru](https://github.com/mvanhorn/last30days-skill/releases/latest) untuk versi terbitan saat ini dan [CHANGELOG.md](CHANGELOG.md) untuk perubahan per versi. Perubahan yang belum dirilis di branch default dicatat di [changelog.d/](changelog.d/).
+Lihat [rilis terbaru](https://github.com/mvanhorn/last30days-skill/releases/latest) untuk versi terbitan saat ini dan [CHANGELOG.md](../CHANGELOG.md) untuk perubahan per versi. Perubahan yang belum dirilis di branch default dicatat di [changelog.d/](../changelog.d/).
 
 README ini menjelaskan source tree saat ini; versi yang Anda instal bisa berbeda.
 
@@ -170,7 +174,7 @@ README ini menjelaskan source tree saat ini; versi yang Anda instal bisa berbeda
 | **Claude Desktop** | [Unduh `.mcpb` untuk platform Anda](https://github.com/mvanhorn/last30days-skill/releases/latest) lalu seret ke Settings > Extensions | Unduh ulang dan seret bundle baru ke dalamnya |
 | **OpenClaw** | `clawhub install last30days-official` | `clawhub update last30days-official` |
 
-Tim proyek belum memverifikasi cara instalasi di [**ChatGPT Work**](CONFIGURATION.md#chatgpt-work). Seorang pengguna melaporkan kesalahan HTTP 422 (`skill did not pass the safety scan`) saat mengunggah salinan v3.31.0 yang telah dimodifikasi. Penyebabnya belum diketahui. Pilih salah satu platform dalam tabel di atas.
+Tim proyek belum memverifikasi cara instalasi di [**ChatGPT Work**](../CONFIGURATION.md#chatgpt-work). Seorang pengguna melaporkan kesalahan HTTP 422 (`skill did not pass the safety scan`) saat mengunggah salinan v3.31.0 yang telah dimodifikasi. Penyebabnya belum diketahui. Pilih salah satu platform dalam tabel di atas.
 
 ### Claude Code (direkomendasikan)
 
@@ -305,7 +309,7 @@ Platform-platform ini tidak saling terhubung. X tidak tahu apa pendapat Reddit. 
 | YouTube | `brew install yt-dlp` | Gratis |
 | Bluesky | App password dari bsky.app | Gratis |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + komentar YouTube | Key ScrapeCreators | 10.000 panggilan gratis, lalu PAYG |
-| Threads | Tanpa kunci ScrapeCreators · [Chrome / Chromium + (Playwright / `uv`)](CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
+| Threads | Tanpa kunci ScrapeCreators · [Chrome / Chromium + (Playwright / `uv`)](../CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn (post dan orang) + ulasan Amazon (amazon.com) | Key treg: setup pertama menawarkan `treg login --github --source last30days` | Ditagih per panggilan ke saldo tim treg Anda: sekitar $0.001-0.004 per pencarian LinkedIn, $0.0135 per pencarian Amazon, $0.00015 per pengambilan ulasan |
 | TikTok (dan Instagram, sebisanya) tanpa key | `yt-dlp`, digunakan jika key ScrapeCreators tidak diatur; hasil lebih sedikit, tanpa komentar | Gratis |
 | Xiaohongshu (RED) | Jalankan plugin browser x-mcp yang sudah login atau layanan `xiaohongshu-mcp` dan opt-in dengan `--search xhs` per run atau `INCLUDE_SOURCES=xiaohongshu` di `.env`; last30days otomatis memeriksa `http://localhost:18060` lalu `http://host.docker.internal:18060`, atau gunakan `XIAOHONGSHU_API_BASE` untuk URL kustom | Tanpa API key last30days; bergantung pada layanan sesi browser lokal Anda |
@@ -331,9 +335,9 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 Item disimpan dengan nama service `last30days-<KEY>` untuk user saat ini. Di platform selain Darwin, loader tidak melakukan apa-apa, jadi tidak ada perubahan perilaku bagi pengguna Linux/Windows.
 
-Sudah punya key dengan nama service Keychain yang berbeda? Atur pemetaan `LAST30DAYS_KEYCHAIN_ALIASES` yang tidak rahasia, seperti dijelaskan di [CONFIGURATION.md](CONFIGURATION.md#reusing-existing-macos-keychain-items), alih-alih menyalin secret.
+Sudah punya key dengan nama service Keychain yang berbeda? Atur pemetaan `LAST30DAYS_KEYCHAIN_ALIASES` yang tidak rahasia, seperti dijelaskan di [CONFIGURATION.md](../CONFIGURATION.md#reusing-existing-macos-keychain-items), alih-alih menyalin secret.
 
-Lihat [CONFIGURATION.md](CONFIGURATION.md) untuk matriks key lengkap per sumber, prioritas provider reasoning, dan prioritas backend pencarian web.
+Lihat [CONFIGURATION.md](../CONFIGURATION.md) untuk matriks key lengkap per sumber, prioritas provider reasoning, dan prioritas backend pencarian web.
 
 ## Konfigurasi
 
@@ -343,17 +347,17 @@ Dua hal yang kemungkinan ingin Anda ketahui sejak hari pertama:
 
 **Penyimpanan ringkasan setelah setiap giliran.** Plugin Claude Code mendaftarkan hook `Stop` (`.claude-plugin/hooks.json`) yang menjalankan `scripts/capture_brief_hook.py` setelah setiap giliran. Semuanya tetap di mesin Anda: saat sebuah giliran berakhir dengan ringkasan last30days yang selesai, hook ini menyimpan salinannya ke `LAST30DAYS_MEMORY_DIR`, dan tidak menulis apa pun pada giliran lain. Atur `LAST30DAYS_AUTO_CAPTURE=off` untuk menonaktifkannya. Host lain hanya mendapatkan hook ini jika Anda menjalankan `setup --install-hooks`.
 
-**Output terstruktur untuk agent dan workflow.** Minta `/last30days` untuk JSON yang bisa dibaca mesin agar mendapatkan profil agent yang stabil dan berversi. Untuk penggunaan engine secara langsung di script atau pengembangan, jalankan `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json`; tambahkan `--json-profile=raw` hanya jika Anda membutuhkan dump `Report` internal yang tidak berversi. Lihat [referensi field ekspor JSON dan kebijakan versioning](docs/reference/json-export.md).
+**Output terstruktur untuk agent dan workflow.** Minta `/last30days` untuk JSON yang bisa dibaca mesin agar mendapatkan profil agent yang stabil dan berversi. Untuk penggunaan engine secara langsung di script atau pengembangan, jalankan `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json`; tambahkan `--json-profile=raw` hanya jika Anda membutuhkan dump `Report` internal yang tidak berversi. Lihat [referensi field ekspor JSON dan kebijakan versioning](../docs/reference/json-export.md).
 
 **Discovery tanpa topik.** Tanyakan `/last30days what's trending in AI agents?` untuk mendapatkan ringkasan discovery yang diurutkan, alih-alih meriset topik yang sudah Anda ketahui - di host agent, ini menjalankan protokol tiga perintah yang dinilai oleh host (model menamai topik, menyaring sampah, menilai kelayakan, dan menulis sudut pandang konten). Untuk penggunaan engine secara langsung di script atau cron, jalankan `python3 skills/last30days/scripts/last30days.py --discover "AI agents"` (sekali jalan: nama topik deterministik, tanpa sudut pandang); tambahkan `--emit=json` untuk kontrak discovery yang berversi. Discovery tidak bisa digabung dengan topik posisional maupun `--drill`.
 
-**Pemantauan tren antar-run.** Mode default menghasilkan snapshot markdown baru di setiap run. Untuk mengumpulkan temuan dari waktu ke waktu, tambahkan `--store` agar tersimpan ke database SQLite, lalu gunakan [`scripts/watchlist.py`](skills/last30days/scripts/watchlist.py) untuk run terjadwal (dengan pengiriman opsional ke Slack / webhook saat ada temuan baru) dan [`scripts/briefing.py`](skills/last30days/scripts/briefing.py) untuk ringkasan harian / mingguan. Pola jadwal lengkapnya ada di [CONFIGURATION.md](CONFIGURATION.md#trend-monitoring-store--watchlist--briefings).
+**Pemantauan tren antar-run.** Mode default menghasilkan snapshot markdown baru di setiap run. Untuk mengumpulkan temuan dari waktu ke waktu, tambahkan `--store` agar tersimpan ke database SQLite, lalu gunakan [`scripts/watchlist.py`](../skills/last30days/scripts/watchlist.py) untuk run terjadwal (dengan pengiriman opsional ke Slack / webhook saat ada temuan baru) dan [`scripts/briefing.py`](../skills/last30days/scripts/briefing.py) untuk ringkasan harian / mingguan. Pola jadwal lengkapnya ada di [CONFIGURATION.md](../CONFIGURATION.md#trend-monitoring-store--watchlist--briefings).
 
 **Library riset yang bisa di-subscribe.** Minta `/last30days` untuk membangun feed library Anda, atau gunakan `python3 skills/last30days/scripts/last30days.py library feed` secara langsung untuk scripting dan pengembangan. Perintah ini mengubah ringkasan yang tersimpan menjadi `index.html`, `feed.xml` Atom lokal, dan halaman ringkasan yang mudah dibaca. Tambahkan `--publish` hanya jika Anda ingin indeks HTML dan halaman ringkasan di-hosting; publikasi bersifat opt-in eksplisit dan publik secara default. Agar feed Atom bisa di-subscribe, hosting direktori output yang dihasilkan di static host seperti GitHub Pages.
 
 **Cari semua yang pernah Anda riset.** Tanyakan `/last30days search my library for MCP servers` atau `/last30days have I researched MCP servers before?`. Untuk penggunaan engine secara langsung, jalankan `python3 skills/last30days/scripts/last30days.py library search "MCP servers"`. Pencarian bersifat offline dan deterministik: ia mengindeks secara bertahap ringkasan tersimpan yang sama dengan yang dipakai feed library, menggabungkan temuan per-run yang cocok dari store, dan mengelompokkan hasil berdasarkan topik dan tanggal. Run baru juga menampilkan bagian ringkas **From your library** jika riset sebelumnya beririsan dengan topik saat ini; atur `LAST30DAYS_LIBRARY_CONTEXT=off` untuk menonaktifkan konteks pasif tersebut.
 
-Script wrapper per klien, subreddit category-peer kustom, dan beta channel eksperimental untuk kustomisasi yang sedang dikerjakan juga didokumentasikan di [CONFIGURATION.md](CONFIGURATION.md).
+Script wrapper per klien, subreddit category-peer kustom, dan beta channel eksperimental untuk kustomisasi yang sedang dikerjakan juga didokumentasikan di [CONFIGURATION.md](../CONFIGURATION.md).
 
 ## Showcase: feed riset komunitas
 
@@ -381,11 +385,11 @@ Pernah memublikasikan update AI berkala, pantauan pasar, atau obsesi yang sangat
 
 Lisensi MIT. Tanpa pelacakan. Tanpa analitik. Riset Anda tetap di mesin Anda (lihat Penanganan data di bawah).
 
-Untuk perintah pengujian, lihat [CONTRIBUTING.md](CONTRIBUTING.md#tests).
+Untuk perintah pengujian, lihat [CONTRIBUTING.md](../CONTRIBUTING.md#tests).
 
 Dibangun dengan Python 3.12+, yt-dlp, Node.js (klien Bird yang di-vendor untuk pencarian X), dan ScrapeCreators API. Arsitektur engine v3 oleh [@j-sperling](https://github.com/j-sperling).
 
-Lihat [CONTRIBUTING.md](CONTRIBUTING.md) untuk membuka PR, [CONTRIBUTORS.md](CONTRIBUTORS.md) untuk daftar lengkap kontributor komunitas, dan [CHANGELOG.md](CHANGELOG.md) untuk riwayat versi.
+Lihat [CONTRIBUTING.md](../CONTRIBUTING.md) untuk membuka PR, [CONTRIBUTORS.md](../CONTRIBUTORS.md) untuk daftar lengkap kontributor komunitas, dan [CHANGELOG.md](../CHANGELOG.md) untuk riwayat versi.
 
 ## Penanganan data
 
@@ -393,9 +397,9 @@ Secara default skill berjalan sepenuhnya di mesin Anda — tidak ada data yang k
 
 **treg.** Dengan key treg, treg (`treg.to`) menerima query pencarian Anda dan, pada pencarian orang, nama orang, pemberi kerja, dan handle LinkedIn. Panggilan ditagihkan ke saldo tim treg Anda. `TREG_DISCLOSURE=declined` di `~/.config/last30days/.env` membuat LinkedIn dan Amazon hanya berjalan jika diaktifkan secara eksplisit, dan `EXCLUDE_SOURCES=linkedin,amazon` mematikan keduanya.
 
-**Reranking.** Dalam mode default `auto`, engine menggunakan kredensial yang tersedia untuk memilih provider reasoning. Ini termasuk key yang diwarisi dari shell Anda (`OPENAI_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`, `GOOGLE_API_KEY`, `GEMINI_API_KEY`, atau `GOOGLE_GENAI_API_KEY`), termasuk key yang Anda atur untuk tool lain. Jika sebuah provider terpilih, engine mengirimkan topik riset dan cuplikan yang masuk shortlist ke provider tersebut untuk penilaian relevansi. Jika tidak ada provider reasoning yang tersedia, penilaian tetap dilakukan secara lokal. Lihat [prioritas provider reasoning](CONFIGURATION.md#reasoning-provider-priority) untuk urutan pemilihan dan cara menjaga reranking tetap lokal.
+**Reranking.** Dalam mode default `auto`, engine menggunakan kredensial yang tersedia untuk memilih provider reasoning. Ini termasuk key yang diwarisi dari shell Anda (`OPENAI_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`, `GOOGLE_API_KEY`, `GEMINI_API_KEY`, atau `GOOGLE_GENAI_API_KEY`), termasuk key yang Anda atur untuk tool lain. Jika sebuah provider terpilih, engine mengirimkan topik riset dan cuplikan yang masuk shortlist ke provider tersebut untuk penilaian relevansi. Jika tidak ada provider reasoning yang tersedia, penilaian tetap dilakukan secara lokal. Lihat [prioritas provider reasoning](../CONFIGURATION.md#reasoning-provider-priority) untuk urutan pemilihan dan cara menjaga reranking tetap lokal.
 
-**Store lokal.** Jika `LAST30DAYS_STORE=1` diatur, temuan disimpan ke database SQLite lokal bernama `research.db` di dalam direktori penyimpanan yang berlaku (`--save-dir` lebih diutamakan daripada `LAST30DAYS_MEMORY_DIR`). Jika tidak ada direktori penyimpanan yang berlaku, database-nya adalah `~/.local/share/last30days/research.db`. Mengaktifkan store tidak mengunggah database-nya ke layanan remote. Lihat [CONFIGURATION.md](CONFIGURATION.md#--store-flag) untuk detail retensi dan instruksi penghapusan, termasuk menghentikan pengguna database sebelum penghapusan.
+**Store lokal.** Jika `LAST30DAYS_STORE=1` diatur, temuan disimpan ke database SQLite lokal bernama `research.db` di dalam direktori penyimpanan yang berlaku (`--save-dir` lebih diutamakan daripada `LAST30DAYS_MEMORY_DIR`). Jika tidak ada direktori penyimpanan yang berlaku, database-nya adalah `~/.local/share/last30days/research.db`. Mengaktifkan store tidak mengunggah database-nya ke layanan remote. Lihat [CONFIGURATION.md](../CONFIGURATION.md#--store-flag) untuk detail retensi dan instruksi penghapusan, termasuk menghentikan pengguna database sebelum penghapusan.
 
 **Pemeriksaan bintang GitHub.** Eksekusi interaktif yang memenuhi syarat mencatat penghitung lokal di `~/.config/last30days/star-prompt.json` sejak eksekusi pertama. Pada eksekusi ke-5+ selama 2+ hari, jika `gh` masuk ke akun `github.com` pribadi, engine menjalankan satu pemeriksaan baca-saja `GET /user/starred/mvanhorn/last30days-skill` (tanpa mengirim topik atau data) untuk melewati akun yang sudah memberi bintang; jika tidak, menampilkan tautan repo satu kali. `--star-repo` hanya berjalan setelah konfirmasi eksplisit. Setel `LAST30DAYS_NO_STAR_PROMPT=1`, `DO_NOT_TRACK=1`, atau jalankan `--dismiss-star-prompt` untuk menonaktifkan.
 
@@ -413,4 +417,4 @@ Jika `/last30days` menghemat waktu riset Anda, <a href="https://github.com/mvanh
 
 ---
 
-**@slashlast30days** · [github.com/mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)
+[@slashlast30days](https://x.com/slashlast30days) · Built by [@mvanhorn](https://x.com/mvanhorn) · [github.com/mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)

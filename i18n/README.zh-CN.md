@@ -1,9 +1,9 @@
 # /last30days
 
-[English](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | 简体中文 | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
+[English](../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | 简体中文 | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md) | [Bahasa Indonesia](README.id.md) | [한국어](README.ko.md)
 
 <p align="center">
-  <img src="media/pr-assets/last30days-ad.gif" width="720" alt="last30days——排名第一的智能体社交搜索引擎，搜索真实用户而非编辑内容" />
+  <img src="../media/pr-assets/last30days-ad.gif" width="720" alt="last30days——排名第一的智能体社交搜索引擎，搜索真实用户而非编辑内容" />
 </p>
 
 <p align="center">
@@ -21,11 +21,14 @@
   <a href="https://github.com/mvanhorn/last30days-skill/actions/workflows/validate.yml">
     <img src="https://github.com/mvanhorn/last30days-skill/actions/workflows/validate.yml/badge.svg" alt="Validate status" />
   </a>
+  <a href="https://x.com/mvanhorn">
+    <img src="https://img.shields.io/badge/Built%20by-@mvanhorn-000?style=flat&logo=x" alt="Built by @mvanhorn on X" />
+  </a>
 </p>
 
 **排名第一的智能体社交搜索引擎 — 按赞同票、点赞、播放量和真金白银评分，而不是由编辑决定。**
 
-本文档对应当前的 v5 流水线。运行时 Skill 规范位于 [skills/last30days/SKILL.md](skills/last30days/SKILL.md)，最新命令与配置行为以该文件为准。
+本文档对应当前的 v5 流水线。运行时 Skill 规范位于 [skills/last30days/SKILL.md](../skills/last30days/SKILL.md)，最新命令与配置行为以该文件为准。
 
 **Claude Code（推荐——通过 marketplace 自动更新）：**
 
@@ -111,7 +114,7 @@ Google 聚合编辑选出的内容，`/last30days` 搜索真实的人。
 | **本地语料** | 你的本地 Markdown 和文本文件；PATH 中有 `pdftotext` 时也支持 PDF。通过 `--corpus` 或 `LAST30DAYS_CORPUS_DIRS` 按需启用。 |
 | **Web** | 编辑报道和博客对比。它只是众多信号之一，而不是唯一来源。 |
 
-你可以让 `/last30days` 使用所需的信息源。可用性取决于凭据、已安装工具、研究主题以及是否明确启用。配置方式请参阅[信息源要求](CONFIGURATION.md#source-requirements)。
+你可以让 `/last30days` 使用所需的信息源。可用性取决于凭据、已安装工具、研究主题以及是否明确启用。配置方式请参阅[信息源要求](../CONFIGURATION.md#source-requirements)。
 
 一条获得 1,500 个赞同票的 Reddit 帖子，信号强度高于一篇无人阅读的博客；一个拥有 360 万次观看的 TikTok，比新闻稿更能说明当下的文化热点；一个有 6.6 万美元成交量支撑的 Polymarket 概率，也比评论员的猜测更难反驳。
 
@@ -145,6 +148,7 @@ v5 为两件事而做：买东西之前先查清这个商品，开会之前先�
 - 费用：调用从你的 treg 团队余额中扣费。按目录价格大约为：LinkedIn 人物查找每次 $0.001-0.004，LinkedIn 帖子搜索每次 $0.002-0.004，Amazon 商品搜索每次 $0.0135，评价拉取每次 $0.00015。$10 大约够 2,500 次人物查找，或 650-700 次默认深度的 Amazon 查询（一次搜索加三次评价拉取）。
 - 已经有 treg 密钥：v5 第一次运行时会询问一次。答案以 `TREG_DISCLOSURE`（`accepted` 或 `declined`）保存在 `~/.config/last30days/.env` 中，改这一行即可更改。拒绝则保持 v4 的行为。
 - 升级之前：`EXCLUDE_SOURCES=linkedin` 现在会停止所有关于人物的 LinkedIn 读取，包括 Deepline 查找。
+- 升级之前（代理会话中的脚本）：在代理会话中运行不带 `--plan` 的常规本地研究现在会直接以退出码 2 停止，不再自动进行引擎内规划；无头或定时脚本请在进程环境中设置 `LAST30DAYS_ALLOW_ENGINE_PLAN=1`（`--auto-resolve`、对比模式、托管研究、watchlist 和 MCP 不受此限制）。
 
 v4 能在公司公布之前读出它在做什么，也让每份报告更便于引用：
 
@@ -157,7 +161,7 @@ v4 能在公司公布之前读出它在做什么，也让每份报告更便于�
 - 以你的身份使用 Reddit：经你同意后，Reddit 会以你自己已登录的账号搜索。
 - Digg 现在覆盖所有话题，不再只限于 AI 和科技。
 
-请查看[最新发布](https://github.com/mvanhorn/last30days-skill/releases/latest)了解当前已发布版本，并在 [CHANGELOG.md](CHANGELOG.md) 中查看各版本的变更。默认分支中尚未发布的变更记录在 [changelog.d/](changelog.d/)。
+请查看[最新发布](https://github.com/mvanhorn/last30days-skill/releases/latest)了解当前已发布版本，并在 [CHANGELOG.md](../CHANGELOG.md) 中查看各版本的变更。默认分支中尚未发布的变更记录在 [changelog.d/](../changelog.d/)。
 
 本 README 描述当前源码；你安装的版本可能有所不同。
 
@@ -173,7 +177,7 @@ v4 能在公司公布之前读出它在做什么，也让每份报告更便于�
 | **Claude Desktop** | 从[最新版本](https://github.com/mvanhorn/last30days-skill/releases/latest)下载适用于你的平台的 `.mcpb`，拖入 Settings > Extensions | 重新下载新包并拖入 |
 | **OpenClaw** | `clawhub install last30days-official` | `clawhub update last30days-official` |
 
-项目团队尚未验证如何在 [**ChatGPT Work**](CONFIGURATION.md#chatgpt-work) 中安装此技能。有用户报告，上传修改过的 v3.31.0 时收到了 HTTP 422 错误（`skill did not pass the safety scan`）。原因尚不明确。请从上表中选择一个平台。
+项目团队尚未验证如何在 [**ChatGPT Work**](../CONFIGURATION.md#chatgpt-work) 中安装此技能。有用户报告，上传修改过的 v3.31.0 时收到了 HTTP 422 错误（`skill did not pass the safety scan`）。原因尚不明确。请从上表中选择一个平台。
 
 ### Claude Code（推荐）
 
@@ -308,7 +312,7 @@ Reddit（含评论）、Hacker News、Polymarket 和 GitHub 无需任何配置�
 | YouTube | `brew install yt-dlp` | 免费 |
 | Bluesky | 来自 bsky.app 的应用密码 | 免费 |
 | TikTok + Instagram + Threads + Pinterest + LinkedIn + YouTube 评论 | ScrapeCreators 密钥 | 前 10,000 次调用免费，之后按量付费 |
-| Threads | 无 ScrapeCreators 密钥 · [Chrome / Chromium + (Playwright / `uv`)](CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
+| Threads | 无 ScrapeCreators 密钥 · [Chrome / Chromium + (Playwright / `uv`)](../CONFIGURATION.md#threads-official-api) · `INCLUDE_SOURCES=threads` | threads.com |
 | LinkedIn（帖子和人物）+ Amazon 评价（amazon.com） | treg 密钥：首次设置会提供 `treg login --github --source last30days` | 按次从你的 treg 团队余额扣费：LinkedIn 查找或搜索每次约 $0.001-0.004，Amazon 搜索每次 $0.0135，评价拉取每次 $0.00015 |
 | 无密钥的 TikTok（Instagram 覆盖有限） | `yt-dlp`，未设置 ScrapeCreators 密钥时使用；结果较少，不含评论 | 免费 |
 | 小红书（RED） | 运行已登录的 x-mcp 浏览器插件或 `xiaohongshu-mcp` 服务，并在单次运行中通过 `--search xhs` 启用，或在 `.env` 中设置 `INCLUDE_SOURCES=xiaohongshu`；last30days 会依次自动探测 `http://localhost:18060` 和 `http://host.docker.internal:18060`，也可通过 `XIAOHONGSHU_API_BASE` 指定自定义地址 | last30days 不需要 API 密钥；依赖本地浏览器会话服务 |
@@ -334,9 +338,9 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 密钥项以 `last30days-<KEY>` 作为服务名称，归当前用户所有。在非 Darwin 平台上，加载器不会执行任何操作，因此 Linux/Windows 用户的行为不受影响。
 
-如果已有密钥使用其他 Keychain 服务名称，可按 [CONFIGURATION.md](CONFIGURATION.md#reusing-existing-macos-keychain-items) 中的说明设置不含秘密的 `LAST30DAYS_KEYCHAIN_ALIASES` 映射，无需复制密钥。
+如果已有密钥使用其他 Keychain 服务名称，可按 [CONFIGURATION.md](../CONFIGURATION.md#reusing-existing-macos-keychain-items) 中的说明设置不含秘密的 `LAST30DAYS_KEYCHAIN_ALIASES` 映射，无需复制密钥。
 
-各来源的完整密钥矩阵、推理服务商优先级和 Web 搜索后端优先级，请参阅 [CONFIGURATION.md](CONFIGURATION.md)。
+各来源的完整密钥矩阵、推理服务商优先级和 Web 搜索后端优先级，请参阅 [CONFIGURATION.md](../CONFIGURATION.md)。
 
 ## 配置
 
@@ -346,17 +350,17 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 **每轮结束后的简报保存。** Claude Code 插件会注册一个 `Stop` 钩子（`.claude-plugin/hooks.json`），在每轮结束后运行 `scripts/capture_brief_hook.py`。它只在本机运行：当一轮以完整的 last30days 简报结束时，它会把副本保存到 `LAST30DAYS_MEMORY_DIR`，其他轮次不写入任何内容。设置 `LAST30DAYS_AUTO_CAPTURE=off` 即可关闭。其他宿主只有在运行 `setup --install-hooks` 后才会安装该钩子。
 
-**面向智能体和工作流的结构化输出。** 让 `/last30days` 输出机器可读的 JSON，即可获得稳定且带版本号的 agent profile。若在脚本或开发中直接调用引擎，可运行 `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json`；只有确实需要未版本化的内部 `Report` 转储时，才添加 `--json-profile=raw`。详见 [JSON 导出字段参考与版本策略](docs/reference/json-export.md)。
+**面向智能体和工作流的结构化输出。** 让 `/last30days` 输出机器可读的 JSON，即可获得稳定且带版本号的 agent profile。若在脚本或开发中直接调用引擎，可运行 `python3 skills/last30days/scripts/last30days.py "AI coding agents" --emit=json`；只有确实需要未版本化的内部 `Report` 转储时，才添加 `--json-profile=raw`。详见 [JSON 导出字段参考与版本策略](../docs/reference/json-export.md)。
 
 **无指定主题的趋势发现。** 输入 `/last30days what's trending in AI agents?`，会得到按排名整理的发现简报，而不是研究一个你已经知道的主题。在智能体宿主上，它会执行由宿主模型评审的三段式流程：模型命名主题、过滤垃圾、判断内容价值并撰写切入角度。在脚本或定时任务中直接调用引擎时，可运行 `python3 skills/last30days/scripts/last30days.py --discover "AI agents"`（单次执行：主题名称由确定性逻辑生成，不含内容角度）；加入 `--emit=json` 可获得带版本号的发现数据契约。发现模式不能与位置参数主题或 `--drill` 同时使用。
 
-**跨运行趋势监控。** 默认模式每次运行都会生成新的 Markdown 快照。若要长期积累结果，可添加 `--store` 写入 SQLite 数据库；随后使用 [`scripts/watchlist.py`](skills/last30days/scripts/watchlist.py) 定时运行（发现新内容时可发送到 Slack 或 Webhook），使用 [`scripts/briefing.py`](skills/last30days/scripts/briefing.py) 生成日报或周报。完整的周期配置见 [CONFIGURATION.md](CONFIGURATION.md#trend-monitoring-store--watchlist--briefings)。
+**跨运行趋势监控。** 默认模式每次运行都会生成新的 Markdown 快照。若要长期积累结果，可添加 `--store` 写入 SQLite 数据库；随后使用 [`scripts/watchlist.py`](../skills/last30days/scripts/watchlist.py) 定时运行（发现新内容时可发送到 Slack 或 Webhook），使用 [`scripts/briefing.py`](../skills/last30days/scripts/briefing.py) 生成日报或周报。完整的周期配置见 [CONFIGURATION.md](../CONFIGURATION.md#trend-monitoring-store--watchlist--briefings)。
 
 **可订阅的研究资料库。** 让 `/last30days` 构建你的资料库信息流；在脚本和开发中也可以直接运行 `python3 skills/last30days/scripts/last30days.py library feed`。该命令会把已保存的简报整理成 `index.html`、本地 Atom `feed.xml` 和便于阅读的简报页面。仅在确实想托管 HTML 索引和简报页面时添加 `--publish`；发布必须显式开启，且默认公开。若要让 Atom 信息流可订阅，请将生成目录托管到 GitHub Pages 等静态站点服务。
 
 **搜索你做过的所有研究。** 输入 `/last30days search my library for MCP servers` 或 `/last30days have I researched MCP servers before?`。直接调用引擎时，运行 `python3 skills/last30days/scripts/last30days.py library search "MCP servers"`。搜索完全离线且结果确定：它增量索引资料库信息流使用的同一批简报，合并每次运行存储的匹配记录，并按主题和日期分组。新的研究若与历史内容重叠，还会显示精简的 **From your library** 章节；设置 `LAST30DAYS_LIBRARY_CONTEXT=off` 可关闭这种被动上下文。
 
-各客户端包装脚本、自定义分类同类 subreddit，以及用于试验进行中定制功能的 beta 通道，也都记录在 [CONFIGURATION.md](CONFIGURATION.md) 中。
+各客户端包装脚本、自定义分类同类 subreddit，以及用于试验进行中定制功能的 beta 通道，也都记录在 [CONFIGURATION.md](../CONFIGURATION.md) 中。
 
 ## 展示：社区研究信息流
 
@@ -384,11 +388,11 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 采用 MIT 许可证。无跟踪、无分析，你的研究数据始终留在本机（详见下方数据处理说明）。
 
-测试命令请参阅 [CONTRIBUTING.md](CONTRIBUTING.md#tests)。
+测试命令请参阅 [CONTRIBUTING.md](../CONTRIBUTING.md#tests)。
 
 项目基于 Python 3.12+、yt-dlp、Node.js（内置用于 X 搜索的 Bird 客户端）和 ScrapeCreators API 构建。v3 引擎架构由 [@j-sperling](https://github.com/j-sperling) 设计。
 
-提交 PR 请参阅 [CONTRIBUTING.md](CONTRIBUTING.md)，完整社区贡献者名单见 [CONTRIBUTORS.md](CONTRIBUTORS.md)，版本历史见 [CHANGELOG.md](CHANGELOG.md)。
+提交 PR 请参阅 [CONTRIBUTING.md](../CONTRIBUTING.md)，完整社区贡献者名单见 [CONTRIBUTORS.md](../CONTRIBUTORS.md)，版本历史见 [CHANGELOG.md](../CHANGELOG.md)。
 
 ## 数据处理
 
@@ -396,9 +400,9 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 **treg。** 有 treg 密钥时，treg（`treg.to`）会收到你的搜索查询，人物调研时还会收到人名、雇主和 LinkedIn 账号名。调用从你的 treg 团队余额中扣费。在 `~/.config/last30days/.env` 中设置 `TREG_DISCLOSURE=declined` 后，LinkedIn 和 Amazon 只在明确启用时运行；`EXCLUDE_SOURCES=linkedin,amazon` 可以同时关闭两者。
 
-**重排序（Reranking）。** 在默认的 `auto` 模式下，引擎会使用可用的凭据选择推理提供商。这包括从 shell 继承的密钥（`OPENAI_API_KEY`、`XAI_API_KEY`、`OPENROUTER_API_KEY`、`GOOGLE_API_KEY`、`GEMINI_API_KEY` 或 `GOOGLE_GENAI_API_KEY`），即使这些密钥是为其他工具设置的。如果选中了某个提供商，引擎会将您的研究主题和初筛后的内容片段发送给该提供商进行相关性评分。当没有可用的推理提供商时，评分会保留在本地。有关选择顺序以及如何保持本地重排序的方法，请参阅 [推理提供商优先级](CONFIGURATION.md#reasoning-provider-priority)。
+**重排序（Reranking）。** 在默认的 `auto` 模式下，引擎会使用可用的凭据选择推理提供商。这包括从 shell 继承的密钥（`OPENAI_API_KEY`、`XAI_API_KEY`、`OPENROUTER_API_KEY`、`GOOGLE_API_KEY`、`GEMINI_API_KEY` 或 `GOOGLE_GENAI_API_KEY`），即使这些密钥是为其他工具设置的。如果选中了某个提供商，引擎会将您的研究主题和初筛后的内容片段发送给该提供商进行相关性评分。当没有可用的推理提供商时，评分会保留在本地。有关选择顺序以及如何保持本地重排序的方法，请参阅 [推理提供商优先级](../CONFIGURATION.md#reasoning-provider-priority)。
 
-**本地存储。** 设置 `LAST30DAYS_STORE=1` 后，研究结果会保存到实际使用的保存目录内名为 `research.db` 的本地 SQLite 数据库中（`--save-dir` 优先于 `LAST30DAYS_MEMORY_DIR`）。如果没有使用保存目录，数据库位于 `~/.local/share/last30days/research.db`。启用存储不会将该数据库上传到远程服务。保留期限与清理方法详见 [CONFIGURATION.md](CONFIGURATION.md#--store-flag)，其中包括删除前停止所有使用该数据库的进程。
+**本地存储。** 设置 `LAST30DAYS_STORE=1` 后，研究结果会保存到实际使用的保存目录内名为 `research.db` 的本地 SQLite 数据库中（`--save-dir` 优先于 `LAST30DAYS_MEMORY_DIR`）。如果没有使用保存目录，数据库位于 `~/.local/share/last30days/research.db`。启用存储不会将该数据库上传到远程服务。保留期限与清理方法详见 [CONFIGURATION.md](../CONFIGURATION.md#--store-flag)，其中包括删除前停止所有使用该数据库的进程。
 
 **GitHub Star 检查。** 符合条件的交互运行会从首次运行起在 `~/.config/last30days/star-prompt.json` 中记录本地计数。在跨 2 天以上达到第 5 次及以上运行时，如果 `gh` 已登录个人 `github.com` 账号，引擎会执行一次只读 `GET /user/starred/mvanhorn/last30days-skill` 检查（不发送任何主题或研究数据）以跳过已点 Star 的账号；否则仅显示一次仓库链接。通过 `--star-repo` 点 Star 仅在用户明确确认后执行。设置 `LAST30DAYS_NO_STAR_PROMPT=1`、`DO_NOT_TRACK=1` 或运行 `--dismiss-star-prompt` 可完全关闭。
 
@@ -416,4 +420,4 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 ---
 
-**@slashlast30days** · [github.com/mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)
+[@slashlast30days](https://x.com/slashlast30days) · Built by [@mvanhorn](https://x.com/mvanhorn) · [github.com/mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)

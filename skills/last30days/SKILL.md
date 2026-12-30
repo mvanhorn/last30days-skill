@@ -246,7 +246,7 @@ After the response and required citations, stop and wait unless governing instru
 - With `TREG_API_KEY`, LinkedIn and amazon.com searches send the query to treg (`treg.to`), spending credits
 - Sends the topic text to Wikidata (`www.wikidata.org`, no key) when it looks like a company or person's name; when installed, `yahoo-finance-pp-cli` sends Yahoo Finance a ticker and, to confirm it, the company name; company runs send USPTO patent search (`ppubs.uspto.gov`, no key) the company name
 - Optional web-search/synthesis APIs: Brave, Parallel AI, Perplexity (`api.perplexity.ai`), OpenRouter
-- Sends a Reddit login cookie only to `reddit.com` after separate Reddit consent. The [Reddit session reference](references/reddit-session.md) covers the dedicated Edge endpoint and host restrictions.
+- Sends a Reddit login cookie only to `reddit.com` after [separate consent](references/reddit-session.md).
 - Stores research findings in local SQLite (watchlist/store/discovery) and builds local library `index.html` and Atom `feed.xml` on request
 - Saves research briefings as `.md` files to `LAST30DAYS_MEMORY_DIR` (defaults to `~/Documents/Last30Days`); Claude Code plugin installs wire a local-only `Stop` hook (`capture_brief_hook.py`; `LAST30DAYS_AUTO_CAPTURE=off` disables) and other hosts add hooks only on explicit `setup --install-hooks`
 - Publishes the library, feed, and referenced briefs to `ht-ml.app` only after explicit opt-in; hosted pages are public unless password protected
