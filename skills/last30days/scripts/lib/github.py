@@ -1141,8 +1141,7 @@ def refetch_datum(item: schema.SourceItem | None, datum_key: str) -> dict[str, A
             raise ValueError("Item-level star refetch requires the grounding item")
         repo = item.container or ""
         if not _REPO_SLUG.fullmatch(repo):
-            match = re.match(r"https?://github\.com/([^/]+/[^/#?]+)", item.url)
-            repo = _normalize_repo_slug(match.group(1)) if match else ""
+            repo = _direct_repo_ref(item.url) or ""
         if not _REPO_SLUG.fullmatch(repo):
             raise ValueError("GitHub item has no owner/repository reference")
     headers = {"Accept": "application/vnd.github+json"}
