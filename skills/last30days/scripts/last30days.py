@@ -312,7 +312,7 @@ def activate_telegram_for_explicit_sources(
 def slugify(value: str, max_length: int = 180) -> str:
     from lib import library
 
-    return library.filename_slug(library.slugify(value), max_length)
+    return library.topic_filename_slug(value, max_length)
 
 
 def sanitize_suffix(suffix: str) -> str:
