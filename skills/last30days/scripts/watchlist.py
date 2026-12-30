@@ -230,7 +230,7 @@ def cmd_list(args):
 
 
 def cmd_delta(args):
-    topic = store.get_topic(args.topic)
+    topic = store.get_topic(args.topic, prefer_exact=True)
     if not topic:
         print(json.dumps({"error": f'Topic not found: "{args.topic}"'}))
         sys.exit(1)
@@ -459,16 +459,18 @@ def _research_topic(
         for line in result.stderr.split("\n")
     )
     if result.returncode != 0 and not degraded:
+        # The child's stderr opens with its banner and planner notice; the
+        # traceback or error line that explains the failure comes last.
         store.update_run(
             run_id,
             status="failed",
-            error_message=result.stderr[:500],
+            error_message=result.stderr[-500:],
             duration_seconds=duration,
         )
         return {
             "topic": topic["name"],
             "status": "failed",
-            "error": result.stderr[:200],
+            "error": result.stderr[-200:],
             "duration": duration,
         }
 

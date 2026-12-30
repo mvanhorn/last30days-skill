@@ -66,6 +66,7 @@ def test_youtube_tries_free_direct_captions_for_a_notes_only_download(monkeypatc
     ({"transcript": NOTES + CUES}, "I weigh the beans & water. 12:30 is when we open.", True),
     ({"transcript": NOTES}, WRITTEN, False),
     ({"transcript": "12:30 is when we open."}, "12:30 is when we open.", True),
+    ({"transcript": "WEBVTT\n \t\n12:30 is when we open."}, "12:30 is when we open.", True),
     ({"transcript": (NOTES + CUES).splitlines()}, "I weigh the beans & water. 12:30 is when we open.", True),
     ({"transcript": [None, {"text": "The burrs are quieter.", "start": 2}, {"text": 17}]},
      "The burrs are quieter.", True),
@@ -110,3 +111,104 @@ def test_the_caption_budget_preserves_original_mixed_script_words(monkeypatch):
     text = "磨豆机Model42研磨颗粒比较均匀"
     monkeypatch.setattr(tiktok, "CAPTION_MAX_WORDS", 4)
     assert _tiktok(monkeypatch, {"transcript": text}) == ("磨豆机Model42研磨...", True)
+
+
+def _vtt(*cues):
+    return "WEBVTT\n\n" + "\n\n".join(f"00:{start} --> 00:{end}\n{text}" for start, end, text in cues)
+
+
+def test_youtube_keeps_speech_that_repeats_later_in_the_video():
+    vtt = _vtt(
+        ("00:01.000", "00:02.000", "Should you buy the first one?"),
+        ("00:02.000", "00:03.000", "No."),
+        ("00:05.000", "00:06.000", "No."),
+        ("00:06.000", "00:07.000", "Should you buy the second one?"),
+        ("00:07.000", "00:08.000", "No."),
+    )
+    assert youtube_yt._clean_vtt(vtt) == (
+        "Should you buy the first one? No. No. Should you buy the second one? No."
+    )
+
+
+def test_youtube_keeps_a_line_said_again_after_the_screen_was_cleared():
+    vtt = _vtt(
+        ("00:01.000", "00:02.000", "No."),
+        ("00:02.000", "00:02.010", "No."),
+        ("00:02.010", "00:04.000", " "),
+        ("00:04.000", "00:05.000", "No."),
+        ("00:05.000", "00:05.010", "No."),
+    )
+    assert youtube_yt._clean_vtt(vtt) == "No. No."
+
+
+def test_youtube_removes_the_lines_a_rolling_cue_carries_over():
+    # The layout of YouTube's automatic captions: word timings, 10 ms carry cues
+    # and a space standing in for the empty second line.
+    rolling = _vtt(
+        ("00:01.000", "00:03.000", " \nwe<00:00:01.500><c> weigh</c>"),
+        ("00:03.000", "00:03.010", "we weigh\n "),
+        ("00:03.010", "00:05.000", "we weigh\nthe<00:00:03.500><c> beans</c>"),
+        ("00:05.000", "00:05.010", "the beans\n "),
+        ("00:05.010", "00:09.000", "the beans\nand<00:00:07.500><c> water</c>"),
+    )
+    assert youtube_yt._clean_vtt(rolling) == "we weigh the beans and water"
+    two_line = _vtt(
+        ("00:01.000", "00:03.000", "we weigh\nthe beans"),
+        ("00:02.000", "00:04.000", "the beans\nand water"),
+        ("00:04.000", "00:06.000", "the beans\nand water\nevery day"),
+    )
+    assert youtube_yt._clean_vtt(two_line) == "we weigh the beans and water every day"
+
+
+def test_youtube_keeps_the_words_under_a_blank_caption_line():
+    vtt = _vtt(
+        ("00:01.000", "00:03.000", " \nwe<00:00:01.500><c> weigh</c>"),
+        ("00:05.000", "00:07.000", " \nthe<00:00:05.500><c> beans</c>"),
+    )
+    assert youtube_yt._clean_vtt(vtt) == "we weigh the beans"
+
+
+@pytest.mark.parametrize("next_cue_id", ["", "second cue\n"])
+@pytest.mark.parametrize("separator", [" \t\n", " \t\n \n"])
+def test_youtube_recognizes_whitespace_separators_before_the_next_cue(next_cue_id, separator):
+    vtt = (
+        "WEBVTT\n\n"
+        "first cue\n00:01.000 --> 00:03.000\nwe weigh\n \nthe beans\n"
+        f"{separator}{next_cue_id}"
+        "00:03.000 --> 00:04.000\nthe beans\nand water"
+    )
+
+    assert youtube_yt._clean_vtt(vtt) == "we weigh the beans and water"
+
+
+@pytest.mark.parametrize(("before_cues", "between_cues"), [
+    ("", "NOTE editor\nSpelling checked.\n\n"),
+    ("STYLE\n::cue { color: lime; }\n\n", ""),
+    ("REGION\nid:bottom\nwidth:80%\n\n", ""),
+])
+def test_youtube_ignores_non_speech_blocks_at_empty_line_boundaries(before_cues, between_cues):
+    vtt = (
+        "WEBVTT\nKind: captions\nLanguage: en\n\n"
+        f"{before_cues}"
+        "first cue\n00:01.000 --> 00:03.000\nwe weigh\n \nthe beans\n\n"
+        f"{between_cues}"
+        "second cue\n00:03.000 --> 00:04.000\nthe beans\nand water"
+    )
+
+    assert youtube_yt._clean_vtt(vtt) == "we weigh the beans and water"
+
+
+@pytest.mark.parametrize("speech", [
+    "NOTE the grind setting.",
+    "STYLE\nThat is the menu title.",
+    "REGION\nThat is the section heading.",
+])
+def test_caption_adapters_keep_spoken_block_keywords_after_a_space_only_line(monkeypatch, speech):
+    vtt = _vtt(
+        ("00:01.000", "00:03.000", f"Read the label.\n \n{speech}"),
+        ("00:03.000", "00:04.000", "Try the next setting."),
+    )
+    expected = f"Read the label. {' '.join(speech.split())} Try the next setting."
+
+    assert youtube_yt._clean_vtt(vtt) == expected
+    assert _tiktok(monkeypatch, {"transcript": vtt}) == (expected, True)

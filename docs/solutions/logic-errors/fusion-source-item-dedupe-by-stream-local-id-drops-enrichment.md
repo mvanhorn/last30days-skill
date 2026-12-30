@@ -1,4 +1,7 @@
 ---
+type: Explanation
+description: "Deduplication by stream-local ID discarded enriched copies during fusion."
+generated: { by: human:mvanhorn, at: "2026-10-01T01:12:18Z" }
 title: "Fusion de-duplicated source items by per-stream id, silently dropping the enriched copy of a thread"
 date: 2026-08-31
 category: docs/solutions/logic-errors

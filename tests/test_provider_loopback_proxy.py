@@ -238,3 +238,29 @@ def test_get_text_failure_log_omits_unparseable_url_with_secret(monkeypatch, cap
     logged = capsys.readouterr().err
     assert "DUMMY-SECRET-5678" not in logged
     assert "<unparseable url>" in logged
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://localhost:4000/v1",
+        "http://127.0.0.1:4000/v1",
+        "http://host.docker.internal:4000/v1",
+        "http://gateway.docker.internal:4000/v1",
+    ],
+)
+def test_loopback_http_url_accepts_docker_host_gateway(url):
+    """Docker's host-gateway aliases are local: their provider keys must bypass the proxy."""
+    assert http._is_loopback_http_url(url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://host.docker.internal.evil.example:4000/v1",
+        "http://gateway.docker.internal.evil.example:4000/v1",
+        "https://host.docker.internal:4000/v1",
+    ],
+)
+def test_loopback_http_url_rejects_lookalike_and_secure_scheme(url):
+    """Only the exact aliases over plaintext http qualify."""
+    assert not http._is_loopback_http_url(url)

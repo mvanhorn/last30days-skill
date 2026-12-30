@@ -267,9 +267,9 @@ def search_devto(
         _log(f"search '{query}': kept {kept}, dropped {dropped} off-topic")
 
     result: dict[str, Any] = {"articles": list(articles.values()), "tags": resolved_tags, "errors": errors}
-    if partial_errors:
-        result["partial_error"] = "; ".join(partial_errors + errors)
     attempted = len(resolved_tags) + (1 if query else 0)
+    if partial_errors or (errors and len(errors) < attempted):
+        result["partial_error"] = "; ".join(partial_errors + errors)
     if attempted and len(errors) == attempted:
         result["error"] = "; ".join(errors)
     return result

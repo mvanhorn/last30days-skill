@@ -47,7 +47,7 @@ def standalone_browsers(monkeypatch):
     """Replace every browser boundary, including Firefox's source label."""
     calls = []
     results = {}
-    order = ["chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium", "firefox", "safari"]
+    order = ["chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "egolite", "chromium", "firefox", "zen", "safari"]
     monkeypatch.setattr(cookie_extract.platform, "system", lambda: "Darwin")
 
     def extractor(name):
@@ -77,7 +77,7 @@ def test_standalone_auto_continues_to_complete_browser(standalone_browsers, firs
     assert cookie_extract.extract_cookies_with_source(
         "auto", ".x.com", ["auth_token", "ct0"],
     ) == (complete, "firefox-wsl")
-    assert calls == order[:-1]
+    assert calls == order[: order.index("firefox") + 1]
 
 
 def test_standalone_auto_keeps_first_partial_without_combining_browsers(standalone_browsers):
@@ -119,11 +119,11 @@ def test_standalone_auto_continues_after_cookie_database_read_error(standalone_b
 
 
 @pytest.mark.parametrize("system", ["Linux", "Windows"])
-def test_standalone_auto_other_platforms_only_try_firefox(standalone_browsers, monkeypatch, system):
+def test_standalone_auto_other_platforms_only_try_firefox_format_browsers(standalone_browsers, monkeypatch, system):
     _results, calls, _ = standalone_browsers
     monkeypatch.setattr(cookie_extract.platform, "system", lambda: system)
     assert cookie_extract.extract_cookies_with_source("auto", ".x.com", ["auth_token", "ct0"]) is None
-    assert calls == ["firefox"]
+    assert calls == ["firefox", "zen"]
 
 
 def test_standalone_explicit_browser_preserves_partial_and_denial(standalone_browsers):
@@ -224,6 +224,175 @@ def test_linux_firefox_directory_tries_xdg_after_default_denial(tmp_path, monkey
         found = _get_firefox_profiles_dir()
     assert found == available
 
+
+@pytest.mark.parametrize(
+    "system, relative",
+    [
+        ("Darwin", Path("Library") / "Application Support" / "zen"),
+        ("Windows", Path("AppData") / "Roaming" / "zen"),
+    ],
+)
+def test_zen_profile_on_macos_and_windows(
+    tmp_path, monkeypatch, mock_firefox_env, system, relative,
+):
+    monkeypatch.delenv("APPDATA", raising=False)
+    mock_firefox_env(profiles_dir=tmp_path / relative)
+    with patch("lib.cookie_extract.Path.home", return_value=tmp_path), patch(
+        "lib.cookie_extract.platform.system", return_value=system
+    ):
+        assert extract_cookies("zen", ".x.com", ["auth_token", "ct0"]) == {
+            "auth_token": "tok_abc123",
+            "ct0": "ct0_xyz789",
+        }
+
+
+@pytest.mark.parametrize(
+    "present, expected",
+    [
+        ([".zen", "xdg/zen", ".var/app/app.zen_browser.zen/.zen"], ".zen"),
+        (["xdg/zen", ".var/app/app.zen_browser.zen/.zen"], "xdg/zen"),
+        ([".var/app/app.zen_browser.zen/.zen"], ".var/app/app.zen_browser.zen/.zen"),
+        ([".var/app/app.zen_browser.zen/zen", ".var/app/app.zen_browser.zen/.zen"],
+         ".var/app/app.zen_browser.zen/zen"),
+        ([], None),
+    ],
+)
+def test_linux_zen_prefers_first_root_with_complete_cookies(
+    tmp_path, monkeypatch, present, expected,
+):
+    for relative in present:
+        (tmp_path / relative).mkdir(parents=True)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    with (
+        patch("lib.cookie_extract.Path.home", return_value=tmp_path),
+        patch("lib.cookie_extract.platform.system", return_value="Linux"),
+        patch("lib.cookie_extract._try_firefox_dir", return_value={"ct0": "dummy-ct0"}) as read,
+    ):
+        found = extract_cookies("zen", ".x.com", ["ct0"])
+    if expected is None:
+        assert found is None
+        read.assert_not_called()
+    else:
+        assert found == {"ct0": "dummy-ct0"}
+        read.assert_called_once_with(tmp_path / expected, ".x.com", ["ct0"])
+
+
+@pytest.mark.parametrize("later_cookie", [None, {"ct0": "dummy-ct0"}])
+def test_linux_zen_tries_next_candidate_after_denial(tmp_path, monkeypatch, later_cookie):
+    blocked = tmp_path / ".zen"
+    available = tmp_path / "xdg" / "zen"
+    available.mkdir(parents=True)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    real_is_dir = cookie_extract.path_is_dir
+    denial = PermissionError(1, "Operation not permitted", str(blocked))
+
+    def guarded_is_dir(path):
+        if path == blocked:
+            raise denial
+        return real_is_dir(path)
+
+    with (
+        patch("lib.cookie_extract.Path.home", return_value=tmp_path),
+        patch("lib.cookie_extract.platform.system", return_value="Linux"),
+        patch("lib.cookie_extract.path_is_dir", guarded_is_dir),
+        patch("lib.cookie_extract._try_firefox_dir", return_value=later_cookie) as read,
+    ):
+        if later_cookie is None:
+            with pytest.raises(PermissionError) as caught:
+                extract_cookies("zen", ".x.com", ["ct0"])
+            assert caught.value is denial
+        else:
+            assert extract_cookies("zen", ".x.com", ["ct0"]) == later_cookie
+        read.assert_called_once_with(available, ".x.com", ["ct0"])
+
+
+def test_zen_cookies_are_read_from_the_default_profile(mock_firefox_env):
+    profiles = mock_firefox_env()
+    with patch("lib.cookie_extract._zen_profiles_dir_candidates", return_value=[profiles]):
+        assert extract_cookies("zen", ".x.com", ["auth_token", "ct0"]) == {
+            "auth_token": "tok_abc123",
+            "ct0": "ct0_xyz789",
+        }
+
+
+def test_zen_keeps_first_partial_without_combining_roots(tmp_path, mock_firefox_env):
+    legacy = tmp_path / "legacy"
+    xdg = tmp_path / "xdg"
+    mock_firefox_env(
+        profiles_dir=legacy,
+        profiles={"abc123.default-release": [(".x.com", "ct0", "dummy-first-partial")]},
+    )
+    mock_firefox_env(
+        profiles_dir=xdg,
+        profiles={"abc123.default-release": [(".x.com", "auth_token", "dummy-other-partial")]},
+    )
+    with patch("lib.cookie_extract._zen_profiles_dir_candidates", return_value=[legacy, xdg]):
+        assert extract_cookies("zen", ".x.com", ["auth_token", "ct0"]) == {
+            "ct0": "dummy-first-partial",
+        }
+
+
+@pytest.mark.parametrize("name", ["token_v2", "reddit_session"])
+def test_zen_accepts_one_reddit_cookie_in_first_usable_root(tmp_path, mock_firefox_env, name):
+    first, later = tmp_path / "first", tmp_path / "later"
+    mock_firefox_env(
+        profiles_dir=first,
+        profiles={"abc123.default-release": [(".reddit.com", name, "dummy-first-login")]},
+    )
+    mock_firefox_env(
+        profiles_dir=later,
+        profiles={"abc123.default-release": [
+            (".reddit.com", "token_v2", "dummy-later-current"),
+            (".reddit.com", "reddit_session", "dummy-later-legacy"),
+        ]},
+    )
+    with patch("lib.cookie_extract._zen_profiles_dir_candidates", return_value=[first, later]):
+        login, status = env.read_reddit_session_cookie({"REDDIT_FROM_BROWSER": "zen"})
+    assert (login, status) == (f"{name}=dummy-first-login", "ok")
+
+
+@pytest.mark.parametrize("flatpak_layout", ["zen", ".zen"])
+def test_zen_finds_linux_flatpak_after_old_and_partial_roots(
+    tmp_path, monkeypatch, mock_firefox_env, flatpak_layout,
+):
+    home = tmp_path / "home"
+    (home / ".zen").mkdir(parents=True)
+    xdg = tmp_path / "xdg"
+    partial = xdg / "zen"
+    mock_firefox_env(
+        profiles_dir=partial,
+        profiles={"abc123.default-release": [(".x.com", "ct0", "dummy-stale")]},
+    )
+    flatpak = home / ".var" / "app" / "app.zen_browser.zen" / flatpak_layout
+    mock_firefox_env(profiles_dir=flatpak)
+    monkeypatch.setattr(cookie_extract.Path, "home", lambda: home)
+    monkeypatch.setattr(cookie_extract.platform, "system", lambda: "Linux")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+
+    assert cookie_extract.extract_cookies_with_source(
+        "zen", ".x.com", ["auth_token", "ct0"],
+    ) == ({"auth_token": "tok_abc123", "ct0": "ct0_xyz789"}, "zen")
+
+
+def test_zen_uses_redirected_windows_appdata(tmp_path, monkeypatch, mock_firefox_env):
+    home = tmp_path / "home"
+    default = home / "AppData" / "Roaming" / "zen"
+    mock_firefox_env(
+        profiles_dir=default,
+        profiles={"abc123.default-release": [(".x.com", "ct0", "dummy-stale")]},
+    )
+    redirected = tmp_path / "redirected"
+    mock_firefox_env(profiles_dir=redirected / "zen")
+    monkeypatch.setattr(cookie_extract.Path, "home", lambda: home)
+    monkeypatch.setattr(cookie_extract.platform, "system", lambda: "Windows")
+    monkeypatch.setenv("APPDATA", str(redirected))
+
+    assert extract_cookies("zen", ".x.com", ["auth_token", "ct0"]) == {
+        "auth_token": "tok_abc123",
+        "ct0": "ct0_xyz789",
+    }
+
+
 @pytest.fixture
 def mock_firefox_env(tmp_path):
     """Create a mock Firefox profiles directory with cookies.sqlite.
@@ -236,8 +405,10 @@ def mock_firefox_env(tmp_path):
         profiles_ini=None,        # type: Optional[str]
         profiles=None,             # type: Optional[Dict[str, List[Tuple[str, str, str]]]]
         default_profile="abc123.default-release",  # type: str
+        profiles_dir=None,
     ):
-        profiles_dir = tmp_path / "Firefox"
+        if profiles_dir is None:
+            profiles_dir = tmp_path / "Firefox"
         profiles_dir.mkdir(parents=True, exist_ok=True)
 
         # Default: one profile with X cookies
@@ -306,7 +477,7 @@ def simulate_wsl_firefox(monkeypatch, profiles, blocked_database, error_code):
     monkeypatch.setattr(cookie_extract, "_is_wsl", lambda: True)
     monkeypatch.setattr(cookie_extract, "_get_firefox_profiles_dir", lambda: None)
     monkeypatch.setattr(cookie_extract, "_get_wsl_firefox_profiles_dir", lambda: profiles)
-    monkeypatch.setattr(env, "REDDIT_SETUP_BROWSERS", ("firefox",))
+    monkeypatch.setattr(env, "SETUP_SCAN_BROWSERS", ("firefox",))
     real_connect = sqlite3.connect
     blocked_uri = blocked_database.resolve().as_uri() + "?mode=ro"
 
@@ -341,7 +512,7 @@ def test_reddit_setup_reads_committed_windows_firefox_wal_after_shm_error(
         assert database.with_name("cookies.sqlite-wal").stat().st_size > 0
         writer.execute("UPDATE moz_cookies SET value = 'dummy-uncommitted'")
 
-        assert env.read_reddit_session_cookie({}, "firefox") == ("dummy-committed", "ok")
+        assert env.read_reddit_session_cookie({}, "firefox") == ("reddit_session=dummy-committed", "ok")
         env_path = tmp_path / ".env"
         result = setup_wizard.run_reddit_session_setup({}, env_path, consent=True)
 
@@ -401,7 +572,7 @@ def test_windows_firefox_wal_change_rejects_the_copied_pair(monkeypatch, mock_fi
 @pytest.mark.parametrize("condition, expected", [
     ("zeroed-header", (None, "error")),
     ("truncated-first-frame", (None, "error")),
-    ("truncated-trailing-frame", ("dummy-current", "ok")),
+    ("truncated-trailing-frame", ("reddit_session=dummy-current", "ok")),
 ])
 def test_windows_firefox_wal_recovery_validates_initial_snapshot(
     monkeypatch, mock_firefox_env, condition, expected,
@@ -448,7 +619,7 @@ def test_failed_windows_firefox_snapshot_does_not_hide_another_profile(
     blocked = profiles / "abc123.default-release" / "cookies.sqlite"
     simulate_wsl_firefox(monkeypatch, profiles, blocked, sqlite3.SQLITE_IOERR_SHMOPEN)
 
-    assert env.read_reddit_session_cookie({}, "firefox") == ("dummy-other", "ok")
+    assert env.read_reddit_session_cookie({}, "firefox") == ("reddit_session=dummy-other", "ok")
     assert env.extract_browser_credentials({"FROM_BROWSER": "firefox", "BROWSER_CONSENT": "true"}) == {
         "AUTH_TOKEN": "dummy-auth", "CT0": "dummy-ct0",
     }

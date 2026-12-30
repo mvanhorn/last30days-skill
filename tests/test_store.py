@@ -6,8 +6,10 @@ import sys
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -982,6 +984,43 @@ def test_add_topic_still_updates_explicit_watchlist_configuration(temp_db):
     assert updated["schedule"] == "0 9 * * 2"
 
 
+def test_add_topic_normalizes_case_and_whitespace_variants(temp_db):
+    """Case/whitespace variants are one watchlist topic: a duplicate add must
+    not create a second enabled row (the cron would research both daily)."""
+    first = store.add_topic("AI capex", search_queries=["q1"], schedule="0 8 * * 1")
+
+    second = store.add_topic("ai capex ", search_queries=["q2"], schedule="0 9 * * 2")
+
+    conn = sqlite3.connect(str(temp_db))
+    rows = conn.execute("SELECT id, name, enabled FROM topics ORDER BY id").fetchall()
+    conn.close()
+
+    assert rows == [(first["id"], "AI capex", 1)]
+    assert second["id"] == first["id"]
+    assert json.loads(second["search_queries"]) == ["q2"]
+    assert second["schedule"] == "0 9 * * 2"
+    assert store.get_topic("AI CAPEX")["id"] == first["id"]
+    assert store.remove_topic("ai capex ") is True
+    assert store.get_topic("AI capex") is None
+
+
+def test_add_topic_preserves_meaningful_punctuation(temp_db):
+    cpp = store.add_topic("C++", search_queries=["templates"], schedule="0 8 * * 1")
+    csharp = store.add_topic("C#", search_queries=["dotnet"], schedule="0 9 * * 2")
+
+    assert cpp["id"] != csharp["id"]
+    assert store.add_topic(" c++ ", update_existing=False)["id"] == cpp["id"]
+    assert store.add_topic(" c# ", update_existing=False)["id"] == csharp["id"]
+    for alias, topic, queries, schedule in [
+        (" c++ ", cpp, ["templates"], "0 8 * * 1"),
+        (" c# ", csharp, ["dotnet"], "0 9 * * 2"),
+    ]:
+        stored = store.get_topic(alias)
+        assert stored["id"] == topic["id"]
+        assert json.loads(stored["search_queries"]) == queries
+        assert stored["schedule"] == schedule
+
+
 def test_remove_topic_cascades_findings(temp_db, sample_report):
     """Test that removing a topic deletes its findings and runs."""
     topic = store.add_topic("Test Topic")
@@ -1084,8 +1123,8 @@ def test_get_new_findings_filters_by_date(temp_db, sample_report):
 # === Tests for the discovery topic queue (migration 3, U6) ===
 
 
-def test_init_db_reaches_migration_6_with_discovery_topics_table(temp_db):
-    """A fresh database lands on migration 6 with the queue table present."""
+def test_init_db_reaches_migration_8_with_discovery_topics_table(temp_db):
+    """A fresh database reaches migration 8 with the queue table present."""
     conn = sqlite3.connect(str(temp_db))
     version = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
     table = conn.execute(
@@ -1096,7 +1135,7 @@ def test_init_db_reaches_migration_6_with_discovery_topics_table(temp_db):
     }
     conn.close()
 
-    assert version == 6
+    assert version == 8
     assert table is not None
     assert {
         "id", "name", "normalized_name", "entity_key", "domain",
@@ -1105,7 +1144,7 @@ def test_init_db_reaches_migration_6_with_discovery_topics_table(temp_db):
     } <= columns
 
 
-def test_migration_2_db_upgrades_to_6_without_data_loss(tmp_path, monkeypatch):
+def test_migration_2_db_upgrades_to_8_without_data_loss(tmp_path, monkeypatch):
     """A database built at migration 2 gains the queue table without losing rows."""
     db_path = tmp_path / "research.db"
     monkeypatch.setattr(store, "_db_override", db_path)
@@ -1113,16 +1152,19 @@ def test_migration_2_db_upgrades_to_6_without_data_loss(tmp_path, monkeypatch):
 
     monkeypatch.setattr(store, "MIGRATIONS", {2: full_migrations[2]})
     store.init_db()
-    topic = store.add_topic("Preexisting Topic")
+    # Raw insert because this schema has no normalized_name column yet.
     with sqlite3.connect(db_path) as conn:
+        topic_id = conn.execute(
+            "INSERT INTO topics (name) VALUES ('Preexisting Topic')"
+        ).lastrowid
         run_id = conn.execute(
             "INSERT INTO research_runs (topic_id, run_date, source_mode) VALUES (?, datetime('now'), 'v3')",
-            (topic["id"],),
+            (topic_id,),
         ).lastrowid
         finding_id = conn.execute(
             """INSERT INTO findings (run_id, topic_id, source, source_url, source_title, content)
                VALUES (?, ?, 'reddit', 'https://reddit.com/preexisting', 'Preexisting', 'Content')""",
-            (run_id, topic["id"]),
+            (run_id, topic_id),
         ).lastrowid
         conn.execute(
             """INSERT INTO finding_sightings (finding_id, run_id, topic_id, source, source_url)
@@ -1140,7 +1182,7 @@ def test_migration_2_db_upgrades_to_6_without_data_loss(tmp_path, monkeypatch):
     store.init_db()
 
     conn = sqlite3.connect(str(db_path))
-    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 6
+    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 8
     assert conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='discovery_topics'"
     ).fetchone() is not None
@@ -1148,8 +1190,8 @@ def test_migration_2_db_upgrades_to_6_without_data_loss(tmp_path, monkeypatch):
     assert conn.execute("SELECT COUNT(*) FROM findings").fetchone()[0] == 1
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     assert store.search_findings("Preexisting")[0]["source_url"] == "https://reddit.com/preexisting"
-    assert store.get_sightings_for_run(topic["id"], run_id)[0]["finding_id"] == finding_id
-    assert store.store_findings(store.record_run(topic["id"]), topic["id"], [{
+    assert store.get_sightings_for_run(topic_id, run_id)[0]["finding_id"] == finding_id
+    assert store.store_findings(store.record_run(topic_id), topic_id, [{
         "source": "reddit", "source_url": "https://reddit.com/preexisting",
     }]) == {"new": 0, "updated": 1}
     conn.close()
@@ -1161,12 +1203,13 @@ def test_cost_migration_preserves_known_spend_and_marks_legacy_zero_unknown(tmp_
     full_migrations = store.MIGRATIONS
     monkeypatch.setattr(store, "MIGRATIONS", {key: value for key, value in full_migrations.items() if key < 4})
     store.init_db()
-    topic = store.add_topic("Legacy")
+    # Raw insert because this schema has no normalized_name column yet.
     conn = sqlite3.connect(db_path)
     try:
+        topic_id = conn.execute("INSERT INTO topics (name) VALUES ('Legacy')").lastrowid
         conn.executemany(
             "INSERT INTO research_runs (topic_id, run_date, token_cost) VALUES (?, datetime('now'), ?)",
-            [(topic["id"], 0), (topic["id"], 1.25)],
+            [(topic_id, 0), (topic_id, 1.25)],
         )
         conn.commit()
     finally:
@@ -1177,9 +1220,228 @@ def test_cost_migration_preserves_known_spend_and_marks_legacy_zero_unknown(tmp_
     assert store.get_daily_cost() == 1.25
     assert store.get_daily_usage()[1] == 1
     assert store.remove_topic("Legacy")
-    assert store.get_latest_completed_runs(topic["id"]) == []
+    assert store.get_latest_completed_runs(topic_id) == []
     assert store.get_daily_cost() == 1.25
     assert store.get_daily_usage()[1] == 1
+
+
+def test_migration_backfills_topic_normalized_name_and_disables_duplicates(tmp_path, monkeypatch):
+    """Upgrading a v6 DB keys topics on the normalized name: the oldest
+    case-variant stays active, later duplicates are disabled in place with
+    rows and original names preserved."""
+    db_path = tmp_path / "research.db"
+    monkeypatch.setattr(store, "_db_override", db_path)
+    full_migrations = store.MIGRATIONS
+
+    monkeypatch.setattr(store, "MIGRATIONS", {
+        key: value for key, value in full_migrations.items() if key <= 6
+    })
+    store.init_db()
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("INSERT INTO topics (id, name) VALUES (1, 'AI capex')")
+        conn.execute("INSERT INTO topics (id, name) VALUES (2, 'ai capex ')")
+
+    monkeypatch.setattr(store, "MIGRATIONS", full_migrations)
+    store.init_db()
+
+    conn = sqlite3.connect(str(db_path))
+    rows = conn.execute(
+        "SELECT id, name, normalized_name, enabled FROM topics ORDER BY id"
+    ).fetchall()
+    conn.close()
+
+    assert rows == [
+        (1, "AI capex", "ai capex", 1),
+        (2, "ai capex ", None, 0),
+    ]
+    assert store.get_topic("AI CAPEX")["id"] == 1
+
+
+def _seed_v6_duplicate_topics(tmp_path, monkeypatch):
+    """Build a v6-schema DB with two case-variant topic rows, then run the full
+    migration: row 1 stays active under the normalized key, row 2 becomes a
+    disabled husk with normalized_name NULL."""
+    db_path = tmp_path / "research.db"
+    monkeypatch.setattr(store, "_db_override", db_path)
+    full_migrations = store.MIGRATIONS
+    monkeypatch.setattr(store, "MIGRATIONS", {
+        key: value for key, value in full_migrations.items() if key <= 6
+    })
+    store.init_db()
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("INSERT INTO topics (id, name) VALUES (1, 'AI capex')")
+        conn.execute("INSERT INTO topics (id, name) VALUES (2, 'ai capex ')")
+    monkeypatch.setattr(store, "MIGRATIONS", full_migrations)
+    store.init_db()
+    return db_path
+
+
+def test_add_topic_adopts_disabled_husk_left_by_migration(tmp_path, monkeypatch):
+    """Re-adding a topic by the exact raw string of the disabled husk the
+    migration left behind (after removing the active row) must not raise:
+    the husk is adopted in place instead of INSERTing into UNIQUE(name)."""
+    db_path = _seed_v6_duplicate_topics(tmp_path, monkeypatch)
+    assert store.remove_topic("AI capex") is True
+
+    added = store.add_topic("ai capex ", search_queries=["q"], schedule="0 9 * * 2")
+
+    conn = sqlite3.connect(str(db_path))
+    rows = conn.execute(
+        "SELECT id, name, normalized_name, enabled FROM topics ORDER BY id"
+    ).fetchall()
+    conn.close()
+
+    assert rows == [(2, "ai capex ", "ai capex", 1)]
+    assert added["id"] == 2
+    assert json.loads(added["search_queries"]) == ["q"]
+    assert added["schedule"] == "0 9 * * 2"
+    assert store.get_topic("AI CAPEX")["id"] == 2
+
+
+def test_remove_topic_by_exact_legacy_name_preserves_active_history(tmp_path, monkeypatch):
+    _seed_v6_duplicate_topics(tmp_path, monkeypatch)
+    run_id = store.record_run(1)
+
+    assert store.remove_topic("ai capex ")
+
+    assert [row["id"] for row in store.list_topics()] == [1]
+    assert store.get_latest_completed_runs(1)[0]["id"] == run_id
+    assert store.remove_topic("AI CAPEX")
+    assert store.list_topics() == []
+
+
+@pytest.mark.parametrize("already_upgraded", [False, True])
+@pytest.mark.parametrize("command", ["query", "delta"])
+def test_history_commands_prefer_exact_legacy_topic(tmp_path, monkeypatch, capsys, already_upgraded, command):
+    import watchlist
+
+    active_name = "Grid batteries"
+    legacy_name = "grid batteries "
+    monkeypatch.setattr(store, "_db_override", tmp_path / "research.db")
+    with monkeypatch.context() as v6:
+        v6.setattr(store, "MIGRATIONS", {
+            key: value for key, value in store.MIGRATIONS.items() if key <= 6
+        })
+        store.init_db()
+        with closing(store._connect()) as conn, conn:
+            conn.executemany(
+                "INSERT INTO topics (id, name) VALUES (?, ?)",
+                [(1, active_name), (2, legacy_name)],
+            )
+        for topic_id in (1, 2):
+            for sequence in ("previous", "current"):
+                run_id = store.record_run(topic_id)
+                store.store_findings(run_id, topic_id, [{
+                    "source": "reddit",
+                    "source_url": f"https://example.test/{topic_id}/{sequence}",
+                }])
+    if already_upgraded:
+        store.init_db()
+
+    module = store if command == "query" else watchlist
+    for name, expected_name, topic_id in [
+        (legacy_name, legacy_name, 2),
+        ("GRID BATTERIES", active_name, 1),
+    ]:
+        monkeypatch.setattr(sys, "argv", [f"{module.__name__}.py", command, name])
+        module.main()
+        output = json.loads(capsys.readouterr().out)
+        assert output["topic"] == expected_name
+        findings = output["findings"] if command == "query" else output["findings"]["new"]
+        expected_urls = {f"https://example.test/{topic_id}/current"}
+        if command == "query":
+            expected_urls.add(f"https://example.test/{topic_id}/previous")
+        assert {row["source_url"] for row in findings} == expected_urls
+
+    assert store.get_topic(legacy_name)["id"] == 1
+    assert [(row["id"], row["enabled"]) for row in store.list_topics()] == [(1, 1), (2, 0)]
+
+
+def test_add_topic_locks_legacy_adoption_against_concurrent_insert(tmp_path, monkeypatch):
+    db_path = _seed_v6_duplicate_topics(tmp_path, monkeypatch)
+    assert store.remove_topic("AI capex")
+    connect = store._connect
+    competing_errors = []
+
+    class ContestedConnection:
+        def __init__(self, conn):
+            self.conn = conn
+
+        def __getattr__(self, name):
+            return getattr(self.conn, name)
+
+        def execute(self, sql, params=()):
+            cursor = self.conn.execute(sql, params)
+            if "AND NOT EXISTS (SELECT 1 FROM topics WHERE normalized_name" not in sql:
+                return cursor
+            row = cursor.fetchone()
+            # Attempt the competing write as soon as the legacy-row lookup finishes.
+            with closing(sqlite3.connect(db_path, timeout=0)) as other, other:
+                try:
+                    other.execute(
+                        "INSERT INTO topics (name, normalized_name) VALUES (?, ?)",
+                        ("AI CAPEX", "ai capex"),
+                    )
+                except sqlite3.OperationalError as exc:
+                    competing_errors.append(exc.sqlite_errorcode)
+            return SimpleNamespace(fetchone=lambda: row)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_connect", lambda *a, **kw: ContestedConnection(connect(*a, **kw)))
+        adopted = store.add_topic("ai capex ")
+
+    assert competing_errors == [sqlite3.SQLITE_BUSY]
+    assert adopted["id"] == 2
+    assert store.add_topic("AI CAPEX")["id"] == 2
+    assert [row["id"] for row in store.list_topics()] == [2]
+
+
+def test_add_topic_exact_husk_string_updates_canonical_row(tmp_path, monkeypatch):
+    """Re-adding the husk's exact string while the canonical row still owns the
+    normalized key must update that canonical row — not crash on UNIQUE(name)
+    and not resurrect the disabled husk as a second row."""
+    db_path = _seed_v6_duplicate_topics(tmp_path, monkeypatch)
+
+    added = store.add_topic("ai capex ", search_queries=["q"], schedule="0 9 * * 2")
+
+    conn = sqlite3.connect(str(db_path))
+    rows = conn.execute(
+        "SELECT id, name, normalized_name, enabled FROM topics ORDER BY id"
+    ).fetchall()
+    conn.close()
+
+    assert rows == [
+        (1, "AI capex", "ai capex", 1),
+        (2, "ai capex ", None, 0),
+    ]
+    assert added["id"] == 1
+    assert json.loads(added["search_queries"]) == ["q"]
+    assert added["schedule"] == "0 9 * * 2"
+
+
+def test_add_topic_all_punctuation_names_stay_distinct(temp_db):
+    """Names that normalize to nothing have no identity key (the same rule the
+    backfill applies): they keep normalized_name NULL and act as exact-string
+    topics instead of colliding on the empty normalized key."""
+    bangs = store.add_topic("!!!", search_queries=["q1"])
+    marks = store.add_topic("???", search_queries=["q2"])
+
+    conn = sqlite3.connect(str(temp_db))
+    rows = conn.execute(
+        "SELECT id, name, normalized_name FROM topics ORDER BY id"
+    ).fetchall()
+    conn.close()
+
+    assert rows == [(bangs["id"], "!!!", None), (marks["id"], "???", None)]
+    assert store.get_topic("!!!")["id"] == bangs["id"]
+    assert store.get_topic("???")["id"] == marks["id"]
+
+    again = store.add_topic("!!!", search_queries=["q3"], schedule="0 9 * * 2")
+    assert again["id"] == bangs["id"]
+    assert json.loads(again["search_queries"]) == ["q3"]
+    assert len(store.list_topics()) == 2
+    assert store.remove_topic("!!!") is True
+    assert store.get_topic("???")["id"] == marks["id"]
 
 
 def test_record_discovery_surfacing_inserts_fresh_row(temp_db):
@@ -1399,9 +1661,16 @@ def test_record_discovery_surfacing_same_run_ref_is_idempotent_concurrently(temp
             self._conn = conn
 
         def execute(self, sql, params=()):
-            if sql.strip().startswith("INSERT INTO discovery_topics"):
+            if sql.strip() == "BEGIN IMMEDIATE":
                 barrier.wait(timeout=5)
             return self._conn.execute(sql, params)
+
+        def __enter__(self):
+            self._conn.__enter__()
+            return self
+
+        def __exit__(self, *exc):
+            return self._conn.__exit__(*exc)
 
         def __getattr__(self, name):
             return getattr(self._conn, name)
@@ -1454,6 +1723,61 @@ def test_record_discovery_surfacing_guard_is_per_run_not_global(temp_db):
     assert row["surface_count"] == 2
     assert row["last_surfaced"] == "2026-07-20"
     assert row["last_run_ref"] == "run-2"
+
+
+def test_discovery_run_replays_fuzzy_prior_after_another_run(temp_db):
+    store.record_discovery_surfacing(
+        "Gemma 4 chat templates", domain="AI", run_ref="seed", as_of="2026-07-13",
+    )
+    store.mark_discovery_covered("Gemma 4 chat templates", as_of="2026-07-14")
+    names = ["Gemma 4 template fixes", "Gemma 4 enterprise"]
+    first = store.record_discovery_run(names, domain="AI", run_ref="A", as_of="2026-07-20")
+    assert all(prior["surface_count"] == 1 and prior["status"] == "covered" for prior in first)
+    second = store.record_discovery_run(names, domain="ML", run_ref="B", as_of="2026-07-21")
+    assert all(prior["surface_count"] == 1 for prior in second)
+    assert store.record_discovery_run(names, domain="AI", run_ref="A", as_of="2026-07-20") == first
+    for name in names:
+        row = store.match_discovery_topic(name)
+        assert row["surface_count"] == 2
+        assert row["last_run_ref"] == "B"
+        assert row["covered_at"] == "2026-07-14"
+
+
+def test_discovery_run_receipts_roll_back_with_queue_rows(temp_db, monkeypatch):
+    original = store._record_discovery_surfacing
+    def fail_second(conn, name, *args):
+        if name == "Second":
+            raise sqlite3.OperationalError("interrupted before second topic")
+        return original(conn, name, *args)
+
+    names = ["First", "Second"]
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_record_discovery_surfacing", fail_second)
+        with pytest.raises(sqlite3.OperationalError, match="interrupted"):
+            store.record_discovery_run(names, domain="AI", run_ref="A", as_of="2026-07-20")
+    assert store.list_discovery_queue() == []
+    conn = store._connect()
+    try:
+        assert conn.execute("SELECT count(*) FROM discovery_run_receipts").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+    assert store.record_discovery_run(names, domain="AI", run_ref="A", as_of="2026-07-20") == [None, None]
+    assert [row["surface_count"] for row in store.list_discovery_queue()] == [1, 1]
+
+
+def test_record_discovery_surfacing_nonconsecutive_retry_is_idempotent(temp_db):
+    store.record_discovery_surfacing(
+        "Gemma 4 chat templates", domain="AI", run_ref="A", as_of="2026-07-13",
+    )
+    second = store.record_discovery_surfacing(
+        "Gemma 4 chat templates", domain="ML", run_ref="B", as_of="2026-07-20",
+    )
+    retried = store.record_discovery_surfacing(
+        "Gemma 4 chat templates", domain="AI", run_ref="A", as_of="2026-07-13",
+    )
+    assert retried == second
+    assert retried["surface_count"] == 2
 
 
 def test_record_discovery_surfacing_same_run_ref_never_touches_covered(temp_db):
@@ -1663,7 +1987,12 @@ def test_store_query_since_accepts_non_negative_day_durations(
     seen = []
     monkeypatch.setattr(store, "datetime", FixedDateTime)
     monkeypatch.setattr(store, "init_db", lambda: None)
-    monkeypatch.setattr(store, "get_topic", lambda name: {"id": 1, "name": name})
+
+    def get_history_topic(name, *, prefer_exact):
+        assert prefer_exact
+        return {"id": 1, "name": name}
+
+    monkeypatch.setattr(store, "get_topic", get_history_topic)
     monkeypatch.setattr(
         store, "get_new_findings", lambda topic_id, since: seen.append(since) or []
     )

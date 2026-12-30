@@ -1,4 +1,7 @@
 ---
+type: Explanation
+description: "Optional-value flags need presence checks because valid values can be falsy."
+generated: { by: human:mvanhorn, at: "2026-07-13T06:36:05Z" }
 title: "Optional-value argparse flags: dispatch on 'is not None', never truthiness"
 date: 2026-07-12
 category: conventions

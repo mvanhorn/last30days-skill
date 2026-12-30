@@ -1,3 +1,10 @@
+---
+type: Plan
+title: "Bird X cookies on Linux and Mac mini"
+description: "Plan cookie sourcing for bird on Linux and Mac mini while preserving existing MacBook behavior."
+generated: { by: cursor/composer-2.5, at: "2026-09-01T14:09:34Z" }
+---
+
 # Bird X cookies on Linux and Mac mini - Plan
 
 Ship path: rewrite PR 1087 in place. Same branch. Do not open a second PR.

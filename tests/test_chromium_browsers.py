@@ -20,8 +20,8 @@ from lib.chrome_cookies import (
 )
 
 # The Chromium-based browsers added on top of the original Chrome support.
-NEW_CHROMIUM_BROWSERS = ["brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium"]
-ALL_AUTO_BROWSERS = ["firefox", "safari", "chrome", *NEW_CHROMIUM_BROWSERS]
+NEW_CHROMIUM_BROWSERS = ["brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "egolite", "chromium"]
+ALL_AUTO_BROWSERS = ["firefox", "zen", "safari", "chrome", *NEW_CHROMIUM_BROWSERS]
 
 
 def _base_config(**overrides):
@@ -106,7 +106,7 @@ class TestEnvBrowserSelection:
 
     @patch("lib.cookie_extract.extract_cookies")
     def test_auto_tries_every_chromium_browser(self, mock_extract):
-        """FROM_BROWSER=auto tries Firefox/Safari plus the whole Chromium family."""
+        """FROM_BROWSER=auto tries Firefox/Zen/Safari plus the whole Chromium family."""
         mock_extract.return_value = None  # force it to try them all
         config = _base_config(FROM_BROWSER="auto")
 
@@ -133,7 +133,7 @@ class TestEnvBrowserSelection:
 
 
 class TestCookieExtractRouting:
-    @pytest.mark.parametrize("browser", ["edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium"])
+    @pytest.mark.parametrize("browser", ["edge", "vivaldi", "opera", "arc", "dia", "ardia", "egolite", "chromium"])
     def test_routes_to_registry(self, browser):
         with (
             patch("lib.cookie_extract.platform.system", return_value="Darwin"),
@@ -148,7 +148,7 @@ class TestCookieExtractRouting:
         # The browser key is threaded through to the macOS extractor.
         assert mock_macos.call_args[0][0] == browser
 
-    @pytest.mark.parametrize("browser", ["edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium"])
+    @pytest.mark.parametrize("browser", ["edge", "vivaldi", "opera", "arc", "dia", "ardia", "egolite", "chromium"])
     def test_non_macos_returns_none(self, browser):
         with patch("lib.cookie_extract.platform.system", return_value="Linux"):
             assert extract_cookies(browser, ".x.com", ["auth_token"]) is None
@@ -183,9 +183,9 @@ class TestCookieExtractRouting:
 
 class TestChromiumRegistry:
     def test_registry_has_expected_browsers(self):
-        assert set(CHROMIUM_BROWSER_PROFILES) == {"edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium"}
+        assert set(CHROMIUM_BROWSER_PROFILES) == {"edge", "vivaldi", "opera", "arc", "dia", "ardia", "egolite", "chromium"}
         for base_dir, service in CHROMIUM_BROWSER_PROFILES.values():
-            assert service.endswith("Safe Storage")
+            assert service.lower().endswith("safe storage")  # ego lite uses "ego safe storage"
             assert base_dir is not None
 
     def test_unknown_browser_returns_none(self):
@@ -215,6 +215,35 @@ class TestChromiumRegistry:
             result = extract_chromium_browser_cookies_macos("edge", ".x.com", ["auth_token", "ct0"])
 
         assert result == {"auth_token": "edge_auth", "ct0": "edge_ct0"}
+
+    @pytest.mark.parametrize("name", ["token_v2", "reddit_session"])
+    def test_egolite_native_profile_selects_x_and_reddit(self, tmp_path, name):
+        profile = tmp_path / "Default" / "Network"
+        profile.mkdir(parents=True)
+        _make_cookies_db(
+            profile / "Cookies",
+            [
+                (".x.com", "auth_token", "test-ego-x-token"),
+                (".x.com", "ct0", "test-ego-ct0"),
+                (".reddit.com", name, "test-ego-reddit"),
+            ],
+        )
+        from lib.env import read_reddit_session_cookie
+
+        _, service = CHROMIUM_BROWSER_PROFILES["egolite"]
+        with (
+            patch("lib.cookie_extract.platform.system", return_value="Darwin"),
+            patch.dict(CHROMIUM_BROWSER_PROFILES, {"egolite": (tmp_path, service)}),
+            patch("lib.chrome_cookies._get_chromium_encryption_key") as keychain,
+        ):
+            config = _base_config(
+                FROM_BROWSER="egolite", BROWSER_CONSENT="true",
+                REDDIT_FROM_BROWSER="egolite", REDDIT_BROWSER_CONSENT="true",
+            )
+            x = extract_browser_credentials(config)
+            assert x == {"AUTH_TOKEN": "test-ego-x-token", "CT0": "test-ego-ct0"}
+            assert read_reddit_session_cookie(config) == (f"{name}=test-ego-reddit", "ok")
+        keychain.assert_not_called()
 
     def test_db_not_found_returns_none(self, tmp_path):
         empty = tmp_path / "Vivaldi"

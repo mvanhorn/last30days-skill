@@ -1088,7 +1088,7 @@ def _fetch_discovery_source(
         return _mock_discovery_items(source, plan.domain, to_date), None
     if source == "reddit":
         result = reddit_listing.fetch_discovery_listings(
-            plan.subreddits, depth=depth, query=plan.domain,
+            plan.subreddits, depth=depth, query=plan.domain, config=config,
         )
         items = result.get("items") or []
         if keyword_gate:
@@ -1175,18 +1175,19 @@ def _fetch_discovery_source(
 def _discovery_engagement(
     items: list[schema.SourceItem],
 ) -> dict[str, dict[str, float | int]]:
-    totals: dict[str, dict[str, float | int]] = {}
+    counters: dict[str, dict[str, list[float | int]]] = {}
     for item in items:
-        bucket = totals.setdefault(item.source, {})
+        bucket = counters.setdefault(item.source, {})
         for field, value in item.engagement.items():
-            if not isinstance(value, (int, float)) or isinstance(value, bool):
-                continue
-            if not schema._is_counter_field(field):
-                continue
-            bucket[field] = bucket.get(field, 0) + value
+            count = rerank.finite_discovery_counter(value)
+            if count is not None and schema._is_counter_field(field):
+                bucket.setdefault(field, []).append(count)
     return {
-        source: dict(sorted(metrics.items()))
-        for source, metrics in sorted(totals.items())
+        source: {
+            field: rerank.sum_discovery_counters(values)
+            for field, values in sorted(metrics.items())
+        }
+        for source, metrics in sorted(counters.items())
     }
 
 
@@ -1276,6 +1277,15 @@ def nominate_candidates(
                     to_date,
                     freshness_mode="breaking",
                 )
+                # Keep valid counters from a seed item whose other counters
+                # would invalidate the entire row when resuming its handoff.
+                for item in normalized:
+                    item.engagement = {
+                        field: value
+                        for field, value in item.engagement.items()
+                        if isinstance(value, bool) or not isinstance(value, (int, float))
+                        or rerank.finite_discovery_counter(value) is not None
+                    }
                 prepared = relevance.PreparedQuery(plan.domain or "trending now")
                 normalized = signals.annotate_stream(
                     normalized,
@@ -1964,9 +1974,7 @@ def _floor_survivor_records(
         nomination = entry.nomination
         evidence_items = _enriched_evidence_items(entry)
         sources = sorted({item.source for item in evidence_items})
-        native_total = sum(
-            rerank.discovery_engagement_total(item) for item in evidence_items
-        )
+        native_total = rerank.discovery_engagement_for_items(evidence_items)
         ranked_listing_signal = max(
             (rerank.discovery_signal_total(item)
              for item in evidence_items if item.source == "trendshift"),
@@ -2460,11 +2468,16 @@ def diagnose(
         "openrouter": bool(config.get("OPENROUTER_API_KEY")),
         "perplexity": bool(config.get("PERPLEXITY_API_KEY")),
     }
+    # Atlas Cloud and TrustedRouter stay out of providers_status: the diagnose "providers" key set is frozen.
     reasoning_provider_cfg = (config.get("LAST30DAYS_REASONING_PROVIDER") or "auto").strip().lower()
-    # TrustedRouter counts only when it is selected; "auto" never picks it.
-    reasoning_provider_available = any(
-        providers_status[name] for name in ("google", "openai", "xai", "openrouter")
-    ) or (reasoning_provider_cfg == "trustedrouter" and bool(config.get("TRUSTEDROUTER_API_KEY")))
+    if reasoning_provider_cfg == "atlascloud":
+        reasoning_provider_available = bool(config.get("ATLASCLOUD_API_KEY"))
+    elif reasoning_provider_cfg == "trustedrouter":
+        reasoning_provider_available = bool(config.get("TRUSTEDROUTER_API_KEY"))
+    else:
+        reasoning_provider_available = any(
+            providers_status[name] for name in ("google", "openai", "xai", "openrouter")
+        )
     external_commands = {
         "yt-dlp": bool(which("yt-dlp")),
         "digg-pp-cli": bool(which("digg-pp-cli")),
@@ -2770,9 +2783,15 @@ def run(
     x_posts: x_envelope.Envelope | None = None,
     reddit_threads: reddit_envelope.Envelope | None = None,
     shortform_urls: shortform_envelope.Envelope | None = None,
+    min_likes: int | None = None,
 ) -> schema.Report:
     _check_research(config)
     config = dict(config)
+    if min_likes is not None:
+        if isinstance(min_likes, bool) or not isinstance(min_likes, int) or min_likes < 0:
+            raise ValueError("min_likes must be a non-negative integer")
+        if min_likes > 0:
+            config["_x_min_likes"] = min_likes
     web_backend = env.web_backend(config, web_backend)
     config['_web_backend_override'] = web_backend
     if external_plan is not None:
@@ -3607,6 +3626,7 @@ def run(
                     first_party_handles=explicit_first_party,
                     first_party_by_source=creator_first_party,
                     defer_relevance_prune=(source == "x"),
+                    min_likes=config.get("_x_min_likes") if source == "x" else None,
                     before_dedupe=_digg_bar_before_dedupe(
                         settings, topic, subquery.label, bar_notes,
                         judged=subquery.label not in capability_searches,
@@ -3795,6 +3815,23 @@ def run(
                 ]
                 _log_prune_drop("x", len(stream), len(filtered), scope="per-query stream")
                 bundle.items_by_source_and_query[key] = filtered
+
+    x_min_likes = config.get("_x_min_likes")
+    if isinstance(x_min_likes, int) and not isinstance(x_min_likes, bool) and x_min_likes > 0:
+        x_stream = bundle.items_by_source.get("x")
+        if x_stream:
+            kept_x = _filter_x_min_likes(x_stream, x_min_likes)
+            if len(kept_x) < len(x_stream):
+                log.source_log(
+                    "X",
+                    f"min_likes={x_min_likes}: kept {len(kept_x)}/{len(x_stream)} post(s)",
+                    tty_only=False,
+                )
+            bundle.items_by_source["x"] = kept_x
+        for key, stream in list(bundle.items_by_source_and_query.items()):
+            if key[1] != "x" or not stream:
+                continue
+            bundle.items_by_source_and_query[key] = _filter_x_min_likes(stream, x_min_likes)
 
     _dedupe_youtube_and_podcasts(bundle)
 
@@ -4642,6 +4679,7 @@ def _normalize_score_dedupe(
     first_party_by_source: Mapping[str, Iterable[str]] | None = None,
     defer_relevance_prune: bool = False,
     before_dedupe: Callable[[list[schema.SourceItem]], list[schema.SourceItem]] | None = None,
+    min_likes: int | None = None,
 ) -> list[schema.SourceItem]:
     """Normalize, annotate, prune, dedupe, and extract snippets for a batch of raw items.
 
@@ -4664,6 +4702,8 @@ def _normalize_score_dedupe(
         source, raw_items, from_date, to_date,
         freshness_mode=freshness_mode,
     )
+    if source == "x" and isinstance(min_likes, int) and not isinstance(min_likes, bool) and min_likes > 0:
+        normalized = _filter_x_min_likes(normalized, min_likes)
     prepared_query = relevance.PreparedQuery(ranking_query)
     lookback_window_days = (
         datetime.strptime(to_date, "%Y-%m-%d").date()
@@ -4734,6 +4774,30 @@ def _merge_youtube_into_podcast_item(
     if pod_item.snippet:
         merged.snippet = pod_item.snippet
     return merged
+
+
+def _filter_x_min_likes(
+    items: list[schema.SourceItem], min_likes: int | None
+) -> list[schema.SourceItem]:
+    """Keep X items whose normalized likes count meets ``min_likes``.
+
+    When ``min_likes`` is positive, items with missing or non-numeric likes are
+    dropped so fallback backends and host envelopes cannot silently bypass the
+    floor.
+    """
+    if min_likes is None or isinstance(min_likes, bool) or min_likes <= 0:
+        return list(items)
+    kept: list[schema.SourceItem] = []
+    for item in items:
+        likes = (item.engagement or {}).get("likes")
+        if (
+            isinstance(likes, (int, float))
+            and not isinstance(likes, bool)
+            and math.isfinite(likes)
+            and likes >= min_likes
+        ):
+            kept.append(item)
+    return kept
 
 
 def _dedupe_youtube_and_podcasts(bundle: schema.RetrievalBundle) -> None:
@@ -5001,7 +5065,7 @@ def _finalize_items_by_source(
                 http.fixture_source_record(enrichment_request, [])
             for item in items:
                 item.metadata = reddit_enrich.comments_through(item.metadata, to_date)
-        if source == "devto" and items and not mock:
+        if source in ("devto", "v2ex", "juejin", "bilibili") and items and not mock:
             cutoff = dates.historical_cutoff(to_date)
             if cutoff:
                 enrichment_request["comment_cutoff"] = cutoff
@@ -5009,34 +5073,12 @@ def _finalize_items_by_source(
             if matched:
                 items = _merge_replayed_enrichment(items, replayed)
             elif time.monotonic() < finalization_deadline:
-                devto.enrich_source_items(items, deadline=finalization_deadline, cutoff=cutoff)
-                http.fixture_source_record(enrichment_request, schema.to_dict(items))
-            else:
-                http.fixture_source_record(enrichment_request, [])
-        if source == "v2ex" and items and not mock:
-            matched, replayed = http.fixture_source_replay(enrichment_request)
-            if matched:
-                items = _merge_replayed_enrichment(items, replayed)
-            elif time.monotonic() < finalization_deadline:
-                v2ex.enrich_source_items(items, deadline=finalization_deadline)
-                http.fixture_source_record(enrichment_request, schema.to_dict(items))
-            else:
-                http.fixture_source_record(enrichment_request, [])
-        if source == "juejin" and items and not mock:
-            matched, replayed = http.fixture_source_replay(enrichment_request)
-            if matched:
-                items = _merge_replayed_enrichment(items, replayed)
-            elif time.monotonic() < finalization_deadline:
-                juejin.enrich_source_items(items, deadline=finalization_deadline)
-                http.fixture_source_record(enrichment_request, schema.to_dict(items))
-            else:
-                http.fixture_source_record(enrichment_request, [])
-        if source == "bilibili" and items and not mock:
-            matched, replayed = http.fixture_source_replay(enrichment_request)
-            if matched:
-                items = _merge_replayed_enrichment(items, replayed)
-            elif time.monotonic() < finalization_deadline:
-                juejin.enrich_source_items(items, source="bilibili", deadline=finalization_deadline)
+                if source == "devto":
+                    devto.enrich_source_items(items, deadline=finalization_deadline, cutoff=cutoff)
+                elif source == "v2ex":
+                    v2ex.enrich_source_items(items, deadline=finalization_deadline, cutoff=cutoff)
+                else:
+                    juejin.enrich_source_items(items, source=source, deadline=finalization_deadline, cutoff=cutoff)
                 http.fixture_source_record(enrichment_request, schema.to_dict(items))
             else:
                 http.fixture_source_record(enrichment_request, [])
@@ -6662,6 +6704,7 @@ def _run_supplemental_searches(
         _serve_envelope_lanes(
             envelope, bundle=bundle, plan=plan, x_handle=x_handle, x_related=x_related,
             from_date=from_date, to_date=to_date,
+            min_likes=config.get("_x_min_likes"),
         )
         return
 
@@ -7054,6 +7097,7 @@ def _run_supplemental_searches(
                 freshness_mode=plan.freshness_mode,
                 ranking_query=ranking_query,
                 first_party_handles=first_party_for_normalize,
+                min_likes=config.get("_x_min_likes"),
             )
             normalized = [item for item in normalized if item.url not in existing_urls]
             if normalized:
@@ -7091,6 +7135,7 @@ def _run_supplemental_searches(
                 freshness_mode=plan.freshness_mode,
                 ranking_query=ranking_query,
                 first_party_handles=related_handles,
+                min_likes=config.get("_x_min_likes"),
             )
             normalized = [item for item in normalized if item.url not in existing_urls]
             if normalized:
@@ -7217,6 +7262,7 @@ def _retry_thin_sources(
             to_date,
             freshness_mode=plan.freshness_mode,
             ranking_query=retry_subquery.ranking_query,
+            min_likes=config.get("_x_min_likes") if source == "x" else None,
             first_party_handles=first_party_handles,
             first_party_by_source=first_party_by_source,
             defer_relevance_prune=(source == "x"),
@@ -7334,13 +7380,18 @@ def _fetch_x_backend(backend, query, from_date, to_date, depth, config, warnings
     if _research_stopped(config) or (deadline is not None and time.monotonic() >= deadline):
         return [], "X research cancelled or timed out"
     cancel = config.get("_enrich_cancel")
+    min_likes = config.get("_x_min_likes")
     if backend == "bird":
-        result = bird_x.search_x(query, from_date, to_date, depth=depth, deadline=deadline, cancel=cancel)
+        result = bird_x.search_x(
+            query, from_date, to_date, depth=depth, deadline=deadline, cancel=cancel,
+            min_likes=min_likes,
+        )
         items = bird_x.parse_bird_response(result, query=query)
     elif backend == "grok":
         result = grok_x.search_x(
             query, from_date, to_date, depth=depth, deadline=deadline,
             cancel=config.get("_enrich_cancel"),
+            min_likes=min_likes,
         )
         items = result.get("items", []) if isinstance(result, dict) else []
         if isinstance(result, dict) and result.get("auth_revoked"):
@@ -7662,6 +7713,7 @@ def _serve_envelope_lanes(
     x_related: list[str] | None,
     from_date: str,
     to_date: str,
+    min_likes: int | None = None,
 ) -> None:
     """Serve the envelope's from/mention/related calls into the lane merge.
 
@@ -7720,6 +7772,7 @@ def _serve_envelope_lanes(
             freshness_mode=plan.freshness_mode,
             ranking_query=ranking_query,
             first_party_handles=primary_handles,
+            min_likes=min_likes,
         )
         normalized = [item for item in normalized if item.url not in existing_urls]
         if normalized:
@@ -7732,6 +7785,7 @@ def _serve_envelope_lanes(
             freshness_mode=plan.freshness_mode,
             ranking_query=ranking_query,
             first_party_handles=related_handles,
+            min_likes=min_likes,
         )
         normalized = [item for item in normalized if item.url not in existing_urls]
         if normalized:

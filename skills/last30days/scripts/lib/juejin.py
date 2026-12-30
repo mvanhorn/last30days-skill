@@ -251,7 +251,9 @@ def _comment_date(created: Any) -> str:
         return ""
 
 
-def _fetch_comments(article_id: str, author_id: str, deadline: float | None = None) -> list[dict[str, Any]]:
+def _fetch_comments(
+    article_id: str, author_id: str, deadline: float | None = None, cutoff: str | None = None,
+) -> list[dict[str, Any]]:
     """Return an article's most-liked community comments.
 
     Bot comments (``bot_id`` set) and the article author's own comments are
@@ -273,6 +275,9 @@ def _fetch_comments(article_id: str, author_id: str, deadline: float | None = No
         user = row.get("user_info")
         if not isinstance(info, dict) or not isinstance(user, dict):
             continue
+        day = _comment_date(info.get("ctime"))
+        if cutoff and (not day or day > cutoff):
+            continue
         text = _clean(info.get("comment_content"))
         if not text or _int(info.get("bot_id")):
             continue
@@ -282,7 +287,7 @@ def _fetch_comments(article_id: str, author_id: str, deadline: float | None = No
             "author": str(user.get("user_name") or ""),
             "text": text[:300] + "..." if len(text) > 300 else text,
             "likes": _int(info.get("digg_count")),
-            "date": _comment_date(info.get("ctime")),
+            "date": day,
         })
     comments.sort(key=lambda c: c["likes"], reverse=True)
     return comments[:MAX_COMMENTS]
@@ -516,7 +521,7 @@ def search_regional(
     return result
 
 
-def _bilibili_comments(aid, author_id, deadline=None):
+def _bilibili_comments(aid, author_id, deadline=None, cutoff=None):
     if not aid or (deadline is not None and time.monotonic() >= deadline):
         return []
     try:
@@ -530,12 +535,15 @@ def _bilibili_comments(aid, author_id, deadline=None):
         return []
     comments = []
     for reply in replies:
+        day = _comment_date(reply.get("ctime"))
+        if cutoff and (not day or day > cutoff):
+            continue
         member = _obj(reply.get("member"))
         text = _clean(_obj(reply.get("content")).get("message"))
         if not text or (author_id and str(member.get("mid")) == author_id):
             continue
         comments.append({"author": _clean(member.get("uname")), "text": text[:300],
-                         "likes": _int(reply.get("like")), "date": _comment_date(reply.get("ctime"))})
+                         "likes": _int(reply.get("like")), "date": day})
     return sorted(comments, key=lambda c: c["likes"], reverse=True)[:MAX_COMMENTS]
 
 
@@ -545,6 +553,7 @@ def enrich_source_items(
     deadline: float | None = None,
     *,
     source: str = "juejin",
+    cutoff: str | None = None,
 ) -> list[Any]:
     """Attach top comments to the first ``top_k`` ranked SourceItems with comments.
 
@@ -569,15 +578,17 @@ def enrich_source_items(
             return items
         wait_budget = min(wait_budget, remaining)
     executor = ThreadPoolExecutor(max_workers=len(targets))
+    options = {}
+    if deadline is not None:
+        options["deadline"] = deadline
+    if cutoff:
+        options["cutoff"] = cutoff
     futures = {}
     for item in targets:
         metadata = item.metadata or {}
         fetch = _bilibili_comments if source == "bilibili" else _fetch_comments
         key = metadata.get("aid") if source == "bilibili" else item.item_id
-        args = (key, metadata.get("author_id", ""))
-        if deadline is not None:
-            args += (deadline,)
-        futures[http.submit_with_context(executor, fetch, *args)] = item
+        futures[http.submit_with_context(executor, fetch, key, metadata.get("author_id", ""), **options)] = item
     try:
         for future in as_completed(futures, timeout=wait_budget):
             item = futures[future]

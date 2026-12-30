@@ -1,4 +1,7 @@
 ---
+type: Explanation
+description: "Changelog fragments and release automation prevent version drift and merge conflicts."
+generated: { by: human:tmchow, at: "2026-07-24T23:10:52Z" }
 title: Towncrier fragments + automated lockstep release PRs
 date: 2026-07-24
 category: docs/solutions/workflow-issues

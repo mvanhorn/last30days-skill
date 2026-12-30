@@ -31,13 +31,17 @@ def _log(message: str) -> None:
     log.source_log("Trendshift", message, tty_only=False)
 
 
-def parse_listing(page: str, *, topic: str = "", as_of: str | None = None, depth: str = "default") -> list[dict[str, Any]]:
+def parse_listing(
+    page: str, *, topic: str = "", as_of: str | None = None, depth: str | None = "default",
+) -> list[dict[str, Any]]:
     """Extract ranked repository links from a public Trendshift listing page.
 
     The site is a Next application, so a repository can occur more than once
     in navigation/live-mention markup.  Preserve its first occurrence, which
     is the order exposed by the ranked listing, and expose that order as rank.
+    ``depth=None`` reads the whole listing.
     """
+    limit = None if depth is None else _DEPTH_LIMITS.get(depth, _DEPTH_LIMITS["default"])
     found: list[dict[str, Any]] = []
     seen: set[str] = set()
     for match in _REPO_LINK.finditer(page or ""):
@@ -67,7 +71,7 @@ def parse_listing(page: str, *, topic: str = "", as_of: str | None = None, depth
                 "discovery_signal": 1.0 / rank,
             },
         })
-        if len(found) >= _DEPTH_LIMITS.get(depth, _DEPTH_LIMITS["default"]):
+        if limit is not None and len(found) >= limit:
             break
     return found
 
@@ -99,7 +103,11 @@ def fetch_trendshift(
         message = "Trendshift listing fetch failed"
         _log(message)
         return [], message
-    items = parse_listing(page, topic=topic, as_of=snapshot_date, depth=depth)
+    # With a topic, match against the whole listing and cap the matches below.
+    # Capping first would hide a matching repository ranked past the limit.
+    items = parse_listing(
+        page, topic=topic, as_of=snapshot_date, depth=None if topic.strip() else depth,
+    )
     if not items:
         message = "Trendshift listing contained no recognizable repositories"
         _log(message)
@@ -109,6 +117,7 @@ def fetch_trendshift(
         # exact and should survive even when its token-overlap score is low.
         needle = topic.strip().lower()
         items = [item for item in items if item["relevance"] >= 0.45 or needle in item["title"].lower()]
+        items = items[:_DEPTH_LIMITS.get(depth, _DEPTH_LIMITS["default"])]
     _log(f"listing returned {len(items)} matching repositories")
     return items, None
 

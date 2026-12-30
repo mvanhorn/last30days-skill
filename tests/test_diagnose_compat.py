@@ -116,7 +116,7 @@ PREFLIGHT_LOCAL_READS_KEYS = {
 PREFLIGHT_PROJECT_CONFIG_KEYS = {"status", "trusted", "ignored_path", "ignored_keys"}
 PREFLIGHT_BROWSER_COOKIES_KEYS = {"status", "mode", "browsers", "reads_values"}
 PREFLIGHT_CREDENTIALS_KEYS = {
-    "google", "openai", "xai", "openrouter", "perplexity", "scrapecreators", "github",
+    "google", "openai", "xai", "openrouter", "atlascloud", "perplexity", "scrapecreators", "github",
     # Computed inside permission_preflight from config, never surfaced through
     # diagnose.providers (whose key set above stays frozen).
     "x_bearer", "x_cookies", "brave", "exa", "serper", "parallel", "bluesky",

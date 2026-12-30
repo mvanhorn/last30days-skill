@@ -1269,6 +1269,9 @@ def _confirm(story, rows, *others, depth: str = "default", monkeypatch):
     "https://x.com/Astro_Ana/status/1986000000000000001",
     "https://x.com/astro_ana/status/1986000000000000001?s=20&t=abcDEF",
     "https://x.com/i/status/1986000000000000001",
+    "https://x.com/astro_ana/status/1986000000000000001/photo/1",
+    "http://X.COM/status/1986000000000000001/",
+    "https://x.com/i/web/status/1986000000000000001/video/1#clip",
 ])
 def test_x_item_with_a_story_sources_status_id_is_tagged(monkeypatch, item_url):
     story = _story_item()
@@ -1284,10 +1287,11 @@ def test_x_item_with_a_story_sources_status_id_is_tagged(monkeypatch, item_url):
     }
 
 
-def test_x_item_with_another_status_id_is_not_tagged(monkeypatch):
+@pytest.mark.parametrize("status_id", ["1986000000000000002", "1986000000000000001other", "1986000000000000001/analytics"])
+def test_x_item_with_another_status_id_is_not_tagged(monkeypatch, status_id):
     [candidate] = _confirm(
         _story_item(), [_source_row()],
-        _other_item("x", "https://x.com/astro_ana/status/1986000000000000002"),
+        _other_item("x", f"https://x.com/astro_ana/status/{status_id}"),
         monkeypatch=monkeypatch,
     )
     assert "digg_story" not in candidate.metadata
