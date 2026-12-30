@@ -319,7 +319,7 @@ Bu platformlar birbirine bağlı değil. X, Reddit'in ne düşündüğünü bilm
 | Xiaohongshu (RED) | Giriş yapılmış x-mcp tarayıcı eklentisi veya `xiaohongshu-mcp` çalıştırıp her çalışmada `--search xhs` ya da `.env` içinde `INCLUDE_SOURCES=xiaohongshu` ile açın. last30days önce `http://localhost:18060`, sonra `http://host.docker.internal:18060` adresini dener; özel URL için `XIAOHONGSHU_API_BASE` kullanın | last30days API anahtarı gerekmez; yerel tarayıcı oturumu hizmetinize bağlıdır |
 | DripStack (ücretli finans bültenleri) | Her çalışmada `--search dripstack` veya `.env` içinde `INCLUDE_SOURCES=dripstack` ile açın | Anahtarsız, ücretsiz genel arama API'si |
 | Perplexity Agent API / Search API / Deep Research | Perplexity anahtarı veya Sonar yedeği olarak OpenRouter anahtarı | Kullandıkça öde; doğrudan anahtar Agent API ve arka planda Deep Research sağlar |
-| Web araması | Brave Search anahtarı | Ayda 2.000 ücretsiz sorgu |
+| [Web araması](../CONFIGURATION.md#web-search-backend-priority) | İsteğe bağlı: Brave, Exa, Serper veya Parallel API anahtarı. Parallel MCP için `--web-backend=parallel-mcp` seçeneğini kullanın | Anahtar gerektirmeyen ücretsiz seçenekler var; API ücretleri değişir |
 
 ### macOS Anahtar Zinciri (isteğe bağlı)
 

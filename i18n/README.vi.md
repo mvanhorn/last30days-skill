@@ -319,7 +319,7 @@ Các nền tảng này không có quan hệ với nhau. X không biết Reddit n
 | Xiaohongshu (RED) | Chạy một plugin trình duyệt x-mcp đã đăng nhập hoặc dịch vụ `xiaohongshu-mcp` và chọn tham gia bằng `--search xhs` mỗi lượt chạy hoặc `INCLUDE_SOURCES=xiaohongshu` trong `.env`; last30days tự thăm dò `http://localhost:18060` rồi `http://host.docker.internal:18060`, hoặc dùng `XIAOHONGSHU_API_BASE` cho một URL tùy chỉnh | Không cần API key của last30days; phụ thuộc vào dịch vụ phiên trình duyệt cục bộ của bạn |
 | DripStack (bản tin tài chính cao cấp) | Tuỳ chọn tham gia: `--search dripstack` mỗi lượt chạy, hoặc `INCLUDE_SOURCES=dripstack` trong `.env` | Không cần khóa; API tìm kiếm công khai miễn phí |
 | Perplexity Agent API / Search API / Deep Research | Khóa Perplexity, hoặc khóa OpenRouter làm dự phòng Sonar | Trả theo mức dùng; một khóa trực tiếp bật Agent API và Deep Research nền |
-| Tìm kiếm web | Khóa Brave Search | 2.000 truy vấn miễn phí/tháng |
+| [Tìm kiếm web](../CONFIGURATION.md#web-search-backend-priority) | Tùy chọn: khóa API của Brave, Exa, Serper hoặc Parallel. Để bật Parallel MCP, dùng `--web-backend=parallel-mcp` | Có lựa chọn miễn phí không cần khóa; giá API tùy nhà cung cấp |
 
 ### macOS Keychain (tuỳ chọn)
 

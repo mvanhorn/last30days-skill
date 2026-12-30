@@ -328,7 +328,7 @@ ln -s "$(pwd)/last30days-skill/skills/last30days" ~/.claude/skills/last30days
 | Xiaohongshu (RED) | تشغيل `x-mcp` أو `xiaohongshu-mcp` محليا مع جلسة دخول، ثم اختيار `--search xhs` أو `INCLUDE_SOURCES=xiaohongshu` في `.env`، وتفحص last30days العنوانين `http://localhost:18060` و`http://host.docker.internal:18060` تلقائيا، أو تستخدم `XIAOHONGSHU_API_BASE` لعنوان آخر | لا تحتاج إلى مفتاح API خاص بـlast30days، وتتوقف التكلفة على خدمة جلسة المتصفح المحلية |
 | DripStack | تفعيل `--search dripstack` أو `INCLUDE_SOURCES=dripstack` | API عامة مجانية دون مفتاح |
 | Perplexity Agent API وSearch API وDeep Research | مفتاح Perplexity أو OpenRouter كبديل Sonar | الدفع حسب الاستخدام، ويتيح المفتاح المباشر Agent API وDeep Research في الخلفية |
-| البحث في الويب | مفتاح Brave Search | 2,000 استعلام مجاني شهريا |
+| [البحث في الويب](../CONFIGURATION.md#web-search-backend-priority) | اختياري: مفتاح API من Brave أو Exa أو Serper أو Parallel. لتفعيل Parallel MCP، استخدم `--web-backend=parallel-mcp` | تتوفر خيارات مجانية بلا مفتاح؛ وتختلف أسعار واجهات API |
 
 ### macOS Keychain (اختياري)
 
