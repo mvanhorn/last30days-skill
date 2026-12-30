@@ -109,6 +109,35 @@ class TestVsRoutingWithPlan(unittest.TestCase):
         self.assertEqual(explicit, [])
 
 
+class TestPlanNamesKeepPrepositions(unittest.TestCase):
+    def _entities(self, topic: str, *names: str) -> list[str]:
+        plan = json.dumps({name: {"x_handle": "example"} for name in names})
+        main, _enabled, _count, peers = _route(topic, "--competitors-plan", plan)
+        return [main, *peers]
+
+    def test_full_plan_name_is_kept_in_any_position(self):
+        for topic in (
+            "Attack on Titan vs Demon Slayer vs One Piece",
+            "Demon Slayer vs attack on titan vs One Piece",
+            "Demon Slayer vs One Piece vs Attack on Titan",
+        ):
+            with self.subTest(topic=topic):
+                self.assertEqual(
+                    self._entities(topic, "Attack on Titan", "Demon Slayer"),
+                    topic.split(" vs "),
+                )
+
+    def test_context_outside_the_plan_name_is_still_stripped(self):
+        self.assertEqual(
+            self._entities("Alice in Chains vs Nirvana in 2026", "Alice in Chains", "Nirvana"),
+            ["Alice in Chains", "Nirvana"],
+        )
+
+    def test_without_a_plan_nothing_changes(self):
+        topic, _enabled, _count, peers = _route("Attack on Titan vs Demon Slayer for beginners")
+        self.assertEqual([topic, *peers], ["Attack", "Demon Slayer"])
+
+
 class TestEntityCapAlignment(unittest.TestCase):
     def test_comparison_entity_max_matches_competitors_max_plus_main(self):
         self.assertEqual(

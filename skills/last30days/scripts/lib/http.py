@@ -46,7 +46,11 @@ def _is_loopback_http_url(url: str) -> bool:
         return False
     if parts.scheme != "http":
         return False
-    if host == "localhost":
+    # Docker's host-gateway aliases resolve to the machine running the container, so a
+    # provider key bound for one must not ride the ambient HTTP proxy either. Keep the
+    # match exact: accepting arbitrary subdomains would reopen the proxy path this guard
+    # exists to close. Mirrors providers._is_loopback.
+    if host in {"localhost", "host.docker.internal", "gateway.docker.internal"}:
         return True
     try:
         return ipaddress.ip_address(host).is_loopback
@@ -1593,6 +1597,7 @@ def request(
     decode_errors: str = "strict",
     ip_validator: Optional[Callable[[Union[ipaddress.IPv4Address, ipaddress.IPv6Address]], bool]] = None,
     on_dispatch: Callable[[], None] | None = None,
+    usage_provider: str | None = None,
 ) -> Union[Dict[str, Any], str, tuple[Union[Dict[str, Any], str], ResponseHeaders]]:
     """Make an HTTP request and return JSON response.
 
@@ -1614,6 +1619,7 @@ def request(
         owned_get: Run GET transport in a child that is killed and reaped at
             its deadline. Requires deadline_monotonic; other methods are refused.
         on_retry: Called before each transport attempt after the first.
+        usage_provider: Provider name for usage accounting when a gateway can use a custom URL.
         bypass_proxy: Use a direct connection for this request and its redirects.
         retry_dns: Widen the retry budget to MIN_DNS_RETRIES when the name does
             not resolve. Off for a host the caller only guessed, where a name
@@ -1993,7 +1999,10 @@ def request(
                     raise_recorded(HTTPError(f"API key proxy: {exc}", exc.status_code))
                 req.add_header(proxy.DEADLINE_HEADER, proxy.deadline_value(request_timeout))
             with usage.with_deadline(begin_deadline):
-                charge = usage.begin_http(usage_url, method)
+                if usage_provider is None:
+                    charge = usage.begin_http(usage_url, method)
+                else:
+                    charge = usage.begin(usage_provider)
             response_status, body, response_error = open_and_read_before_deadline(request_timeout)
             if body:
                 try:

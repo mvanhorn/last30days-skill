@@ -41,6 +41,7 @@ import re
 import threading
 import time
 from datetime import date, datetime, timedelta, timezone
+from html.entities import html5
 from html.parser import HTMLParser
 from typing import Any, Callable, Mapping, Optional
 from urllib.parse import parse_qs, urlencode, urlparse, urlsplit, urlunsplit
@@ -77,6 +78,9 @@ _CLOSE_H2_RE = re.compile(r"</h2\s*>", re.IGNORECASE)
 _CLOSE_P_RE = re.compile(r"</p\s*>", re.IGNORECASE)
 _CLASS_ATTR_RE = re.compile(r'\bclass="(?P<cls>[^"]*)"', re.IGNORECASE)
 _HREF_ATTR_RE = re.compile(r'\bhref="(?P<href>[^"]+)"', re.IGNORECASE)
+_HREF_REFERENCE_RE = re.compile(
+    r"&(#(?:[0-9]+|[xX][0-9A-Fa-f]+);?|[A-Za-z][A-Za-z0-9]*(?:;|(?![A-Za-z0-9=])))"
+)
 _HTTP_HREF_ATTR_RE = re.compile(r'\bhref="(?P<href>https?://[^"]+)"', re.IGNORECASE)
 _DATA_TYPE_WEB_RE = re.compile(r'\bdata-type="web"', re.IGNORECASE)
 _BRAVE_SNIPPET_CLASS_RE = re.compile(r"^(?:content|inline-qa-question)\b", re.IGNORECASE)
@@ -373,6 +377,21 @@ def _searxng_redirect_guard(origin: tuple[str, str, int]):
         return (scheme, host, effective_port) == origin
 
     return _guard
+
+
+def _unescape_href(href: str) -> str:
+    # In HTML attributes, a named reference without a semicolon is literal
+    # before an alphanumeric or "=". A raw "&copy=1" is a query parameter.
+    def replace_reference(match: re.Match[str]) -> str:
+        reference = match[1]
+        if not reference.startswith("#"):
+            return html5.get(reference, match[0])
+        try:
+            return html.unescape(match[0])
+        except ValueError:
+            return match[0]
+
+    return _HREF_REFERENCE_RE.sub(replace_reference, href)
 
 
 def _unwrap_ddg_redirect(href: str) -> str:
@@ -728,7 +747,7 @@ def parse_ddg(text: str, count: int) -> list[dict]:
     for idx, (_start, end, raw_href, raw_title) in enumerate(anchors):
         if len(items) >= count:
             break
-        target = _unwrap_ddg_redirect(raw_href)
+        target = _unwrap_ddg_redirect(_unescape_href(raw_href))
         if not target.startswith("http"):
             continue
         next_start = anchors[idx + 1][0] if idx + 1 < len(anchors) else len(text)

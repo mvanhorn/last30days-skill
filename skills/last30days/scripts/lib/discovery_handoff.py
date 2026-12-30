@@ -1322,9 +1322,7 @@ def build_host_digest(bundle: NominationsBundle) -> str:
         leader = items[0] if items else None
         title = _one_line((leader.title if leader else "") or entry.nomination.name)
         sources = ", ".join(entry.sources) if entry.sources else "unknown"
-        native_total = sum(
-            rerank.discovery_engagement_total(item) for item in items
-        )
+        native_total = rerank.discovery_engagement_for_items(items)
         lines.append(
             f"{entry.nomination_id} | sources: {sources} | "
             f"signal: seed velocity {entry.nomination.seed_score:.1f}, "

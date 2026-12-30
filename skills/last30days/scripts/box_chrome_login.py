@@ -51,6 +51,10 @@ OFFICIAL_HOST_NOTE = (
     "No launch needed: this host searches X through official access and "
     "does not use a browser login window."
 )
+NATIVE_BROWSER_NOTE = (
+    "The selected browser uses its own profile. Sign in to X there and "
+    "retry setup using the same consent setting."
+)
 
 
 def _ancestor_chain(path: Path) -> List[Path]:
@@ -279,19 +283,20 @@ def build_recipe(
     ``command`` (argv or None), ``note`` (human guidance).
     """
     profile_dir = _default_profile_dir() if profile_dir is None else profile_dir
+    selection = str(config.get("FROM_BROWSER") or "").strip() or env.read_secret_env("FROM_BROWSER")
+    skip_note = None
     if not env.x_policy(config).cookie_discovery:
-        return {
-            "applies": False,
-            "box_chrome": None,
-            "port": EXTRAS_CDP_PORT,
-            "profile_dir": profile_dir,
-            "url": url,
-            "env": None,
-            "command": None,
-            "note": OFFICIAL_HOST_NOTE,
-        }
+        skip_note = OFFICIAL_HOST_NOTE
+    elif chrome_cdp.browser_pin_blocks_cdp(selection):
+        skip_note = NATIVE_BROWSER_NOTE
+    elif not env.x_extras_enabled(config):
+        skip_note = (
+            "This host uses the standard browser-cookie path (Keychain / "
+            "Firefox / Safari extract). No box-chrome login is needed; "
+            "run `setup --allow-browser-cookies` as usual."
+        )
 
-    if not env.x_extras_enabled(config):
+    if skip_note is not None:
         return {
             "applies": False,
             "box_chrome": None,
@@ -300,11 +305,7 @@ def build_recipe(
             "url": url,
             "env": None,
             "command": None,
-            "note": (
-                "This host uses the standard browser-cookie path (Keychain / "
-                "Firefox / Safari extract). No box-chrome login is needed; "
-                "run `setup --allow-browser-cookies` as usual."
-            ),
+            "note": skip_note,
         }
 
     box = shutil.which(BOX_CHROME_BIN)
@@ -354,6 +355,8 @@ def render_recipe(recipe: Dict[str, Any]) -> str:
     if not recipe["applies"]:
         if recipe["note"] == OFFICIAL_HOST_NOTE:
             lines.append("[login helper] No launch needed on this host.")
+        elif recipe["note"] == NATIVE_BROWSER_NOTE:
+            lines.append("[box-chrome login] Native browser selected.")
         else:
             lines.append("[box-chrome login] Not an extras host.")
         lines.append(recipe["note"])

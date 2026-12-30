@@ -3195,6 +3195,9 @@ def _date_part(value: Any) -> str | None:
     text = str(value or "")
     if not text:
         return None
+    # ATS boards can return offset-bearing timestamps. Window counts use UTC.
+    if parsed := dates.iso_day(text):
+        return parsed
     match = re.search(r"\d{4}-\d{2}-\d{2}", text)
     return match.group(0) if match else None
 

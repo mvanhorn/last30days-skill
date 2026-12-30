@@ -577,3 +577,76 @@ def test_domain_matches_grounding_domain_normalization():
         assert web_search_keyless._domain(url) == grounding._domain(url), url
 
     assert web_search_keyless._domain("http://[invalid") == ""
+
+
+def test_parse_ddg_unescapes_html_entities_in_href():
+    page = """
+    <div class="result">
+      <a class="result__a" href="https://example.com/watch?v=abc&amp;t=30">Direct link</a>
+      <a class="result__snippet" href="//x">Direct snippet.</a>
+    </div>
+    <div class="result">
+      <a class="result__a" href="//example.com/search?q=a&amp;page=2">Protocol relative</a>
+      <a class="result__snippet" href="//y">Relative snippet.</a>
+    </div>
+    <div class="result">
+      <a class="result__a" href="//duckduckgo.com/l/?kh=-1&amp;uddg=https%3A%2F%2Fexample.com%2Fpost%3Fa%3D1%26b%3D2&amp;rut=123">Redirect link</a>
+      <a class="result__snippet" href="//z">Redirect snippet.</a>
+    </div>
+    <div class="result">
+      <a class="result__a" href="//duckduckgo.com/l/?kh=-1&amp;uddg=javascript%3Aalert(1)">Unsafe scheme</a>
+      <a class="result__snippet" href="//w">Ignored.</a>
+    </div>
+    """
+    items = web_search_keyless.parse_ddg(page, 10)
+    assert [item["url"] for item in items] == [
+        "https://example.com/watch?v=abc&t=30",
+        "https://example.com/search?q=a&page=2",
+        "https://example.com/post?a=1&b=2",
+    ]
+    assert [item["title"] for item in items] == [
+        "Direct link",
+        "Protocol relative",
+        "Redirect link",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("q=topic&copy=1", "q=topic&copy=1"),
+        ("q=topic&copycat=1", "q=topic&copycat=1"),
+        ("q=topic&notit;=1", "q=topic&notit;=1"),
+        ("q=topic&amp;copy=1", "q=topic&copy=1"),
+        ("q=topic&#x26;copy=1", "q=topic&copy=1"),
+        ("q=&copy!", "q=©!"),
+    ],
+)
+def test_keyless_search_decodes_ddg_href_as_an_attribute(query, expected):
+    page = f'<a class="result__a" href="https://example.com/search?{query}">Result</a>'
+    with mock.patch.object(http, "get_text", return_value=page):
+        items, _ = web_search_keyless.keyless_search("topic", _WINDOW, {})
+
+    assert [item["url"] for item in items] == [f"https://example.com/search?{expected}"]
+
+
+def test_keyless_search_keeps_ddg_href_when_numeric_decoder_fails(monkeypatch):
+    page = """
+    <a class="result__a" href="https://example.com/search?q=a&#38;page=1">First</a>
+    <a class="result__a" href="https://example.com/search?q=b&amp;page=2">Second</a>
+    """
+    unescape = web_search_keyless.html.unescape
+
+    def unescape_with_failure(text):
+        if text == "&#38;":
+            raise ValueError("numeric reference failed to decode")
+        return unescape(text)
+
+    monkeypatch.setattr(web_search_keyless.html, "unescape", unescape_with_failure)
+    with mock.patch.object(http, "get_text", return_value=page):
+        items, _ = web_search_keyless.keyless_search("topic", _WINDOW, {})
+
+    assert [item["url"] for item in items] == [
+        "https://example.com/search?q=a&#38;page=1",
+        "https://example.com/search?q=b&page=2",
+    ]

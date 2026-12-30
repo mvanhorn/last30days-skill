@@ -9,7 +9,7 @@ import re
 from collections.abc import Iterable
 from datetime import date, datetime, timezone
 
-from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qs, urlencode, urlparse, urlsplit, urlunsplit
 
 from . import entity_extract, reddit_refs, schema
 
@@ -33,7 +33,8 @@ def _normalize_url(url: str) -> str:
     drop fragments and utm_* params, and sort remaining query parameters."""
     cleaned = url.strip()
     try:
-        parsed = urlparse(cleaned)
+        # Keep semicolon parameters on the final path segment in the dedup key.
+        parsed = urlsplit(cleaned)
     except ValueError:
         return cleaned
     netloc = parsed.netloc.lower()
@@ -54,7 +55,7 @@ def _normalize_url(url: str) -> str:
         key=lambda kv: kv[0],
     )
     query = urlencode(clean_params, doseq=True)
-    return urlunparse((parsed.scheme.lower(), netloc, parsed.path.rstrip("/"), "", query, ""))
+    return urlunsplit((parsed.scheme.lower(), netloc, parsed.path.rstrip("/"), query, ""))
 
 
 _YT_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -73,6 +74,9 @@ def youtube_video_id_from_url(url: str) -> str | None:
         if netloc.startswith(prefix):
             netloc = netloc[len(prefix):]
     path = parsed.path.rstrip("/")
+    # These players select a playlist or channel via the query string.
+    if path in ("/embed/videoseries", "/embed/live_stream"):
+        return None
     vid: str | None = None
     if netloc == "youtu.be":
         seg = path.lstrip("/").split("/", 1)[0]
@@ -104,6 +108,19 @@ def _canonical_youtube_url(url: str) -> str | None:
     return f"https://youtube.com/watch?v={vid}"
 
 
+_X_PERMALINK = re.compile(
+    r"https?://(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com/"
+    r"(?:(?:i/web|[a-z0-9_]+)/)?status(?:es)?/([0-9]+)(?:/(?:photo|video)/[0-9]+)?/?(?:[?#].*)?",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def x_status_id(url: str) -> str | None:
+    """A permalink identifies the post even when a source has no handle."""
+    match = _X_PERMALINK.fullmatch(url.strip())
+    return match[1] if match else None
+
+
 def candidate_key(
     item: schema.SourceItem,
     *,
@@ -123,6 +140,9 @@ def candidate_key(
             yt_key = _canonical_youtube_url(item.url)
             if yt_key is not None:
                 return yt_key
+        status_id = x_status_id(item.url)
+        if status_id:
+            return f"https://x.com/i/status/{status_id}"
         return reddit_refs.thread_key(item.url) or _normalize_url(item.url)
     return f"{item.source}:{item.item_id}"
 

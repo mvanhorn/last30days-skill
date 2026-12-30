@@ -24,7 +24,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 MIN_PYTHON = (3, 12)
 
@@ -312,7 +312,7 @@ def activate_telegram_for_explicit_sources(
 def slugify(value: str, max_length: int = 180) -> str:
     from lib import library
 
-    return library.filename_slug(library.slugify(value), max_length)
+    return library.topic_filename_slug(value, max_length)
 
 
 def sanitize_suffix(suffix: str) -> str:
@@ -1748,7 +1748,7 @@ def apply_vs_competitor_routing(
         return topic, True, comp_count, []
 
     vs_entities = truncate_comparison_entities(
-        _planner._comparison_entities(topic, uncapped=True),
+        _planner._comparison_entities(topic, uncapped=True, plan_names=comp_plan or ()),
         warn=True,
     )
     if len(vs_entities) >= 2:
@@ -3372,7 +3372,7 @@ def _propagate_config_to_environ(config: dict[str, object]) -> None:
     XAI_BASE_URL overrides are silently ignored. This is a no-op for
     keys that are already set in process env.
     """
-    for key in ("OPENAI_BASE_URL", "XAI_BASE_URL", "OPENROUTER_BASE_URL", "SCRAPECREATORS_BASE_URL"):
+    for key in ("OPENAI_BASE_URL", "XAI_BASE_URL", "OPENROUTER_BASE_URL", "ATLASCLOUD_BASE_URL", "SCRAPECREATORS_BASE_URL"):
         val = config.get(key)
         if val and not os.environ.get(key):
             os.environ[key] = val
@@ -4990,6 +4990,7 @@ def _quality_research_results(report, diag, yt_fetch_stats):
         "youtube_transcript_fetch_attempts": yt_fetch_stats["attempts"],
         "youtube_transcript_fetch_failures": yt_fetch_stats["failures"],
         "youtube_transcript_target": yt_fetch_stats.get("target", 0),
+        "youtube_transcript_skipped": yt_fetch_stats.get("skipped", 0),
         "youtube_bot_checked": yt_fetch_stats.get("blocked", 0),
         "youtube_sc_rescued": yt_fetch_stats.get("sc_rescued", 0),
         "instagram_items_count": len(instagram_items),
@@ -6153,7 +6154,9 @@ def _main(
         auto_resolve_topic = topic
         if args.competitors_list is None and (args.competitors is None or comp_plan):
             from lib import planner as _planner
-            vs_entities = _planner._comparison_entities(topic, uncapped=True)
+            vs_entities = _planner._comparison_entities(
+                topic, uncapped=True, plan_names=comp_plan,
+            )
             if len(vs_entities) >= 2:
                 auto_resolve_topic = vs_entities[0]
         if (

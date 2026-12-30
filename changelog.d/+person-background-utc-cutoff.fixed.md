@@ -1,0 +1,1 @@
+Person background page metadata dates with timezone offsets now normalize to UTC day before `--as-of` cutoff comparison, preventing post-cutoff leaks for west-of-UTC timestamps and false drops for east-of-UTC timestamps.

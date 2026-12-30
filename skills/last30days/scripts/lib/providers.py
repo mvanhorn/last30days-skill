@@ -29,12 +29,20 @@ XAI_RESPONSES_URL = "https://api.x.ai/v1/responses"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 OPENROUTER_DEFAULT = "google/gemini-3.1-flash-lite"
 _OPENROUTER_CUSTOM_ENDPOINT_DEFAULT = "google/gemini-3.1-flash-lite-preview"
-PROVIDER_BASE_URL_KEYS = frozenset({"OPENAI_BASE_URL", "XAI_BASE_URL", "OPENROUTER_BASE_URL", "SCRAPECREATORS_BASE_URL"})
+ATLASCLOUD_URL = "https://api.atlascloud.ai/v1/chat/completions"
+ATLASCLOUD_DEFAULT = "deepseek-ai/deepseek-v4-flash"
+PROVIDER_BASE_URL_KEYS = frozenset({"OPENAI_BASE_URL", "XAI_BASE_URL", "OPENROUTER_BASE_URL", "ATLASCLOUD_BASE_URL", "SCRAPECREATORS_BASE_URL"})
 
 
 def _is_loopback(host: str) -> bool:
-    """True for hosts that never leave the machine."""
-    if host == "localhost":
+    """True for loopback and Docker's host-gateway DNS aliases.
+
+    Docker Desktop resolves these aliases to the host gateway. Containers use
+them to reach services bound on the host (for example, a local model gateway).
+    Keep the match exact: accepting arbitrary subdomains would weaken the
+    cleartext API-key transport guard in ``allowed_base_url_override``.
+    """
+    if host in {"localhost", "host.docker.internal", "gateway.docker.internal"}:
         return True
     try:
         return ipaddress.ip_address(host).is_loopback
@@ -92,6 +100,7 @@ _ENDPOINT_PATHS = {
     OPENAI_RESPONSES_URL: "/responses",
     XAI_RESPONSES_URL: "/responses",
     OPENROUTER_URL: "/chat/completions",
+    ATLASCLOUD_URL: "/chat/completions",
 }
 
 
@@ -459,11 +468,57 @@ class OpenRouterClient(ReasoningClient):
         return extract_openai_text(response)
 
 
+class AtlasCloudClient(ReasoningClient):
+    """Atlas Cloud OpenAI-compatible chat completions gateway."""
+
+    name = "atlascloud"
+
+    def __init__(self, api_key: str):
+        super().__init__()
+        self.api_key = api_key
+
+    def generate_text(
+        self,
+        model: str,
+        prompt: str,
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        response_mime_type: str | None = None,
+    ) -> str:
+        del tools, response_mime_type
+        payload = {
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0,
+        }
+        endpoint = resolve_endpoint("ATLASCLOUD_BASE_URL", ATLASCLOUD_URL)
+        response = self._post(
+            endpoint,
+            payload,
+            headers={
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+            },
+            timeout=90,
+            bypass_proxy=is_loopback_http_endpoint(endpoint),
+            usage_provider=self.name,
+        )
+        self._record_response_usage(
+            response,
+            metadata_key="usage",
+            prompt_key="prompt_tokens",
+            completion_key="completion_tokens",
+            total_key="total_tokens",
+        )
+        return extract_openai_text(response)
+
+
 _MODEL_DEFAULTS: dict[str, tuple[str, str]] = {
     "gemini": (GEMINI_FLASH_LITE, GEMINI_FLASH_LITE),
     "openai": (OPENAI_DEFAULT, OPENAI_DEFAULT),
     "xai": (XAI_DEFAULT, XAI_DEFAULT),
     "openrouter": (OPENROUTER_DEFAULT, OPENROUTER_DEFAULT),
+    "atlascloud": (ATLASCLOUD_DEFAULT, ATLASCLOUD_DEFAULT),
 }
 
 
@@ -602,6 +657,19 @@ def resolve_runtime(config: dict[str, Any], depth: str) -> tuple[schema.Provider
             x_search_backend=_resolve_x_backend(config),
         )
         return runtime, OpenRouterClient(openrouter_key)
+
+    # An inherited Atlas Cloud key alone must not route prompts to the gateway.
+    if provider_name == "atlascloud":
+        atlascloud_key = config.get("ATLASCLOUD_API_KEY")
+        if not atlascloud_key:
+            raise RuntimeError("Atlas Cloud selected but ATLASCLOUD_API_KEY is not configured.")
+        runtime = schema.ProviderRuntime(
+            reasoning_provider="atlascloud",
+            planner_model=planner_model,
+            rerank_model=rerank_model,
+            x_search_backend=_resolve_x_backend(config),
+        )
+        return runtime, AtlasCloudClient(atlascloud_key)
 
     raise RuntimeError(f"Unsupported reasoning provider: {provider_name}")
 

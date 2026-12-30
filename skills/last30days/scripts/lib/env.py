@@ -66,7 +66,7 @@ KEYCHAIN_KEYS = (
     "GOOGLE_GENAI_API_KEY", "SCRAPECREATORS_API_KEY", "APIFY_API_TOKEN",
     "AUTH_TOKEN", "CT0", "BSKY_HANDLE", "BSKY_APP_PASSWORD",
     "TRUTHSOCIAL_TOKEN", "BRAVE_API_KEY", "EXA_API_KEY", "SERPER_API_KEY",
-    "OPENROUTER_API_KEY", "PERPLEXITY_API_KEY", "PARALLEL_API_KEY", "XQUIK_API_KEY",
+    "OPENROUTER_API_KEY", "ATLASCLOUD_API_KEY", "PERPLEXITY_API_KEY", "PARALLEL_API_KEY", "XQUIK_API_KEY",
     "XIAOHONGSHU_API_BASE", "GITHUB_TOKEN", "BRIGHTDATA_API_KEY",
     "X_BEARER_TOKEN", "DEEPLINE_API_KEY", "TREG_API_KEY", "DATAFORTOK_API_KEY",
     "THREADS_ACCESS_TOKEN", "THREADS_APP_TOKEN",
@@ -754,6 +754,7 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         ('OPENAI_BASE_URL', None),
         ('XAI_BASE_URL', None),
         ('OPENROUTER_BASE_URL', None),
+        ('ATLASCLOUD_BASE_URL', None),
         ('SCRAPECREATORS_API_KEY', None),
         ('SCRAPECREATORS_BASE_URL', None),
         ('APIFY_API_TOKEN', None),
@@ -769,6 +770,7 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         # FXMacroData: USD works without it; other currencies need it.
         ('FXMACRODATA_API_KEY', None),
         ('OPENROUTER_API_KEY', None),
+        ('ATLASCLOUD_API_KEY', None),
         ('PERPLEXITY_API_KEY', None),
         ('LAST30DAYS_PERPLEXITY_MODE', 'agent'),
         ('LAST30DAYS_PERPLEXITY_MODEL', None),
@@ -1229,9 +1231,13 @@ SCHEDULED_RUN_VAR = "LAST30DAYS_SCHEDULED_RUN"
 REDDIT_SESSION_SCHEDULED_VAR = "LAST30DAYS_REDDIT_SESSION_SCHEDULED"
 REDDIT_COOKIE_DOMAIN = ".reddit.com"
 REDDIT_COOKIE_NAMES = ("token_v2", "reddit_session")
-REDDIT_SETUP_BROWSERS = (
-    "chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium", "firefox", "safari",
-)
+FIREFOX_FORMAT_BROWSERS = ("firefox", "zen")
+SILENT_COOKIE_BROWSERS = (*FIREFOX_FORMAT_BROWSERS, "safari")
+CHROMIUM_COOKIE_BROWSERS = ("chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium")
+COOKIE_BROWSER_NAMES = (*SILENT_COOKIE_BROWSERS, *CHROMIUM_COOKIE_BROWSERS)
+# Setup's scan order for X and the Reddit login: Chromium first, so Safari's
+# usual Full Disk Access prompt is reached last.
+SETUP_SCAN_BROWSERS = (*CHROMIUM_COOKIE_BROWSERS, *SILENT_COOKIE_BROWSERS)
 
 
 PROXY_SENTINEL = "last30days-proxy-lane"
@@ -1336,7 +1342,7 @@ def read_reddit_session_cookie(
     name = str(browser or config.get(REDDIT_FROM_BROWSER_VAR) or "").strip().lower()
     if name not in COOKIE_BROWSER_NAMES:
         return None, "error"
-    if os.name == "nt" and name != "firefox":
+    if os.name == "nt" and name not in FIREFOX_FORMAT_BROWSERS:
         return None, "unsupported-encryption"
     login = None
     fallback_status = "not-logged-in"
@@ -1365,9 +1371,6 @@ def read_reddit_session_cookie(
     _http.add_fixture_redactions([header, value])
     return header, "ok"
 
-COOKIE_BROWSER_NAMES = (
-    "firefox", "safari", "chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "chromium"
-)
 
 
 def cookie_access_denied(config: dict[str, Any]) -> bool:
@@ -1393,15 +1396,16 @@ def cookie_extraction_browsers(config: dict[str, Any]) -> list[str]:
     """Browsers to try for cookie extraction, honoring FROM_BROWSER.
 
     Default (FROM_BROWSER unset): no browser-cookie reads. The Chromium family
-    (Chrome, Brave, Edge, Vivaldi, Opera, Arc, Dia, Chromium) is available only when
+    (Chrome, Brave, Edge, Vivaldi, Opera, Arc, Dia, Ardia, Chromium) is
+    available only when
     explicitly selected because reading their cookies on macOS requires the
     browser's Safe Storage Keychain key, which triggers a system password prompt
-    that cannot be reliably suppressed. On Windows only Firefox cookie
+    that cannot be reliably suppressed. On Windows only Firefox and Zen cookie
     extraction is supported; Chrome and Edge use DPAPI-encrypted cookie stores
     that are not yet supported.
 
-    - ``FROM_BROWSER=<name>`` - a single browser (e.g. ``firefox``, ``brave``,
-      ``edge``, ``arc``).
+    - ``FROM_BROWSER=<name>`` - a single browser (e.g. ``firefox``, ``zen``,
+      ``brave``, ``edge``, ``arc``).
     - ``FROM_BROWSER=firefox,safari`` - a comma-separated explicit browser list.
     - ``FROM_BROWSER=auto`` - also try every Chromium browser (user accepts the
       Keychain dialog when needed).
@@ -1414,8 +1418,8 @@ def cookie_extraction_browsers(config: dict[str, Any]) -> list[str]:
     """
     if not x_policy(config).cookie_discovery or cookie_access_denied(config):
         return []
-    silent_browsers = list(COOKIE_BROWSER_NAMES[:2])
-    chromium_browsers = list(COOKIE_BROWSER_NAMES[2:])
+    silent_browsers = list(SILENT_COOKIE_BROWSERS)
+    chromium_browsers = list(CHROMIUM_COOKIE_BROWSERS)
     known_browsers = list(COOKIE_BROWSER_NAMES)
     from_browser = (config.get("FROM_BROWSER") or "").strip().lower()
     if not from_browser:

@@ -1,0 +1,1 @@
+Arctic-shift subreddit listing windows now anchor open-ended `from_date` ranges on UTC today without emitting an exclusive `before` cap that drops the final day, keep `9999-12-31` in multi-day `date.max` slices, and clamp 30-day lookbacks near `0001-01-01` instead of raising `OverflowError`.

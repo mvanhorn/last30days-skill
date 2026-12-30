@@ -741,3 +741,13 @@ def test_preflight_reports_action_needed_for_unsubstituted_placeholder_from_get_
     preflight = permission_preflight.build(config, _diag())
     assert preflight["status"] == "action_needed"
     assert any("GEMINI_API_KEY" in item for item in preflight["action_items"])
+
+
+def test_preflight_reports_atlascloud_credential_from_config():
+    absent = permission_preflight.build({}, _diag())
+    present = permission_preflight.build({"ATLASCLOUD_API_KEY": "dummy-atlas-key-000"}, _diag())
+
+    assert absent["credentials"]["atlascloud"]["present"] is False
+    assert present["credentials"]["atlascloud"]["present"] is True
+    assert present["credentials"]["atlascloud"]["label"] == "Atlas Cloud API key"
+    assert "dummy-atlas-key-000" not in str(present)
