@@ -4,6 +4,8 @@ extraction, and compound term detection. Used by all search modules."""
 import re
 from typing import FrozenSet, List, Optional, Set
 
+from . import cjk
+
 PREFIXES = [
     'what are the best', 'what is the best', 'what are the latest',
     'what are people saying about', 'what do people think about',
@@ -42,6 +44,25 @@ NOISE_WORDS = frozenset({
     'חדש', 'חדשים', 'טוב', 'טובים', 'הכי', 'ביותר',
     'מוצרים', 'מבצע', 'מבצעים', 'חדשות', 'עדכונים',
 })
+
+
+# Chinese has no spaces between words, so CJK noise phrases are removed from
+# each whitespace-delimited clause as substrings. Phrases are stripped longest
+# first so 最新的 / 怎么样 do not leave partial words behind. Single-character
+# particles stay in place to avoid corrupting names (for example 和平).
+CHINESE_NOISE = frozenset({
+    '最新的', '最新', '最近的', '最近', '新的',
+    '最好的', '最好', '最佳', '热门', '流行', '趋势',
+    '最新消息', '新闻', '消息', '更新',
+    '推荐', '建议', '评测', '点评', '评论',
+    '教程', '指南', '技巧', '方法', '策略', '提示',
+    '最佳实践', '使用案例', '使用场景',
+    '怎么', '怎么样', '怎样', '如何', '为什么', '什么',
+    '哪个', '哪些', '谁', '哪里', '什么时候', '什么是',
+    '销量', '对比', '区别',
+})
+
+NOISE_WORDS = NOISE_WORDS | CHINESE_NOISE
 
 
 SOCIAL_NOISE = frozenset({
@@ -98,7 +119,25 @@ def extract_core_subject(
 
     noise_set = noise if noise is not None else NOISE_WORDS
     words = text.split()
-    filtered = [w for w in words if w not in noise_set]
+    if cjk.has_cjk(text):
+        phrases = sorted(
+            (phrase for phrase in CHINESE_NOISE if phrase in noise_set),
+            key=len,
+            reverse=True,
+        )
+        filtered = []
+        for word in words:
+            if word in noise_set:
+                continue
+            if not cjk.has_cjk(word):
+                filtered.append(word)
+                continue
+            cleaned = word
+            for phrase in phrases:
+                cleaned = cleaned.replace(phrase, ' ')
+            filtered.extend(part for part in cleaned.split() if part)
+    else:
+        filtered = [w for w in words if w not in noise_set]
 
     if max_words is not None and filtered:
         filtered = filtered[:max_words]

@@ -346,5 +346,26 @@ class TestChineseQueryIntent(unittest.TestCase):
                 )
 
 
+
+class TestChineseNoiseStripping(unittest.TestCase):
+    def test_strips_chinese_noise_without_spaces(self):
+        self.assertEqual(extract_core_subject("最新的比亚迪销量怎么样"), "比亚迪")
+
+    def test_strips_mixed_chinese_and_latin_noise(self):
+        self.assertEqual(extract_core_subject("最新消息 DeepSeek 评测"), "deepseek")
+
+    def test_preserves_names_containing_particles(self):
+        self.assertEqual(extract_core_subject("和平精英最新消息"), "和平精英")
+
+    def test_all_chinese_noise_falls_back_to_original(self):
+        self.assertEqual(extract_core_subject("最新的销量"), "最新的销量")
+
+    def test_custom_noise_can_disable_chinese_stripping(self):
+        self.assertEqual(
+            extract_core_subject("最新的比亚迪销量怎么样", noise=frozenset({"latest"})),
+            "最新的比亚迪销量怎么样",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
