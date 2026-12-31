@@ -1017,3 +1017,12 @@ def test_parse_markdown_file_finished_brief_prefers_badge_topic_over_headings(tm
     raw_entry = library.parse_markdown_file(both_path, source_format="markdown")
     assert finished_entry.topic == "Codex vs Cursor"
     assert raw_entry.topic == "Codex vs Cursor Display Heading"
+
+
+def test_library_feed_creates_save_dir_ending_in_a_space(tmp_path):
+    save_dir = tmp_path / "client dir "
+    args = cli.build_parser().parse_args(["library", "feed", "--save-dir", str(save_dir)])
+
+    assert cli._run_library_feed(args, {}) == 0
+    assert (save_dir.resolve() / "index.html").is_file()
+    assert (save_dir.resolve() / "feed.xml").is_file()
