@@ -510,7 +510,7 @@ class TestCommentOnlyMatches:
         assert lines == ["3 threads that name the topic only in a comment left out"]
 
 
-def test_read_reddit_session_cookie_prefers_token_v2(monkeypatch):
+def test_read_reddit_session_cookie_prefers_reddit_session(monkeypatch):
     from lib import cookie_extract
 
     monkeypatch.setattr(
@@ -522,7 +522,7 @@ def test_read_reddit_session_cookie_prefers_token_v2(monkeypatch):
         {"REDDIT_FROM_BROWSER": "firefox"}
     )
     assert status == "ok"
-    assert value == "token_v2=new-token"
+    assert value == "reddit_session=old-token"
 
 
 def test_read_reddit_session_cookie_keeps_legacy_cookie(monkeypatch):

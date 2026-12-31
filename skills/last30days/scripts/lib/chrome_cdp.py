@@ -49,7 +49,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import log
 
 X_COOKIE_NAMES = ("auth_token", "ct0")
-_REDDIT_COOKIE_NAMES = ("token_v2", "reddit_session")
+_REDDIT_COOKIE_NAMES = ("reddit_session", "token_v2")
 # Unquoted RFC 6265 cookie-octet values also fit the curl fallback's quoted config.
 _REDDIT_COOKIE_VALUE = re.compile(r"[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]+")
 _ALLOWED_REDDIT_HOSTS = ("reddit.com", "www.reddit.com")

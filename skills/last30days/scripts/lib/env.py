@@ -1230,7 +1230,7 @@ REDDIT_SESSION_COOKIE_VAR = "REDDIT_SESSION_COOKIE"
 SCHEDULED_RUN_VAR = "LAST30DAYS_SCHEDULED_RUN"
 REDDIT_SESSION_SCHEDULED_VAR = "LAST30DAYS_REDDIT_SESSION_SCHEDULED"
 REDDIT_COOKIE_DOMAIN = ".reddit.com"
-REDDIT_COOKIE_NAMES = ("token_v2", "reddit_session")
+REDDIT_COOKIE_NAMES = ("reddit_session", "token_v2")
 FIREFOX_FORMAT_BROWSERS = ("firefox", "zen")
 SILENT_COOKIE_BROWSERS = (*FIREFOX_FORMAT_BROWSERS, "safari")
 CHROMIUM_COOKIE_BROWSERS = ("chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "egolite", "chromium")
@@ -1330,7 +1330,7 @@ def read_reddit_session_cookie(
     """The Reddit login cookie from one browser: ``(cookie_header, status)``.
 
     Current Reddit logins set ``token_v2``; older logins may still carry
-    ``reddit_session``. Prefer ``token_v2`` and return a ready-to-send
+    ``reddit_session``. Prefer ``reddit_session`` (old.reddit.com rejects ``token_v2`` alone) and return a ready-to-send
     ``name=value`` cookie header so callers do not assume the old name.
 
     Reads only the recorded ``REDDIT_FROM_BROWSER`` (or ``browser``), never
