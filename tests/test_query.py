@@ -357,6 +357,10 @@ class TestChineseNoiseStripping(unittest.TestCase):
     def test_preserves_names_containing_particles(self):
         self.assertEqual(extract_core_subject("和平精英最新消息"), "和平精英")
 
+    def test_preserves_subject_name_containing_news(self):
+        self.assertEqual(extract_core_subject("新闻联播"), "新闻联播")
+        self.assertEqual(extract_core_subject("新闻联播最新消息"), "新闻联播")
+
     def test_all_chinese_noise_falls_back_to_original(self):
         self.assertEqual(extract_core_subject("最新的销量"), "最新的销量")
 
