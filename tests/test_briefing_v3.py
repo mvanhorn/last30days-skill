@@ -175,8 +175,8 @@ class BriefingV3Tests(unittest.TestCase):
         """Weekly window bounds must follow the UTC calendar, not the local one.
 
         With local 2026-12-23 00:30 and UTC 2026-12-22 16:30, week_of must be
-        2026-12-15 (UTC), not the local 2026-12-16, so a finding first seen
-        2026-12-15 10:00 UTC counts in this_week instead of landing in
+        2026-12-16 (UTC), not the local 2026-12-17, so a finding first seen
+        2026-12-16 10:00 UTC counts in this_week instead of landing in
         last_week.
         """
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -204,7 +204,7 @@ class BriefingV3Tests(unittest.TestCase):
                             "https://example.com/utc-week",
                             "utc-week finding",
                             1.0,
-                            "2026-12-15 10:00:00",
+                            "2026-12-16 10:00:00",
                         ),
                     )
                     conn.commit()
@@ -214,12 +214,62 @@ class BriefingV3Tests(unittest.TestCase):
                 with mock.patch.object(briefing, "datetime", _FrozenDatetime):
                     result = briefing.generate_weekly()
 
-                self.assertEqual(result["week_of"], "2026-12-15")
+                self.assertEqual(result["week_of"], "2026-12-16")
                 self.assertEqual(result["topics"][0]["this_week_count"], 1)
                 self.assertEqual(result["topics"][0]["last_week_count"], 0)
             finally:
                 store._db_override = old_db_override
                 briefing.BRIEFS_DIR = old_briefs_dir
+
+    def test_generate_weekly_compares_two_equal_weeks(self):
+        """A topic with one run a week and steady results must show no change.
+
+        The digest is made at 08:15 UTC on the last of three Mondays. The two
+        earlier runs were stored later in the day, as after a slower run, and
+        still belong to the weeks before.
+        """
+        now = datetime(2026, 12, 21, 8, 15, tzinfo=timezone.utc)
+
+        class Monday(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now.astimezone(tz)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            old_briefs_dir = briefing.BRIEFS_DIR
+            try:
+                briefing.BRIEFS_DIR = Path(tmpdir) / "briefs"
+                with store.scoped_db(Path(tmpdir) / "research.db"):
+                    topic = store.add_topic("test topic")
+                    conn = store._connect()
+                    try:
+                        conn.executemany(
+                            """INSERT INTO findings
+                               (topic_id, source, source_url, engagement_score, first_seen)
+                               VALUES (?, 'reddit', ?, 10.0, ?)""",
+                            [
+                                (topic["id"], f"https://example.com/{seen}", seen)
+                                for seen in (
+                                    "2026-12-07 08:20:00",
+                                    "2026-12-14 08:20:00",
+                                    "2026-12-21 08:05:00",
+                                )
+                            ],
+                        )
+                        conn.commit()
+                    finally:
+                        conn.close()
+
+                    with mock.patch.object(briefing, "datetime", Monday):
+                        result = briefing.generate_weekly()
+            finally:
+                briefing.BRIEFS_DIR = old_briefs_dir
+
+        digest = result["topics"][0]
+        self.assertEqual(digest["this_week_count"], 1)
+        self.assertEqual(digest["last_week_count"], 1)
+        self.assertEqual(digest["engagement_change_pct"], 0)
+        self.assertEqual(result["week_of"], "2026-12-15")
 
     def test_save_briefing_uses_utf8_encoding(self):
         with tempfile.TemporaryDirectory() as tmpdir:

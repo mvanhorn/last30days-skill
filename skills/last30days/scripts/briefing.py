@@ -158,8 +158,10 @@ def generate_weekly() -> dict:
     store.init_db()
 
     # Window bounds match the UTC first_seen column; display dates stay reader-local.
-    week_ago = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d")
-    two_weeks_ago = (datetime.now(timezone.utc) - timedelta(days=14)).strftime("%Y-%m-%d")
+    # Each week is seven UTC calendar days, and today is the last day of this week.
+    today = datetime.now(timezone.utc)
+    week_start = (today - timedelta(days=6)).strftime("%Y-%m-%d")
+    last_week_start = (today - timedelta(days=13)).strftime("%Y-%m-%d")
 
     topics = store.list_topics()
     if not topics:
@@ -171,9 +173,9 @@ def generate_weekly() -> dict:
         if not topic["enabled"]:
             continue
 
-        this_week = store.get_new_findings(topic["id"], week_ago)
+        this_week = store.get_new_findings(topic["id"], week_start)
 
-        last_week = store.get_new_findings(topic["id"], two_weeks_ago, before=week_ago)
+        last_week = store.get_new_findings(topic["id"], last_week_start, before=week_start)
 
         this_engagement = sum(f.get("engagement_score") or 0 for f in this_week)
         last_engagement = sum(f.get("engagement_score") or 0 for f in last_week)
@@ -200,7 +202,7 @@ def generate_weekly() -> dict:
     result = {
         "status": "ok",
         "type": "weekly",
-        "week_of": week_ago,
+        "week_of": week_start,
         "topics": weekly_topics,
     }
 
