@@ -240,7 +240,8 @@ class Session:
             self._alternates = [old] + [
                 item for item in self._alternates if item not in (cookie, old)
             ]
-            self.state = OK
+            if self.state != THROTTLED:
+                self.state = OK
             self.verified = False
 
     @property
@@ -271,6 +272,31 @@ class Session:
     def alive(self) -> bool:
         return self.state == OK
 
+    def _acquire_cookie_lock(
+        self, deadline: Optional[float], cancel: Optional[threading.Event]
+    ) -> bool:
+        """Acquire the cookie-switch lock without outwaiting deadline/cancel."""
+        if cancel is None and deadline is None:
+            return self._cookie_lock.acquire()
+        while True:
+            if cancel is not None and cancel.is_set():
+                return False
+            if deadline is None:
+                timeout = 0.05
+            else:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                timeout = min(0.05, remaining)
+            if self._cookie_lock.acquire(timeout=timeout):
+                if cancel is not None and cancel.is_set():
+                    self._cookie_lock.release()
+                    return False
+                if deadline is not None and deadline - time.monotonic() <= 0:
+                    self._cookie_lock.release()
+                    return False
+                return True
+
     def _retry_with_other_cookies(
         self,
         url: str,
@@ -279,6 +305,8 @@ class Session:
         entity: str,
         attempted_cookie: str,
         original_body: Optional[str],
+        *,
+        cancel: Optional[threading.Event] = None,
     ) -> tuple[Optional[int], Optional[str]]:
         """Try any other login cookie after a 403, serializing the switch.
 
@@ -287,11 +315,17 @@ class Session:
         the old preferred cookie wait here and then retry the newly selected
         cookie instead of marking the shared session expired.
         """
-        with self._cookie_lock:
+        if not self._acquire_cookie_lock(deadline, cancel):
+            return None, None
+        try:
             attempted = {attempted_cookie}
             status: Optional[int] = 403
             body: Optional[str] = original_body
             while True:
+                if cancel is not None and cancel.is_set():
+                    return None, None
+                if deadline is not None and deadline - time.monotonic() < 1:
+                    return None, None
                 with self._lock:
                     active = self._cookie
                     alternates = list(self._alternates)
@@ -316,6 +350,8 @@ class Session:
                 if alt_status == 200:
                     self._promote_cookie(candidate)
                     return status, body
+        finally:
+            self._cookie_lock.release()
 
     def fetch(
         self,
@@ -366,6 +402,7 @@ class Session:
                 if status == 403:
                     status, body = self._retry_with_other_cookies(
                         url, accept, deadline, entity, attempted_cookie, body,
+                        cancel=cancel,
                     )
                 inflight.status = status
                 inflight.body = body
@@ -693,7 +730,8 @@ def _record(session: Session, state: str, reason: str = "") -> None:
         session.state = THROTTLED
         reddit_health.record(PATH, reddit_health.THROTTLED, reason)
     elif state == OK:
-        session.state = OK
+        if session.state != THROTTLED:
+            session.state = OK
         if not session.verified:
             session.verified = True
             reddit_health.record(PATH, reddit_health.OK, "session search", cookie_fp=session.fp)

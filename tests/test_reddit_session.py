@@ -11,6 +11,7 @@ import contextlib
 import io
 import json
 import threading
+import time
 import urllib.request
 from pathlib import Path
 from unittest import mock
@@ -646,6 +647,69 @@ def test_parallel_searches_wait_for_cookie_switch_then_succeed(monkeypatch):
     assert session.fp == reddit_session.cookie_fp("reddit_session=dummy-old")
     assert calls.count("token_v2=dummy-new") == 2
     assert calls.count("reddit_session=dummy-old") == 2
+
+
+def test_cookie_switch_lock_wait_respects_deadline(monkeypatch):
+    def transport(url, cookie_header, **kwargs):
+        return 403, BLOCKED, False
+
+    monkeypatch.setattr(http, "reddit_session_get", transport)
+    session = reddit_session.Session(
+        "token_v2=dummy-new", alternates=["reddit_session=dummy-old"], browser="firefox",
+    )
+    url = reddit_search.search_url(TOPIC, "month")
+    assert session._cookie_lock.acquire(blocking=False)
+    try:
+        started = time.monotonic()
+        status, body = session.fetch(url, deadline=started + 1.1)
+        elapsed = time.monotonic() - started
+    finally:
+        session._cookie_lock.release()
+    assert (status, body) == (None, None)
+    assert elapsed < 1.4
+
+
+def test_cookie_switch_lock_wait_respects_cancel(monkeypatch):
+    def transport(url, cookie_header, **kwargs):
+        return 403, BLOCKED, False
+
+    monkeypatch.setattr(http, "reddit_session_get", transport)
+    session = reddit_session.Session(
+        "token_v2=dummy-new", alternates=["reddit_session=dummy-old"], browser="firefox",
+    )
+    url = reddit_search.search_url(TOPIC, "month")
+    cancel = threading.Event()
+    timer = threading.Timer(0.05, cancel.set)
+    timer.start()
+    assert session._cookie_lock.acquire(blocking=False)
+    try:
+        started = time.monotonic()
+        status, body = session.fetch(url, cancel=cancel)
+        elapsed = time.monotonic() - started
+    finally:
+        session._cookie_lock.release()
+        timer.cancel()
+    assert (status, body) == (None, None)
+    assert elapsed < 0.5
+
+
+def test_late_success_and_cookie_promotion_preserve_throttled():
+    reddit_health.reset_run_state()
+    try:
+        session = reddit_session.Session(
+            "token_v2=dummy-new", alternates=["reddit_session=dummy-old"], browser="firefox",
+        )
+        reddit_session._record(session, reddit_session.THROTTLED, "HTTP 429")
+        assert reddit_health.run_state("session") == reddit_health.THROTTLED
+        reddit_session._record(session, reddit_session.OK)
+        assert session.state == reddit_session.THROTTLED
+        assert not session.alive
+        assert reddit_health.run_state("session") == reddit_health.THROTTLED
+        session._promote_cookie("reddit_session=dummy-old")
+        assert session.state == reddit_session.THROTTLED
+        assert not session.alive
+    finally:
+        reddit_health.reset_run_state()
 
 
 def test_read_reddit_session_cookie_keeps_legacy_cookie(monkeypatch):
