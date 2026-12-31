@@ -60,7 +60,6 @@ SYNTHESIS_EOF
 #    "No matching cached report data" and the command exits without research. Recreate the original
 #    research plans, rerun research with the original scope, and update the
 #    synthesis before retrying this export.
-SLUG=$(printf '%s\n' "${TOPIC}" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//')
 # Render beside the destination, then create a new name atomically. The hard
 # link refuses existing paths even when another exporter wins the same name.
 HTML_PATH=$(
@@ -71,14 +70,19 @@ HTML_PATH=$(
     --cached-report \
     --synthesis-file "${SYNTHESIS_FILE}" \
     >| "${HTML_TMP}" || exit "$?"
-  "${LAST30DAYS_PYTHON}" -I - "${HTML_TMP}" "${LAST30DAYS_MEMORY_DIR}" "${SLUG}" << 'HTML_PATH_PY'
+  "${LAST30DAYS_PYTHON}" -I - "${HTML_TMP}" "${LAST30DAYS_MEMORY_DIR}" \
+    "${TOPIC}" "${SKILL_DIR}/scripts" << 'HTML_PATH_PY'
 from datetime import date
 import os
 from pathlib import Path
 import sys
 
-temporary, directory, slug = sys.argv[1:]
-base = Path(directory) / f"{slug}-brief"
+temporary, directory, topic, scripts = sys.argv[1:]
+sys.path.insert(0, scripts)
+from lib import library
+
+# Name the brief after its topic with the rule the raw report uses.
+base = Path(directory) / f"{library.topic_filename_slug(topic)}-brief"
 dated = f"{base}-{date.today().isoformat()}"
 candidate = Path(f"{base}.html")
 suffix = 1
@@ -89,12 +93,15 @@ while True:
         candidate = Path(f"{dated}.html" if suffix == 1 else f"{dated}-{suffix}.html")
         suffix += 1
     else:
-        print(candidate)
+        # A Windows code page cannot print every script, so write bytes.
+        sys.stdout.buffer.write(os.fsencode(candidate) + b"\n")
         break
 HTML_PATH_PY
 ) || exit "$?"
 #    The cached report preserves hiring scope and comparison targeting.
 
+# %q can escape a non-ASCII path, so print it as it is for the chat handoff.
+printf 'Saved: %s\n' "$HTML_PATH" || exit "$?"
 # Retain both assignments for the publishing decision, even across shell calls.
 printf 'HTML_PATH=%q\nSYNTHESIS_FILE=%q\n' "$HTML_PATH" "$SYNTHESIS_FILE" || exit "$?"
 KEEP_SYNTHESIS=true
@@ -213,7 +220,7 @@ The engine reuses `~/.config/last30days/last-report.json` when it is still withi
 
 - Do NOT save HTML if the user didn't ask. The sparse mode (no synthesis) produces a thin file; not useful as a shareable.
 - Do NOT add content to the temp file beyond your synthesis prose. The badge / footer / colophon come from the engine.
-- Do NOT change the file path convention. `${LAST30DAYS_MEMORY_DIR}/${SLUG}-brief.html` is the canonical location.
+- Do NOT change the file path convention. `${LAST30DAYS_MEMORY_DIR}/{slug}-brief.html` is the canonical location, with the same slug as `{slug}-raw.md`.
 - Do NOT overwrite an existing file. Step 2 renders to a private temporary file and links the completed output to a new name. If `{slug}-brief.html` exists, try `{slug}-brief-YYYY-MM-DD.html`, then `{slug}-brief-YYYY-MM-DD-2.html`, incrementing until a name is available. This also handles concurrent exporters without replacing files, directories, or symlinks. The temporary file is removed on success or failure. If rendering or linking fails, report the error instead of a successful save. Always report the path stored in `HTML_PATH` in the chat handoff.
 - Do NOT include the data quality warning text in the temp file or in your final chat line. Warnings are an engine-stderr concern, not an artifact concern.
 - Do NOT publish, upload, or send the HTML to a third-party service as part of the local save flow.
