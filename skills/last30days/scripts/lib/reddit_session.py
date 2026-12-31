@@ -188,6 +188,18 @@ def _cookie_header(cookie: Any) -> str:
     return header if header.startswith(("token_v2=", "reddit_session=")) else f"reddit_session={header}"
 
 
+def _refused_login(status: Optional[int], body: Optional[str], accept: str) -> bool:
+    """Whether Reddit refused the login cookie.
+
+    A 403, or a 302 to the login page. The transport follows that redirect when
+    it stays on reddit.com, so a refusal also arrives as a logged-out page with
+    HTTP 200; only HTML pages carry the logged-in markers that tell them apart.
+    """
+    if status in _REFUSED_LOGIN:
+        return True
+    return status == 200 and accept == "text/html" and page_state(status, body) == EXPIRED
+
+
 class Session:
     """One run's consented session. Holds the cookie; never shows it."""
 
@@ -312,24 +324,35 @@ class Session:
         """One GET; a refused login is retried with the browser's other cookie.
 
         Reddit accepts ``token_v2`` or ``reddit_session`` depending on the
-        account and host, so a 403 or 302 on the first cookie is not yet
-        evidence the login expired. The cookie that works is kept for the run.
+        account and host, so a refusal of the first cookie is not yet evidence
+        the login expired. The cookie that works is kept for the run. When the
+        budget leaves no room to try the other cookie, no answer is returned,
+        so an untested login is never marked expired.
         """
+        with self._lock:
+            cookies = list(self._cookies)
         result: tuple[Optional[int], Optional[str], bool] = (None, None, False)
-        for attempt, cookie_header in enumerate(list(self._cookies)):
-            if attempt and not self._take(entity):
-                break
+        for attempt, cookie_header in enumerate(cookies):
+            if attempt:
+                if not self._take(entity):
+                    return None, None, False
+                if result[0] == 200:
+                    # The transport memoized the logged-out page under this URL.
+                    http.forget_reddit_session_memo(url)
             result = http.reddit_session_get(
                 url, cookie_header, accept=accept,
                 deadline_monotonic=deadline, limiter=self.limiter,
                 on_extra_request=lambda: self._take(entity),
             )
-            status, _body, from_memo = result
+            status, body, from_memo = result
             if attempt and from_memo:
                 self._refund(entity)
-            if status is None or status not in _REFUSED_LOGIN:
+            if not _refused_login(status, body, accept):
                 if attempt:
-                    self._cookies.insert(0, self._cookies.pop(attempt))
+                    with self._lock:
+                        if cookie_header in self._cookies:
+                            self._cookies.remove(cookie_header)
+                            self._cookies.insert(0, cookie_header)
                 return result
         return result
 

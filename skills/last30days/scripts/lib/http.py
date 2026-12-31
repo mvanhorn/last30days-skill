@@ -2645,6 +2645,12 @@ def reset_reddit_session_memo() -> None:
         _REDDIT_SESSION_MEMO.clear()
 
 
+def forget_reddit_session_memo(url: str) -> None:
+    """Drop one memoized page, such as a logged-out page another login cookie may still pass."""
+    with _REDDIT_SESSION_MEMO_LOCK:
+        _REDDIT_SESSION_MEMO.pop(url, None)
+
+
 def reddit_only_redirect(url: str) -> bool:
     """Redirect guard for session requests: https on reddit.com or a subdomain."""
     parts = urlsplit(url)
