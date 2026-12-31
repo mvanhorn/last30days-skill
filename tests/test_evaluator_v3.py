@@ -182,6 +182,32 @@ class EvaluatorV3Tests(unittest.TestCase):
                 (Path(tmp) / "summary.md").read_text(),
             )
 
+    def test_scores_are_left_out_only_when_no_result_was_graded(self):
+        url = "https://example.com/a"
+        report = {"reddit": [{"url": url, "title": "A result", "score": 90}]}
+        cases = [
+            ("no grades", report, {}, None, "| topic | - | - | - | - | 1.00 | 1.00 |"),
+            ("grades for other results", report, {"https://example.com/z": 3}, None, "| topic | - | - | - | - | 1.00 | 1.00 |"),
+            ("judged bad", report, {"KEY": 0}, 0.0, "| topic | 0.00 | 0.00 | 0.00 | 0.00 | 1.00 | 1.00 |"),
+            ("judged good", report, {"KEY": 3}, 0.2, "| topic | 0.20 | 0.20 | 1.00 | 1.00 | 1.00 | 1.00 |"),
+            ("nothing found", {}, {}, 0.0, "| topic | 0.00 | 0.00 | 0.00 | 0.00 | 1.00 | 1.00 |"),
+        ]
+        for name, topic_report, grades, expected, row in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                pool = evaluator.build_ranked_items(topic_report, 20)
+                judgments = {pool[0]["key"] if key == "KEY" else key: grade for key, grade in grades.items()}
+                summary = evaluator.summarize_topic("topic", "general", topic_report, topic_report, judgments, pool, 20)
+                evaluator.write_summary(Path(tmp), "HEAD~1", "HEAD", [summary])
+                metrics = json.loads((Path(tmp) / "metrics.json").read_text())["topics"][0]
+                text = (Path(tmp) / "summary.md").read_text()
+                for revision in ("baseline", "candidate"):
+                    self.assertEqual(expected, metrics[revision]["precision_at_5"])
+                    self.assertEqual(expected is None, metrics[revision]["ndcg_at_5"] is None)
+                    self.assertEqual(expected is None, metrics[revision]["source_coverage_recall"] is None)
+                self.assertIn(row, text)
+                self.assertEqual(expected is None, "not computed for 1 of 1 topics" in text)
+                self.assertEqual(expected is None, "no judge grades" in text)
+
     def test_metric_helpers_measure_short_and_long_lists_against_k(self):
         def items(keys):
             return [{"key": key, "sources": ["reddit"]} for key in keys]
@@ -287,6 +313,7 @@ class EvaluatorV3Tests(unittest.TestCase):
                 )
             self.assertEqual({}, result)
             self.assertIn("unverified", stderr.getvalue())
+            self.assertIn("will not be computed", stderr.getvalue())
 
     def test_get_judgments_refreshes_legacy_cache(self):
         with tempfile.TemporaryDirectory() as tmp:
