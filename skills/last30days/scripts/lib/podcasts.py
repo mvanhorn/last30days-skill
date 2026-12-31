@@ -480,7 +480,8 @@ def parse_vtt_cues(vtt_text: str) -> List[Tuple[int, str]]:
         if not cue_parts:
             continue
         # Rolling captions can carry several trailing lines from the previous cue.
-        overlap = min(len(prev_parts), len(cue_parts)) if start_time <= prev_end else 0
+        contiguous = start_time <= prev_end
+        overlap = min(len(prev_parts), len(cue_parts)) if contiguous else 0
         while overlap and prev_parts[-overlap:] != cue_parts[:overlap]:
             overlap -= 1
         prev_parts = cue_parts
@@ -491,7 +492,7 @@ def parse_vtt_cues(vtt_text: str) -> List[Tuple[int, str]]:
         # A carried prefix is already removed. A later line can repeat a word from
         # that prefix ("Apple" / "Apple") and still be a new mention. Only a cue
         # with no novel lines is dropped when it repeats or trails the previous text.
-        if overlap == 0 and prev_text and (text == prev_text or prev_text.endswith(text)):
+        if contiguous and overlap == 0 and prev_text and prev_text.endswith(text):
             continue
         cues.append((start_sec, text))
         prev_text = text

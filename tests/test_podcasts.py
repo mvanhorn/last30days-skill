@@ -288,6 +288,19 @@ Apple
         assert mentions == 2
         assert passes is True
 
+    @pytest.mark.parametrize("first", ["Apple", "We talked about Apple"])
+    @pytest.mark.parametrize(("start", "kept"), [("11.900", False), ("12.000", False), ("20.000", True)])
+    def test_standalone_repeat_is_a_new_mention_only_after_a_gap(self, first, start, kept):
+        cues = podcasts.parse_vtt_cues(f"""WEBVTT
+
+00:00:10.000 --> 00:00:12.000
+{first}
+
+00:00:{start} --> 00:00:22.000
+Apple
+""")
+        assert cues == [(10, first)] + ([(20, "Apple")] if kept else [])
+
     def test_suffix_only_cue_without_new_lines_is_dropped(self):
         cues = podcasts.parse_vtt_cues("""WEBVTT
 
