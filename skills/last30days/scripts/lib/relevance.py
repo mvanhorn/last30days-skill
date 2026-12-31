@@ -64,7 +64,14 @@ LOW_SIGNAL_QUERY_TOKENS = frozenset({
     '30', 'current', 'days', 'describing', 'especially', 'evidence', 'exist',
     'follow', 'hands', 'last', 'matter', 'most', 'new', 'people', 'real',
     'recent', 'relevant', 'running', 'up', 'world',
+    'q&a',
 })
+
+# Names like C++, C#, AT&T and R&D: ``\w+`` leaves only letters and stopwords
+# that tokenize() drops. ASCII edges, so a name glued to Chinese text counts.
+_SYMBOL_NAME_RE = re.compile(
+    r"(?<![a-z0-9_&])(?:[a-z](?:\+\+|#)|[a-z]{1,2}(?:&[a-z]{1,2})+)(?![a-z_+#&])"
+)
 
 
 def tokenize(text: str) -> Set[str]:
@@ -74,9 +81,11 @@ def tokenize(text: str) -> Set[str]:
 
     Chinese text is segmented via cjk.segment (jieba or character bigrams) so
     overlap scoring works on Chinese sources; ASCII text keeps the original
-    whitespace path.
+    whitespace path. Names written with symbols (C++, AT&T) are kept whole.
     """
-    words = cjk.segment(text)
+    if not text:
+        return set()
+    words = cjk.segment(text) + _SYMBOL_NAME_RE.findall(text.lower())
     tokens = {w for w in words if w not in STOPWORDS and len(w) > 1}
     expanded = set(tokens)
     for t in tokens:

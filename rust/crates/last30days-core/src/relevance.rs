@@ -3,6 +3,9 @@
 //! Mirrors `skills/last30days/scripts/lib/relevance.py`.
 
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use crate::cjk;
 use crate::dedupe;
@@ -170,6 +173,7 @@ pub const LOW_SIGNAL_QUERY_TOKENS: &[&str] = &[
     "running",
     "up",
     "world",
+    "q&a",
 ];
 
 /// Returns synonym expansions for `token`, matching `relevance.SYNONYMS`.
@@ -206,10 +210,36 @@ pub fn is_low_signal(token: &str) -> bool {
     LOW_SIGNAL_QUERY_TOKENS.contains(&token)
 }
 
+/// Names like C++, C#, AT&T and R&D, before the edge check in [`symbol_names`].
+static SYMBOL_NAME_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[a-z](?:\+\+|#)|[a-z]{1,2}(?:&[a-z]{1,2})+")
+        .expect("SYMBOL_NAME_RE is a valid literal regex")
+});
+
+/// Returns the names written with symbols in `text`, lowercased.
+///
+/// Mirrors `relevance._SYMBOL_NAME_RE`; the edges are checked by hand because
+/// `regex` has no lookaround.
+fn symbol_names(text: &str) -> Vec<String> {
+    let lowered = text.to_lowercase();
+    SYMBOL_NAME_RE
+        .find_iter(&lowered)
+        .filter(|name| {
+            let before = lowered[..name.start()].chars().next_back();
+            let after = lowered[name.end()..].chars().next();
+            !before.is_some_and(|ch| matches!(ch, 'a'..='z' | '0'..='9' | '_' | '&'))
+                && !after.is_some_and(|ch| matches!(ch, 'a'..='z' | '_' | '+' | '#' | '&'))
+        })
+        .map(|name| name.as_str().to_owned())
+        .collect()
+}
+
 /// Lowercases, segments, removes stopwords and single-char tokens, and expands synonyms.
+///
+/// Names written with symbols (C++, AT&T) are kept whole.
 pub fn tokenize(text: &str) -> BTreeSet<String> {
     let mut base = BTreeSet::new();
-    for word in cjk::segment(text) {
+    for word in cjk::segment(text).into_iter().chain(symbol_names(text)) {
         if word.chars().nth(1).is_some() && !is_stopword(&word) {
             base.insert(word);
         }
