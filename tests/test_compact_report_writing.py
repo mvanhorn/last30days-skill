@@ -566,6 +566,9 @@ def test_exec_register_and_comparison_checklists_leave_out_the_quote_line(monkey
         assert "badge line" in block
         assert "no markdown lists anywhere" in block
         assert "fence included" in block
+    assert "ends on the `I've compared ...` block" in comparison_block
+    assert "I'm now an expert on" not in comparison_block
+    assert "ends on the `I'm now an expert on ...` block" in exec_block
 
 
 def test_checklist_is_absent_from_the_saved_file_and_the_output_file(monkeypatch):

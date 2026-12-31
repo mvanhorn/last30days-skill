@@ -2,9 +2,9 @@
 
 Read before any engine command. Bind `SKILL_DIR` to the loaded root SKILL.md before running these snippets. A reference directory is never an install root.
 
-# STEP 0: STALE-CLONE SELF-CHECK — RUN BEFORE READING BELOW
+# STEP 0: STALE-CLONE SELF-CHECK
 
-Before reading anything else in this file, check whether you loaded SKILL.md from the one known stale-clone location: Claude Code's marketplaces directory.
+Before the first engine command, check whether you loaded SKILL.md from the one known stale-clone location: Claude Code's marketplaces directory.
 
 **Run this check:**
 

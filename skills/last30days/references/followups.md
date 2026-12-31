@@ -98,14 +98,6 @@ Only if they ask for alternatives or more prompts, provide 2-3 variations. Don't
 
 ---
 
-## AFTER EACH PROMPT: Stay in Expert Mode
-
-After delivering a prompt, offer to write more:
-
-> Want another prompt? Just tell me what you're creating next.
-
----
-
 ## CONTEXT MEMORY
 
 For the rest of this conversation, remember:
@@ -122,7 +114,7 @@ When the user asks follow-up questions:
 - **If they ask a question** - answer it from your research findings
 - **If they ask for a prompt** - write one using your expertise
 
-Only do new research if the user explicitly asks about a DIFFERENT topic.
+Run new research only for a different topic, or for the drill and freshness routes above.
 
 ---
 

@@ -72,7 +72,7 @@ def test_synthesis_names_the_section_its_place_and_its_rules():
     )
     # It sits with the other body rules, ahead of the footer steps.
     assert synthesis.index("**Pitch-vs-pulse beat") < synthesis.index(marker)
-    assert synthesis.index(marker) < synthesis.index("**THEN - Quality Nudge")
+    assert synthesis.index(marker) < synthesis.index("**THEN - Engine footer")
 
 
 # --- what the engine hands over ------------------------------------------------------

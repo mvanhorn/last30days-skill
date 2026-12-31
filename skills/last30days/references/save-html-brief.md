@@ -11,7 +11,7 @@ The contract has two modes:
 
 - For normal-report-plus-HTML mode: after you have already emitted the full chat response: badge, "What I learned:" (or comparison title), bold-lead-in paragraphs with citations, KEY PATTERNS list, engine footer pass-through, invitation block.
 - For HTML-as-deliverable mode: after you have drafted the synthesis that will go into the HTML, before emitting the final chat response.
-- BEFORE the closing invitation and wait for the user's response.
+- In both modes, the artifact block with its next-step choices comes last. Then wait for the user's response.
 - ONLY if the user asked. Do NOT save HTML when the user didn't ask for it.
 - Export `LAST30DAYS_NO_STAR_PROMPT=1` on HTML-export research runs and never attach a star offer to HTML deliverables.
 
@@ -226,4 +226,4 @@ The engine reuses `~/.config/last30days/last-report.json` when it is still withi
 - **Topic with shell-special characters** (quotes, ampersands): the file name for the finished brief uses a slug, and the engine receives the raw topic. The quoted `SYNTHESIS_EOF` heredoc preserves synthesis text without expanding it. Pick a delimiter that does not occur on a line by itself in the synthesis.
 - **Very long synthesis**: no upper bound. The engine handles long markdown bodies. Just paste verbatim.
 - **Synthesis with images or non-ASCII**: emoji and Unicode pass through. Image tags pass through as raw HTML; the renderer doesn't transform them. If you didn't include images in chat, don't add them here.
-- **No `${LAST30DAYS_MEMORY_DIR}` set**: defaults to `~/Documents/Last30Days/` per the `Configuration` section of `references/runtime.md`.
+- **`LAST30DAYS_MEMORY_DIR` is an empty string**: saving is disabled, so the recipe above has nowhere to write. Ask the user for a directory and set it for this export. An unset value already resolved to the default in the `Configuration` section of `references/runtime.md`.
