@@ -9,7 +9,7 @@ from . import cjk, relevance, schema
 
 QUOTE_LIMIT = 400
 _QUOTE_SENTENCE_ZONE = 0.6
-_SENTENCE_END = re.compile(r"[.!?][\"'\u201d\u2019)\]]*(?=\s)")
+_SENTENCE_END = re.compile(r"[.!?][\"'\u201d\u2019\u00bb\u203a)\]]*(?=\s)")
 _CJK_CLOSERS = "」』）】〉》〕〗〙〛］｝"
 _CJK_SENTENCE_END = re.compile(
     rf"(?:[。！？]+…*|(?<=[{cjk._CJK_CHARS}])…+|…+(?=[{_CJK_CLOSERS}]))"

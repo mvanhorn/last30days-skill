@@ -35,6 +35,13 @@ def test_long_text_ends_at_a_sentence_within_the_limit():
     assert not cut.endswith("...")
 
 
+@pytest.mark.parametrize(("opening", "closing"), [("«", "»"), ("‹", "›")])
+def test_sentence_keeps_closing_guillemet(opening, closing):
+    sentence = "Текст " * 58 + f"Автор спросил: {opening}Это точно?{closing}"
+    text = sentence + " Потом добавил ещё несколько важных подробностей и пояснений"
+    assert snippet.cut_quote(text) == sentence
+
+
 def test_no_sentence_end_cuts_at_a_word_boundary():
     cut = snippet.cut_quote(RUN_ON)
 
