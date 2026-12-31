@@ -1700,15 +1700,29 @@ def enrich_nominations(
 
 
 def _enriched_evidence_items(entry: EnrichedTopic) -> list[schema.SourceItem]:
-    """The items a topic is judged on: the enriched corpus when the pipeline
-    pass succeeded, the nomination's seed items otherwise."""
-    if entry.report is not None:
-        flattened: list[schema.SourceItem] = []
-        for source_items in entry.report.items_by_source.values():
-            flattened.extend(source_items)
-        if flattened:
-            return flattened
-    return entry.nomination.items
+    """Use enriched evidence except items the ranking judged off topic.
+
+    The diagnostic source dump retains rejected items. They must not inflate
+    a Discovery card's velocity, corroboration, engagement, or quotes. As in
+    topic research, absence from the ranked pool is not a negative verdict.
+    If enrichment leaves no usable items, keep any non-rejected seed items.
+    """
+    report = entry.report
+    if report is None:
+        return entry.nomination.items
+    rejected = (report.artifacts or {}).get(rerank.REJECTED_ITEMS_ARTIFACT)
+    verdicts = rerank.item_topic_verdicts(
+        report.ranked_candidates, report.topic,
+        rejected if isinstance(rejected, list) else None,
+    )
+    def not_rejected(item: schema.SourceItem) -> bool:
+        return verdicts.get((item.source, item.url or item.item_id)) is not False
+
+    kept = [
+        item for source_items in report.items_by_source.values()
+        for item in source_items if not_rejected(item)
+    ]
+    return kept or [item for item in entry.nomination.items if not_rejected(item)]
 
 
 def _best_community_comment(items: list[schema.SourceItem]) -> str | None:
