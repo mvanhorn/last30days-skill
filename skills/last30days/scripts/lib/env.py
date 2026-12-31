@@ -1361,9 +1361,9 @@ def read_reddit_session_cookie_candidates(
     if not pairs and name == "edge":
         from . import chrome_cdp
 
-        login = chrome_cdp.read_reddit_cookie(config)
-        if login is not None:
-            pairs = [login]
+        logins = chrome_cdp.read_reddit_cookie_candidates(config)
+        if logins:
+            pairs = list(logins)
     if not pairs:
         return [], fallback_status
 

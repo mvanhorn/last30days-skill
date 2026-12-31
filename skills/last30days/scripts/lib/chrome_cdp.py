@@ -539,8 +539,8 @@ def _pair_from_cookies(cookies: List[Dict[str, Any]]) -> Dict[str, str]:
     return {}
 
 
-def _reddit_cookie_from_cookies(cookies: List[Dict[str, Any]]) -> Optional[tuple[str, str]]:
-    """Choose one root-path, unpartitioned Reddit login cookie."""
+def _reddit_cookies_from_cookies(cookies: List[Dict[str, Any]]) -> List[tuple[str, str]]:
+    """All valid root-path, unpartitioned Reddit login cookies in preference order."""
     candidates: List[tuple[int, int, str, str]] = []
     host_rank = {host: idx for idx, host in enumerate(_ALLOWED_REDDIT_HOSTS)}
     name_rank = {name: idx for idx, name in enumerate(_REDDIT_COOKIE_NAMES)}
@@ -560,10 +560,20 @@ def _reddit_cookie_from_cookies(cookies: List[Dict[str, Any]]) -> Optional[tuple
         if path != "/" or cookie.get("partitionKeyOpaque") or _canonical_partition(cookie.get("partitionKey")):
             continue
         candidates.append((name_rank[name], host_rank[host], name, value))
-    if not candidates:
-        return None
-    _, _, name, value = min(candidates, key=lambda item: item[:2])
-    return name, value
+    found: List[tuple[str, str]] = []
+    seen: set[str] = set()
+    for _, _, name, value in sorted(candidates, key=lambda item: item[:2]):
+        if name in seen:
+            continue
+        seen.add(name)
+        found.append((name, value))
+    return found
+
+
+def _reddit_cookie_from_cookies(cookies: List[Dict[str, Any]]) -> Optional[tuple[str, str]]:
+    """Choose one root-path, unpartitioned Reddit login cookie."""
+    found = _reddit_cookies_from_cookies(cookies)
+    return found[0] if found else None
 
 
 def browser_pin_blocks_cdp(selection: Optional[str]) -> bool:
@@ -675,17 +685,23 @@ def read_x_cookies(config: Optional[Dict[str, Any]] = None) -> Optional[Dict[str
     return None
 
 
-def read_reddit_cookie(config: Optional[Dict[str, Any]] = None) -> Optional[tuple[str, str]]:
-    """Read the login only through the configured Reddit profile endpoint."""
+def read_reddit_cookie_candidates(config: Optional[Dict[str, Any]] = None) -> List[tuple[str, str]]:
+    """Read all Reddit login cookies through the configured profile endpoint."""
     base = reddit_cdp_endpoint(config)
     if not base:
-        return None
+        return []
 
     if not _browser_product(base).startswith("edg/"):
-        return None
+        return []
     ws_url = _page_ws_url(base)
     if not ws_url:
-        return None
+        return []
     urls = tuple(f"https://{host}/" for host in _REDDIT_CDP_HOSTS)
     cookies = _get_cookies(ws_url, urls=urls)
-    return _reddit_cookie_from_cookies(cookies or [])
+    return _reddit_cookies_from_cookies(cookies or [])
+
+
+def read_reddit_cookie(config: Optional[Dict[str, Any]] = None) -> Optional[tuple[str, str]]:
+    """Read the preferred login only through the configured Reddit profile endpoint."""
+    candidates = read_reddit_cookie_candidates(config)
+    return candidates[0] if candidates else None

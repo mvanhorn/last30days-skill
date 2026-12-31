@@ -244,6 +244,15 @@ def skip_reason(
     return None
 
 
+def cached_skip_reason(
+    path: str, cookie_fp: Optional[str] = None, now: Optional[datetime] = None,
+) -> Optional[str]:
+    """A persisted skip for ``cookie_fp`` only, without changing run state."""
+    if skip_until(path, cookie_fp, now) is None:
+        return None
+    return SKIPPED_CACHED
+
+
 def record(
     path: str,
     state: str,

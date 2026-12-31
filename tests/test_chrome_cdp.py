@@ -512,6 +512,44 @@ def test_env_read_reddit_session_cookie_falls_back_to_edge_cdp(name):
     assert (value, status) == (f"{name}=dummy-login==", "ok")
 
 
+def test_edge_cdp_returns_both_cookies_and_falls_back_on_refusal():
+    from lib import http, reddit_session
+
+    cookies = [
+        {"name": "token_v2", "value": "dummy-new==", "domain": ".reddit.com", "path": "/"},
+        {"name": "reddit_session", "value": "dummy-old==", "domain": ".reddit.com", "path": "/"},
+    ]
+    config = {
+        "REDDIT_CDP_URL": "http://127.0.0.1:9222",
+        "REDDIT_BROWSER_CONSENT": "true",
+        "REDDIT_FROM_BROWSER": "edge",
+        "_BROWSER_COOKIE_MODE": "read",
+    }
+    with (
+        mock.patch.object(chrome_cdp, "reddit_cdp_endpoint", return_value="http://127.0.0.1:9222"),
+        mock.patch.object(chrome_cdp, "_browser_product", return_value="edg/157.0.4341.60"),
+        mock.patch.object(chrome_cdp, "_page_ws_url", return_value="ws://127.0.0.1:9222/devtools/page/X"),
+        mock.patch.object(chrome_cdp, "_get_cookies", return_value=cookies),
+    ):
+        candidates = chrome_cdp.read_reddit_cookie_candidates(config)
+    headers = [f"{name}={value}" for name, value in candidates]
+    assert headers == ["token_v2=dummy-new==", "reddit_session=dummy-old=="]
+    calls = []
+
+    def transport(url, cookie_header, **kwargs):
+        calls.append(cookie_header)
+        if cookie_header.startswith("token_v2="):
+            return 403, "", False
+        return 200, "<html>user-logged-in</html>", False
+
+    session = reddit_session.Session(headers[0], alternates=headers[1:], browser="edge")
+    with mock.patch.object(http, "reddit_session_get", transport):
+        code, _body = session.fetch("https://www.reddit.com/search?q=x")
+    assert code == 200
+    assert calls == ["token_v2=dummy-new==", "reddit_session=dummy-old=="]
+    assert session.fp == reddit_session.cookie_fp("reddit_session=dummy-old==")
+
+
 @pytest.mark.parametrize("recorded_browser", [None, "chrome", "chromium"])
 def test_scanning_edge_does_not_select_it_for_reddit_cdp(recorded_browser):
     from lib import env
