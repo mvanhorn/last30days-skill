@@ -69,6 +69,8 @@ This includes keys you configured for another purpose, such as `XAI_API_KEY` for
 
 Atlas Cloud requires `LAST30DAYS_REASONING_PROVIDER=atlascloud` and `ATLASCLOUD_API_KEY`. Its planner receives the topic. Reranking and fun scoring can also send shortlisted titles, snippets, and comments. The request body and bearer key go to `api.atlascloud.ai` or the gateway you specify with `ATLASCLOUD_BASE_URL`. Atlas Cloud bills by model usage. Its standard service policy allows content retention for up to seven days unless service documentation or your agreement specifies otherwise. Enterprise zero retention requires a separate agreement, and downstream model providers may use different terms. [Atlas Cloud data retention policy](https://www.atlascloud.ai/data-retention)
 
+Arka API requires `LAST30DAYS_REASONING_PROVIDER=arka` and `ARKA_API_KEY`. It receives the same content as Atlas Cloud. The request body and bearer key go to `api.builditomi.com` or the gateway you specify with `ARKA_BASE_URL`. BuildItOmi bills by model usage. Its privacy policy says that messages and answers are handled in memory only, and that it keeps token counts for billing. [BuildItOmi privacy policy](https://builditomi.com/legal/privacy)
+
 ### Credentials
 
 - The engine reads keys in this order: the process environment, a trusted project file (`.claude/last30days.env`), the global file (`~/.config/last30days/.env`), the macOS Keychain (`last30days-<KEY>`), and `pass` (`last30days/<KEY>`).

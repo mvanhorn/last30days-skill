@@ -751,3 +751,13 @@ def test_preflight_reports_atlascloud_credential_from_config():
     assert present["credentials"]["atlascloud"]["present"] is True
     assert present["credentials"]["atlascloud"]["label"] == "Atlas Cloud API key"
     assert "dummy-atlas-key-000" not in str(present)
+
+
+def test_preflight_reports_arka_credential_from_config():
+    absent = permission_preflight.build({}, _diag())
+    present = permission_preflight.build({"ARKA_API_KEY": "dummy-arka-key-000"}, _diag())
+
+    assert absent["credentials"]["arka"]["present"] is False
+    assert present["credentials"]["arka"]["present"] is True
+    assert present["credentials"]["arka"]["label"] == "Arka API key"
+    assert "dummy-arka-key-000" not in str(present)

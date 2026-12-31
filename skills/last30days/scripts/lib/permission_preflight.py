@@ -21,6 +21,7 @@ ENDPOINT_OVERRIDE_KEYS = {
     "OPENAI_BASE_URL",
     "OPENROUTER_BASE_URL",
     "ATLASCLOUD_BASE_URL",
+    "ARKA_BASE_URL",
     env.REDDIT_CDP_URL_VAR,
     "SCRAPECREATORS_BASE_URL",
     "XAI_BASE_URL",
@@ -37,6 +38,7 @@ PROVIDER_CREDENTIALS = {
     "xai": "xAI API key",
     "openrouter": "OpenRouter API key",
     "atlascloud": "Atlas Cloud API key",
+    "arka": "Arka API key",
     "perplexity": "Perplexity API key",
     "scrapecreators": "ScrapeCreators API key",
     "datafortok": "DataForTok API key",
@@ -285,6 +287,10 @@ def build(
             "present": _has_secret(config.get("ATLASCLOUD_API_KEY")),
             "label": PROVIDER_CREDENTIALS["atlascloud"],
         },
+        "arka": {
+            "present": _has_secret(config.get("ARKA_API_KEY")),
+            "label": PROVIDER_CREDENTIALS["arka"],
+        },
         "perplexity": {"present": bool(providers.get("perplexity")), "label": PROVIDER_CREDENTIALS["perplexity"]},
         "scrapecreators": {
             "present": (
@@ -385,6 +391,12 @@ def build(
         and not credentials["atlascloud"]["present"]
     ):
         action_items.append("Atlas Cloud is selected. Set ATLASCLOUD_API_KEY or choose another reasoning provider.")
+    if (
+        not hosted_mode
+        and diagnose.get("reasoning_provider") == "arka"
+        and not credentials["arka"]["present"]
+    ):
+        action_items.append("Arka API is selected. Set ARKA_API_KEY or choose another reasoning provider.")
     if ignored_project_config:
         action_items.append("Project config was ignored; set LAST30DAYS_TRUST_PROJECT_CONFIG=1 to trust it.")
     templated_keys = env.templated_config_keys(config)
