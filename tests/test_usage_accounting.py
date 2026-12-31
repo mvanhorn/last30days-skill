@@ -85,6 +85,26 @@ def test_atlascloud_attempt_cost_is_unknown(journal, monkeypatch, override, time
         assert conn.execute("SELECT provider FROM attempts").fetchall() == [("atlascloud",)] * len(attempts)
 
 
+def test_quicksilverpro_attempt_cost_is_unknown(journal, monkeypatch):
+    payload = {
+        "choices": [{"message": {"content": "ok"}}],
+        "usage": {"prompt_tokens": 11, "completion_tokens": 7, "cost": 0.5},
+    }
+
+    class Response(io.BytesIO):
+        status = 200
+
+    monkeypatch.setattr(http, "_open_request", lambda req, timeout: Response(json.dumps(payload).encode()))
+    client = providers.QuickSilverProClient("dummy-qsp-key")
+    assert client.generate_text(providers.QUICKSILVERPRO_DEFAULT, "example prompt") == "ok"
+
+    journal_totals = usage.read_journal(journal)
+    assert journal_totals["cost_unknown"] == 1
+    assert journal_totals["token_cost"] == 0
+    with sqlite3.connect(journal) as conn:
+        assert conn.execute("SELECT provider FROM attempts").fetchall() == [("quicksilverpro",)]
+
+
 def test_perplexity_agent_records_usd_and_tokens(journal, monkeypatch):
     request(monkeypatch, "https://api.perplexity.ai/v1/agent", {
         "status": "completed",

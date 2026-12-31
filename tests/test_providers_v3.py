@@ -89,6 +89,37 @@ class ProvidersV3Tests(unittest.TestCase):
                 runtime, _ = providers.resolve_runtime({**key, **credentials}, depth="default")
                 self.assertEqual(expected, runtime.reasoning_provider)
 
+    def test_quicksilverpro_default_reaches_its_own_endpoint_only(self):
+        config = {"QUICKSILVERPRO_API_KEY": "test-key", "LAST30DAYS_REASONING_PROVIDER": "quicksilverpro"}
+        with mock.patch.dict(os.environ, {"OPENROUTER_BASE_URL": "https://gateway.test/v1"}):
+            runtime, client = providers.resolve_runtime(config, depth="default")
+            self.assertEqual("quicksilverpro", runtime.reasoning_provider)
+            self.assertEqual(providers.QUICKSILVERPRO_DEFAULT, runtime.rerank_model)
+            with mock.patch.object(
+                client, "_post", return_value={"choices": [{"message": {"content": "ok"}}]}
+            ) as post:
+                self.assertEqual("ok", client.generate_text(runtime.planner_model, "prompt"))
+        self.assertEqual("https://api.quicksilverpro.io/v1/chat/completions", post.call_args.args[0])
+        self.assertEqual("deepseek-v4.1-flash-1214", post.call_args.args[1]["model"])
+        self.assertEqual("Bearer test-key", post.call_args.kwargs["headers"]["Authorization"])
+
+    def test_quicksilverpro_missing_key_is_an_error(self):
+        with self.assertRaisesRegex(RuntimeError, "QUICKSILVERPRO_API_KEY"):
+            providers.resolve_runtime(
+                {"LAST30DAYS_REASONING_PROVIDER": "quicksilverpro", "OPENROUTER_API_KEY": "test-or"},
+                depth="default",
+            )
+
+    def test_auto_ignores_quicksilverpro_key(self):
+        key = {"QUICKSILVERPRO_API_KEY": "test-key"}
+        for credentials, expected in (({}, "local"), ({"OPENROUTER_API_KEY": "test-or"}, "openrouter")):
+            with self.subTest(provider=expected):
+                runtime, _ = providers.resolve_runtime(
+                    {**key, **credentials, "LAST30DAYS_REASONING_PROVIDER": "auto"},
+                    depth="default",
+                )
+                self.assertEqual(expected, runtime.reasoning_provider)
+
     def test_openrouter_preserves_custom_gateway_defaults_and_explicit_pins(self):
         config = {"OPENROUTER_API_KEY": "test-key", "LAST30DAYS_REASONING_PROVIDER": "openrouter"}
         with mock.patch.dict(os.environ, {"OPENROUTER_BASE_URL": "https://gateway.test/v1"}):
@@ -179,6 +210,17 @@ class ProvidersV3Tests(unittest.TestCase):
         active = pipeline.diagnose({**selected, **key}, safe=True)
         self.assertFalse(active["local_mode"])
         self.assertEqual("atlascloud", active["reasoning_provider"])
+
+    def test_pipeline_diagnose_uses_quicksilverpro_only_when_selected_and_keyed(self):
+        from lib import pipeline
+
+        key = {"QUICKSILVERPRO_API_KEY": "test-key"}
+        self.assertTrue(pipeline.diagnose(key, safe=True)["local_mode"])
+        selected = {"LAST30DAYS_REASONING_PROVIDER": "quicksilverpro"}
+        missing = pipeline.diagnose({**selected, "OPENROUTER_API_KEY": "test-or"}, safe=True)
+        self.assertTrue(missing["local_mode"])
+        self.assertIn("QUICKSILVERPRO_API_KEY", " ".join(missing["permission_preflight"]["action_items"]))
+        self.assertFalse(pipeline.diagnose({**selected, **key}, safe=True)["local_mode"])
 
     def test_explicit_gemini_without_key_still_raises(self):
         with self.assertRaises(RuntimeError):
@@ -487,6 +529,7 @@ class TestProviderUsage(unittest.TestCase):
             (providers.XAIClient("dummy"), {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}),
             (providers.OpenRouterClient("dummy"), {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}),
             (providers.AtlasCloudClient("dummy"), {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}),
+            (providers.QuickSilverProClient("dummy"), {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}),
         ]
         for client, usage in cases:
             with self.subTest(provider=client.name):
