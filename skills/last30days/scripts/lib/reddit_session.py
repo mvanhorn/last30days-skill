@@ -180,6 +180,14 @@ class _InflightDiscovery:
     cacheable: bool = False
 
 
+def _split_cookies(cookie: str) -> list[str]:
+    """``name=value`` headers from a cookie string; a bare value is a legacy ``reddit_session``."""
+    parts = [part.strip() for part in cookie.split("; ") if part.strip()]
+    if parts and all(part.startswith(("token_v2=", "reddit_session=")) for part in parts):
+        return parts
+    return [cookie if cookie.startswith(("token_v2=", "reddit_session=")) else f"reddit_session={cookie}"]
+
+
 class Session:
     """One run's consented session. Holds the cookie; never shows it."""
 
@@ -194,7 +202,7 @@ class Session:
         limiter: Optional[http.RateLimiter] = None,
         cap: int = REQUEST_CAP,
     ):
-        self._cookie = str(cookie)
+        self._cookies = _split_cookies(str(cookie))
         self.fp = cookie_fp(cookie)
         self.browser = browser
         self.entity_count = max(1, int(entity_count or 1))
@@ -283,14 +291,7 @@ class Session:
                 entity = _entity.get()
                 if not self._take(entity):
                     return None, None
-                cookie_header = self._cookie
-                if not cookie_header.startswith(("token_v2=", "reddit_session=")):
-                    cookie_header = f"reddit_session={cookie_header}"
-                status, body, from_memo = http.reddit_session_get(
-                    url, cookie_header, accept=accept,
-                    deadline_monotonic=deadline, limiter=self.limiter,
-                    on_extra_request=lambda: self._take(entity),
-                )
+                status, body, from_memo = self._get(url, accept, deadline, entity)
                 if from_memo:
                     self._refund(entity)
                 inflight.status = status
@@ -303,6 +304,33 @@ class Session:
                         self._fetch_inflight.pop(key, None)
                 inflight.done.set()
         return None, None
+
+    def _get(
+        self, url: str, accept: str, deadline: Optional[float], entity: str,
+    ) -> tuple[Optional[int], Optional[str], bool]:
+        """One GET; a refused login is retried with the browser's other cookie.
+
+        Reddit accepts ``token_v2`` or ``reddit_session`` depending on the
+        account and host, so a 403 or redirect on the first cookie is not yet
+        evidence the login expired. The cookie that works is kept for the run.
+        """
+        result: tuple[Optional[int], Optional[str], bool] = (None, None, False)
+        for attempt, cookie_header in enumerate(list(self._cookies)):
+            if attempt and not self._take(entity):
+                break
+            result = http.reddit_session_get(
+                url, cookie_header, accept=accept,
+                deadline_monotonic=deadline, limiter=self.limiter,
+                on_extra_request=lambda: self._take(entity),
+            )
+            status, _body, from_memo = result
+            if attempt and from_memo:
+                self._refund(entity)
+            if status is None or not (status == 403 or 300 <= status < 400):
+                if attempt:
+                    self._cookies.insert(0, self._cookies.pop(attempt))
+                return result
+        return result
 
     def room(self) -> bool:
         entity = _entity.get()

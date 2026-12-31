@@ -1230,7 +1230,7 @@ REDDIT_SESSION_COOKIE_VAR = "REDDIT_SESSION_COOKIE"
 SCHEDULED_RUN_VAR = "LAST30DAYS_SCHEDULED_RUN"
 REDDIT_SESSION_SCHEDULED_VAR = "LAST30DAYS_REDDIT_SESSION_SCHEDULED"
 REDDIT_COOKIE_DOMAIN = ".reddit.com"
-REDDIT_COOKIE_NAMES = ("reddit_session", "token_v2")
+REDDIT_COOKIE_NAMES = ("token_v2", "reddit_session")
 FIREFOX_FORMAT_BROWSERS = ("firefox", "zen")
 SILENT_COOKIE_BROWSERS = (*FIREFOX_FORMAT_BROWSERS, "safari")
 CHROMIUM_COOKIE_BROWSERS = ("chrome", "brave", "edge", "vivaldi", "opera", "arc", "dia", "ardia", "egolite", "chromium")
@@ -1330,8 +1330,10 @@ def read_reddit_session_cookie(
     """The Reddit login cookie from one browser: ``(cookie_header, status)``.
 
     Current Reddit logins set ``token_v2``; older logins may still carry
-    ``reddit_session``. Prefer ``reddit_session`` (old.reddit.com rejects ``token_v2`` alone) and return a ready-to-send
-    ``name=value`` cookie header so callers do not assume the old name.
+    ``reddit_session``. Prefer ``token_v2`` and return a ready-to-send
+    ``name=value`` cookie header so callers do not assume the old name. When
+    the browser holds both, the header lists both (``token_v2=..; reddit_session=..``)
+    so the session can retry with the other one if Reddit rejects the first.
 
     Reads only the recorded ``REDDIT_FROM_BROWSER`` (or ``browser``), never
     ``FROM_BROWSER``. ``status`` is ``ok``, ``not-logged-in``,
@@ -1345,6 +1347,7 @@ def read_reddit_session_cookie(
     if os.name == "nt" and name not in FIREFOX_FORMAT_BROWSERS:
         return None, "unsupported-encryption"
     login = None
+    logins: list[tuple[str, str]] = []
     fallback_status = "not-logged-in"
     try:
         from . import cookie_extract
@@ -1352,7 +1355,8 @@ def read_reddit_session_cookie(
         cookies = cookie_extract.extract_cookies(
             name, REDDIT_COOKIE_DOMAIN, list(REDDIT_COOKIE_NAMES)
         ) or {}
-        login = next(((key, cookies[key]) for key in REDDIT_COOKIE_NAMES if cookies.get(key)), None)
+        logins = [(key, cookies[key]) for key in REDDIT_COOKIE_NAMES if cookies.get(key)]
+        login = logins[0] if logins else None
     except PermissionError:
         return None, "permission-denied"
     except Exception:
@@ -1366,9 +1370,9 @@ def read_reddit_session_cookie(
 
     from . import http as _http
 
-    cookie_name, value = login
-    header = f"{cookie_name}={value}"
-    _http.add_fixture_redactions([header, value])
+    pairs = logins if logins and logins[0] == login else [login]
+    header = "; ".join(f"{cookie_name}={value}" for cookie_name, value in pairs)
+    _http.add_fixture_redactions([header, *(value for _name, value in pairs)])
     return header, "ok"
 
 

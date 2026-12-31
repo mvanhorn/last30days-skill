@@ -510,7 +510,7 @@ class TestCommentOnlyMatches:
         assert lines == ["3 threads that name the topic only in a comment left out"]
 
 
-def test_read_reddit_session_cookie_prefers_reddit_session(monkeypatch):
+def test_read_reddit_session_cookie_prefers_token_v2(monkeypatch):
     from lib import cookie_extract
 
     monkeypatch.setattr(
@@ -522,7 +522,25 @@ def test_read_reddit_session_cookie_prefers_reddit_session(monkeypatch):
         {"REDDIT_FROM_BROWSER": "firefox"}
     )
     assert status == "ok"
-    assert value == "reddit_session=old-token"
+    assert value == "token_v2=new-token; reddit_session=old-token"
+
+
+def test_session_retries_with_the_other_cookie_before_expiring(fake, monkeypatch):
+    sent = []
+
+    def refuse_token_v2(url, cookie_header, **kwargs):
+        sent.append(cookie_header)
+        if cookie_header.startswith("token_v2="):
+            return 403, BLOCKED, False
+        return fake(url, cookie_header, **kwargs)
+
+    monkeypatch.setattr(http, "reddit_session_get", refuse_token_v2)
+    session = reddit_session.Session("token_v2=new-token; reddit_session=old-token", browser="firefox")
+    found = reddit_session.discover(session, TOPIC)
+    assert found.state != reddit_session.EXPIRED
+    assert session.alive
+    assert sent[:2] == ["token_v2=new-token", "reddit_session=old-token"]
+    assert all(header == "reddit_session=old-token" for header in sent[2:])
 
 
 def test_read_reddit_session_cookie_keeps_legacy_cookie(monkeypatch):
