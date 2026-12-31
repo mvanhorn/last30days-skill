@@ -2001,3 +2001,13 @@ def test_store_query_since_accepts_non_negative_day_durations(
     store.main()
 
     assert seen == [expected]
+
+
+def test_scoped_db_creates_directory_ending_in_a_space(tmp_path):
+    save_dir = tmp_path / "client dir "
+
+    with store.scoped_db(save_dir / "research.db"):
+        store.init_db()
+        store.add_topic("Space Topic")
+
+    assert (save_dir.resolve() / "research.db").is_file()
