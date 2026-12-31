@@ -1326,14 +1326,15 @@ def reddit_consent_state(config: dict[str, Any]) -> str:
 
 def read_reddit_session_cookie(
     config: dict[str, Any], browser: str | None = None,
+    *, alternates: list[str] | None = None,
 ) -> tuple[str | None, str]:
     """The Reddit login cookie from one browser: ``(cookie_header, status)``.
 
     Current Reddit logins set ``token_v2``; older logins may still carry
     ``reddit_session``. Prefer ``token_v2`` and return a ready-to-send
     ``name=value`` cookie header so callers do not assume the old name. When
-    the browser holds both, the header lists both (``token_v2=..; reddit_session=..``)
-    so the session can retry with the other one if Reddit rejects the first.
+    ``alternates`` is a list, the browser's other login cookies are appended to
+    it as ``name=value`` headers so the session can retry with them.
 
     Reads only the recorded ``REDDIT_FROM_BROWSER`` (or ``browser``), never
     ``FROM_BROWSER``. ``status`` is ``ok``, ``not-logged-in``,
@@ -1370,9 +1371,13 @@ def read_reddit_session_cookie(
 
     from . import http as _http
 
-    pairs = logins if logins and logins[0] == login else [login]
-    header = "; ".join(f"{cookie_name}={value}" for cookie_name, value in pairs)
-    _http.add_fixture_redactions([header, *(value for _name, value in pairs)])
+    cookie_name, value = login
+    header = f"{cookie_name}={value}"
+    _http.add_fixture_redactions([header, value])
+    for other_name, other_value in logins:
+        if (other_name, other_value) != login and alternates is not None:
+            alternates.append(f"{other_name}={other_value}")
+            _http.add_fixture_redactions([alternates[-1], other_value])
     return header, "ok"
 
 
