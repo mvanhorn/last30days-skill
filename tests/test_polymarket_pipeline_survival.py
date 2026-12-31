@@ -4,8 +4,9 @@ The parser judges each market against the research subject (``EntityMatcher``)
 and ranks events by ``selection_score``. These tests pin what happens after
 parse: the matched market's question reaches the normalized item, the generic
 relevance floor does not drop an item the matcher kept, the post-merge topic
-and keyword filters read the matched market and not only the event title, and
-the Markets block and footer list items by the same score.
+and keyword filters read the matched market and not only the event title, the
+ranking does not call a matched market off topic, and the Markets block and
+footer list items by the same score.
 
 Fixtures are the live Gamma events under ``fixtures/polymarket``.
 """
@@ -15,7 +16,7 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
-from lib import normalize, pipeline, polymarket, render, schema, signals
+from lib import normalize, pipeline, polymarket, render, rerank, schema, signals
 
 FIXTURES = Path(__file__).parent / "fixtures" / "polymarket"
 TO_DATE = "2026-11-16"
@@ -147,6 +148,82 @@ def test_keywords_keep_the_champion_item_through_its_outcome_label():
     assert [item.title for item in kept] == [NFL_CHAMPION]
 
 
+# --- Ranking ---
+
+
+def _plan(topic):
+    return schema.QueryPlan(
+        intent="general", freshness_mode="balanced_recent", cluster_mode="story",
+        raw_topic=topic, source_weights={"polymarket": 1.0},
+        subqueries=[schema.SubQuery(
+            label="primary", search_query=topic, ranking_query=f"What is new with {topic}?",
+            sources=["polymarket"],
+        )],
+    )
+
+
+def _candidate(item):
+    return schema.Candidate(
+        candidate_id=item.item_id, item_id=item.item_id, source=item.source,
+        title=item.title, url=item.url, snippet=item.snippet,
+        subquery_labels=["primary"], native_ranks={"primary:polymarket": 1},
+        local_relevance=0.3, freshness=100, engagement=80, source_quality=0.5,
+        rrf_score=0.02, sources=[item.source], source_items=[item],
+    )
+
+
+def _ranked(topic, items, provider=None):
+    ranked = rerank.rerank_candidates(
+        topic=topic, plan=_plan(topic), candidates=[_candidate(item) for item in items],
+        provider=provider, model="judge" if provider else None, shortlist_size=10,
+    )
+    return rerank.prune_fallback_entity_misses(ranked, topic=topic)
+
+
+def test_matched_market_is_ranked_when_only_its_question_names_the_topic():
+    items = _normalized("49ers", _fixture("pro_football_2027_champion"))
+
+    ranked = _ranked("49ers", items)
+
+    assert [candidate.title for candidate in ranked] == [NFL_CHAMPION]
+    assert rerank.candidate_relevance_ok(ranked[0])
+    assert ranked[0].explanation == "fallback-local-score"
+
+
+def test_related_player_market_is_ranked_under_the_team_topic():
+    # Neither the title nor the question says "Warriors".
+    hints = {"kind": "team", "related": [LENDEBORG]}
+    items = _normalized("Warriors", _fixture("nba_2026_27_rookie_of_the_year"), hints=hints)
+
+    assert [candidate.title for candidate in _ranked("Warriors", items)] == [ROOKIE]
+
+
+def test_market_without_a_match_is_still_an_entity_miss():
+    items = _normalized("49ers", _fixture("pro_football_2027_champion"))
+    for item in items:
+        del item.metadata["matched_market"]
+
+    assert _ranked("49ers", items) == []
+
+
+def test_judge_prompt_shows_the_question_of_a_matched_market():
+    prompts = []
+
+    class Judge:
+        def generate_json(self, _model, prompt):
+            prompts.append(prompt)
+            return {"scores": []}
+
+    items = _normalized("49ers", _fixture("pro_football_2027_champion"))
+    _ranked("49ers", items, provider=Judge())
+
+    assert (
+        "  matched_market: Will the San Francisco 49ers win the 2027 NFL league championship?\n"
+        in prompts[0]
+    )
+    assert "`matched_market`" in prompts[0]
+
+
 # --- Render order and the matched line ---
 
 
@@ -270,6 +347,8 @@ def test_mock_run_for_49ers_leads_the_compact_markets_block_with_the_champion():
 
     titles = {item.title for item in report.items_by_source["polymarket"]}
     assert {NFL_CHAMPION, WIN_TOTAL, GAME} <= titles
+    ranked = {candidate.title for candidate in report.ranked_candidates}
+    assert {NFL_CHAMPION, WIN_TOTAL, GAME} <= ranked
 
     compact = render.render_compact(report)
     block = compact.split("## Polymarket Markets", 1)[1].strip().splitlines()
