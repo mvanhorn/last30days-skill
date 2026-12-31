@@ -103,6 +103,21 @@ jobs:
         run: go test -race ./...
         working-directory: mcp
 
+      - name: Build the MCP executable
+        run: go -C mcp build -o "$RUNNER_TEMP/last30days-pp-mcp" ./cmd/last30days-pp-mcp
+      - name: Read the tool list over stdio
+        uses: lxingy3/mcp-statecheck@663688cfa57753d9f36c2224928b81e3394f2aa9 # v0.2.0
+        with:
+          arguments: >-
+            ["check", "--timeout", "45", "--output", "${{ runner.temp }}/tools.json",
+            "--stdio", "--", "${{ runner.temp }}/last30days-pp-mcp"]
+      - name: Check that preflight and research are available
+        run: |
+          jq -e '[.normalized_events[].payload.tools[]?] |
+            any(.name == "preflight") and
+            any(.name == "research" and .inputSchema.properties.topic.type == "string"
+              and (.inputSchema.required | index("topic") != null))' "$RUNNER_TEMP/tools.json"
+
   rust-core:
     runs-on: ubuntu-latest
     permissions:
