@@ -2842,10 +2842,9 @@ def parse_smartrecruiters_response(payload: dict[str, Any], slug: str = "") -> l
                 str(job["location"].get("country") or ""),
             )
         ident = str(job.get("id") or job.get("uuid") or "").strip()
-        url = ""
-        if isinstance(job.get("ref"), str):
-            url = job["ref"]
-        if not url and slug and ident:
+        # `ref` is the API address of the posting, which opens as JSON.
+        url = str(job.get("ref") or "")
+        if slug and ident:
             url = f"https://jobs.smartrecruiters.com/{slug}/{ident}"
         items.append(_ats_item(
             provider=ATS_PROVIDER_SMARTRECRUITERS,

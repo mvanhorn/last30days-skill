@@ -141,6 +141,20 @@ class JobsSourceTests(unittest.TestCase):
         self.assertEqual("2026-06-10", item["date"])
         self.assertEqual("ashby", item["provider"])
 
+    def test_smartrecruiters_links_open_the_job_page(self):
+        payload = {
+            "content": [
+                {
+                    "id": "744000169494879",
+                    "name": "Sales Manager",
+                    "releasedDate": "2026-06-10T06:52:44.576Z",
+                    "ref": "https://api.smartrecruiters.com/v1/companies/Acme/postings/744000169494879",
+                }
+            ]
+        }
+        parsed = jobs.parse_smartrecruiters_response(payload, slug="Acme")
+        self.assertEqual("https://jobs.smartrecruiters.com/Acme/744000169494879", parsed[0]["url"])
+
     def test_parse_lever_response_handles_list_and_epoch(self):
         payload = [
             {
