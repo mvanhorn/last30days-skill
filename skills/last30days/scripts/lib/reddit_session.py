@@ -193,8 +193,12 @@ class Session:
         named: Iterable[str] = (),
         limiter: Optional[http.RateLimiter] = None,
         cap: int = REQUEST_CAP,
+        alternates: Iterable[str] = (),
     ):
         self._cookie = str(cookie)
+        self._alternates = [
+            str(item) for item in alternates if item and str(item) != self._cookie
+        ]
         self.fp = cookie_fp(cookie)
         self.browser = browser
         self.entity_count = max(1, int(entity_count or 1))
@@ -217,6 +221,23 @@ class Session:
         return f"<reddit Session fp={self.fp} state={self.state}>"
 
     __str__ = __repr__
+
+    @staticmethod
+    def _cookie_header(cookie: str) -> str:
+        if cookie.startswith(("token_v2=", "reddit_session=")):
+            return cookie
+        return f"reddit_session={cookie}"
+
+    def _promote_cookie(self, cookie: str) -> None:
+        """Make ``cookie`` active and keep the previous cookie as a fallback."""
+        if cookie == self._cookie:
+            return
+        old = self._cookie
+        self._cookie = cookie
+        self.fp = cookie_fp(cookie)
+        self._alternates = [old] + [
+            item for item in self._alternates if item not in (cookie, old)
+        ]
 
     @property
     def requests(self) -> int:
@@ -283,16 +304,29 @@ class Session:
                 entity = _entity.get()
                 if not self._take(entity):
                     return None, None
-                cookie_header = self._cookie
-                if not cookie_header.startswith(("token_v2=", "reddit_session=")):
-                    cookie_header = f"reddit_session={cookie_header}"
                 status, body, from_memo = http.reddit_session_get(
-                    url, cookie_header, accept=accept,
+                    url, self._cookie_header(self._cookie), accept=accept,
                     deadline_monotonic=deadline, limiter=self.limiter,
                     on_extra_request=lambda: self._take(entity),
                 )
                 if from_memo:
                     self._refund(entity)
+                while status == 403 and self._alternates:
+                    alternate = self._alternates.pop(0)
+                    if not self._take(entity):
+                        break
+                    alt_status, alt_body, alt_from_memo = http.reddit_session_get(
+                        url, self._cookie_header(alternate), accept=accept,
+                        deadline_monotonic=deadline, limiter=self.limiter,
+                        on_extra_request=lambda: self._take(entity),
+                    )
+                    if alt_from_memo:
+                        self._refund(entity)
+                    if alt_status is not None:
+                        status, body = alt_status, alt_body
+                    if alt_status == 200:
+                        self._promote_cookie(alternate)
+                    break
                 inflight.status = status
                 inflight.body = body
                 inflight.shareable = status in (200, 403, 429)
@@ -354,7 +388,18 @@ def session_for(
         if _run["resolved"]:
             return _run["session"]
         _run["resolved"] = True
-        cookie, read_status = (reader or env.read_reddit_session_cookie)(dict(config))
+        if (
+            reader is None
+            and env.read_reddit_session_cookie
+            is env._read_reddit_session_cookie_default
+        ):
+            read_cookies, read_status = env.read_reddit_session_cookie_candidates(
+                dict(config)
+            )
+            cookie = read_cookies[0] if read_cookies else None
+        else:
+            cookie, read_status = (reader or env.read_reddit_session_cookie)(dict(config))
+            read_cookies = [cookie] if cookie else []
         if not cookie:
             _run["status"] = read_status
             browser = str(config.get(env.REDDIT_FROM_BROWSER_VAR) or "")
@@ -375,8 +420,16 @@ def session_for(
             entity_count=int(config.get("_comparison_entity_count") or 1),
             sc_floor=env.reddit_sc_min_items(dict(config)),
             named=session_named,
+            alternates=read_cookies[1:],
         )
         skip = reddit_health.skip_reason(PATH, cookie_fp=session.fp)
+        if skip and session._alternates:
+            for alternate in list(session._alternates):
+                if reddit_health.skip_reason(PATH, cookie_fp=cookie_fp(alternate)):
+                    continue
+                session._promote_cookie(alternate)
+                skip = None
+                break
         if skip:
             reason = (reddit_health.entries().get(PATH) or {}).get("reason") or ""
             session.state = EXPIRED if reason.startswith(EXPIRED) else reddit_health.SKIPPED_CACHED

@@ -525,6 +525,60 @@ def test_read_reddit_session_cookie_prefers_token_v2(monkeypatch):
     assert value == "token_v2=new-token"
 
 
+def test_read_reddit_session_cookie_candidates_returns_both(monkeypatch):
+    from lib import cookie_extract
+
+    monkeypatch.setattr(
+        cookie_extract,
+        "extract_cookies",
+        lambda *_args, **_kwargs: {"token_v2": "new-token", "reddit_session": "old-token"},
+    )
+    headers, status = env.read_reddit_session_cookie_candidates(
+        {"REDDIT_FROM_BROWSER": "firefox"}
+    )
+    assert status == "ok"
+    assert headers == ["token_v2=new-token", "reddit_session=old-token"]
+
+
+def test_session_falls_back_to_other_cookie_on_403(monkeypatch):
+    calls = []
+
+    def transport(url, cookie_header, **kwargs):
+        calls.append(cookie_header)
+        if cookie_header.startswith("token_v2="):
+            return 403, BLOCKED, False
+        return 200, POSTS, False
+
+    monkeypatch.setattr(http, "reddit_session_get", transport)
+    session = reddit_session.Session(
+        "token_v2=dummy-new", alternates=["reddit_session=dummy-old"], browser="firefox",
+    )
+    url = reddit_session.thread_url("1abcde")
+    status, body = session.fetch(url, accept="application/json")
+    assert status == 200 and body == POSTS
+    assert calls == ["token_v2=dummy-new", "reddit_session=dummy-old"]
+    assert session.fp == reddit_session.cookie_fp("reddit_session=dummy-old")
+
+
+def test_session_for_prefers_unskipped_alternate_cookie(monkeypatch):
+    from lib import reddit_health
+
+    blocked_fp = reddit_session.cookie_fp("token_v2=dummy-new")
+    monkeypatch.setattr(
+        reddit_health, "skip_reason",
+        lambda path, cookie_fp=None, now=None: "skipped-cached" if cookie_fp == blocked_fp else None,
+    )
+    monkeypatch.setattr(env, "reddit_session_gate", lambda config: (True, "ok"))
+    monkeypatch.setattr(
+        env, "read_reddit_session_cookie_candidates",
+        lambda config: (["token_v2=dummy-new", "reddit_session=dummy-old"], "ok"),
+    )
+    session = reddit_session.session_for({env.REDDIT_FROM_BROWSER_VAR: "firefox"})
+    assert session is not None
+    assert session.state == reddit_session.OK
+    assert session.fp == reddit_session.cookie_fp("reddit_session=dummy-old")
+
+
 def test_read_reddit_session_cookie_keeps_legacy_cookie(monkeypatch):
     from lib import cookie_extract
 
