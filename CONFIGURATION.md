@@ -650,7 +650,7 @@ Planning sends the topic to Atlas Cloud. Reranking and fun scoring can send the 
 
 **TrustedRouter** is never auto-detected. To use it, set `TRUSTEDROUTER_API_KEY` ([create a key](https://trustedrouter.com/console/api-keys)) and `LAST30DAYS_REASONING_PROVIDER=trustedrouter`. It defaults to `google/gemini-3.1-flash-lite`; `LAST30DAYS_PLANNER_MODEL` and `LAST30DAYS_RERANK_MODEL` accept any `id` from its [public model list](https://api.trustedrouter.com/v1/models). It does not serve the Perplexity source.
 
-Planning sends the topic to TrustedRouter, and reranking and fun scoring can send the topic, shortlisted titles, snippets, and comments. TrustedRouter forwards them to the company that runs the model. The engine does not require a confidential or zero-retention route, and the default model has no zero-retention route. See [SECURITY.md](SECURITY.md#hosted-reasoning-models).
+Planning sends the topic to TrustedRouter, and reranking and fun scoring can send the topic, shortlisted titles, snippets, and comments. TrustedRouter forwards them to the company that runs the model. The default model has no confidential route. Setting both model variables to `trustedrouter/confidential` keeps requests on confidential routes only, currently DeepSeek V4.1 Flash first. See [SECURITY.md](SECURITY.md#hosted-reasoning-models).
 
 Entity and competitor auto-resolution requires a configured Brave, Exa, Serper, or Parallel search backend. OpenRouter and Perplexity credentials alone do not enable auto-resolution. Their Perplexity-source search routes retain their explicit opt-in behavior.
 
