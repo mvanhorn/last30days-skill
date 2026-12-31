@@ -296,7 +296,7 @@ def test_discovery_excludes_items_judged_off_topic_from_all_trend_signals():
     report.artifacts[rerank.REJECTED_ITEMS_ARTIFACT] = [[pruned.source, pruned.url]]
     entry = pipeline.EnrichedTopic(pipeline.Nomination(title, 50.0, [seed]), report)
 
-    assert pipeline._enriched_evidence_items(entry) == [seed, unjudged, matching]
+    assert pipeline._discovery_evidence_and_seeds(entry) == ([seed, unjudged, matching], [seed])
     survivors, _, _ = pipeline._floor_survivor_records(
         [entry], to_date="2026-07-10", topic_limit=1,
     )
@@ -321,11 +321,62 @@ def test_discovery_rejected_enrichment_does_not_restore_rejected_items():
     report.items_by_source = {"reddit": [rejected]}
     report.ranked_candidates = [_ranked_candidate(rejected, rerank._FALLBACK_ENTITY_MISS_EXPLANATION)]
     entry = pipeline.EnrichedTopic(pipeline.Nomination(title, 50.0, [seed]), report)
-    assert pipeline._enriched_evidence_items(entry) == [seed]
+    assert pipeline._discovery_evidence_and_seeds(entry) == ([seed], [seed])
 
     # A seed explicitly rejected by the full topic pass must not be resurrected.
     report.artifacts[rerank.REJECTED_ITEMS_ARTIFACT] = [[seed.source, seed.url]]
-    assert pipeline._enriched_evidence_items(entry) == []
+    assert pipeline._discovery_evidence_and_seeds(entry) == ([], [])
+
+
+def test_discovery_floor_excludes_rejected_seed_sources():
+    title = "Agent project"
+    reddit = _seed_item("reddit", "reddit", title, points=30)
+    reddit.engagement = {"score": 30}
+    hn = _seed_item("hn", "hackernews", "Different project")
+    report = _report(title)
+    report.items_by_source = {"reddit": [reddit], "hackernews": [hn]}
+    report.ranked_candidates = [
+        _ranked_candidate(reddit, "fallback-local-score"),
+        _ranked_candidate(hn, rerank._FALLBACK_ENTITY_MISS_EXPLANATION),
+    ]
+    nomination = pipeline.Nomination(title, 50.0, [reddit, hn], junk_shape=True)
+    entry = pipeline.EnrichedTopic(nomination, report)
+
+    def survivors():
+        records, _, _ = pipeline._floor_survivor_records(
+            [entry], to_date="2026-07-10", topic_limit=1,
+        )
+        return records
+
+    # Though 30 interactions exceed the ordinary minimum, the heuristic junk
+    # gate needs two eligible original seed sources, not two pre-rerank seeds.
+    assert not survivors()
+
+    # Even independent enrichment corroboration cannot replace a rejected seed.
+    matching = _seed_item("github", "github", title)
+    report.items_by_source["github"] = [matching]
+    report.ranked_candidates.append(_ranked_candidate(matching, "fallback-local-score"))
+    evidence, seeds = pipeline._discovery_evidence_and_seeds(entry)
+    assert evidence == [reddit, matching]
+    assert seeds == [reddit]
+    assert not survivors()
+
+    # A relevance-pruned seed is also rejected, even outside ranked candidates.
+    report.ranked_candidates = [_ranked_candidate(reddit, "fallback-local-score")]
+    report.items_by_source = {"reddit": [reddit]}
+    report.artifacts[rerank.REJECTED_ITEMS_ARTIFACT] = [[hn.source, hn.url]]
+    assert not survivors()
+
+    # A seed omitted by selection limits has no verdict, not a rejection.
+    report.artifacts.clear()
+    assert len(survivors()) == 1
+
+    # Non-junk nominations keep their independent single-source exception.
+    report.artifacts[rerank.REJECTED_ITEMS_ARTIFACT] = [[hn.source, hn.url]]
+    entry.nomination = pipeline.Nomination(title, 50.0, [reddit, hn], junk_shape=False)
+    assert not survivors()
+    reddit.engagement = {"score": 200}
+    assert len(survivors()) == 1
 
 
 def _bundle_row(
