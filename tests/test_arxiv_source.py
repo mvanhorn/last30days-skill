@@ -189,6 +189,22 @@ def test_same_day_future_timestamp_is_kept():
     assert len(items) == 1
 
 
+def test_as_of_uses_the_utc_publication_day_for_offset_timestamps():
+    entries = [
+        _entry("End day", "2026-06-27T23:30:00Z"),
+        _entry("Same instant", "2026-06-28T07:30:00+08:00"),
+        _entry("Next day", "2026-06-27T20:00:00-04:00"),
+    ]
+    items = arxiv.parse_arxiv_response(
+        {"results": entries}, today=NOW + timedelta(days=1), to_date="2026-06-27"
+    )
+
+    assert [(item["title"], item["date"]) for item in items] == [
+        ("End day", "2026-06-27"),
+        ("Same instant", "2026-06-27"),
+    ]
+
+
 def test_as_of_window_anchors_recency_and_drops_later_papers(monkeypatch):
     # An --as-of run ends the window in the past. The adapter must judge
     # recency from that end date, not from the real clock: a paper published
