@@ -518,3 +518,31 @@ def test_enrichment_stops_waiting_at_its_time_limit(monkeypatch):
     release.set()
     assert elapsed < 2
     assert not items[0].metadata.get("top_comments")
+
+
+@pytest.mark.parametrize(("tags", "search_query"), [(["rust"], ""), (None, "rust")])
+def test_search_window_uses_utc_day_for_offset_bearing_published_at(monkeypatch, tags, search_query):
+    fetch_memo.reset()
+    articles = [
+        _article(1, "Rust start inside UTC", tags=("rust",), published="2026-09-10T23:30:00-02:00"),
+        _article(2, "Rust start before UTC", tags=("rust",), published="2026-09-11T00:30:00+02:00"),
+        _article(3, "Rust end inside UTC", tags=("rust",), published="2026-10-12T00:30:00+02:00"),
+        _article(4, "Rust end after UTC", tags=("rust",), published="2026-10-11T23:30:00-02:00"),
+    ]
+    _install(monkeypatch, FakeApi(tags={"rust": articles}, search=articles))
+    result = devto.search_devto("rust", "2026-09-11", "2026-10-11", tags=tags, search_query=search_query)
+    assert sorted(article["id"] for article in result["articles"]) == [1, 3]
+
+
+def test_parse_normalizes_offset_bearing_and_malformed_published_at():
+    items = devto.parse_devto_response(
+        {
+            "articles": [
+                _article(1, "Rust plus offset", published="2026-10-12T00:30:00+02:00"),
+                _article(2, "Rust minus offset", published="2026-10-11T23:30:00-02:00"),
+                _article(3, "Rust bad date", published="not-a-date"),
+            ]
+        },
+        query="rust",
+    )
+    assert [item["date"] for item in items] == ["2026-10-11", "2026-10-12", None]
