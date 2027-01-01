@@ -69,6 +69,8 @@ This includes keys you configured for another purpose, such as `XAI_API_KEY` for
 
 Atlas Cloud requires `LAST30DAYS_REASONING_PROVIDER=atlascloud` and `ATLASCLOUD_API_KEY`. Its planner receives the topic. Reranking and fun scoring can also send shortlisted titles, snippets, and comments. The request body and bearer key go to `api.atlascloud.ai` or the gateway you specify with `ATLASCLOUD_BASE_URL`. Atlas Cloud bills by model usage. Its standard service policy allows content retention for up to seven days unless service documentation or your agreement specifies otherwise. Enterprise zero retention requires a separate agreement, and downstream model providers may use different terms. [Atlas Cloud data retention policy](https://www.atlascloud.ai/data-retention)
 
+Voight requires `LAST30DAYS_REASONING_PROVIDER=voight` and `VOIGHT_API_KEY`. It receives the same content as Atlas Cloud. The request body and bearer key go to `gateway.voight.xyz` or the gateway you specify with `VOIGHT_BASE_URL`. Voight bills by model usage. It keeps the model, token counts, cost, and timing of each call, and does not store the content of prompts or answers. The provider that serves the model you choose processes the request to answer it and may use different terms. [What Voight stores](https://docs.voight.xyz/gateway/models/trust#what-is-never-stored) · [Privacy policy](https://docs.voight.xyz/legal/privacy)
+
 ### Credentials
 
 - The engine reads keys in this order: the process environment, a trusted project file (`.claude/last30days.env`), the global file (`~/.config/last30days/.env`), the macOS Keychain (`last30days-<KEY>`), and `pass` (`last30days/<KEY>`).

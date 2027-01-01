@@ -70,12 +70,46 @@ class ProvidersV3Tests(unittest.TestCase):
         self.assertEqual("deepseek-ai/deepseek-v4-flash", post.call_args.args[1]["model"])
         self.assertEqual("Bearer test-key", post.call_args.kwargs["headers"]["Authorization"])
 
+    def test_voight_default_reaches_chat_completions(self):
+        config = {"VOIGHT_API_KEY": "test-key", "LAST30DAYS_REASONING_PROVIDER": "voight"}
+        with mock.patch.dict(os.environ, {"VOIGHT_BASE_URL": ""}):
+            runtime, client = providers.resolve_runtime(config, depth="default")
+            self.assertEqual("voight", runtime.reasoning_provider)
+            self.assertEqual(providers.VOIGHT_DEFAULT, runtime.planner_model)
+            self.assertEqual(providers.VOIGHT_DEFAULT, runtime.rerank_model)
+            with mock.patch.object(
+                client, "_post", return_value={"choices": [{"message": {"content": "ok"}}]}
+            ) as post:
+                self.assertEqual("ok", client.generate_text(runtime.planner_model, "prompt"))
+        self.assertEqual("https://gateway.voight.xyz/v1/chat/completions", post.call_args.args[0])
+        self.assertEqual("qwen/qwen4-35b-a3b", post.call_args.args[1]["model"])
+        self.assertEqual("Bearer test-key", post.call_args.kwargs["headers"]["Authorization"])
+
     def test_atlascloud_missing_key_is_an_error(self):
         with self.assertRaises(RuntimeError):
             providers.resolve_runtime({"LAST30DAYS_REASONING_PROVIDER": "atlascloud"}, depth="default")
 
+    def test_voight_missing_key_is_an_error(self):
+        with self.assertRaises(RuntimeError):
+            providers.resolve_runtime({"LAST30DAYS_REASONING_PROVIDER": "voight"}, depth="default")
+
     def test_auto_ignores_atlascloud_key(self):
         key = {"ATLASCLOUD_API_KEY": "test-key"}
+        runtime, _ = providers.resolve_runtime(
+            {**key, "LAST30DAYS_REASONING_PROVIDER": "auto"},
+            depth="default",
+        )
+        self.assertEqual("local", runtime.reasoning_provider)
+        for credentials, expected in (
+            ({"OPENROUTER_API_KEY": "test-or"}, "openrouter"),
+            ({"XAI_API_KEY": proxy.SENTINEL}, "xai"),
+        ):
+            with self.subTest(provider=expected):
+                runtime, _ = providers.resolve_runtime({**key, **credentials}, depth="default")
+                self.assertEqual(expected, runtime.reasoning_provider)
+
+    def test_auto_ignores_voight_key(self):
+        key = {"VOIGHT_API_KEY": "test-key"}
         runtime, _ = providers.resolve_runtime(
             {**key, "LAST30DAYS_REASONING_PROVIDER": "auto"},
             depth="default",
@@ -179,6 +213,19 @@ class ProvidersV3Tests(unittest.TestCase):
         active = pipeline.diagnose({**selected, **key}, safe=True)
         self.assertFalse(active["local_mode"])
         self.assertEqual("atlascloud", active["reasoning_provider"])
+
+    def test_pipeline_diagnose_uses_voight_only_when_selected_and_keyed(self):
+        from lib import pipeline
+
+        key = {"VOIGHT_API_KEY": "test-key"}
+        self.assertTrue(pipeline.diagnose(key, safe=True)["local_mode"])
+        selected = {"LAST30DAYS_REASONING_PROVIDER": "voight"}
+        missing = pipeline.diagnose({**selected, "OPENROUTER_API_KEY": "test-or"}, safe=True)
+        self.assertTrue(missing["local_mode"])
+        self.assertIn("VOIGHT_API_KEY", " ".join(missing["permission_preflight"]["action_items"]))
+        active = pipeline.diagnose({**selected, **key}, safe=True)
+        self.assertFalse(active["local_mode"])
+        self.assertEqual("voight", active["reasoning_provider"])
 
     def test_explicit_gemini_without_key_still_raises(self):
         with self.assertRaises(RuntimeError):
@@ -389,6 +436,16 @@ class ResolveEndpointTests(unittest.TestCase):
             ),
         )
 
+    def test_voight_uses_chat_completions_path(self):
+        self.assertEqual(
+            "https://example.test/v1/chat/completions",
+            self._resolve(
+                "https://example.test/v1",
+                env_var="VOIGHT_BASE_URL",
+                default=providers.VOIGHT_URL,
+            ),
+        )
+
     def test_openrouter_full_endpoint_url_is_preserved(self):
         self.assertEqual(
             "https://example.test/api/v1/chat/completions",
@@ -487,6 +544,7 @@ class TestProviderUsage(unittest.TestCase):
             (providers.XAIClient("dummy"), {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}),
             (providers.OpenRouterClient("dummy"), {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}),
             (providers.AtlasCloudClient("dummy"), {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}),
+            (providers.VoightClient("dummy"), {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}),
         ]
         for client, usage in cases:
             with self.subTest(provider=client.name):
