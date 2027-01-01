@@ -197,6 +197,30 @@ class TestVttSelectionAndParsing:
         assert "spatial interfaces" in cues[1][1]
         assert "hardest creative call" not in cues[1][1]
 
+    @pytest.mark.parametrize("speech", ["2026", "NOTE the price", "STYLES change", "REGIONAL models"])
+    def test_keeps_spoken_cue_text_but_not_block_headers_or_ids(self, speech):
+        cues = podcasts.parse_vtt_cues(f"""WEBVTT
+
+NOTE editor
+Check the transcript.
+
+17
+00:00:10.000 --> 00:00:12.000
+{speech}
+
+18
+00:00:12.000 --> 00:00:14.000
+Next question.
+""")
+        assert cues == [(10, speech), (12, "Next question.")]
+
+    def test_keeps_speech_after_a_space_only_caption_line(self):
+        cues = podcasts.parse_vtt_cues(
+            "WEBVTT\n\n00:10.000 --> 00:12.000\nLaunch year\n \n2026\n"
+            " \n18\n00:12.000 --> 00:14.000\nNext question.\n"
+        )
+        assert cues == [(10, "Launch year 2026"), (12, "Next question.")]
+
     def test_timestamp_url_clamps_out_of_bounds_values(self):
         assert podcasts.build_timestamp_url("abc123XYZ01", -50, duration=3000) == "https://www.youtube.com/watch?v=abc123XYZ01&t=0s"
         assert podcasts.build_timestamp_url("abc123XYZ01", 9999, duration=3000) == "https://www.youtube.com/watch?v=abc123XYZ01&t=3000s"
