@@ -635,13 +635,16 @@ class TestP19DeadlinesAndCancellation:
         budget.settle(filled=False)
 
     def test_tiktok_enrich_with_comments_returns_promptly_on_deadline_exceeded(self, monkeypatch):
+        slow_started = threading.Event()
         release_slow = threading.Event()
         slow_finished = threading.Event()
 
         def fake_fetch(post_url, token, max_comments=5, *, deadline=None, cancel=None, creator=""):
             if "fast-timeout" in post_url:
+                assert slow_started.wait(timeout=2.0), "slow sibling never started"
                 raise http.DeadlineExceeded()
             try:
+                slow_started.set()
                 release_slow.wait(timeout=5.0)
                 return [{"text": "late-public-comment"}]
             finally:
@@ -670,13 +673,16 @@ class TestP19DeadlinesAndCancellation:
         assert slow_item["top_comments"] == [{"text": "paid-fallback-comment"}]
 
     def test_tiktok_late_worker_does_not_attach_comments_after_deadline_exceeded(self, monkeypatch):
+        slow_started = threading.Event()
         release_slow = threading.Event()
         slow_finished = threading.Event()
 
         def fake_fetch(post_url, token, max_comments=5, *, deadline=None, cancel=None, creator=""):
             if "fast-timeout" in post_url:
+                assert slow_started.wait(timeout=2.0), "slow sibling never started"
                 raise http.DeadlineExceeded()
             try:
+                slow_started.set()
                 release_slow.wait(timeout=5.0)
                 return [{"text": "late-public-comment"}]
             finally:
