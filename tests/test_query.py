@@ -281,6 +281,56 @@ class TestExtractCompoundTerms(unittest.TestCase):
         self.assertIn("vc-backed", terms)
         self.assertIn("start-up", terms)
 
+class TestKoreanQueryIntent(unittest.TestCase):
+    def test_korean_topics_are_classified(self):
+        cases = {
+            "Docker 설치 방법": "how_to",
+            "도커 설치": "how_to",
+            "Claude Code 사용법": "how_to",
+            "김치찌개 만드는 법": "how_to",
+            "Cursor 설정하는법": "how_to",
+            "프록시 어떻게 설정하나요": "how_to",
+            "리액트 튜토리얼": "how_to",
+            "Claude Code와 Codex 비교": "comparison",
+            "아이폰과 갤럭시 차이점": "comparison",
+            "M4 M5 차이": "comparison",
+            "아이폰 17 후기": "opinion",
+            "갤럭시 S26 리뷰": "opinion",
+            "맥북 프로 살 만한가": "opinion",
+            "재택근무 어떻게 생각해": "opinion",
+            "아이폰 17 가격": "product",
+            "ChatGPT 요금제": "product",
+            "갤럭시 S26 스펙": "product",
+            "대선 결과 예측": "prediction",
+            "금리 인하 확률": "prediction",
+            "반도체 시장 전망": "prediction",
+            "삼성전자 파업": "breaking_news",
+            # Words that only contain, or only look like, a keyword.
+            "비교적 저렴한 노트북": "breaking_news",
+            "차이나 모바일 실적": "breaking_news",
+            "차이콥스키 공연": "breaking_news",
+            "AI 가이드라인 발표": "breaking_news",
+            "데이터센터 설치 반대": "breaking_news",
+            "플랫폼을 규제하는 법안": "breaking_news",
+            "조선 후기 회화전": "breaking_news",
+            "남산 전망대 재개장": "breaking_news",
+            "확률형 아이템 규제": "breaking_news",
+            "빈 살만 한국 방문": "breaking_news",
+            "전망 좋은 카페": "breaking_news",
+            # Same precedence as English: comparison, how_to, opinion, product.
+            "가격 비교": "comparison",
+            "후기 쓰는 법": "how_to",
+            "가격 후기": "opinion",
+        }
+        for topic, expected in cases.items():
+            with self.subTest(topic=topic):
+                self.assertEqual(infer_query_intent(topic), expected)
+
+    def test_tiktok_expansion_matches_english_how_to(self):
+        queries = expand_tiktok_queries("Docker 설치 방법", "default")
+        self.assertTrue(queries[1].endswith(" tutorial OR hack OR tip"))
+
+
 class TestChineseQueryIntent(unittest.TestCase):
     def test_chinese_topics_are_classified(self):
         cases = {
