@@ -1699,16 +1699,35 @@ def enrich_nominations(
     return results
 
 
-def _enriched_evidence_items(entry: EnrichedTopic) -> list[schema.SourceItem]:
-    """The items a topic is judged on: the enriched corpus when the pipeline
-    pass succeeded, the nomination's seed items otherwise."""
-    if entry.report is not None:
-        flattened: list[schema.SourceItem] = []
-        for source_items in entry.report.items_by_source.values():
-            flattened.extend(source_items)
-        if flattened:
-            return flattened
-    return entry.nomination.items
+def _discovery_evidence_and_seeds(
+    entry: EnrichedTopic,
+) -> tuple[list[schema.SourceItem], list[schema.SourceItem]]:
+    """Return eligible enriched evidence and original seeds, separately.
+
+    The diagnostic source dump retains rejected items. They must not inflate
+    a Discovery card's velocity, corroboration, engagement, or quotes. As in
+    topic research, absence from the ranked pool is not a negative verdict.
+    If enrichment leaves no usable items, keep any non-rejected seed items.
+    Apply the same verdicts to original seed corroboration at the floor.
+    """
+    report = entry.report
+    if report is None:
+        return entry.nomination.items, entry.nomination.items
+    rejected = (report.artifacts or {}).get(rerank.REJECTED_ITEMS_ARTIFACT)
+    verdicts = rerank.item_topic_verdicts(
+        report.ranked_candidates, report.topic,
+        rejected if isinstance(rejected, list) else None,
+    )
+
+    def not_rejected(item: schema.SourceItem) -> bool:
+        return verdicts.get((item.source, item.url or item.item_id)) is not False
+
+    kept = [
+        item for source_items in report.items_by_source.values()
+        for item in source_items if not_rejected(item)
+    ]
+    seeds = [item for item in entry.nomination.items if not_rejected(item)]
+    return kept or seeds, seeds
 
 
 def _best_community_comment(items: list[schema.SourceItem]) -> str | None:
@@ -1972,7 +1991,7 @@ def _floor_survivor_records(
     junk_weak_signal: tuple[float, str] | None = None
     for entry in enriched_entries:
         nomination = entry.nomination
-        evidence_items = _enriched_evidence_items(entry)
+        evidence_items, eligible_seeds = _discovery_evidence_and_seeds(entry)
         sources = sorted({item.source for item in evidence_items})
         native_total = rerank.discovery_engagement_for_items(evidence_items)
         ranked_listing_signal = max(
@@ -1986,7 +2005,7 @@ def _floor_survivor_records(
             engagement_total=native_total,
             item_count=len(evidence_items),
             junk_shape=nomination.junk_shape,
-            seed_source_count=len({item.source for item in nomination.items}),
+            seed_source_count=len({item.source for item in eligible_seeds}),
             ranked_listing_signal=ranked_listing_signal,
         ):
             if nomination.junk_shape:

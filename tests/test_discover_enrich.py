@@ -10,7 +10,7 @@ default/450/4 - both ways, so neither tier can leak into the other.
 import time
 from unittest import mock
 
-from lib import discovery_handoff, pipeline, schema
+from lib import discovery_handoff, pipeline, rerank, schema
 
 
 def _nomination(name: str, score: float = 50.0) -> pipeline.Nomination:
@@ -252,6 +252,131 @@ def _seed_item(
         engagement=engagement,
         snippet=f"Evidence about {title}",
     )
+
+
+def _ranked_candidate(item: schema.SourceItem, explanation: str) -> schema.Candidate:
+    return schema.Candidate(
+        candidate_id=f"c-{item.item_id}", item_id=item.item_id, source=item.source,
+        title=item.title, url=item.url, snippet=item.snippet, subquery_labels=["primary"],
+        native_ranks={"primary": 1}, local_relevance=0.6, freshness=80,
+        engagement=1, source_quality=0.8, rrf_score=0.02, sources=[item.source],
+        source_items=[item], final_score=50.0, explanation=explanation,
+    )
+
+
+def test_discovery_excludes_items_judged_off_topic_from_all_trend_signals():
+    """A viral video sharing a project name is retrieval, not corroboration."""
+    title = "Shrooms.md agent experiments"
+    seed = _seed_item("seed", "hackernews", title, points=677)
+    matching = _seed_item("matching", "reddit", title)
+    # A source item may remain in the diagnostic dump even after its candidate
+    # failed relevance, or be absent from the candidate pool altogether.
+    off_topic = schema.SourceItem(
+        item_id="unrelated", source="youtube", title="Your Brain On Shrooms",
+        body="A video about mushrooms", url="https://example.test/unrelated",
+        published_at="2026-07-09", engagement={"views": 21_000_000},
+        metadata={"top_comments": [{"text": "Unrelated high-vote comment", "score": 24000}]},
+    )
+    pruned = schema.SourceItem(
+        item_id="pruned", source="instagram", title="A different mushroom video",
+        body="Not about the agent", url="https://example.test/pruned",
+        published_at="2026-07-09", engagement={"views": 50_000},
+    )
+    unjudged = _seed_item("unjudged", "hackernews", title, points=30)
+    report = _report(title)
+    report.items_by_source = {
+        "hackernews": [seed, unjudged], "reddit": [matching],
+        "youtube": [off_topic], "instagram": [pruned],
+    }
+    report.ranked_candidates = [
+        _ranked_candidate(seed, "fallback-local-score"),
+        _ranked_candidate(matching, "fallback-local-score"),
+        _ranked_candidate(off_topic, rerank._FALLBACK_ENTITY_MISS_EXPLANATION),
+    ]
+    report.artifacts[rerank.REJECTED_ITEMS_ARTIFACT] = [[pruned.source, pruned.url]]
+    entry = pipeline.EnrichedTopic(pipeline.Nomination(title, 50.0, [seed]), report)
+
+    assert pipeline._discovery_evidence_and_seeds(entry) == ([seed, unjudged, matching], [seed])
+    survivors, _, _ = pipeline._floor_survivor_records(
+        [entry], to_date="2026-07-10", topic_limit=1,
+    )
+    record, = survivors
+    assert record["sources"] == ["hackernews", "reddit"]
+    assert record["engagement_by_source"] == pipeline._discovery_engagement([seed, unjudged, matching])
+    assert record["velocity_score"] == round(rerank.discovery_velocity_score(
+        [seed, unjudged, matching], as_of_date="2026-07-10",
+    ), 2)
+    assert off_topic.url not in record["evidence_urls"]
+    assert pruned.url not in record["evidence_urls"]
+    assert off_topic.title not in record["titles"]
+    assert record["top_comment"] is None
+    assert report.items_by_source["youtube"] == [off_topic]  # diagnostics unchanged
+
+
+def test_discovery_rejected_enrichment_does_not_restore_rejected_items():
+    title = "Agent project"
+    seed = _seed_item("seed", "hackernews", title)
+    rejected = _seed_item("rejected", "reddit", "Different project")
+    report = _report(title)
+    report.items_by_source = {"reddit": [rejected]}
+    report.ranked_candidates = [_ranked_candidate(rejected, rerank._FALLBACK_ENTITY_MISS_EXPLANATION)]
+    entry = pipeline.EnrichedTopic(pipeline.Nomination(title, 50.0, [seed]), report)
+    assert pipeline._discovery_evidence_and_seeds(entry) == ([seed], [seed])
+
+    # A seed explicitly rejected by the full topic pass must not be resurrected.
+    report.artifacts[rerank.REJECTED_ITEMS_ARTIFACT] = [[seed.source, seed.url]]
+    assert pipeline._discovery_evidence_and_seeds(entry) == ([], [])
+
+
+def test_discovery_floor_excludes_rejected_seed_sources():
+    title = "Agent project"
+    reddit = _seed_item("reddit", "reddit", title, points=30)
+    reddit.engagement = {"score": 30}
+    hn = _seed_item("hn", "hackernews", "Different project")
+    report = _report(title)
+    report.items_by_source = {"reddit": [reddit], "hackernews": [hn]}
+    report.ranked_candidates = [
+        _ranked_candidate(reddit, "fallback-local-score"),
+        _ranked_candidate(hn, rerank._FALLBACK_ENTITY_MISS_EXPLANATION),
+    ]
+    nomination = pipeline.Nomination(title, 50.0, [reddit, hn], junk_shape=True)
+    entry = pipeline.EnrichedTopic(nomination, report)
+
+    def survivors():
+        records, _, _ = pipeline._floor_survivor_records(
+            [entry], to_date="2026-07-10", topic_limit=1,
+        )
+        return records
+
+    # Though 30 interactions exceed the ordinary minimum, the heuristic junk
+    # gate needs two eligible original seed sources, not two pre-rerank seeds.
+    assert not survivors()
+
+    # Even independent enrichment corroboration cannot replace a rejected seed.
+    matching = _seed_item("github", "github", title)
+    report.items_by_source["github"] = [matching]
+    report.ranked_candidates.append(_ranked_candidate(matching, "fallback-local-score"))
+    evidence, seeds = pipeline._discovery_evidence_and_seeds(entry)
+    assert evidence == [reddit, matching]
+    assert seeds == [reddit]
+    assert not survivors()
+
+    # A relevance-pruned seed is also rejected, even outside ranked candidates.
+    report.ranked_candidates = [_ranked_candidate(reddit, "fallback-local-score")]
+    report.items_by_source = {"reddit": [reddit]}
+    report.artifacts[rerank.REJECTED_ITEMS_ARTIFACT] = [[hn.source, hn.url]]
+    assert not survivors()
+
+    # A seed omitted by selection limits has no verdict, not a rejection.
+    report.artifacts.clear()
+    assert len(survivors()) == 1
+
+    # Non-junk nominations keep their independent single-source exception.
+    report.artifacts[rerank.REJECTED_ITEMS_ARTIFACT] = [[hn.source, hn.url]]
+    entry.nomination = pipeline.Nomination(title, 50.0, [reddit, hn], junk_shape=False)
+    assert not survivors()
+    reddit.engagement = {"score": 200}
+    assert len(survivors()) == 1
 
 
 def _bundle_row(
