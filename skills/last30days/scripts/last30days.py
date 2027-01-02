@@ -3159,6 +3159,8 @@ def _render_save_and_print(
     entity_reports: list[tuple[str, schema.Report]] | None,
     synthesis_md: str | None,
     config: dict[str, object],
+    *,
+    allow_star_prompt: bool = False,
 ) -> int:
     publish_exit = _validate_publish_html(args)
     if publish_exit is not None:
@@ -3333,12 +3335,32 @@ def _render_save_and_print(
         except Exception as exc:
             sys.stderr.write(f"[last30days] HTML publish failed: {exc}\n")
             sys.stderr.flush()
-    checklist = _report_checklist_for_stdout(args, rendered, report, entity_reports, audience.name)
+    exit_code = _strict_exit_code(report, entity_reports, config)
+    star_offer = (
+        _evaluate_star_prompt_after_render(
+            args,
+            config,
+            report=report,
+            entity_reports=entity_reports,
+            exit_code=exit_code,
+        )
+        if allow_star_prompt
+        else None
+    )
+    checklist = _report_checklist_for_stdout(
+        args, rendered, report, entity_reports, audience.name, star_offer=star_offer,
+    )
     if checklist:
         print(rendered + checklist, end="")
     else:
         print(rendered)
-    return _strict_exit_code(report, entity_reports, config)
+    if star_offer:
+        try:
+            sys.stderr.write(f"\n{star_offer}\n")
+            sys.stderr.flush()
+        except OSError:
+            pass
+    return exit_code
 
 
 def _report_checklist_for_stdout(
@@ -3347,6 +3369,8 @@ def _report_checklist_for_stdout(
     report: schema.Report,
     entity_reports: list[tuple[str, schema.Report]] | None,
     register: str,
+    *,
+    star_offer: str | None = None,
 ) -> str:
     """The format checklist that follows compact stdout, or "" for any other
     output. It is added here, at the print, so no saved or ``--output`` file,
@@ -3361,6 +3385,7 @@ def _report_checklist_for_stdout(
             report.query_plan.intent, report.topic, report.query_plan.raw_topic,
         ),
         register=register,
+        star_offer=star_offer,
     )
 
 
@@ -4930,6 +4955,30 @@ def _star_prompt_report_metrics(
     return len(active_sources), total_items
 
 
+def _evaluate_star_prompt_after_render(
+    args: argparse.Namespace,
+    config: dict[str, object],
+    *,
+    report: schema.Report,
+    entity_reports: list[tuple[str, schema.Report]] | None,
+    exit_code: int,
+    today: object = None,
+) -> str | None:
+    try:
+        from lib import quality_nudge
+        active_sources_count, total_items = _star_prompt_report_metrics(report, entity_reports)
+        return quality_nudge.evaluate_star_prompt(
+            args,
+            config,
+            exit_code=exit_code,
+            active_sources_count=active_sources_count,
+            total_items=total_items,
+            today=today,
+        )
+    except Exception:
+        return None
+
+
 def _emit_star_prompt_after_render(
     args: argparse.Namespace,
     config: dict[str, object],
@@ -4938,26 +4987,22 @@ def _emit_star_prompt_after_render(
     entity_reports: list[tuple[str, schema.Report]] | None,
     exit_code: int,
     today: object = None,
-) -> None:
-    try:
-        from lib import quality_nudge
-        active_sources_count, total_items = _star_prompt_report_metrics(report, entity_reports)
-        star_offer = quality_nudge.evaluate_star_prompt(
-            args,
-            config,
-            exit_code=exit_code,
-            active_sources_count=active_sources_count,
-            total_items=total_items,
-            today=today,
-        )
-        if star_offer:
-            try:
-                sys.stderr.write(f"\n{star_offer}\n")
-                sys.stderr.flush()
-            except OSError:
-                pass
-    except Exception:
-        pass
+) -> str | None:
+    star_offer = _evaluate_star_prompt_after_render(
+        args,
+        config,
+        report=report,
+        entity_reports=entity_reports,
+        exit_code=exit_code,
+        today=today,
+    )
+    if star_offer:
+        try:
+            sys.stderr.write(f"\n{star_offer}\n")
+            sys.stderr.flush()
+        except OSError:
+            pass
+    return star_offer
 
 
 def _quality_research_results(report, diag, yt_fetch_stats):
@@ -6726,19 +6771,14 @@ def _main(
     )
     report.artifacts["pre_research_flags_present"] = pre_research_flags_present
 
-    exit_code = _render_save_and_print(args, report, entity_reports, synthesis_md, config)
+    exit_code = _render_save_and_print(
+        args, report, entity_reports, synthesis_md, config, allow_star_prompt=True,
+    )
     if args.emit in {"compact", "md", "brief"}:
         x_omission = _optional_x_omission_text(diag, requested_sources)
         if x_omission:
             sys.stderr.write(f"\n{x_omission}\n")
             sys.stderr.flush()
-    _emit_star_prompt_after_render(
-        args,
-        config,
-        report=report,
-        entity_reports=entity_reports,
-        exit_code=exit_code,
-    )
     return exit_code
 
 

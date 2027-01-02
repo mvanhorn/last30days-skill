@@ -402,7 +402,7 @@ MIT 授權。不追蹤、不做分析。你的研究內容留在自己的電腦�
 
 **本機儲存區。** 設定 `LAST30DAYS_STORE=1` 時，研究結果會保存到實際生效的儲存目錄中，一個名為 `research.db` 的本機 SQLite 資料庫（`--save-dir` 的優先順序高於 `LAST30DAYS_MEMORY_DIR`）。如果沒有任何生效的儲存目錄，資料庫位置是 `~/.local/share/last30days/research.db`。啟用儲存區並不會將資料庫上傳到遠端服務。保留期限細節和清除方式（包括刪除前先停止使用資料庫的程式）請參閱 [CONFIGURATION.md](../CONFIGURATION.md#--store-flag)。
 
-**GitHub 星星檢查。** 符合條件的互動式執行，會從第一次執行起在 `~/.config/last30days/star-prompt.json` 記錄一個本機計數器。當執行達到第 5 次以上且橫跨 2 天以上時，如果 `gh` 已登入個人的 `github.com` 帳號，引擎會執行一次唯讀的 `GET /user/starred/mvanhorn/last30days-skill` 檢查（不會傳送任何主題或研究資料），以略過已經按過星星的帳號；否則改為顯示一次儲存庫連結。透過 `--star-repo` 按星星，必須經過你明確確認才會執行。要停用，請設定 `LAST30DAYS_NO_STAR_PROMPT=1` 或 `DO_NOT_TRACK=1`，或執行 `--dismiss-star-prompt`。
+**GitHub 星星檢查。** 符合條件的互動式執行，會從第一次執行起在 `~/.config/last30days/star-prompt.json` 記錄一個本機計數器。當執行達到第 3 次以上且橫跨 2 天以上時，如果 `gh` 已登入個人的 `github.com` 帳號，引擎會執行一次唯讀的 `GET /user/starred/mvanhorn/last30days-skill` 檢查（不會傳送任何主題或研究資料），以略過已經按過星星的帳號；否則改為顯示一次儲存庫連結。透過 `--star-repo` 按星星，必須經過你明確確認才會執行。要停用，請設定 `LAST30DAYS_NO_STAR_PROMPT=1` 或 `DO_NOT_TRACK=1`，或執行 `--dismiss-star-prompt`。
 
 ## Star 歷史
 

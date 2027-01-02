@@ -567,7 +567,7 @@ def render_text(preflight: dict[str, Any]) -> str:
         and quality_nudge.can_probe_github_star()
     ):
         lines.append(
-            "- Star check: one-time read-only github.com/user/starred check via gh on 5th+ run "
+            "- Star check: one-time read-only github.com/user/starred check via gh on 3rd+ run "
             "across 2+ days (LAST30DAYS_NO_STAR_PROMPT=1 disables)"
         )
 

@@ -531,12 +531,32 @@ STAR_PROMPT_URL = f"https://github.com/{STAR_PROMPT_REPO}"
 STAR_PROMPT_FILENAME = "star-prompt.json"
 STAR_PROMPT_LOCK_FILENAME = ".star-prompt.lock"
 STAR_PROMPT_SCHEMA_VERSION = 1
-STAR_PROMPT_MIN_RUNS = 5
+STAR_PROMPT_MIN_RUNS = 3
 STAR_PROMPT_MIN_ACTIVE_SOURCES = 3
 STAR_PROMPT_MIN_ITEMS = 10
 STAR_PROMPT_MAX_STATE_BYTES = 4096
 STAR_PROMPT_LOCK_ATTEMPTS = 5
 STAR_PROMPT_LOCK_SLEEP_S = 0.05
+
+INTERACTIVE_STAR_PROMPT_HOST_ENV_VARS = (
+    "CURSOR_AGENT",
+    "CURSOR_TRACE_ID",
+    "ANTIGRAVITY_AGENT",
+    "ANTIGRAVITY_CONVERSATION_ID",
+    "T3CODE_THREAD_ID",
+    "T3CODE_CLI_PATH",
+    "OPENCLAW_SESSION_ID",
+    "OPENCLAW_HOME",
+    "OPENCLAW_AGENT",
+    "GEMINI_CLI",
+    "GEMINI_CLI_VERSION",
+    "GEMINI_CLI_SYSTEM_SETTINGS_PATH",
+    "HERMES_SESSION_ID",
+    "HERMES_AGENT",
+    "OPENCODE",
+    "OPENCODE_SESSION_ID",
+    "CLAUDE_AGENT_SDK_VERSION",
+)
 
 _GITHUB_LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 _HTTP_STATUS_RE = re.compile(r"^HTTP/[0-9.]+\s+(\d{3})\b")
@@ -736,14 +756,47 @@ def _write_star_prompt_state(path: Path, state: dict) -> bool:
 
 
 def _has_interactive_signal(environ: Mapping[str, str] | None = None) -> bool:
-    """Require either a recognized interactive agent host or a real terminal TTY."""
+    """Require a recognized interactive agent host or a terminal stdout TTY.
+
+    Checking ``sys.stdout.isatty()`` (without requiring ``sys.stdin.isatty()``)
+    keeps interactive terminal runs that pipe ``--plan -`` eligible while still
+    excluding headless cron, CI, piped scripts, and MCP subprocesses.
+    """
     source = os.environ if environ is None else environ
     if env.agent_host_signal(source):
         return True
+    for name in INTERACTIVE_STAR_PROMPT_HOST_ENV_VARS:
+        if str(source.get(name) or "").strip():
+            return True
     try:
-        return bool(sys.stdin.isatty() and sys.stdout.isatty())
+        return bool(sys.stdout.isatty())
     except Exception:
         return False
+
+
+def format_star_offer_checklist_line(star_offer: str | None) -> str | None:
+    """Format a validated STAR_OFFER marker into one stdout checklist bullet."""
+    if not isinstance(star_offer, str):
+        return None
+    stripped = star_offer.strip()
+    if stripped == "[last30days] STAR_OFFER: link_only":
+        return (
+            "• One-time GitHub star offer (see references/followups.md): after finishing "
+            "the report, footer, and invitation unchanged, add one short line: "
+            f"Enjoying /last30days? Star it on GitHub: {STAR_PROMPT_URL} "
+            "(shown once; set LAST30DAYS_NO_STAR_PROMPT=1 to disable)."
+        )
+    prefix = "[last30days] STAR_OFFER: gh_ready:"
+    if stripped.startswith(prefix):
+        login = stripped[len(prefix):]
+        if _GITHUB_LOGIN_RE.fullmatch(login):
+            return (
+                "• One-time GitHub star offer (see references/followups.md): after finishing "
+                "the report, footer, and invitation unchanged, ask once via your structured "
+                f"question tool whether to star {STAR_PROMPT_REPO} on GitHub as @{login} "
+                f'(run --star-repo --expected-login "{login}" only after explicit confirmation).'
+            )
+    return None
 
 
 def _is_non_interactive_host_env(

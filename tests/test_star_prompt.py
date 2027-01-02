@@ -16,7 +16,7 @@ from unittest import mock
 import pytest
 
 import last30days as cli
-from lib import env, permission_preflight, quality_nudge, schema, subproc
+from lib import env, permission_preflight, quality_nudge, report_checklist, schema, subproc
 
 
 def _make_args(**overrides):
@@ -60,11 +60,8 @@ def _interactive_env(extra: dict[str, str] | None = None) -> dict[str, str]:
 def _headless_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     base = _interactive_env()
     for k in (
-        "CLAUDECODE",
-        "CLAUDE_CODE_ENTRYPOINT",
-        "CODEX_THREAD_ID",
-        "CODEX_SESSION_ID",
-        "CODEX_SANDBOX",
+        *env.AGENT_HOST_ENV_VARS,
+        *quality_nudge.INTERACTIVE_STAR_PROMPT_HOST_ENV_VARS,
         "LAST30DAYS_HOST_AGENT",
         "LAST30DAYS_HOST",
     ):
@@ -147,7 +144,7 @@ sys.exit(1)
 """
 
 
-def test_five_runs_across_two_days_triggers_once_with_gh_ready(tmp_path):
+def test_three_runs_across_two_days_triggers_once_with_gh_ready(tmp_path):
     cfg_dir = tmp_path / "cfg"
     log_path = tmp_path / "gh-calls.log"
     bin_dir, _ = _install_fake_gh(
@@ -155,8 +152,8 @@ def test_five_runs_across_two_days_triggers_once_with_gh_ready(tmp_path):
     )
     run_env = _interactive_env({"PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"})
 
-    # 6 runs on day 1 must NEVER trigger or call gh.
-    for _ in range(6):
+    # 4 runs on day 1 must NEVER trigger or call gh.
+    for _ in range(4):
         res = quality_nudge.evaluate_star_prompt(
             _make_args(), {}, exit_code=0, active_sources_count=3, total_items=12,
             config_dir=cfg_dir, today=date(2026, 12, 19), environ=run_env,
@@ -173,7 +170,7 @@ def test_five_runs_across_two_days_triggers_once_with_gh_ready(tmp_path):
     state = json.loads((cfg_dir / quality_nudge.STAR_PROMPT_FILENAME).read_text(encoding="utf-8"))
     assert state == {
         "version": 1,
-        "runs": 7,
+        "runs": 5,
         "first_run_date": "2026-12-19",
         "dismissed": True,
     }
@@ -192,6 +189,85 @@ def test_five_runs_across_two_days_triggers_once_with_gh_ready(tmp_path):
     assert res2 is None
     assert not lock_path.exists()
     assert len(log_path.read_text(encoding="utf-8").splitlines()) == 2
+
+
+def test_two_runs_across_two_days_waits_for_third_run(tmp_path):
+    cfg_dir = tmp_path / "cfg"
+    log_path = tmp_path / "gh-calls.log"
+    bin_dir, _ = _install_fake_gh(
+        tmp_path, _fake_gh_script(log_path, star_status=404, login="octocat"),
+    )
+    run_env = _interactive_env({"PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"})
+
+    assert quality_nudge.evaluate_star_prompt(
+        _make_args(), {}, exit_code=0, active_sources_count=3, total_items=12,
+        config_dir=cfg_dir, today=date(2026, 12, 19), environ=run_env,
+    ) is None
+    assert quality_nudge.evaluate_star_prompt(
+        _make_args(), {}, exit_code=0, active_sources_count=3, total_items=12,
+        config_dir=cfg_dir, today=date(2026, 12, 20), environ=run_env,
+    ) is None
+    assert not log_path.exists()
+
+    # 3rd run (still >= day 2) triggers immediately.
+    res = quality_nudge.evaluate_star_prompt(
+        _make_args(), {}, exit_code=0, active_sources_count=3, total_items=12,
+        config_dir=cfg_dir, today=date(2026, 12, 20), environ=run_env,
+    )
+    assert res == "[last30days] STAR_OFFER: gh_ready:octocat"
+
+
+@pytest.mark.parametrize(
+    "host_var",
+    [
+        "CURSOR_AGENT",
+        "ANTIGRAVITY_AGENT",
+        "T3CODE_THREAD_ID",
+        "OPENCLAW_SESSION_ID",
+        "GEMINI_CLI",
+        "HERMES_SESSION_ID",
+        "OPENCODE",
+    ],
+)
+def test_additional_interactive_hosts_count_and_trigger(tmp_path, host_var):
+    cfg_dir = tmp_path / "cfg"
+    cfg_dir.mkdir()
+    (cfg_dir / quality_nudge.STAR_PROMPT_FILENAME).write_text(
+        json.dumps({"version": 1, "runs": 2, "first_run_date": "2026-12-18", "dismissed": False}),
+        encoding="utf-8",
+    )
+    log_path = tmp_path / "gh-calls.log"
+    bin_dir, _ = _install_fake_gh(tmp_path, _fake_gh_script(log_path, star_status=404, login="octocat"))
+    run_env = _headless_env({
+        host_var: "1",
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+    })
+
+    with mock.patch.object(sys.stdin, "isatty", return_value=False), \
+         mock.patch.object(sys.stdout, "isatty", return_value=False):
+        res = quality_nudge.evaluate_star_prompt(
+            _make_args(), {}, exit_code=0, active_sources_count=3, total_items=12,
+            config_dir=cfg_dir, today=date(2026, 12, 20), environ=run_env,
+        )
+    assert res == "[last30days] STAR_OFFER: gh_ready:octocat"
+
+
+def test_stdout_tty_with_piped_stdin_plan_is_interactive(tmp_path):
+    cfg_dir = tmp_path / "cfg"
+    cfg_dir.mkdir()
+    (cfg_dir / quality_nudge.STAR_PROMPT_FILENAME).write_text(
+        json.dumps({"version": 1, "runs": 2, "first_run_date": "2026-12-18", "dismissed": False}),
+        encoding="utf-8",
+    )
+    run_env = _headless_env({"PATH": ""})
+
+    with mock.patch.object(sys.stdin, "isatty", return_value=False), \
+         mock.patch.object(sys.stdout, "isatty", return_value=True):
+        res = quality_nudge.evaluate_star_prompt(
+            _make_args(), {}, exit_code=0, active_sources_count=3, total_items=12,
+            config_dir=cfg_dir, today=date(2026, 12, 20), environ=run_env,
+        )
+    assert res == "[last30days] STAR_OFFER: link_only"
 
 
 def test_headless_non_tty_without_agent_host_signal_is_suppressed(tmp_path):
@@ -217,7 +293,7 @@ def test_already_starred_204_silently_dismisses_forever(tmp_path):
     bin_dir, _ = _install_fake_gh(tmp_path, _fake_gh_script(log_path, star_status=204))
     run_env = _interactive_env({"PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"})
 
-    for _ in range(4):
+    for _ in range(2):
         assert quality_nudge.evaluate_star_prompt(
             _make_args(), {}, exit_code=0, active_sources_count=3, total_items=10,
             config_dir=cfg_dir, today=date(2026, 12, 19), environ=run_env,
@@ -774,3 +850,129 @@ def test_post_render_hook_emits_stderr_marker_only_and_counts_comparison_reports
         )
     assert stdout2.getvalue() == ""
     assert stderr2.getvalue().strip() == "[last30days] STAR_OFFER: gh_ready:octocat"
+
+
+def test_report_checklist_surfaces_validated_star_offer_only():
+    gh_block = report_checklist.build(
+        "🌐 last30days · Test",
+        environ={"CLAUDECODE": "1"},
+        star_offer="[last30days] STAR_OFFER: gh_ready:octocat",
+    )
+    assert "One-time GitHub star offer" in gh_block
+    assert '--star-repo --expected-login "octocat"' in gh_block
+
+    link_block = report_checklist.build(
+        "🌐 last30days · Test",
+        environ={"CLAUDECODE": "1"},
+        star_offer="[last30days] STAR_OFFER: link_only",
+    )
+    assert "https://github.com/mvanhorn/last30days-skill" in link_block
+
+    # Untrusted / malformed strings must never enter the checklist.
+    bad_block = report_checklist.build(
+        "🌐 last30days · Test",
+        environ={"CLAUDECODE": "1"},
+        star_offer="[last30days] STAR_OFFER: gh_ready:bad;rm -rf /",
+    )
+    assert "One-time GitHub star offer" not in bad_block
+
+
+def test_render_save_and_print_surfaces_star_offer_in_stdout_checklist_and_stderr_but_not_saved_file(
+    tmp_path, monkeypatch,
+):
+    cfg_dir = tmp_path / "cfg"
+    cfg_dir.mkdir()
+    (cfg_dir / quality_nudge.STAR_PROMPT_FILENAME).write_text(
+        json.dumps({"version": 1, "runs": 2, "first_run_date": "2026-12-18", "dismissed": False}),
+        encoding="utf-8",
+    )
+    save_dir = tmp_path / "saved"
+    log_path = tmp_path / "gh-calls.log"
+    bin_dir, _ = _install_fake_gh(tmp_path, _fake_gh_script(log_path, star_status=404, login="octocat"))
+    monkeypatch.setattr(env, "CONFIG_DIR", cfg_dir)
+    monkeypatch.setenv("CURSOR_AGENT", "1")
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    for key in (
+        "CI", "GITHUB_ACTIONS", "LAST30DAYS_NO_STAR_PROMPT", "DO_NOT_TRACK",
+        "LAST30DAYS_NO_REPORT_CHECKLIST", "LAST30DAYS_SCHEDULED_RUN",
+        "LAST30DAYS_HOST", "GH_TOKEN", "GITHUB_TOKEN", "GH_HOST",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    report = schema.Report(
+        topic="Test Topic",
+        range_from="2026-11-20",
+        range_to="2026-12-20",
+        generated_at="2026-12-20T00:00:00Z",
+        provider_runtime=schema.ProviderRuntime(
+            reasoning_provider="local",
+            planner_model="host",
+            rerank_model="local",
+        ),
+        query_plan=schema.QueryPlan(
+            intent="general",
+            freshness_mode="balanced_recent",
+            cluster_mode="none",
+            raw_topic="Test Topic",
+            subqueries=[],
+            source_weights={},
+        ),
+        clusters=[],
+        ranked_candidates=[],
+        items_by_source={
+            "reddit": [1, 2, 3, 4],
+            "hackernews": [5, 6, 7],
+            "github": [8, 9, 10],
+        },
+        errors_by_source={},
+    )
+    args = SimpleNamespace(
+        topic=["Test Topic"],
+        emit="compact",
+        save_dir=str(save_dir),
+        save_suffix="",
+        output=None,
+        publish_html=False,
+        publish=False,
+        mock=False,
+        record_fixtures=None,
+        cached_report=False,
+        discover=None,
+        hiring_signals=False,
+        no_research_persistence=False,
+        register=None,
+        json_profile="default",
+        fun_level=None,
+        strict=False,
+        competitors=None,
+        competitors_list=None,
+        competitors_plan=None,
+        drill=False,
+    )
+
+    # Cached/drill path (allow_star_prompt=False) must NOT touch star-prompt state.
+    with mock.patch.object(cli, "emit_output", return_value="🌐 last30days · Test Topic\n"), \
+         mock.patch.object(cli.render, "render_full", return_value="🌐 last30days · Full Saved Report\n"), \
+         redirect_stdout(io.StringIO()) as out_cached, redirect_stderr(io.StringIO()) as err_cached:
+        rc = cli._render_save_and_print(args, report, None, None, {}, allow_star_prompt=False)
+    assert rc == 0
+    assert "One-time GitHub star offer" not in out_cached.getvalue()
+    assert "STAR_OFFER" not in err_cached.getvalue()
+    assert json.loads((cfg_dir / quality_nudge.STAR_PROMPT_FILENAME).read_text(encoding="utf-8"))["dismissed"] is False
+
+    # Fresh research path (allow_star_prompt=True) puts offer in compact stdout checklist + stderr,
+    # never in the saved artifact.
+    with mock.patch.object(cli, "emit_output", return_value="🌐 last30days · Test Topic\n"), \
+         mock.patch.object(cli.render, "render_full", return_value="🌐 last30days · Full Saved Report\n"), \
+         redirect_stdout(io.StringIO()) as out_live, redirect_stderr(io.StringIO()) as err_live:
+        rc2 = cli._render_save_and_print(args, report, None, None, {}, allow_star_prompt=True)
+    assert rc2 == 0
+    assert "One-time GitHub star offer" in out_live.getvalue()
+    assert '--star-repo --expected-login "octocat"' in out_live.getvalue()
+    assert "[last30days] STAR_OFFER: gh_ready:octocat" in err_live.getvalue()
+    saved_files = list(save_dir.rglob("*.md"))
+    assert saved_files, "expected _render_save_and_print to write a saved markdown artifact"
+    for saved_file in saved_files:
+        saved_text = saved_file.read_text(encoding="utf-8")
+        assert "STAR_OFFER" not in saved_text
+        assert "One-time GitHub star offer" not in saved_text
