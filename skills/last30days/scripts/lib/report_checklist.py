@@ -303,6 +303,7 @@ def build(
     recommendation: bool = False,
     register: str = "default",
     environ: Mapping[str, Any] | None = None,
+    star_offer: str | None = None,
 ) -> str:
     """The checklist block for ``rendered`` compact output, or "" when the
     caller asked for none (``LAST30DAYS_NO_REPORT_CHECKLIST``).
@@ -414,4 +415,10 @@ def build(
         "after the body and before the invitation."
     )
     lines.append("• The report ends on the `I'm now an expert on ...` block.")
+    if star_offer:
+        from . import quality_nudge
+
+        offer_line = quality_nudge.format_star_offer_checklist_line(star_offer)
+        if offer_line:
+            lines.append(offer_line)
     return "\n".join(["", HEADING, "", *lines]) + "\n"

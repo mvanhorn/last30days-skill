@@ -341,9 +341,11 @@ def _no_ambient_agent_host(monkeypatch):
     exercise the gate set these themselves.
     """
     from lib import env as _env
+    from lib import quality_nudge as _quality_nudge
 
     for name in (
         *_env.AGENT_HOST_ENV_VARS,
+        *_quality_nudge.INTERACTIVE_STAR_PROMPT_HOST_ENV_VARS,
         _env.HOST_AGENT_VAR,
         _env.X_HOST_VAR,
         _env.ALLOW_ENGINE_PLAN_VAR,

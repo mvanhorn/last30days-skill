@@ -229,7 +229,7 @@ HTML/export intent includes `--emit=html`, `--emit:html`, `--html`, or a natural
 
 Follow the HTML reference exactly: local file first, absolute path, open locally when supported and implied, and its concise handoff for an HTML deliverable. Never re-research to render cached findings. Never upload/publish without an explicit hosted-sharing request and disclosure that the link may be public/indexed unless protected. Keep raw debug logs out of shareable HTML (coverage qualifications stay in the synthesis) and never improvise a save path.
 
-After the response and required citations, stop and wait unless governing instructions require continuation. Resume deferred onboarding first; else if stderr has `STAR_OFFER`, run its route once without altering the report. Do not continue research after the invitation. Claim a saved artifact only when emitted; empty save dir disables saves.
+After the response and required citations, stop and wait unless governing instructions require continuation. Resume deferred onboarding first; else if output has `STAR_OFFER`, run its route once without altering the report. Do not continue research after the invitation. Claim a saved artifact only when emitted; empty save dir disables saves.
 
 ## Security & Permissions
 
@@ -250,7 +250,7 @@ After the response and required citations, stop and wait unless governing instru
 - Stores research findings in local SQLite (watchlist/store/discovery) and builds local library `index.html` and Atom `feed.xml` on request
 - Saves research briefings as `.md` files to `LAST30DAYS_MEMORY_DIR` (defaults to `~/Documents/Last30Days`); Claude Code plugin installs wire a local-only `Stop` hook (`capture_brief_hook.py`; `LAST30DAYS_AUTO_CAPTURE=off` disables) and other hosts add hooks only on explicit `setup --install-hooks`
 - Publishes the library, feed, and referenced briefs to `ht-ml.app` only after explicit opt-in; hosted pages are public unless password protected
-- Qualifying interactive runs count locally in `star-prompt.json`; on the 5th+ run across 2+ days, runs one read-only `github.com/user/starred` check via `gh` (no topic sent; `LAST30DAYS_NO_STAR_PROMPT=1` disables) and offers once to star `mvanhorn/last30days-skill` with consent (`--star-repo` / `--dismiss-star-prompt`), or a one-time link if `gh` is unavailable.
+- Qualifying interactive runs count locally in `star-prompt.json`; on the 3rd+ run across 2+ days, runs one read-only `github.com/user/starred` check via `gh` (no topic sent; `LAST30DAYS_NO_STAR_PROMPT=1` disables) and offers once to star `mvanhorn/last30days-skill` with consent (`--star-repo` / `--dismiss-star-prompt`), or a one-time link if `gh` is unavailable.
 - `--preflight`: opt-in permission inspector; does not read browser-cookie values, write files, or run research.
 
 **What this skill does NOT do:**
