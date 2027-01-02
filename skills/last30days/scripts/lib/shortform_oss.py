@@ -841,7 +841,9 @@ _FG_API_BASE = "https://api.fetchgrid.cc"
 _FG_POST_PATH = "/v1/instagram/post"
 _FG_TIMEOUT_SECONDS = 25
 _FG_WORKERS = 4
+_FG_MAX_READS_PER_RUN = 10
 _FG_STOP_STATUSES = frozenset({401, 402, 403})
+_FG_BUDGET_LOCK = threading.Lock()
 
 
 def _fg_log(msg: str) -> None:
@@ -1030,18 +1032,46 @@ def _enrich_fetchgrid(
     deadline: float | None,
     cancel: threading.Event | None,
 ) -> Tuple[List[Dict[str, Any]], List[str]]:
-    """Instagram URLs through FetchGrid when FETCHGRID_API_KEY is set."""
+    """Instagram URLs through FetchGrid when FETCHGRID_API_KEY is set.
+
+    Reserves up to ``_FG_MAX_READS_PER_RUN`` candidate reads per run from a
+    thread-safe counter on ``config`` and leaves any unreserved or missed URLs
+    for yt-dlp in their original order.
+    """
     key = fg_api_key(config)
     if kind != "instagram" or not key or not urls or config is None:
         return [], urls
-    pairs = [(u, _post_id(kind, u)) for u in urls]
+    with _FG_BUDGET_LOCK:
+        stop = config.setdefault("_fetchgrid_stop", threading.Event())
+        if stop.is_set():
+            return [], urls
+        used = int(config.get("_fetchgrid_reads_used", 0))
+        remaining = max(0, _FG_MAX_READS_PER_RUN - used)
+        if remaining <= 0:
+            return [], urls
+        selected_pairs: List[Tuple[str, str]] = []
+        selected_urls: set[str] = set()
+        for u in urls:
+            if len(selected_pairs) >= remaining:
+                break
+            code = _post_id(kind, u)
+            if code and u not in selected_urls:
+                selected_pairs.append((u, code))
+                selected_urls.add(u)
+        if not selected_pairs:
+            return [], urls
+        config["_fetchgrid_reads_used"] = used + len(selected_pairs)
+
     if deadline is not None:
         now = time.monotonic()
         deadline = now + (deadline - now) / 2
-    return fg_hydrate(
-        pairs, key, deadline=deadline, cancel=cancel, core_topic=core_topic,
-        stop=config.setdefault("_fetchgrid_stop", threading.Event()),
+    items, missed = fg_hydrate(
+        selected_pairs, key, deadline=deadline, cancel=cancel,
+        core_topic=core_topic, stop=stop,
     )
+    missed_set = set(missed)
+    leftover = [u for u in urls if u not in selected_urls or u in missed_set]
+    return items, leftover
 
 
 def enrich_urls(
@@ -1099,7 +1129,7 @@ def enrich_urls(
                 continue
             seen.add(vid)
             items.append(item)
-    _log(kind, f"yt-dlp enriched {len(items) - len(dft_items)}/{len(urls)} posts")
+    _log(kind, f"yt-dlp enriched {len(items) - len(seeded_items)}/{len(urls)} posts")
     return items
 
 
