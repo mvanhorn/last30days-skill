@@ -1,0 +1,1 @@
+Weekly briefing digests compare two equal weeks of seven UTC calendar days, today included. "This week" used to cover eight dates and "last week" seven, so a topic with one run a week and steady results showed twice as many findings and a 100% rise.
