@@ -31,6 +31,8 @@ OPENROUTER_DEFAULT = "google/gemini-3.1-flash-lite"
 _OPENROUTER_CUSTOM_ENDPOINT_DEFAULT = "google/gemini-3.1-flash-lite-preview"
 ATLASCLOUD_URL = "https://api.atlascloud.ai/v1/chat/completions"
 ATLASCLOUD_DEFAULT = "deepseek-ai/deepseek-v4-flash"
+QUICKSILVERPRO_URL = "https://api.quicksilverpro.io/v1/chat/completions"
+QUICKSILVERPRO_DEFAULT = "deepseek-v4.1-flash-1214"
 PROVIDER_BASE_URL_KEYS = frozenset({"OPENAI_BASE_URL", "XAI_BASE_URL", "OPENROUTER_BASE_URL", "ATLASCLOUD_BASE_URL", "SCRAPECREATORS_BASE_URL"})
 
 
@@ -513,12 +515,56 @@ class AtlasCloudClient(ReasoningClient):
         return extract_openai_text(response)
 
 
+class QuickSilverProClient(ReasoningClient):
+    """QuickSilver Pro OpenAI-compatible chat completions gateway."""
+
+    name = "quicksilverpro"
+
+    def __init__(self, api_key: str):
+        super().__init__()
+        self.api_key = api_key
+
+    def generate_text(
+        self,
+        model: str,
+        prompt: str,
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        response_mime_type: str | None = None,
+    ) -> str:
+        del tools, response_mime_type
+        payload = {
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0,
+        }
+        response = self._post(
+            QUICKSILVERPRO_URL,
+            payload,
+            headers={
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+            },
+            timeout=90,
+            usage_provider=self.name,
+        )
+        self._record_response_usage(
+            response,
+            metadata_key="usage",
+            prompt_key="prompt_tokens",
+            completion_key="completion_tokens",
+            total_key="total_tokens",
+        )
+        return extract_openai_text(response)
+
+
 _MODEL_DEFAULTS: dict[str, tuple[str, str]] = {
     "gemini": (GEMINI_FLASH_LITE, GEMINI_FLASH_LITE),
     "openai": (OPENAI_DEFAULT, OPENAI_DEFAULT),
     "xai": (XAI_DEFAULT, XAI_DEFAULT),
     "openrouter": (OPENROUTER_DEFAULT, OPENROUTER_DEFAULT),
     "atlascloud": (ATLASCLOUD_DEFAULT, ATLASCLOUD_DEFAULT),
+    "quicksilverpro": (QUICKSILVERPRO_DEFAULT, QUICKSILVERPRO_DEFAULT),
 }
 
 
@@ -670,6 +716,19 @@ def resolve_runtime(config: dict[str, Any], depth: str) -> tuple[schema.Provider
             x_search_backend=_resolve_x_backend(config),
         )
         return runtime, AtlasCloudClient(atlascloud_key)
+
+    # An inherited QuickSilver Pro key alone must not route prompts to the gateway.
+    if provider_name == "quicksilverpro":
+        quicksilverpro_key = config.get("QUICKSILVERPRO_API_KEY")
+        if not quicksilverpro_key:
+            raise RuntimeError("QuickSilver Pro selected but QUICKSILVERPRO_API_KEY is not configured.")
+        runtime = schema.ProviderRuntime(
+            reasoning_provider="quicksilverpro",
+            planner_model=planner_model,
+            rerank_model=rerank_model,
+            x_search_backend=_resolve_x_backend(config),
+        )
+        return runtime, QuickSilverProClient(quicksilverpro_key)
 
     raise RuntimeError(f"Unsupported reasoning provider: {provider_name}")
 

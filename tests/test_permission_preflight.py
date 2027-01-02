@@ -751,3 +751,20 @@ def test_preflight_reports_atlascloud_credential_from_config():
     assert present["credentials"]["atlascloud"]["present"] is True
     assert present["credentials"]["atlascloud"]["label"] == "Atlas Cloud API key"
     assert "dummy-atlas-key-000" not in str(present)
+
+
+@pytest.mark.parametrize("config", [{}, {"OPENROUTER_API_KEY": "dummy-openrouter-key"}])
+def test_preflight_asks_for_the_quicksilverpro_key_when_selected(config):
+    selected = _diag(reasoning_provider="quicksilverpro")
+    ask = "QuickSilver Pro is selected. Set QUICKSILVERPRO_API_KEY or choose another reasoning provider."
+
+    missing = permission_preflight.build(config, selected)
+    ready = permission_preflight.build({**config, "QUICKSILVERPRO_API_KEY": "dummy-qsp-key"}, selected)
+
+    assert missing["status"] == "action_needed"
+    assert ask in missing["action_items"]
+    assert missing["credentials"]["quicksilverpro"]["present"] is False
+    assert ask not in ready["action_items"]
+    assert ready["credentials"]["quicksilverpro"]["present"] is True
+    assert ask not in permission_preflight.build(config, _diag(reasoning_provider="auto"))["action_items"]
+    assert "dummy-qsp-key" not in str(ready)
