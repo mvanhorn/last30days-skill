@@ -751,7 +751,7 @@ def _run_handle_lanes(
             next_index = 0
             while pending or (next_index < len(handles) and not fatal):
                 while next_index < len(handles) and not fatal and len(pending) < max_workers:
-                    pending[pool.submit(search_one, handles[next_index])] = next_index
+                    pending[http.submit_with_context(pool, search_one, handles[next_index])] = next_index
                     next_index += 1
                 done, _ = wait(list(pending), return_when=FIRST_COMPLETED)
                 for future in done:

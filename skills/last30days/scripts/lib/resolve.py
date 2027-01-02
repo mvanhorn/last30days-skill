@@ -607,7 +607,7 @@ def auto_resolve(topic: str, config: dict, *, date_range: tuple[str, str] | None
 
     with ThreadPoolExecutor(max_workers=3) as executor:
         futures = {
-            executor.submit(_search, label, q): label
+            http.submit_with_context(executor, _search, label, q): label
             for label, q in queries.items()
         }
         for future in as_completed(futures):

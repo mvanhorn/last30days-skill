@@ -862,13 +862,15 @@ def fetch_captions(
     _log(f"Enriching captions for {len(top_items)} reels")
 
     captions, pending = prepare_shortform_captions(top_items, CAPTION_MAX_WORDS)
-    for item in pending:
-        if _budget_expired(deadline, cancel):
-            break
+    work_items = [item for item in pending if item.get("url")]
+    stop = threading.Event()
+
+    def _fetch_one_caption(item: Dict[str, Any]) -> str:
+        if stop.is_set() or _budget_expired(deadline, cancel):
+            stop.set()
+            return ""
         vid = item["video_id"]
         url = item.get("url", "")
-        if not url:
-            continue
         try:
             # Isolate transcript fetch errors from the pipeline-level
             # capture_failures() context so an individual reel's 400 doesn't
@@ -881,6 +883,8 @@ def fetch_captions(
                     retries=1,
                     **_request_options(transcript_timeout, deadline, cancel),
                 )
+            if not isinstance(data, dict):
+                return ""
             transcripts = data.get("transcripts") or []
             if transcripts and isinstance(transcripts, list):
                 parts = (
@@ -890,12 +894,50 @@ def fetch_captions(
                 )
                 spoken = " ".join(part for part in parts if part)
                 if spoken:
-                    spoken = limit_words(spoken, CAPTION_MAX_WORDS)
-                    captions[vid] = spoken
-                    item["caption_snippet"] = spoken
-                    item["caption_is_transcript"] = True
+                    return limit_words(spoken, CAPTION_MAX_WORDS)
+        except http.DeadlineExceeded as e:
+            stop.set()
+            _log(f"Transcript fetch failed for {vid}: {e}")
         except Exception as e:
             _log(f"Transcript fetch failed for {vid}: {e}")
+        return ""
+
+    if work_items and not _budget_expired(deadline, cancel):
+        timed_out = False
+        executor = ThreadPoolExecutor(max_workers=min(4, len(work_items)))
+        try:
+            futures = {
+                http.submit_with_context(executor, _fetch_one_caption, item): item
+                for item in work_items
+            }
+            pending_futures = set(futures)
+            while pending_futures:
+                if stop.is_set() or _budget_expired(deadline, cancel):
+                    stop.set()
+                    timed_out = True
+                    break
+                remaining = (
+                    0.05
+                    if deadline is None
+                    else max(0.0, min(0.05, deadline - time.monotonic()))
+                )
+                done, pending_futures = wait(
+                    pending_futures, timeout=remaining, return_when=FIRST_COMPLETED,
+                )
+                for future in done:
+                    item = futures[future]
+                    spoken = future.result()
+                    if spoken and not _budget_expired(deadline, cancel):
+                        captions[item["video_id"]] = spoken
+                        item["caption_snippet"] = spoken
+                        item["caption_is_transcript"] = True
+                if (stop.is_set() or _budget_expired(deadline, cancel)) and pending_futures:
+                    stop.set()
+                    timed_out = True
+                    break
+        finally:
+            stop.set()
+            executor.shutdown(wait=not timed_out, cancel_futures=timed_out)
 
     got = sum(1 for v in captions.values() if v)
     _log(f"Got captions for {got}/{len(top_items)} reels")

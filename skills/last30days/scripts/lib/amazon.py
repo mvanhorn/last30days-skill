@@ -43,7 +43,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 from urllib.parse import unquote, urlparse
 
-from . import brightdata, env, log, treg
+from . import brightdata, env, http, log, treg
 from .relevance import token_overlap_relevance
 
 
@@ -974,7 +974,10 @@ def enrich_with_reviews(
     # in the background while the run proceeds.
     pool = ThreadPoolExecutor(max_workers=max(1, len(targets)))
     try:
-        futures = {pool.submit(pull, t["url"]): t["asin"] for t in targets}
+        futures = {
+            http.submit_with_context(pool, pull, t["url"]): t["asin"]
+            for t in targets
+        }
         try:
             for future in as_completed(futures, timeout=budget):
                 asin = futures[future]

@@ -4592,8 +4592,9 @@ def _run_library_feed(args: argparse.Namespace, config: dict[str, object]) -> in
     _preserve_hand_written_page(
         index_path, "Generated locally by <strong>last30days</strong>"
     )
-    feed_path.write_text(feed_xml, encoding="utf-8")
-    index_path.write_text(index_html, encoding="utf-8")
+    has_private = bool(private_entries)
+    save_rendered_output(feed_xml, str(feed_path), private=has_private)
+    save_rendered_output(index_html, str(index_path), private=has_private)
 
     for note in notes:
         sys.stderr.write(f"[last30days] Library note: {note}\n")
@@ -4637,18 +4638,20 @@ def _run_library_feed(args: argparse.Namespace, config: dict[str, object]) -> in
                 )
             return 1
 
-        feed_path.write_text(
+        save_rendered_output(
             feed.render_atom(
                 publishable_entries,
                 library_id=library_id,
                 entry_urls=entry_urls,
                 author=feed_author,
             ),
-            encoding="utf-8",
+            str(feed_path),
+            private=has_private,
         )
-        index_path.write_text(
+        save_rendered_output(
             html_render.render_library_index(publishable_entries, entry_urls=entry_urls),
-            encoding="utf-8",
+            str(index_path),
+            private=has_private,
         )
         sys.stderr.write(f"[last30days] Published library to {index_url}\n")
         sys.stderr.write(f"[last30days] Local Atom feed: {feed_path}\n")

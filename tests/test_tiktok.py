@@ -401,23 +401,65 @@ class TestTikTokBudget(unittest.TestCase):
 
     def test_transcript_timeout_keeps_earlier_captions_and_videos(self):
         raw = [{"aweme_id": str(i), "desc": f"travel video {i}",
-                "author": {"unique_id": "traveler"}} for i in range(3)]
-        with patch("lib.tiktok.time.monotonic", return_value=100.0), \
-             patch.object(tiktok.http, "get", side_effect=[
-                 {"search_item_list": [{"aweme_info": item} for item in raw]},
-                 {"transcript": "first spoken caption"},
-                 tiktok.http.DeadlineExceeded(),
-             ]) as get:
-            result = tiktok.search_and_enrich(
-                "travel", "2026-10-01", "2026-10-21", depth="quick",
-                token="dummy-key", deadline=110.0,
-            )
-        self.assertEqual(len(result["items"]), 3)
+                "author": {"unique_id": "traveler"}} for i in range(6)]
+        four_started = threading.Event()
+        release = threading.Event()
+        lock = threading.Lock()
+        in_flight = 0
+        all_finished = threading.Event()
+        all_finished.set()
+        transcript_urls: list[str] = []
+
+        def fake_get(url, **kwargs):
+            nonlocal in_flight
+            if not url.endswith("/video/transcript"):
+                return {"search_item_list": [{"aweme_info": item} for item in raw]}
+            video_url = kwargs["params"]["url"]
+            with lock:
+                transcript_urls.append(video_url)
+                in_flight += 1
+                all_finished.clear()
+            try:
+                if video_url.endswith("/video/0"):
+                    return {"transcript": "first spoken caption"}
+                if video_url.endswith("/video/4"):
+                    four_started.set()
+                    release.wait(2.0)
+                    return {"transcript": "too late"}
+                if video_url.endswith("/video/1"):
+                    assert four_started.wait(2.0)
+                    raise tiktok.http.DeadlineExceeded()
+                release.wait(2.0)
+                return {"transcript": "too late"}
+            finally:
+                with lock:
+                    in_flight -= 1
+                    if in_flight == 0:
+                        all_finished.set()
+
+        try:
+            with patch("lib.tiktok.time.monotonic", return_value=100.0), \
+                 patch.object(tiktok, "expand_tiktok_queries", return_value=["travel"]), \
+                 patch.object(tiktok.http, "get", side_effect=fake_get) as get:
+                result = tiktok.search_and_enrich(
+                    "travel", "2026-10-01", "2026-10-21", depth="deep",
+                    token="dummy-key", deadline=110.0,
+                )
+        finally:
+            release.set()
+            assert all_finished.wait(2.0)
+
+        self.assertEqual(len(result["items"]), 6)
         self.assertEqual(result["error"], tiktok.BUDGET_ERROR)
         self.assertEqual([item["caption_snippet"] for item in result["items"]], [
-            "first spoken caption", "travel video 1", "travel video 2",
+            "first spoken caption",
+            "travel video 1",
+            "travel video 2",
+            "travel video 3",
+            "travel video 4",
+            "travel video 5",
         ])
-        self.assertEqual(get.call_count, 3)
+        self.assertFalse(any(u.endswith("/video/5") for u in transcript_urls))
         self.assertTrue(all(call.kwargs["deadline_monotonic"] == 110.0
                             for call in get.call_args_list))
 

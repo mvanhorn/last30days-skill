@@ -926,12 +926,89 @@ def search(
             host_urls.add(u)
     limit = cap + min(len(urls), cap)
 
+    def _collect_creator_batch(
+        batch: List[Tuple[str, bool]],
+        per_limit: int,
+        *,
+        with_topic: bool,
+    ) -> Tuple[List[Tuple[List[str], bool]], bool]:
+        if not batch:
+            return [], False
+        if _stopped(deadline, cancel):
+            return [], True
+        if len(batch) == 1:
+            handle, from_host = batch[0]
+            kw = {"topic": topic} if with_topic else {}
+            found_urls = creator_urls(
+                kind, handle, per_limit, deadline=deadline, cancel=cancel, **kw, **window,
+            )
+            return [(found_urls, from_host)], _stopped(deadline, cancel)
+
+        stop = threading.Event()
+
+        def _fetch_creator(handle: str) -> List[str]:
+            if stop.is_set() or _stopped(deadline, cancel):
+                stop.set()
+                return []
+            kw = {"topic": topic} if with_topic else {}
+            return creator_urls(
+                kind, handle, per_limit, deadline=deadline, cancel=cancel, **kw, **window,
+            )
+
+        collected: Dict[int, Tuple[List[str], bool]] = {}
+        timed_out = False
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(batch)))
+        try:
+            futures = {
+                http.submit_with_context(executor, _fetch_creator, handle): (idx, from_host)
+                for idx, (handle, from_host) in enumerate(batch)
+            }
+            pending_futures = set(futures)
+            while pending_futures:
+                if stop.is_set() or _stopped(deadline, cancel):
+                    stop.set()
+                    timed_out = True
+                    break
+                remaining = (
+                    0.05
+                    if deadline is None
+                    else max(0.0, min(0.05, deadline - time.monotonic()))
+                )
+                done, pending_futures = concurrent.futures.wait(
+                    pending_futures,
+                    timeout=remaining,
+                    return_when=concurrent.futures.FIRST_COMPLETED,
+                )
+                for future in done:
+                    idx, from_host = futures[future]
+                    if stop.is_set() or _stopped(deadline, cancel):
+                        stop.set()
+                        timed_out = True
+                        continue
+                    try:
+                        collected[idx] = (future.result(), from_host)
+                    except Exception:
+                        collected[idx] = ([], from_host)
+                if (stop.is_set() or _stopped(deadline, cancel)) and pending_futures:
+                    stop.set()
+                    timed_out = True
+                    break
+        finally:
+            stop.set()
+            executor.shutdown(wait=not timed_out, cancel_futures=timed_out)
+
+        ordered = [collected[idx] for idx in range(len(batch)) if idx in collected]
+        return ordered, timed_out or _stopped(deadline, cancel)
+
     if kind == "tiktok" and creators:
         per = max(3, cap // max(len(creators), 1))
-        for handle in creators:
-            if _stopped(deadline, cancel):
-                return {"items": [], "error": "research deadline passed before OSS discovery"}
-            for u in creator_urls(kind, handle, per, deadline=deadline, cancel=cancel, **window):
+        creator_results, stopped = _collect_creator_batch(
+            [(handle, False) for handle in creators], per, with_topic=False,
+        )
+        if stopped:
+            return {"items": [], "error": "research deadline passed before OSS discovery"}
+        for found_urls, _from_host in creator_results:
+            for u in found_urls:
                 if u not in urls:
                     urls.append(u)
 
@@ -960,16 +1037,18 @@ def search(
         for h, from_host in leads:
             if h.lower() not in explicit and h.lower() not in {x.lower() for x, _ in handles}:
                 handles.append((h, from_host))
-        for handle, from_host in handles[:max_creators]:
-            if _stopped(deadline, cancel) or len(urls) >= limit:
-                break
-            for u in creator_urls(
-                kind, handle, per_creator, deadline=deadline, cancel=cancel, topic=topic, **window,
-            ):
-                if u not in urls:
-                    urls.append(u)
-                    if from_host:
-                        host_urls.add(u)
+        if handles and not _stopped(deadline, cancel) and len(urls) < limit:
+            creator_results, _stopped_after = _collect_creator_batch(
+                handles[:max_creators], per_creator, with_topic=True,
+            )
+            for found_urls, from_host in creator_results:
+                if len(urls) >= limit:
+                    break
+                for u in found_urls:
+                    if u not in urls:
+                        urls.append(u)
+                        if from_host:
+                            host_urls.add(u)
 
     urls = urls[:limit]
     source = f"{backend}+host" if host_urls and backend != "none" else ("host" if host_urls else backend)

@@ -686,6 +686,16 @@ def _defang_engine_sentinels(value: str) -> str:
     return value
 
 
+def _safe_meta_comment_value(value: object) -> str:
+    """Flatten and escape text interpolated inside an HTML ``<!-- META: ... -->`` comment."""
+    text = " ".join(_CONTROL_CHARS.sub(" ", str(value or "")).split())
+    return (
+        text.replace("<!--", "<!- -")
+        .replace("-->", "- ->")
+        .replace("--!>", "- -!>")
+    )
+
+
 def _safe_title(title: str) -> str:
     """Render a scraped title as one defanged line.
 
@@ -1018,8 +1028,9 @@ def render_compact(
     lines.append("")
     trend = (report.artifacts or {}).get("threads_trend")
     if isinstance(trend, dict) and trend.get("title"):
-        title = " ".join(str(trend["title"]).split())
-        lines.extend([f"## Threads trending ({trend.get('country', '')})", f"- {title}", ""])
+        title = _safe_title(str(trend["title"]))
+        country = _safe_title(str(trend.get("country", "")))
+        lines.extend([f"## Threads trending ({country})", f"- {title}", ""])
     visible_clusters = evidence_report.clusters[:cluster_limit]
     solid_clusters = _clusters_clearing_relevance_floor(
         evidence_report,
@@ -1226,9 +1237,11 @@ def render_for_html_comparison(
 
     entities = [label for label, _ in entity_reports]
     main_report = entity_reports[0][1]
+    safe_entities = [_safe_meta_comment_value(entity) for entity in entities]
     meta = (
-        f"<!-- META: {main_report.range_from} to {main_report.range_to} "
-        f"· comparing {len(entities)}: {', '.join(entities)} -->"
+        f"<!-- META: {_safe_meta_comment_value(main_report.range_from)} to "
+        f"{_safe_meta_comment_value(main_report.range_to)} "
+        f"· comparing {len(entities)}: {', '.join(safe_entities)} -->"
     )
     lines = [
         *_render_badge(

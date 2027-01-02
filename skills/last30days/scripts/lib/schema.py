@@ -401,6 +401,7 @@ class RetrievalBundle:
     failed_sources: set[str] = field(default_factory=set)
     failure_state_by_source: dict[str, RunOutcomeState] = field(default_factory=dict)
     jobs_board_rows: list[dict[str, Any]] = field(default_factory=list)
+    stream_warnings: list[str] = field(default_factory=list)
 
     def mark_attempted(self, source: str) -> None:
         """Register a planned source before its first retrieval starts."""
