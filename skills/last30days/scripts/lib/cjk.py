@@ -10,8 +10,10 @@ break token-overlap scoring and Jaccard de-duplication for Chinese sources
 ``segment(text)`` fixes that. It splits text into maximal CJK and non-CJK runs:
 
 - Non-CJK (ASCII / Latin) runs keep the original ``\\w+`` word behaviour.
-- CJK runs are routed through jieba when it is installed (best quality), and
-  fall back to character bigrams when jieba is absent. Bigrams are a
+- Chinese runs are routed through jieba when it is installed (best quality).
+  They fall back to character bigrams when jieba is absent, and runs with kana
+  or hangul, which jieba cannot segment, always use bigrams (plus jieba's
+  longer words for their Chinese parts). Bigrams are a
   dictionary-free segmentation that still gives robust overlap signal — e.g.
   query "大模型" -> {大模, 模型} overlaps text "国产大模型评测" -> {..大模, 模型..}.
 
@@ -30,6 +32,7 @@ _UNSPACED_CHARS = r"㐀-䶿一-鿿豈-﫿぀-ヿ"
 _CJK_CHARS = _UNSPACED_CHARS + r"가-힯"
 _CJK_RE = re.compile(f"[{_CJK_CHARS}]")
 _CJK_RUN_RE = re.compile(f"[{_CJK_CHARS}]+")
+_KANA_HANGUL_RE = re.compile(r"[\u3040-\u30ff\uac00-\ud7af]")
 _LATIN_RE = re.compile(r"\w+")
 _CAPTION_UNITS = re.compile(rf"[{_CJK_CHARS}]{{1,2}}|[^{_CJK_CHARS}\W_]+")
 _SPACE_WORDS = re.compile(r"\S+")
@@ -81,17 +84,27 @@ def split_words(text: str) -> tuple[list[str], str]:
 
 
 def _cjk_tokens(run: str) -> List[str]:
-    if _jieba is not None:
+    mixed = _KANA_HANGUL_RE.search(run)
+    if _jieba is not None and not mixed:
         return [w for w in _jieba.cut(run) if w.strip() and _CJK_RE.search(w)]
     if len(run) <= 1:
         return [run] if run else []
-    return [run[i:i + 2] for i in range(len(run) - 1)]
+    bigrams = [run[i:i + 2] for i in range(len(run) - 1)]
+    if _jieba is None:
+        return bigrams
+    # jieba splits kana and hangul into single characters, which relevance
+    # scoring then drops, so those runs use bigrams. The longer words of their
+    # Chinese parts are added, to match the same word in a run without kana.
+    return bigrams + [
+        w for part in _KANA_HANGUL_RE.split(run) if part for w in _jieba.cut(part) if len(w) > 2
+    ]
 
 
 def segment(text: str) -> List[str]:
     """Tokenize mixed CJK / Latin text into a flat list of lowercased tokens.
 
-    CJK runs -> jieba words or character bigrams. Latin runs -> ``\\w+`` words.
+    Chinese runs -> jieba words or character bigrams; kana and hangul
+    -> bigrams. Latin runs -> ``\\w+`` words.
     Order is preserved; callers that want a set can wrap the result.
     """
     if not text:
