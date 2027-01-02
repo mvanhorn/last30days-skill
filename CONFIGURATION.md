@@ -648,6 +648,10 @@ To use **Atlas Cloud**, set `LAST30DAYS_REASONING_PROVIDER=atlascloud` and `ATLA
 
 Planning sends the topic to Atlas Cloud. Reranking and fun scoring can send the topic, shortlisted titles, snippets, and comments, including on runs with a host-supplied plan. The default endpoint is `https://api.atlascloud.ai/v1/chat/completions`. `ATLASCLOUD_BASE_URL` directs the API key and request body to the configured gateway. When watchlist records a request attempt, it treats the dollar cost as unknown. Check the model's current rates and the terms for your account and route. [Atlas Cloud model rates](https://www.atlascloud.ai/providers/deepseek-ai) · [Data retention policy](https://www.atlascloud.ai/data-retention)
 
+To use **Saetta AI**, set `LAST30DAYS_REASONING_PROVIDER=saetta` and `SAETTA_API_KEY` the same way. A key on its own leaves automatic selection in effect. There is one model, `saetta-ai`. Keys come with a paid plan, and requests count toward the plan's weekly usage; when it is used up, the API answers 403 and the run falls back to local scoring. [Saetta AI API keys](https://saettaai.com/account?tab=keys) · [API documentation](https://saettaai.com/ai-docs.html)
+
+Planning sends the topic to Saetta AI. Reranking and fun scoring can send the topic, shortlisted titles, snippets, and comments, including on runs with a host-supplied plan. `SAETTA_BASE_URL` directs the API key and request body to the configured gateway. [Saetta AI privacy policy](https://saettaai.com/privacy.html)
+
 Entity and competitor auto-resolution requires a configured Brave, Exa, Serper, or Parallel search backend. OpenRouter and Perplexity credentials alone do not enable auto-resolution. Their Perplexity-source search routes retain their explicit opt-in behavior.
 
 When you invoke `/last30days` from Claude Code, Codex, or Gemini, the host model **is** the reasoning provider for plan and synthesis. A headless engine run (cron, CI, or watchlist) can use a provider key to plan. If the engine selects a provider, even with a key kept for another purpose such as X search or Perplexity, the engine sends the topic and shortlisted titles, snippets, and comments for reranking and fun scoring. This also applies when you pass `--plan`. To keep that step local, set `LAST30DAYS_REASONING_PROVIDER=local` or `off`. Local corpus evidence is always scored locally.
@@ -717,6 +721,7 @@ Point a provider at a gateway (LiteLLM, an enterprise proxy, a self-hosted OpenA
 | `XAI_BASE_URL` | `https://api.x.ai/v1/responses` |
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1/chat/completions` |
 | `ATLASCLOUD_BASE_URL` | `https://api.atlascloud.ai/v1/chat/completions` |
+| `SAETTA_BASE_URL` | `https://saettaai.com/api/v1/chat/completions` |
 | `SCRAPECREATORS_BASE_URL` | `https://api.scrapecreators.com` |
 
 These settings redirect the request that carries the provider credential, including Bearer authorization or ScrapeCreators' `X-api-key` header.

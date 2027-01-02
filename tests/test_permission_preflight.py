@@ -751,3 +751,13 @@ def test_preflight_reports_atlascloud_credential_from_config():
     assert present["credentials"]["atlascloud"]["present"] is True
     assert present["credentials"]["atlascloud"]["label"] == "Atlas Cloud API key"
     assert "dummy-atlas-key-000" not in str(present)
+
+
+def test_preflight_reports_saetta_credential_from_config():
+    absent = permission_preflight.build({}, _diag())
+    present = permission_preflight.build({"SAETTA_API_KEY": "dummy-saetta-key-000"}, _diag())
+
+    assert absent["credentials"]["saetta"]["present"] is False
+    assert present["credentials"]["saetta"]["present"] is True
+    assert present["credentials"]["saetta"]["label"] == "Saetta AI API key"
+    assert "dummy-saetta-key-000" not in str(present)

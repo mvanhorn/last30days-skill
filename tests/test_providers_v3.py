@@ -74,8 +74,27 @@ class ProvidersV3Tests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             providers.resolve_runtime({"LAST30DAYS_REASONING_PROVIDER": "atlascloud"}, depth="default")
 
-    def test_auto_ignores_atlascloud_key(self):
-        key = {"ATLASCLOUD_API_KEY": "test-key"}
+    def test_saetta_default_reaches_chat_completions(self):
+        config = {"SAETTA_API_KEY": "test-key", "LAST30DAYS_REASONING_PROVIDER": "saetta"}
+        with mock.patch.dict(os.environ, {"SAETTA_BASE_URL": ""}):
+            runtime, client = providers.resolve_runtime(config, depth="default")
+            self.assertEqual("saetta", runtime.reasoning_provider)
+            self.assertEqual(providers.SAETTA_DEFAULT, runtime.planner_model)
+            self.assertEqual(providers.SAETTA_DEFAULT, runtime.rerank_model)
+            with mock.patch.object(
+                client, "_post", return_value={"choices": [{"message": {"content": "ok"}}]}
+            ) as post:
+                self.assertEqual("ok", client.generate_text(runtime.planner_model, "prompt"))
+        self.assertEqual("https://saettaai.com/api/v1/chat/completions", post.call_args.args[0])
+        self.assertEqual("saetta-ai", post.call_args.args[1]["model"])
+        self.assertEqual("Bearer test-key", post.call_args.kwargs["headers"]["Authorization"])
+
+    def test_saetta_missing_key_is_an_error(self):
+        with self.assertRaises(RuntimeError):
+            providers.resolve_runtime({"LAST30DAYS_REASONING_PROVIDER": "saetta"}, depth="default")
+
+    def test_auto_ignores_atlascloud_and_saetta_keys(self):
+        key = {"ATLASCLOUD_API_KEY": "test-key", "SAETTA_API_KEY": "test-key"}
         runtime, _ = providers.resolve_runtime(
             {**key, "LAST30DAYS_REASONING_PROVIDER": "auto"},
             depth="default",
@@ -179,6 +198,19 @@ class ProvidersV3Tests(unittest.TestCase):
         active = pipeline.diagnose({**selected, **key}, safe=True)
         self.assertFalse(active["local_mode"])
         self.assertEqual("atlascloud", active["reasoning_provider"])
+
+    def test_pipeline_diagnose_uses_saetta_only_when_selected_and_keyed(self):
+        from lib import pipeline
+
+        key = {"SAETTA_API_KEY": "test-key"}
+        self.assertTrue(pipeline.diagnose(key, safe=True)["local_mode"])
+        selected = {"LAST30DAYS_REASONING_PROVIDER": "saetta"}
+        missing = pipeline.diagnose({**selected, "OPENROUTER_API_KEY": "test-or"}, safe=True)
+        self.assertTrue(missing["local_mode"])
+        self.assertIn("SAETTA_API_KEY", " ".join(missing["permission_preflight"]["action_items"]))
+        active = pipeline.diagnose({**selected, **key}, safe=True)
+        self.assertFalse(active["local_mode"])
+        self.assertEqual("saetta", active["reasoning_provider"])
 
     def test_explicit_gemini_without_key_still_raises(self):
         with self.assertRaises(RuntimeError):
@@ -487,6 +519,7 @@ class TestProviderUsage(unittest.TestCase):
             (providers.XAIClient("dummy"), {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}),
             (providers.OpenRouterClient("dummy"), {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}),
             (providers.AtlasCloudClient("dummy"), {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}),
+            (providers.SaettaAIClient("dummy"), {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}),
         ]
         for client, usage in cases:
             with self.subTest(provider=client.name):
