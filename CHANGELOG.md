@@ -9,6 +9,77 @@ This project uses [towncrier](https://towncrier.readthedocs.io/). Upcoming notes
 
 <!-- towncrier release notes start -->
 
+## [5.2.0] - 2027-01-02
+
+### Added
+
+- - Added `--min-likes <N>` to set a minimum likes floor for X posts (forwarded as `min_faves:<N>` on Bird and Grok searches and enforced across all X backends, handle searches, and host-provided X envelopes before ranking). Bird and Grok X searches now also warn when raw X search operators are stripped from a topic string, and the Grok path strips operator-shaped tokens consistently.
+  - Documented `LAST30DAYS_ALLOW_ENGINE_PLAN=1` in the README upgrade notes for headless/cron scripts running ordinary local research under a detected agent host without `--plan`.
+
+  ([#x-min-likes-operator-warning](https://github.com/mvanhorn/last30days-skill/issues/x-min-likes-operator-warning))
+- Add a Traditional Chinese (Taiwan) README with reciprocal language navigation and translation contract coverage.
+- Added native ego lite browser support on macOS for X (`FROM_BROWSER=egolite`) and separately consented Reddit sessions. An explicit ego lite selection does not enable live Chrome cookie reads.
+- Atlas Cloud is available for planning and reranking when both `LAST30DAYS_REASONING_PROVIDER=atlascloud` and `ATLASCLOUD_API_KEY` are set. The default model is `deepseek-ai/deepseek-v4-flash`.
+- Zen Browser is now a cookie source (`FROM_BROWSER=zen`, `REDDIT_FROM_BROWSER=zen`), read like Firefox from its own profile directory on Linux (`~/.zen`, `$XDG_CONFIG_HOME/zen`, or the Flatpak), macOS, and Windows. Setup's browser scans and `FROM_BROWSER=auto` try it right after Firefox.
+
+### Changed
+
+- Added type, title, description, and generation metadata to 36 documentation pages for readers and indexing tools. ([#1956](https://github.com/mvanhorn/last30days-skill/issues/1956))
+- The "Bring your own keys" table in the English and all 14 translated READMEs, and the example `.env` skeleton in `CONFIGURATION.md`, now list the optional `DATAFORTOK_API_KEY` that v5.1.0 added for metered TikTok video reads before `yt-dlp`.
+- The opt-in `parallel-mcp` backend now uses `mcp.parallel.ai` with only `web_search` enabled. If you restrict outbound traffic, allow the new host.
+- treg calls on the Amazon product search and the person-run Google search now ask for treg's free calls first, like the Amazon reviews and the LinkedIn reads.
+
+### Fixed
+
+- Reddit logged-in search now supports the current `token_v2` login cookie, with the legacy `reddit_session` cookie as a fallback. ([#1939](https://github.com/mvanhorn/last30days-skill/issues/1939))
+- Discovery recognises Reddit's JS challenge as an interstitial. When keyless listings are blocked, discovery can use an explicitly consented Reddit session. Pinning ScrapeCreators keeps discovery from reading the browser session. ([#2007](https://github.com/mvanhorn/last30days-skill/issues/2007))
+- OpenAI transcription uses `gpt-transcribe` ahead of the February 26, 2027 shutdown of `whisper-1`. The OpenAI replacement requires a paid API tier. Groq remains the free-tier option when configured. ([#2021](https://github.com/mvanhorn/last30days-skill/issues/2021))
+- Isolate concurrent host-judged discovery runs by bundle ID so they can share a save directory without overwriting nominations or pending reports. Publish handoff files atomically and allow an explicit bundle ID for angle-less finalization. Corrected-angle retries preserve the original discovery queue annotations without double-counting even after another run surfaces the same topic. ([#2032](https://github.com/mvanhorn/last30days-skill/issues/2032))
+- Discovery briefs now list up to three source links per topic, so the engagement numbers can be traced back without running the full research command first. ([#2033](https://github.com/mvanhorn/last30days-skill/issues/2033))
+- Chinese topics now get `how_to`, `comparison`, `opinion`, `product` and `prediction` query intents instead of always falling through to `breaking_news`. Chinese noise stripping in `extract_core_subject()` is not covered. ([#2073](https://github.com/mvanhorn/last30days-skill/issues/2073))
+- Allow Docker's exact `host.docker.internal` and `gateway.docker.internal` host-gateway aliases for local HTTP provider overrides, while continuing to reject lookalike remote domains.
+- Arctic-shift subreddit listing windows now anchor open-ended `from_date` ranges on UTC today without emitting an exclusive `before` cap that drops the final day, keep `9999-12-31` in multi-day `date.max` slices, and clamp 30-day lookbacks near `0001-01-01` instead of raising `OverflowError`.
+- Bluesky posts with a time zone offset now use the same UTC day as the search window.
+- Comparisons run with `--competitors-plan` keep an entity's full name when it matches a plan entry, so the handles and subreddits given for "Attack on Titan" are used instead of the run researching "Attack".
+- DuckDuckGo HTML search parsing now unescapes HTML entities in `href` attributes before unwrapping redirects, keeping `&` query parameters intact and preserving `uddg=` redirect links that follow earlier parameters.
+- Evidence snippets for Chinese and Japanese text are now a short passage around the match, instead of the whole document from its start.
+- Evidence snippets from long posts no longer shrink to the last few words when the text ends on a search term.
+- Failed watchlist runs now record the end of the research child's stderr, where the traceback or error line is, instead of the opening banner and planner notice.
+- Fix the one-time GitHub star prompt to recognize additional interactive agent hosts (Cursor, Antigravity, T3 Code, OpenClaw, Gemini CLI, Hermes, OpenCode, and terminal stdout TTY runs with piped `--plan -`), surface the one-time offer in the compact stdout checklist in addition to stderr, and lower the trigger from 5 to 3 qualifying runs across 2+ days.
+- GitHub star counts now include repositories linked in public result snippets. Documentation, trending pages and unrelated domains no longer use up repository lookups or receive saved star counts.
+- HTML exports keep headings containing a pipe above a horizontal rule and preserve the column headers of the following table.
+- HTML reports and library pages no longer print Markdown backslash escapes or `&amp;` in job titles, patent titles, and other engine text, and titles with brackets stay clickable.
+- Historical reports now select V2EX, Juejin and Bilibili comments only from replies dated on or before the requested cutoff. Later and undated replies no longer crowd out earlier ones.
+- Ignore malformed interaction counters so they cannot promote weak trends or disrupt discovery ranking.
+- Instagram reels found through ScrapeCreators — reels/search and the Google post-detail fallback — now distinguish missing like and comment counts from reported zeros, matching the yt-dlp path.
+- Job-board posting dates are interpreted in UTC before counting new roles, so timezone offsets cannot move postings to the wrong day of the research window.
+- Keep a selected GitHub CLI in local rankings when its description confirms the tool named in the task but lowers the name's match score.
+- Library search finds Chinese, Japanese and Korean words inside unspaced text, such as `大模型` in `国产大模型评测` and `금리` in `금리가`. The local library index rebuilds itself on the next sync.
+- Library searches now return the same top results after reindexing saved briefs that share a relevance score and publication date.
+- LinkedIn date-posted bucket selection now computes the current day in UTC instead of local time, keeping 30-day runs east of UTC in `last-month` instead of escalating to `last-year`.
+- News RSS now dates articles in UTC from ISO timestamps with offsets and RFC 2822 timestamps, and computes its fetch window from the UTC calendar day, so offset timestamps near midnight land on the correct side of the research window.
+- OpenClaw setup now reports Parallel API key availability and distinguishes user keys from access through the last30days proxy. The setup guide and README list all four web search providers and explain how to opt in to Parallel Search MCP without a key.
+- Person background page metadata dates with timezone offsets now normalize to UTC day before `--as-of` cutoff comparison, preventing post-cutoff leaks for west-of-UTC timestamps and false drops for east-of-UTC timestamps.
+- Quick Trendshift searches now find matching repositories anywhere in the listing instead of only in the top 10.
+- Quick research records an explicit transcript skip, so that depth is not called YouTube-degraded. A fallback that never records its counters still warns.
+- Quote excerpts in Chinese and Japanese (CJK sentence enders, which need no trailing space) now end at a sentence boundary instead of being hard-cut mid-sentence; ASCII behavior is unchanged.
+- RSS and Atom posts in a person's employer-site feeds are now dated in UTC, so publications near midnight with a non-UTC feed offset stay on the correct side of the research window.
+- Reports now group X and Twitter links to the same post across sources. Digg no longer confirms a malformed link just because its ID starts with the same digits.
+- Saved reports keep the topic in their filename for non-Latin topics (Cyrillic, Chinese, Hindi and others) instead of all being named `last30days-raw`. Filenames for ASCII topics are unchanged.
+- Search results whose URLs differ only by semicolon path parameters now remain separate when duplicate links are merged.
+- Support Microsoft Edge CDP endpoints for consented live X cookie discovery. The optional Reddit fallback uses a separate profile endpoint configured with `REDDIT_CDP_URL` and verifies it matches the selected browser before checking the Reddit login.
+- The search-quality eval no longer gives full `P@5` and `nDCG@5` scores to a revision that returns only one or two good results. Scores drop for lists shorter than five, so reports made before this change cannot be compared with newer ones.
+- TikTok videos found through ScrapeCreators now distinguish missing like, comment, and share counts from reported zeros, matching the yt-dlp path and the Instagram fix.
+- Watchlist briefing windows (daily since, weekly week-over-week bounds) are now computed against the UTC calendar to match the UTC `first_seen` timestamps stored for findings; east-of-UTC users no longer lose a day of findings after local midnight and west-of-UTC users no longer see findings re-reported.
+- Watchlist topic matching ignores differences in case and whitespace, so "AI capex" and "ai capex " schedule one run. Punctuation stays part of the topic name, keeping names like "C++" and "C#" distinct. On upgrade, the oldest enabled row keeps its schedule and search queries. The migration preserves other matching rows and their original names with their schedules disabled. Use an exact listed name to query that row's findings, view its delta, or remove it.
+- Watchlist usage accounting now recognizes paid provider calls routed through a configured base URL when its hostname differs only by letter case or its default port is written explicitly, so those calls count toward the daily budget.
+- When ranking tools from older GitHub project cards, ignore indented roadmap entries and truncated release notes that look like repository descriptions.
+- YouTube and podcast results now keep distinct embedded playlists and channel live streams separate during ranking.
+- YouTube transcripts no longer lose lines that are spoken more than once. Only the lines a rolling caption carries over from the cue before it are removed.
+  Words under a blank (space-only) line inside a caption cue, as in YouTube's automatic captions, are no longer dropped.
+- dev.to now reports a partial-coverage note when either the tag feeds or the keyword search fails while the other endpoint still returns articles, so the run no longer presents an incomplete result as fully covered.
+
+
 ## [5.1.2] - 2026-12-21
 
 ### Fixed
