@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import date
+from datetime import date, timedelta
 import io
 import json
 import os
@@ -263,11 +263,45 @@ def test_stdout_tty_with_piped_stdin_plan_is_interactive(tmp_path):
 
     with mock.patch.object(sys.stdin, "isatty", return_value=False), \
          mock.patch.object(sys.stdout, "isatty", return_value=True):
-        res = quality_nudge.evaluate_star_prompt(
+        # Redirected stdin without --plan - stays suppressed.
+        assert quality_nudge.evaluate_star_prompt(
             _make_args(), {}, exit_code=0, active_sources_count=3, total_items=12,
+            config_dir=cfg_dir, today=date(2026, 12, 20), environ=run_env,
+        ) is None
+        # Explicit --plan - with a TTY stdout counts as an interactive terminal run.
+        res = quality_nudge.evaluate_star_prompt(
+            _make_args(plan="-"), {}, exit_code=0, active_sources_count=3, total_items=12,
             config_dir=cfg_dir, today=date(2026, 12, 20), environ=run_env,
         )
     assert res == "[last30days] STAR_OFFER: link_only"
+
+
+@pytest.mark.parametrize(
+    "extra_env",
+    [
+        {"OPENCLAW_HOME": "/Users/test/.openclaw"},
+        {"GEMINI_CLI_SYSTEM_SETTINGS_PATH": "/etc/gemini/settings.json"},
+        {"GEMINI_CLI_VERSION": "0.1.0"},
+        {"T3CODE_CLI_PATH": "/usr/local/bin/t3"},
+        {"CLAUDE_AGENT_SDK_VERSION": "1.0.0"},
+        {"CURSOR_AGENT": "0"},
+        {"GEMINI_CLI": "false"},
+        {"OPENCODE": "off"},
+        {"ANTIGRAVITY_AGENT": "no"},
+    ],
+)
+def test_passive_config_vars_and_falsey_markers_do_not_qualify(tmp_path, extra_env):
+    cfg_dir = tmp_path / "cfg"
+    run_env = _headless_env({"PATH": "", **extra_env})
+
+    with mock.patch.object(sys.stdin, "isatty", return_value=False), \
+         mock.patch.object(sys.stdout, "isatty", return_value=False):
+        res = quality_nudge.evaluate_star_prompt(
+            _make_args(), {}, exit_code=0, active_sources_count=4, total_items=30,
+            config_dir=cfg_dir, today=date(2026, 12, 20), environ=run_env,
+        )
+    assert res is None
+    assert not (cfg_dir / quality_nudge.STAR_PROMPT_FILENAME).exists()
 
 
 def test_headless_non_tty_without_agent_host_signal_is_suppressed(tmp_path):
@@ -828,28 +862,19 @@ def test_post_render_hook_emits_stderr_marker_only_and_counts_comparison_reports
     assert src_cnt == 4
     assert item_cnt == 11
 
-    # Exercise the actual last30days.py post-render hook end-to-end (preserving stdout,
-    # emitting exactly one stderr marker on exit_code=0, and staying silent on exit_code=1).
-    stdout = io.StringIO()
-    stderr = io.StringIO()
-    with redirect_stdout(stdout), redirect_stderr(stderr):
-        cli._emit_star_prompt_after_render(
-            _make_args(), {}, report=ent_a, entity_reports=[("Alpha", ent_a), ("Beta", ent_b)],
-            exit_code=1, today=date(2026, 12, 20),
-        )
-    assert stdout.getvalue() == ""
-    assert stderr.getvalue() == ""
+    # Exercise the actual last30days.py post-render evaluator (staying silent on
+    # exit_code=1 and returning the marker on exit_code=0).
+    assert cli._evaluate_star_prompt_after_render(
+        _make_args(), {}, report=ent_a, entity_reports=[("Alpha", ent_a), ("Beta", ent_b)],
+        exit_code=1, today=date(2026, 12, 20),
+    ) is None
     assert json.loads((cfg_dir / quality_nudge.STAR_PROMPT_FILENAME).read_text(encoding="utf-8"))["dismissed"] is False
 
-    stdout2 = io.StringIO()
-    stderr2 = io.StringIO()
-    with redirect_stdout(stdout2), redirect_stderr(stderr2):
-        cli._emit_star_prompt_after_render(
-            _make_args(), {}, report=ent_a, entity_reports=[("Alpha", ent_a), ("Beta", ent_b)],
-            exit_code=0, today=date(2026, 12, 20),
-        )
-    assert stdout2.getvalue() == ""
-    assert stderr2.getvalue().strip() == "[last30days] STAR_OFFER: gh_ready:octocat"
+    offer = cli._evaluate_star_prompt_after_render(
+        _make_args(), {}, report=ent_a, entity_reports=[("Alpha", ent_a), ("Beta", ent_b)],
+        exit_code=0, today=date(2026, 12, 20),
+    )
+    assert offer == "[last30days] STAR_OFFER: gh_ready:octocat"
 
 
 def test_report_checklist_surfaces_validated_star_offer_only():
@@ -858,14 +883,21 @@ def test_report_checklist_surfaces_validated_star_offer_only():
         environ={"CLAUDECODE": "1"},
         star_offer="[last30days] STAR_OFFER: gh_ready:octocat",
     )
-    assert "One-time GitHub star offer" in gh_block
+    assert "STAR_OFFER: gh_ready:octocat" in gh_block
+    assert "references/followups.md" in gh_block
+    assert "deferred onboarding" in gh_block
+    assert "non-modal" in gh_block
     assert '--star-repo --expected-login "octocat"' in gh_block
+    assert "https://github.com/mvanhorn/last30days-skill" in gh_block
 
     link_block = report_checklist.build(
         "🌐 last30days · Test",
         environ={"CLAUDECODE": "1"},
         star_offer="[last30days] STAR_OFFER: link_only",
     )
+    assert "STAR_OFFER: link_only" in link_block
+    assert "references/followups.md" in link_block
+    assert "deferred onboarding" in link_block
     assert "https://github.com/mvanhorn/last30days-skill" in link_block
 
     # Untrusted / malformed strings must never enter the checklist.
@@ -874,7 +906,7 @@ def test_report_checklist_surfaces_validated_star_offer_only():
         environ={"CLAUDECODE": "1"},
         star_offer="[last30days] STAR_OFFER: gh_ready:bad;rm -rf /",
     )
-    assert "One-time GitHub star offer" not in bad_block
+    assert "STAR_OFFER" not in bad_block
 
 
 def test_render_save_and_print_surfaces_star_offer_in_stdout_checklist_and_stderr_but_not_saved_file(
@@ -882,8 +914,9 @@ def test_render_save_and_print_surfaces_star_offer_in_stdout_checklist_and_stder
 ):
     cfg_dir = tmp_path / "cfg"
     cfg_dir.mkdir()
+    prior_date = (date.today() - timedelta(days=2)).isoformat()
     (cfg_dir / quality_nudge.STAR_PROMPT_FILENAME).write_text(
-        json.dumps({"version": 1, "runs": 2, "first_run_date": "2026-12-18", "dismissed": False}),
+        json.dumps({"version": 1, "runs": 2, "first_run_date": prior_date, "dismissed": False}),
         encoding="utf-8",
     )
     save_dir = tmp_path / "saved"
@@ -950,24 +983,31 @@ def test_render_save_and_print_surfaces_star_offer_in_stdout_checklist_and_stder
         drill=False,
     )
 
-    # Cached/drill path (allow_star_prompt=False) must NOT touch star-prompt state.
+    # Cached/drill/freshness path (allow_star_prompt=False) must NOT call the evaluator
+    # or mutate runs/dismissed state.
     with mock.patch.object(cli, "emit_output", return_value="🌐 last30days · Test Topic\n"), \
          mock.patch.object(cli.render, "render_full", return_value="🌐 last30days · Full Saved Report\n"), \
+         mock.patch.object(quality_nudge, "evaluate_star_prompt", wraps=quality_nudge.evaluate_star_prompt) as eval_spy, \
          redirect_stdout(io.StringIO()) as out_cached, redirect_stderr(io.StringIO()) as err_cached:
         rc = cli._render_save_and_print(args, report, None, None, {}, allow_star_prompt=False)
     assert rc == 0
-    assert "One-time GitHub star offer" not in out_cached.getvalue()
+    assert eval_spy.call_count == 0
+    assert "STAR_OFFER" not in out_cached.getvalue()
     assert "STAR_OFFER" not in err_cached.getvalue()
-    assert json.loads((cfg_dir / quality_nudge.STAR_PROMPT_FILENAME).read_text(encoding="utf-8"))["dismissed"] is False
+    cached_state = json.loads((cfg_dir / quality_nudge.STAR_PROMPT_FILENAME).read_text(encoding="utf-8"))
+    assert cached_state["runs"] == 2
+    assert cached_state["dismissed"] is False
 
-    # Fresh research path (allow_star_prompt=True) puts offer in compact stdout checklist + stderr,
+    # Fresh research path (allow_star_prompt=True) puts validated STAR_OFFER in both
+    # compact stdout checklist (so stdout-only hosts match SKILL.md routing) and stderr,
     # never in the saved artifact.
     with mock.patch.object(cli, "emit_output", return_value="🌐 last30days · Test Topic\n"), \
          mock.patch.object(cli.render, "render_full", return_value="🌐 last30days · Full Saved Report\n"), \
          redirect_stdout(io.StringIO()) as out_live, redirect_stderr(io.StringIO()) as err_live:
         rc2 = cli._render_save_and_print(args, report, None, None, {}, allow_star_prompt=True)
     assert rc2 == 0
-    assert "One-time GitHub star offer" in out_live.getvalue()
+    assert "STAR_OFFER: gh_ready:octocat" in out_live.getvalue()
+    assert "references/followups.md" in out_live.getvalue()
     assert '--star-repo --expected-login "octocat"' in out_live.getvalue()
     assert "[last30days] STAR_OFFER: gh_ready:octocat" in err_live.getvalue()
     saved_files = list(save_dir.rglob("*.md"))
@@ -975,4 +1015,3 @@ def test_render_save_and_print_surfaces_star_offer_in_stdout_checklist_and_stder
     for saved_file in saved_files:
         saved_text = saved_file.read_text(encoding="utf-8")
         assert "STAR_OFFER" not in saved_text
-        assert "One-time GitHub star offer" not in saved_text

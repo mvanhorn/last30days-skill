@@ -4979,32 +4979,6 @@ def _evaluate_star_prompt_after_render(
         return None
 
 
-def _emit_star_prompt_after_render(
-    args: argparse.Namespace,
-    config: dict[str, object],
-    *,
-    report: schema.Report,
-    entity_reports: list[tuple[str, schema.Report]] | None,
-    exit_code: int,
-    today: object = None,
-) -> str | None:
-    star_offer = _evaluate_star_prompt_after_render(
-        args,
-        config,
-        report=report,
-        entity_reports=entity_reports,
-        exit_code=exit_code,
-        today=today,
-    )
-    if star_offer:
-        try:
-            sys.stderr.write(f"\n{star_offer}\n")
-            sys.stderr.flush()
-        except OSError:
-            pass
-    return star_offer
-
-
 def _quality_research_results(report, diag, yt_fetch_stats):
     youtube_items = report.items_by_source.get("youtube") or []
     instagram_items = report.items_by_source.get("instagram") or []

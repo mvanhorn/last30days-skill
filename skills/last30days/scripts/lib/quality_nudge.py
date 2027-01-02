@@ -544,19 +544,16 @@ INTERACTIVE_STAR_PROMPT_HOST_ENV_VARS = (
     "ANTIGRAVITY_AGENT",
     "ANTIGRAVITY_CONVERSATION_ID",
     "T3CODE_THREAD_ID",
-    "T3CODE_CLI_PATH",
     "OPENCLAW_SESSION_ID",
-    "OPENCLAW_HOME",
     "OPENCLAW_AGENT",
     "GEMINI_CLI",
-    "GEMINI_CLI_VERSION",
-    "GEMINI_CLI_SYSTEM_SETTINGS_PATH",
     "HERMES_SESSION_ID",
     "HERMES_AGENT",
     "OPENCODE",
     "OPENCODE_SESSION_ID",
-    "CLAUDE_AGENT_SDK_VERSION",
 )
+
+_FALSEY_HOST_MARKER_VALUES = frozenset({"0", "false", "no", "off"})
 
 _GITHUB_LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 _HTTP_STATUS_RE = re.compile(r"^HTTP/[0-9.]+\s+(\d{3})\b")
@@ -755,23 +752,37 @@ def _write_star_prompt_state(path: Path, state: dict) -> bool:
         return False
 
 
-def _has_interactive_signal(environ: Mapping[str, str] | None = None) -> bool:
-    """Require a recognized interactive agent host or a terminal stdout TTY.
+def _is_active_host_marker(value: str | None) -> bool:
+    stripped = str(value or "").strip()
+    return bool(stripped) and stripped.lower() not in _FALSEY_HOST_MARKER_VALUES
 
-    Checking ``sys.stdout.isatty()`` (without requiring ``sys.stdin.isatty()``)
-    keeps interactive terminal runs that pipe ``--plan -`` eligible while still
-    excluding headless cron, CI, piped scripts, and MCP subprocesses.
+
+def _has_interactive_signal(
+    environ: Mapping[str, str] | None = None,
+    *,
+    args: object | None = None,
+) -> bool:
+    """Require a recognized interactive agent host or a terminal TTY.
+
+    Piped stdin with a TTY stdout is accepted only for explicit ``--plan -``
+    runs so redirected shell pipelines and unmarked automation stay suppressed.
     """
     source = os.environ if environ is None else environ
     if env.agent_host_signal(source):
         return True
     for name in INTERACTIVE_STAR_PROMPT_HOST_ENV_VARS:
-        if str(source.get(name) or "").strip():
+        if _is_active_host_marker(source.get(name)):
             return True
     try:
-        return bool(sys.stdout.isatty())
+        stdin_tty = bool(sys.stdin.isatty())
+        stdout_tty = bool(sys.stdout.isatty())
     except Exception:
         return False
+    if stdin_tty and stdout_tty:
+        return True
+    if stdout_tty and getattr(args, "plan", None) == "-":
+        return True
+    return False
 
 
 def format_star_offer_checklist_line(star_offer: str | None) -> str | None:
@@ -781,9 +792,9 @@ def format_star_offer_checklist_line(star_offer: str | None) -> str | None:
     stripped = star_offer.strip()
     if stripped == "[last30days] STAR_OFFER: link_only":
         return (
-            "• One-time GitHub star offer (see references/followups.md): after finishing "
-            "the report, footer, and invitation unchanged, add one short line: "
-            f"Enjoying /last30days? Star it on GitHub: {STAR_PROMPT_URL} "
+            "• STAR_OFFER: link_only (see references/followups.md): if no deferred "
+            "onboarding is pending, finish the report, footer, and invitation unchanged, "
+            f"then add one short line: Enjoying /last30days? Star it on GitHub: {STAR_PROMPT_URL} "
             "(shown once; set LAST30DAYS_NO_STAR_PROMPT=1 to disable)."
         )
     prefix = "[last30days] STAR_OFFER: gh_ready:"
@@ -791,10 +802,12 @@ def format_star_offer_checklist_line(star_offer: str | None) -> str | None:
         login = stripped[len(prefix):]
         if _GITHUB_LOGIN_RE.fullmatch(login):
             return (
-                "• One-time GitHub star offer (see references/followups.md): after finishing "
-                "the report, footer, and invitation unchanged, ask once via your structured "
-                f"question tool whether to star {STAR_PROMPT_REPO} on GitHub as @{login} "
-                f'(run --star-repo --expected-login "{login}" only after explicit confirmation).'
+                f"• STAR_OFFER: gh_ready:{login} (see references/followups.md): if no deferred "
+                "onboarding is pending, finish the report, footer, and invitation unchanged, "
+                "then follow the modal, non-modal, and explicit-confirmation rules in "
+                f"references/followups.md for {STAR_PROMPT_REPO} as @{login} "
+                f'(run --star-repo --expected-login "{login}" only after explicit confirmation; '
+                f"non-modal hosts show {STAR_PROMPT_URL})."
             )
     return None
 
@@ -802,6 +815,8 @@ def format_star_offer_checklist_line(star_offer: str | None) -> str | None:
 def _is_non_interactive_host_env(
     config: dict | None,
     environ: Mapping[str, str] | None = None,
+    *,
+    args: object | None = None,
 ) -> bool:
     source = os.environ if environ is None else environ
     if env.star_prompt_disabled(config, source):
@@ -814,7 +829,7 @@ def _is_non_interactive_host_env(
         return True
     if env._truthy(source.get("CI")) or env._truthy(source.get("GITHUB_ACTIONS")):
         return True
-    if not _has_interactive_signal(source):
+    if not _has_interactive_signal(source, args=args):
         return True
     return False
 
@@ -832,7 +847,7 @@ def is_star_prompt_eligible(
     if target_dir is None:
         return False
     source = os.environ if environ is None else environ
-    if _is_non_interactive_host_env(config, source):
+    if _is_non_interactive_host_env(config, source, args=args):
         return False
     if args is not None:
         if getattr(args, "mock", False):
