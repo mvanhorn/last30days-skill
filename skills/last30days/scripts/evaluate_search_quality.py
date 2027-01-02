@@ -296,7 +296,7 @@ def get_judgments(
             sys.stderr.write(
                 f"[Eval] Cached judgments for {slug!r} have different or unverified "
                 f"judge inputs/model and no Gemini API key is set to re-judge; returning "
-                f"no grades (metrics for this topic will be zero).\n"
+                f"no grades (relevance scores for this topic will not be computed).\n"
             )
         return {}
     payload = call_gemini_judge(gemini_api_key, judge_model, prompt)
@@ -662,6 +662,17 @@ def remove_worktree(path: Path) -> None:
         pass
 
 
+def relevance_scores(ranking: list[dict[str, Any]], judgments: dict[str, int], judged_pool: list[dict[str, Any]]) -> dict[str, float | None]:
+    # Results without a single grade were not judged. 0.0 would call them all bad.
+    if judged_pool and not any(item["key"] in judgments for item in judged_pool):
+        return {"precision_at_5": None, "ndcg_at_5": None, "source_coverage_recall": None}
+    return {
+        "precision_at_5": precision_at_k(ranking, judgments, 5),
+        "ndcg_at_5": ndcg_at_k(ranking, judgments, 5, judged_pool),
+        "source_coverage_recall": source_coverage_recall(ranking, judged_pool, judgments),
+    }
+
+
 def summarize_topic(topic: str, query_type: str, baseline_report: dict[str, Any], candidate_report: dict[str, Any], judgments: dict[str, int], judged_pool: list[dict[str, Any]], limit: int) -> dict[str, Any]:
     baseline_ranked = build_ranked_items(baseline_report, limit)
     candidate_ranked = build_ranked_items(candidate_report, limit)
@@ -673,16 +684,8 @@ def summarize_topic(topic: str, query_type: str, baseline_report: dict[str, Any]
     return {
         "topic": topic,
         "query_type": query_type,
-        "baseline": {
-            "precision_at_5": precision_at_k(baseline_ranked, judgments, 5),
-            "ndcg_at_5": ndcg_at_k(baseline_ranked, judgments, 5, judged_pool),
-            "source_coverage_recall": source_coverage_recall(baseline_ranked, judged_pool, judgments),
-        },
-        "candidate": {
-            "precision_at_5": precision_at_k(candidate_ranked, judgments, 5),
-            "ndcg_at_5": ndcg_at_k(candidate_ranked, judgments, 5, judged_pool),
-            "source_coverage_recall": source_coverage_recall(candidate_ranked, judged_pool, judgments),
-        },
+        "baseline": relevance_scores(baseline_ranked, judgments, judged_pool),
+        "candidate": relevance_scores(candidate_ranked, judgments, judged_pool),
         "stability": {
             "overall_jaccard": jaccard(overall_left, overall_right),
             "overall_retention_vs_baseline": retention(overall_left, overall_right),
@@ -697,6 +700,10 @@ def summarize_topic(topic: str, query_type: str, baseline_report: dict[str, Any]
             },
         },
     }
+
+
+def format_score(value: float | None) -> str:
+    return "-" if value is None else f"{value:.2f}"
 
 
 def write_summary(output_dir: Path, baseline_label: str, candidate_label: str, summaries: list[dict[str, Any]]) -> None:
@@ -721,16 +728,19 @@ def write_summary(output_dir: Path, baseline_label: str, candidate_label: str, s
     ]
     for row in summaries:
         lines.append(
-            "| {topic} | {bp:.2f} | {cp:.2f} | {bn:.2f} | {cn:.2f} | {jac:.2f} | {ret:.2f} |".format(
+            "| {topic} | {bp} | {cp} | {bn} | {cn} | {jac:.2f} | {ret:.2f} |".format(
                 topic=row["topic"],
-                bp=row["baseline"]["precision_at_5"],
-                cp=row["candidate"]["precision_at_5"],
-                bn=row["baseline"]["ndcg_at_5"],
-                cn=row["candidate"]["ndcg_at_5"],
+                bp=format_score(row["baseline"]["precision_at_5"]),
+                cp=format_score(row["candidate"]["precision_at_5"]),
+                bn=format_score(row["baseline"]["ndcg_at_5"]),
+                cn=format_score(row["candidate"]["ndcg_at_5"]),
                 jac=row["stability"]["overall_jaccard"],
                 ret=row["stability"]["overall_retention_vs_baseline"],
             )
         )
+    unjudged = sum(row["baseline"]["precision_at_5"] is None for row in summaries)
+    if unjudged:
+        lines.extend(["", f"P@5 and nDCG@5 not computed for {unjudged} of {len(summaries)} topics: no judge grades."])
     (output_dir / "summary.md").write_text("\n".join(lines) + "\n")
 
 
