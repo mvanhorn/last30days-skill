@@ -123,6 +123,31 @@ _ZH_OPINION = re.compile(r"评测|点评|值得|如何看待|怎么看")
 _ZH_PRODUCT = re.compile(r"价格|價格|哪款")
 _ZH_PREDICTION = re.compile(r"预测|赔率")
 
+# Korean attaches particles to the keyword ("차이가", "가격은"), so \b does not
+# work here either. The lookarounds keep out words that only contain a keyword:
+# 비교적 (relatively), 차이나 (China), 가이드라인 (guideline), 방법론 (methodology),
+# 규제하는 법안 (a bill), 조선 후기 (late Joseon), 기능성 (functional), 전망대
+# (observatory), 확률형 (loot-box), 살만 (Salman), 기후기술 (climate tech),
+# 후기 인상주의 (Post-Impressionism), 프리뷰 (preview), 역기능 (harmful effect),
+# 기능올림픽 (WorldSkills), 스펙트럼 (spectrum), 리스펙 (respect). Inside a
+# compound, 후기 has to end the word or take a particle: "노트북후기" (laptop
+# reviews) counts and 기후기술 does not. A bare 설치 counts only at the end of
+# the topic, because "설치 반대" (opposition to building one) is news.
+_KO_COMPARISON = re.compile(r"비교(?!적)|차이(?=점|가|는|를|\s|\?|$)")
+_KO_HOW_TO = re.compile(
+    r"방법(?!론)|(?:사용|설치|설정)법|[가-힣]는\s*법(?![가-힣])|튜토리얼|가이드(?!라인)|"
+    r"설치[\s?？!！.…]*$|어떻게\s*(?:설치|설정|사용|만들|하[나는])"
+)
+_KO_OPINION = re.compile(
+    r"(?<!조선|고려|신라|임신)(?<!조선 |고려 |신라 |임신 )(?<!중)"
+    r"(?:(?<![가-힣])후기|후기(?=[가는를와의에글들]|모음|[^가-힣]|$))(?!\s*인상)|(?<!프)리뷰|"
+    r"살\s?만(?:한[가지]|할까|하[나냐]|해)|어떻게\s*생각"
+)
+_KO_PRODUCT = re.compile(
+    r"가격|요금|(?<!(?<![가-힣])리)스펙(?![트터타티션])|(?<![역순])기능(?!성|올림픽|대회|사|직|장)"
+)
+_KO_PREDICTION = re.compile(r"예측|전망(?!대|\s*좋)|확률(?!형)|배당률")
+
 
 def infer_query_intent(topic: str) -> str:
     """Classify a topic into a coarse intent for adapter query expansion.
@@ -140,7 +165,7 @@ def infer_query_intent(topic: str) -> str:
     does NOT delegate here; its expansion only needs that signal.
     """
     text = topic.lower().strip()
-    if _ZH_COMPARISON.search(text) or re.search(
+    if _ZH_COMPARISON.search(text) or _KO_COMPARISON.search(text) or re.search(
         r"\b(vs|versus|compare|difference between)\b", text
     ):
         return "comparison"
@@ -154,19 +179,19 @@ def infer_query_intent(topic: str) -> str:
     spec_positions = {
         match.start("config") for pattern in _ZH_SPEC_LISTS for match in pattern.finditer(text)
     }
-    if _ZH_HOW_TO.search(text) or any(
+    if _ZH_HOW_TO.search(text) or _KO_HOW_TO.search(text) or any(
         match.start() not in spec_positions for match in re.finditer("配置", text)
     ):
         return "how_to"
-    if _ZH_OPINION.search(text) or re.search(
+    if _ZH_OPINION.search(text) or _KO_OPINION.search(text) or re.search(
         r"\b(thoughts on|worth it|should i|opinion|review)\b", text
     ):
         return "opinion"
-    if spec_positions or _ZH_PRODUCT.search(text) or re.search(
+    if spec_positions or _ZH_PRODUCT.search(text) or _KO_PRODUCT.search(text) or re.search(
         r"\b(pricing|feature|features|best .* for)\b", text
     ):
         return "product"
-    if _ZH_PREDICTION.search(text) or re.search(
+    if _ZH_PREDICTION.search(text) or _KO_PREDICTION.search(text) or re.search(
         r"\b(predict|prediction|odds|forecast|chance)\b", text
     ):
         return "prediction"
