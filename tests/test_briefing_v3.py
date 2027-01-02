@@ -1,4 +1,7 @@
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -25,6 +28,37 @@ class _FrozenDatetime(datetime):
 
 
 class BriefingV3Tests(unittest.TestCase):
+    def test_generate_rejects_invalid_since_without_replacing_saved_briefing(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            home = Path(tmpdir)
+            data_dir = home / ".local" / "share" / "last30days"
+            with store.scoped_db(data_dir / "research.db"):
+                topic = store.add_topic("Metro updates")
+                run = store.record_run(topic["id"])
+                store.store_findings(run, topic["id"], [{
+                    "source": "hackernews", "url": "https://example.org/metro",
+                    "title": "Weekend service", "text": "The metro runs later.",
+                }])
+
+            def generate(since):
+                return subprocess.run(
+                    [sys.executable, briefing.__file__, "generate", "--since", since],
+                    env={**os.environ, "HOME": tmpdir, "USERPROFILE": tmpdir},
+                    capture_output=True, text=True,
+                )
+
+            valid = generate("2024-02-29")
+            self.assertEqual(valid.returncode, 0, valid.stderr)
+            self.assertEqual(json.loads(valid.stdout)["total_new"], 1)
+            archive, = (data_dir / "briefs").glob("*.json")
+            saved = archive.read_bytes()
+            for invalid in ("2023-02-29", "2024-2-29", ""):
+                with self.subTest(since=invalid):
+                    result = generate(invalid)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(json.loads(result.stdout)["status"], "invalid_date")
+                    self.assertEqual(archive.read_bytes(), saved)
+
     def test_show_briefing_skips_unreadable_daily_archive(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             directory = Path(tmpdir)

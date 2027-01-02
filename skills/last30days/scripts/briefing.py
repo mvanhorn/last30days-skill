@@ -40,6 +40,9 @@ def generate_daily(since: str = None) -> dict:
 
     Returns structured data for the agent to synthesize into a beautiful briefing.
     """
+    if since is not None and (invalid := _invalid_briefing_date(since)):
+        return invalid
+
     store.init_db()
     topics = store.list_topics()
 
@@ -267,22 +270,28 @@ def _read_briefing_json(candidate: Path, root: Path) -> dict | None:
                 pass
 
 
-def show_briefing(date: str = None) -> dict:
-    """Load a saved briefing by date."""
-    if not date:
-        date = datetime.now().strftime("%Y-%m-%d")
-    if not isinstance(date, str) or not _BRIEFING_DATE_RE.fullmatch(date):
+def _invalid_briefing_date(value: str) -> dict | None:
+    if not isinstance(value, str) or not _BRIEFING_DATE_RE.fullmatch(value):
         return {
             "status": "invalid_date",
             "message": "Invalid date format; expected YYYY-MM-DD.",
         }
     try:
-        datetime.strptime(date, "%Y-%m-%d")
+        datetime.strptime(value, "%Y-%m-%d")
     except ValueError:
         return {
             "status": "invalid_date",
             "message": "Invalid calendar date; expected YYYY-MM-DD.",
         }
+    return None
+
+
+def show_briefing(date: str = None) -> dict:
+    """Load a saved briefing by date."""
+    if not date:
+        date = datetime.now().strftime("%Y-%m-%d")
+    if invalid := _invalid_briefing_date(date):
+        return invalid
 
     root = BRIEFS_DIR.resolve(strict=False)
     for filename in (f"{date}.json", f"{date}-weekly.json"):
@@ -320,17 +329,15 @@ def main():
             result = generate_weekly()
         else:
             result = generate_daily(since=args.since)
-        print(json.dumps(result, indent=2, default=str))
-
     elif args.command == "show":
         result = show_briefing(date=args.date)
-        print(json.dumps(result, indent=2, default=str))
-        if result.get("status") == "invalid_date":
-            sys.exit(2)
-
     else:
         parser.print_help()
         sys.exit(1)
+
+    print(json.dumps(result, indent=2, default=str))
+    if result.get("status") == "invalid_date":
+        sys.exit(2)
 
 
 if __name__ == "__main__":
