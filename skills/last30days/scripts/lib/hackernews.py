@@ -459,9 +459,11 @@ def _order_comments_by_kids(
 def _safe_int(value: Any) -> int:
     if value is None or isinstance(value, bool):
         return 0
+    if isinstance(value, float) and not math.isfinite(value):
+        return 0
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 

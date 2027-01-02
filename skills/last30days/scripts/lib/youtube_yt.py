@@ -2480,7 +2480,7 @@ def search_youtube_sc(
                     return 0
         try:
             return int(val)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return 0
 
     items = []

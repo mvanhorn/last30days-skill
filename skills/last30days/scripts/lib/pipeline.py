@@ -5451,7 +5451,10 @@ def _read_treg_person_posts(
     handle = treg.handle_from_url(profile_url)
     if not handle:
         return [], {"state": "error", "detail": "LinkedIn posts read via treg failed: no profile handle"}
-    result = client.get_posts(handle, deadline_monotonic=config.get("_research_deadline"))
+    posts_kwargs: dict[str, Any] = {"deadline_monotonic": config.get("_research_deadline")}
+    if config.get("_enrich_cancel") is not None:
+        posts_kwargs["cancel"] = config.get("_enrich_cancel")
+    result = client.get_posts(handle, **posts_kwargs)
     if result["status"] != treg.OK:
         return [], _post_read_failure(result["status"], result.get("detail") or "", " via treg")
     return list((result["data"] or {}).get("posts") or []), None

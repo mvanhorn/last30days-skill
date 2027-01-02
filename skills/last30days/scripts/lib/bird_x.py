@@ -6,6 +6,7 @@ See scripts/lib/vendor/bird-search/package.json for authoritative version.
 """
 
 import json
+import math
 import os
 import shutil
 import sys
@@ -1294,11 +1295,15 @@ def parse_bird_response(response: Dict[str, Any], query: str = "") -> List[Dict[
             "quotes": _first_of(tweet.get("quoteCount"), tweet.get("quote_count")),
         }
         for key in engagement:
-            if engagement[key] is not None:
-                try:
-                    engagement[key] = int(engagement[key])
-                except (ValueError, TypeError):
+            val = engagement[key]
+            if val is not None:
+                if isinstance(val, bool) or (isinstance(val, float) and not math.isfinite(val)):
                     engagement[key] = None
+                else:
+                    try:
+                        engagement[key] = int(val)
+                    except (ValueError, TypeError, OverflowError):
+                        engagement[key] = None
 
         text = str(tweet.get("text", tweet.get("full_text", ""))).strip()[:500]
         item = {

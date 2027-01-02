@@ -294,44 +294,74 @@ class TregClient:
         with self._lock:
             return self._calls.get(endpoint, 0)
 
-    def amazon_search(self, keyword: str, *, deadline_monotonic: Optional[float]) -> Dict[str, Any]:
+    def amazon_search(
+        self,
+        keyword: str,
+        *,
+        deadline_monotonic: Optional[float],
+        cancel: Optional[threading.Event] = None,
+    ) -> Dict[str, Any]:
         """Search amazon.com products. ``data`` is the ``_products`` list."""
         return self.call(
             AMAZON_SEARCH, {"q": keyword, "country": "us"}, deadline_monotonic=deadline_monotonic,
-            headers=_ROUTE_HEADERS, extract=_products,
+            headers=_ROUTE_HEADERS, extract=_products, cancel=cancel,
         )
 
     def amazon_reviews(
-        self, asin: str, *, limit: int = MAX_REVIEW_LIMIT, deadline_monotonic: Optional[float],
+        self,
+        asin: str,
+        *,
+        limit: int = MAX_REVIEW_LIMIT,
+        deadline_monotonic: Optional[float],
+        cancel: Optional[threading.Event] = None,
     ) -> Dict[str, Any]:
         """Recent reviews of one amazon.com product. ``data`` is the row list."""
         body = {"asin": asin, "limit": max(1, min(int(limit), MAX_REVIEW_LIMIT))}
         return self.call(
             AMAZON_REVIEWS, body, deadline_monotonic=deadline_monotonic,
-            headers=_ROUTE_HEADERS, extract=_output_rows("reviews"),
+            headers=_ROUTE_HEADERS, extract=_output_rows("reviews"), cancel=cancel,
         )
 
     def linkedin_search(
-        self, query: str, date_posted: str, *, deadline_monotonic: Optional[float],
+        self,
+        query: str,
+        date_posted: str,
+        *,
+        deadline_monotonic: Optional[float],
+        cancel: Optional[threading.Event] = None,
     ) -> Dict[str, Any]:
         """LinkedIn post search. ``data`` is the routed post list."""
         return self.call(
             LINKEDIN_SEARCH, {"q": query, "date_posted": date_posted},
-            deadline_monotonic=deadline_monotonic, headers=_ROUTE_HEADERS, extract=_output_rows("posts"),
+            deadline_monotonic=deadline_monotonic, headers=_ROUTE_HEADERS,
+            extract=_output_rows("posts"), cancel=cancel,
         )
 
-    def get_profile(self, handle: str, *, deadline_monotonic: Optional[float]) -> Dict[str, Any]:
+    def get_profile(
+        self,
+        handle: str,
+        *,
+        deadline_monotonic: Optional[float],
+        cancel: Optional[threading.Event] = None,
+    ) -> Dict[str, Any]:
         """Read a profile. ``data`` is ``deepline.parse_profile`` output."""
         return self.call(
             PROFILE, {"linkedin_handle": handle}, deadline_monotonic=deadline_monotonic,
             headers=_PERSON_ROUTE_HEADERS, extract=_person(deepline.parse_profile, "element", dict),
+            cancel=cancel,
         )
 
-    def get_posts(self, handle: str, *, deadline_monotonic: Optional[float]) -> Dict[str, Any]:
+    def get_posts(
+        self,
+        handle: str,
+        *,
+        deadline_monotonic: Optional[float],
+        cancel: Optional[threading.Event] = None,
+    ) -> Dict[str, Any]:
         """Read a profile's recent posts. ``data`` is ``deepline.parse_posts`` output."""
         return self.call(
             POSTS, {"linkedin_handle": handle}, deadline_monotonic=deadline_monotonic,
-            headers=_PERSON_ROUTE_HEADERS, extract=_posts,
+            headers=_PERSON_ROUTE_HEADERS, extract=_posts, cancel=cancel,
         )
 
     def search_people(
@@ -339,6 +369,7 @@ class TregClient:
         full_name: str = "",
         *,
         deadline_monotonic: Optional[float],
+        cancel: Optional[threading.Event] = None,
         first_name: Optional[str] = None,
         last_name: Optional[str] = None,
         company_keywords: Optional[str] = None,
@@ -364,16 +395,23 @@ class TregClient:
                 body[key] = value.strip()
         return self.call(
             LOOKUP, body, deadline_monotonic=deadline_monotonic,
-            headers=_ROUTE_HEADERS, sensitive=True, extract=_people,
+            headers=_ROUTE_HEADERS, sensitive=True, extract=_people, cancel=cancel,
         )
 
-    def google_search(self, query: str, *, deadline_monotonic: Optional[float]) -> Dict[str, Any]:
+    def google_search(
+        self,
+        query: str,
+        *,
+        deadline_monotonic: Optional[float],
+        cancel: Optional[threading.Event] = None,
+    ) -> Dict[str, Any]:
         """Google organic results. ``data`` is the routed row list
         (``url``, ``title``, ``snippet``). The query may hold a person's name,
         so the call is marked sensitive."""
         return self.call(
             GOOGLE_SEARCH, {"q": query}, deadline_monotonic=deadline_monotonic,
             headers=_ROUTE_HEADERS, sensitive=True, extract=_output_rows("results"),
+            cancel=cancel,
         )
 
     def _claim(self, endpoint: str) -> Optional[Dict[str, Any]]:
@@ -404,10 +442,13 @@ class TregClient:
         extract: Callable[[Dict[str, Any]], Any],
         headers: Optional[Dict[str, str]] = None,
         sensitive: bool = False,
+        cancel: Optional[threading.Event] = None,
     ) -> Dict[str, Any]:
         started = time.monotonic()
         if self.key_error or not self.api_key:
             return self._finish(endpoint, _result(AUTH_FAILED, detail="invalid TREG_API_KEY format"), started)
+        if _cancelled(cancel):
+            return self._finish(endpoint, _result(TIMEOUT, detail="treg request cancelled"), started)
         if not _time_for_attempt(deadline_monotonic):
             return self._finish(endpoint, _result(TIMEOUT, detail="not enough time left to start"), started)
         refused = self._claim(endpoint)
@@ -421,14 +462,20 @@ class TregClient:
         outcome: Optional[Dict[str, Any]] = None
         paid = False
         if self._free_open(endpoint):
-            outcome = self._call_free(endpoint, body, request_headers, deadline_monotonic, sensitive)
+            outcome = self._call_free(
+                endpoint, body, request_headers, deadline_monotonic, sensitive, cancel,
+            )
+        if outcome is None and _cancelled(cancel):
+            outcome = _result(TIMEOUT, detail="treg request cancelled")
         if outcome is None and self.stopped:
             outcome = _result(self.stopped, detail="treg stopped for this run")
         if outcome is None and not _time_for_attempt(deadline_monotonic):
             outcome = _result(TIMEOUT, detail="no time left to pay after the free call")
         if outcome is None:
             paid = True
-            outcome = self._call_paid(url, body, request_headers, deadline_monotonic, sensitive)
+            outcome = self._call_paid(
+                url, body, request_headers, deadline_monotonic, sensitive, cancel,
+            )
         if outcome["status"] != OK:
             return self._finish(endpoint, outcome, started)
         if paid:
@@ -445,12 +492,16 @@ class TregClient:
             return self._finish(endpoint, _result(ERROR, detail=detail), started, charged)
         return self._finish(endpoint, _result(OK, data), started, charged)
 
-    def _call_paid(self, url, body, headers, deadline_monotonic, sensitive) -> Dict[str, Any]:
+    def _call_paid(
+        self, url, body, headers, deadline_monotonic, sensitive, cancel=None,
+    ) -> Dict[str, Any]:
         outcome: Dict[str, Any] = _result(ERROR)
         for attempt in range(2):
+            if _cancelled(cancel):
+                return _result(TIMEOUT, detail="treg request cancelled")
             if attempt and (self.stopped or not _time_for_attempt(deadline_monotonic)):
                 break
-            outcome, retry = self._attempt(url, body, headers, deadline_monotonic, sensitive)
+            outcome, retry = self._attempt(url, body, headers, deadline_monotonic, sensitive, cancel)
             if not retry:
                 break
         return outcome
@@ -459,7 +510,9 @@ class TregClient:
         with self._lock:
             return self._free and endpoint in FREE_ROUTES and endpoint not in self._free_spent
 
-    def _call_free(self, endpoint, body, headers, deadline_monotonic, sensitive) -> Optional[Dict[str, Any]]:
+    def _call_free(
+        self, endpoint, body, headers, deadline_monotonic, sensitive, cancel=None,
+    ) -> Optional[Dict[str, Any]]:
         """The call made free, or None when it should be paid for instead.
 
         On treg's refusal (``X-Treg-Error-Code: sponsored_*``): a 429 with a
@@ -472,25 +525,43 @@ class TregClient:
         """
         url = f"{API_BASE}/{endpoint}{FREE_SUFFIX}"
         for attempt in range(2):
+            if _cancelled(cancel):
+                return _result(TIMEOUT, detail="treg request cancelled")
             if attempt and self.stopped:
                 return _result(self.stopped, detail="treg stopped for this run")
             with http.tee_failures() as failures:
-                outcome, retry = self._attempt(url, body, headers, deadline_monotonic, sensitive)
+                outcome, retry = self._attempt(
+                    url, body, headers, deadline_monotonic, sensitive, cancel,
+                )
                 if outcome["status"] == _FREE_REFUSED:
                     failures.clear()
             if outcome["status"] != _FREE_REFUSED:
-                if retry and attempt == 0 and not self.stopped and _time_for_attempt(deadline_monotonic):
+                if (
+                    retry
+                    and attempt == 0
+                    and not self.stopped
+                    and not _cancelled(cancel)
+                    and _time_for_attempt(deadline_monotonic)
+                ):
                     continue
                 return outcome
+            if _cancelled(cancel):
+                return _result(TIMEOUT, detail="treg request cancelled")
             status, code, wait = outcome["data"]
             if code == "sponsored_timeout":
                 return _result(TIMEOUT, detail="free call timed out")
             if status == 429 and wait is not None and wait <= FREE_RETRY_MAX_WAIT_SECONDS:
-                if attempt == 0 and not self.stopped and _time_for_attempt(
+                if attempt == 0 and not self.stopped and not _cancelled(cancel) and _time_for_attempt(
                     None if deadline_monotonic is None else deadline_monotonic - wait
                 ):
-                    time.sleep(wait)
+                    if cancel is not None:
+                        if cancel.wait(wait):
+                            return _result(TIMEOUT, detail="treg request cancelled")
+                    else:
+                        time.sleep(wait)
                     continue
+                if _cancelled(cancel):
+                    return _result(TIMEOUT, detail="treg request cancelled")
                 return None
             with self._lock:
                 if code == "sponsored_not_offered":
@@ -504,22 +575,25 @@ class TregClient:
             return None
         return None
 
-    def _attempt(self, url, body, headers, deadline_monotonic, sensitive):
+    def _attempt(self, url, body, headers, deadline_monotonic, sensitive, cancel=None):
+        if _cancelled(cancel):
+            return _result(TIMEOUT, detail="treg request cancelled"), False
         attempt_deadline = time.monotonic() + ATTEMPT_TIMEOUT_SECONDS
         if deadline_monotonic is not None:
             attempt_deadline = min(attempt_deadline, deadline_monotonic)
+        req_kwargs: Dict[str, Any] = {
+            "headers": dict(headers),
+            "json_data": body,
+            "timeout": ATTEMPT_TIMEOUT_SECONDS,
+            "retries": 1,
+            "max_429_retries": 1,
+            "deadline_monotonic": attempt_deadline,
+            "sensitive_url": sensitive,
+        }
+        if cancel is not None:
+            req_kwargs["cancel"] = cancel
         try:
-            response = http.request(
-                "POST",
-                url,
-                headers=dict(headers),
-                json_data=body,
-                timeout=ATTEMPT_TIMEOUT_SECONDS,
-                retries=1,
-                max_429_retries=1,
-                deadline_monotonic=attempt_deadline,
-                sensitive_url=sensitive,
-            )
+            response = http.request("POST", url, **req_kwargs)
         except http.HTTPError as exc:
             refusal = _free_refusal(exc)
             if refusal is not None:
@@ -582,6 +656,10 @@ def free_notice(config: Dict[str, Any]) -> Optional[str]:
     if isinstance(client, TregClient) and client.free_used_up:
         return FREE_USED_UP_NOTICE
     return None
+
+
+def _cancelled(cancel: Optional[threading.Event]) -> bool:
+    return cancel is not None and cancel.is_set()
 
 
 def _time_for_attempt(deadline_monotonic: Optional[float]) -> bool:

@@ -55,9 +55,11 @@ def _parse_date(status: Dict[str, Any]) -> Optional[str]:
 def _safe_nonneg_int(val: Any) -> int:
     if val is None or isinstance(val, bool):
         return 0
+    if isinstance(val, float) and not math.isfinite(val):
+        return 0
     try:
         return max(0, int(val))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 

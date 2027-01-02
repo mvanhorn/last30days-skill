@@ -868,7 +868,10 @@ def search_linkedin_treg(
     if deadline_monotonic is None:
         deadline_monotonic = time.monotonic() + SEARCH_BUDGET_SECONDS
     _log(f"Searching via treg (date_posted={date_posted})")
-    result = client.linkedin_search(query, date_posted, deadline_monotonic=deadline_monotonic)
+    search_kwargs: Dict[str, Any] = {"deadline_monotonic": deadline_monotonic}
+    if cancel is not None:
+        search_kwargs["cancel"] = cancel
+    result = client.linkedin_search(query, date_posted, **search_kwargs)
     status = result.get("status")
     if status != treg.OK:
         error = _TREG_ERRORS.get(str(status), "treg request failed")
@@ -914,7 +917,10 @@ def enrich_author_posts_treg(
     _log("Person topic: reading the matched author's posts via treg")
     if deadline_monotonic is None:
         deadline_monotonic = time.monotonic() + SEARCH_BUDGET_SECONDS
-    result = client.get_posts(handle, deadline_monotonic=deadline_monotonic)
+    posts_kwargs: Dict[str, Any] = {"deadline_monotonic": deadline_monotonic}
+    if cancel is not None:
+        posts_kwargs["cancel"] = cancel
+    result = client.get_posts(handle, **posts_kwargs)
     if result.get("status") != treg.OK or not isinstance(result.get("data"), dict):
         _log(f"Author posts read failed: {result.get('status')}")
         return []

@@ -9,10 +9,12 @@ All tests are hermetic, OS-portable, and never touch live network or user creden
 
 from __future__ import annotations
 
+import json
 import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import pytest
@@ -47,6 +49,7 @@ from lib import (
     telegram,
     threads,
     tiktok,
+    treg,
     trendshift,
     trustpilot,
     truthsocial,
@@ -633,17 +636,22 @@ class TestP19DeadlinesAndCancellation:
 
     def test_tiktok_enrich_with_comments_returns_promptly_on_deadline_exceeded(self, monkeypatch):
         release_slow = threading.Event()
+        slow_finished = threading.Event()
 
         def fake_fetch(post_url, token, max_comments=5, *, deadline=None, cancel=None, creator=""):
             if "fast-timeout" in post_url:
                 raise http.DeadlineExceeded()
-            release_slow.wait(timeout=5.0)
-            return [{"text": "late"}]
+            try:
+                release_slow.wait(timeout=5.0)
+                return [{"text": "late-public-comment"}]
+            finally:
+                slow_finished.set()
 
         monkeypatch.setattr(tiktok, "_fetch_post_comments", fake_fetch)
+        slow_item = {"url": "https://www.tiktok.com/@b/video/slow-sibling", "engagement": {"views": 100}}
         items = [
             {"url": "https://www.tiktok.com/@a/video/fast-timeout", "engagement": {"views": 200}},
-            {"url": "https://www.tiktok.com/@b/video/slow-sibling", "engagement": {"views": 100}},
+            slow_item,
         ]
 
         start = time.monotonic()
@@ -651,10 +659,45 @@ class TestP19DeadlinesAndCancellation:
             with pytest.raises(http.DeadlineExceeded):
                 tiktok.enrich_with_comments(items, token="dummy-tok", max_posts=2)
             elapsed = time.monotonic() - start
+            # Simulate a paid fallback populating top_comments after DeadlineExceeded returns.
+            slow_item["top_comments"] = [{"text": "paid-fallback-comment"}]
         finally:
             release_slow.set()
 
         assert elapsed < 1.5, f"enrich_with_comments blocked on slow sibling ({elapsed:.2f}s)"
+        assert slow_finished.wait(timeout=2.0), "slow worker did not finish after release"
+        time.sleep(0.05)
+        assert slow_item["top_comments"] == [{"text": "paid-fallback-comment"}]
+
+    def test_tiktok_late_worker_does_not_attach_comments_after_deadline_exceeded(self, monkeypatch):
+        release_slow = threading.Event()
+        slow_finished = threading.Event()
+
+        def fake_fetch(post_url, token, max_comments=5, *, deadline=None, cancel=None, creator=""):
+            if "fast-timeout" in post_url:
+                raise http.DeadlineExceeded()
+            try:
+                release_slow.wait(timeout=5.0)
+                return [{"text": "late-public-comment"}]
+            finally:
+                slow_finished.set()
+
+        monkeypatch.setattr(tiktok, "_fetch_post_comments", fake_fetch)
+        slow_item = {"url": "https://www.tiktok.com/@b/video/slow-sibling", "engagement": {"views": 100}}
+        items = [
+            {"url": "https://www.tiktok.com/@a/video/fast-timeout", "engagement": {"views": 200}},
+            slow_item,
+        ]
+
+        try:
+            with pytest.raises(http.DeadlineExceeded):
+                tiktok.enrich_with_comments(items, token="dummy-tok", max_posts=2)
+        finally:
+            release_slow.set()
+
+        assert slow_finished.wait(timeout=2.0)
+        time.sleep(0.05)
+        assert "top_comments" not in slow_item
 
     def test_bluesky_inflight_auth_wait_honors_cancel(self):
         inflight = bluesky._InflightAuth(event=threading.Event())
@@ -868,3 +911,328 @@ class TestP19DeadlinesAndCancellation:
         assert linkedin.enrich_articles(items, "Jane Doe", "dummy-tok", cancel=cancel) == []
         assert linkedin.enrich_articles(items, "Jane Doe", "dummy-tok", deadline=time.monotonic() - 1.0) == []
         fail.assert_not_called()
+
+    def test_linkedin_treg_search_cancel_mid_free_call_blocks_paid_fallback(self, monkeypatch):
+        monkeypatch.setattr(treg, "FREE_ROUTES", frozenset({treg.LINKEDIN_SEARCH, treg.POSTS}))
+        cancel = threading.Event()
+        calls: list[tuple[str, Any]] = []
+
+        def fake_request(method, url, **kwargs):
+            calls.append((url, kwargs.get("cancel")))
+            # Cancel while the free call is in flight and treg refuses the free route.
+            cancel.set()
+            raise http.HTTPError(
+                "free limit",
+                status_code=403,
+                headers={"X-Treg-Error-Code": "sponsored_daily_limit"},
+            )
+
+        monkeypatch.setattr(http, "request", fake_request)
+        cfg: dict[str, Any] = {"TREG_API_KEY": "dummy-treg-key"}
+        res = linkedin.search_linkedin_treg(
+            "acme ai",
+            "2026-06-01",
+            "2026-07-01",
+            cfg,
+            deadline_monotonic=time.monotonic() + 20.0,
+            cancel=cancel,
+        )
+        assert res["posts"] == []
+        assert "error" in res
+        assert len(calls) == 1, f"paid fallback ran after mid-flight cancel: {calls}"
+        assert calls[0][0].endswith(treg.FREE_SUFFIX)
+        assert calls[0][1] is cancel
+
+    def test_linkedin_treg_enrich_author_posts_cancel_mid_free_call_blocks_paid_fallback(self, monkeypatch):
+        monkeypatch.setattr(treg, "FREE_ROUTES", frozenset({treg.LINKEDIN_SEARCH, treg.POSTS}))
+        cancel = threading.Event()
+        calls: list[tuple[str, Any]] = []
+
+        def fake_request(method, url, **kwargs):
+            calls.append((url, kwargs.get("cancel")))
+            cancel.set()
+            raise http.HTTPError(
+                "free limit",
+                status_code=403,
+                headers={"X-Treg-Error-Code": "sponsored_daily_limit"},
+            )
+
+        monkeypatch.setattr(http, "request", fake_request)
+        cfg: dict[str, Any] = {"TREG_API_KEY": "dummy-treg-key"}
+        items = [
+            {
+                "author": "Jane Doe",
+                "author_url": "https://www.linkedin.com/in/janedoe",
+                "url": "https://www.linkedin.com/posts/janedoe_1",
+            }
+        ]
+        out = linkedin.enrich_author_posts_treg(
+            items,
+            "Jane Doe",
+            cfg,
+            from_date="2026-06-01",
+            to_date="2026-07-01",
+            deadline_monotonic=time.monotonic() + 20.0,
+            cancel=cancel,
+        )
+        assert out == []
+        assert len(calls) == 1, f"paid fallback ran after mid-flight cancel: {calls}"
+        assert calls[0][0].endswith(treg.FREE_SUFFIX)
+        assert calls[0][1] is cancel
+
+    def test_treg_free_429_retry_wait_wakes_immediately_on_cancel(self, monkeypatch):
+        monkeypatch.setattr(treg, "FREE_ROUTES", frozenset({treg.LINKEDIN_SEARCH, treg.POSTS}))
+        cancel = threading.Event()
+        entered_wait = threading.Event()
+        calls: list[str] = []
+
+        def fake_request(method, url, **kwargs):
+            calls.append(url)
+            entered_wait.set()
+            raise http.HTTPError(
+                "rate limited",
+                status_code=429,
+                headers={"X-Treg-Error-Code": "sponsored_rate_limit", "Retry-After": "4"},
+            )
+
+        monkeypatch.setattr(http, "request", fake_request)
+        client = treg.TregClient("dummy-treg-key")
+        result_box: list[dict[str, Any]] = []
+        done = threading.Event()
+
+        def worker() -> None:
+            result_box.append(
+                client.linkedin_search(
+                    "acme",
+                    "past-month",
+                    deadline_monotonic=time.monotonic() + 20.0,
+                    cancel=cancel,
+                )
+            )
+            done.set()
+
+        start = time.monotonic()
+        t = threading.Thread(target=worker, daemon=True)
+        t.start()
+        assert entered_wait.wait(timeout=1.5)
+        time.sleep(0.05)
+        cancel.set()
+        assert done.wait(timeout=1.5), "treg retry wait ignored cancel event"
+        elapsed = time.monotonic() - start
+
+        assert elapsed < 1.0, f"treg retry wait slept full Retry-After ({elapsed:.2f}s)"
+        assert len(calls) == 1, f"treg retried or fell back to paid after cancel: {calls}"
+        assert calls[0].endswith(treg.FREE_SUFFIX)
+        assert result_box[0]["status"] == treg.TIMEOUT
+
+    def test_trustpilot_ensure_session_ready_honors_deadline_while_warmup_lock_held(self, monkeypatch):
+        monkeypatch.setattr(trustpilot, "_is_available", lambda: True)
+        monkeypatch.setattr(trustpilot, "_harvest_allowed", lambda _cfg: True)
+        cli_mock = mock.Mock(side_effect=AssertionError("_run_cli should not run after lock timeout"))
+        monkeypatch.setattr(trustpilot, "_run_cli", cli_mock)
+
+        lock_acquired = threading.Event()
+        release_lock = threading.Event()
+
+        def holder() -> None:
+            with trustpilot._warmup_lock:
+                lock_acquired.set()
+                release_lock.wait(timeout=5.0)
+
+        t = threading.Thread(target=holder, daemon=True)
+        t.start()
+        assert lock_acquired.wait(timeout=1.5)
+        try:
+            start = time.monotonic()
+            ready = trustpilot.ensure_session_ready(
+                "Stripe", deadline=time.monotonic() + 0.12
+            )
+            elapsed = time.monotonic() - start
+        finally:
+            release_lock.set()
+            t.join(timeout=2.0)
+
+        assert ready is False
+        assert elapsed < 0.8, f"ensure_session_ready waited past deadline ({elapsed:.2f}s)"
+        cli_mock.assert_not_called()
+
+    def test_trustpilot_search_honors_cancel_while_warmup_lock_held(self, monkeypatch):
+        monkeypatch.setattr(trustpilot, "_is_available", lambda: True)
+        monkeypatch.setattr(trustpilot, "_harvest_allowed", lambda _cfg: True)
+        cli_mock = mock.Mock(side_effect=AssertionError("_run_cli should not run when cancelled"))
+        monkeypatch.setattr(trustpilot, "_run_cli", cli_mock)
+
+        lock_acquired = threading.Event()
+        release_lock = threading.Event()
+        cancel = threading.Event()
+
+        def holder() -> None:
+            with trustpilot._warmup_lock:
+                lock_acquired.set()
+                release_lock.wait(timeout=5.0)
+
+        t = threading.Thread(target=holder, daemon=True)
+        t.start()
+        assert lock_acquired.wait(timeout=1.5)
+
+        timer = threading.Timer(0.06, cancel.set)
+        timer.daemon = True
+        timer.start()
+        try:
+            start = time.monotonic()
+            res = trustpilot.search_trustpilot(
+                "Stripe",
+                "2026-06-01",
+                "2026-07-01",
+                deadline=time.monotonic() + 10.0,
+                cancel=cancel,
+            )
+            elapsed = time.monotonic() - start
+        finally:
+            timer.cancel()
+            release_lock.set()
+            t.join(timeout=2.0)
+
+        assert elapsed < 0.8, f"search_trustpilot ignored cancel on _warmup_lock ({elapsed:.2f}s)"
+        assert res["results"] == []
+        assert "error" in res
+        assert "needs_session" not in res
+        cli_mock.assert_not_called()
+
+    def test_adapters_survive_non_finite_and_overflow_json_counters(self, monkeypatch):
+        # JSON 1e309 decodes to float('inf'); -1e309 decodes to float('-inf').
+        ig_payload = json.loads(
+            '{"reels": ['
+            '{"code": "inf1", "play_count": 1e309, "like_count": -1e309, "comment_count": 5},'
+            '{"code": "ok1", "play_count": 42, "like_count": 7, "comment_count": 2}'
+            ']}'
+        )
+        ig_items = instagram._parse_items(ig_payload["reels"], "ai")
+        assert len(ig_items) == 2
+        assert ig_items[0]["engagement"]["views"] is None
+        assert ig_items[0]["engagement"]["likes"] is None
+        assert ig_items[0]["engagement"]["comments"] == 5
+        assert ig_items[1]["engagement"]["views"] == 42
+
+        tt_items = tiktok._parse_items(
+            [
+                {
+                    "aweme_id": "1",
+                    "desc": "inf reel",
+                    "statistics": {
+                        "play_count": float("inf"),
+                        "digg_count": float("-inf"),
+                        "comment_count": float("nan"),
+                        "share_count": 3,
+                    },
+                },
+                {
+                    "aweme_id": "2",
+                    "desc": "good reel",
+                    "statistics": {"play_count": 99, "digg_count": 10},
+                },
+            ],
+            "ai",
+        )
+        assert len(tt_items) == 2
+        assert tt_items[0]["engagement"]["views"] is None
+        assert tt_items[0]["engagement"]["likes"] is None
+        assert tt_items[0]["engagement"]["comments"] is None
+        assert tt_items[0]["engagement"]["shares"] == 3
+        assert tt_items[1]["engagement"]["views"] == 99
+
+        pin_items = pinterest._parse_items(
+            [
+                {
+                    "id": "p1",
+                    "title": "pin inf",
+                    "save_count": float("inf"),
+                    "comment_count": float("nan"),
+                },
+                {"id": "p2", "title": "pin ok", "save_count": 15, "comment_count": 4},
+            ],
+            "ai",
+        )
+        assert len(pin_items) == 2
+        assert pin_items[0]["engagement"] == {"saves": 0, "comments": 0}
+        assert pin_items[1]["engagement"] == {"saves": 15, "comments": 4}
+
+        assert hackernews._safe_int(float("inf")) == 0
+        assert hackernews._safe_int(float("-inf")) == 0
+        assert hackernews._safe_int(float("nan")) == 0
+        assert hackernews._safe_int(12) == 12
+
+        ts_items = truthsocial.parse_truthsocial_response(
+            {
+                "statuses": [
+                    {
+                        "id": "s1",
+                        "content": "<p>hello</p>",
+                        "created_at": "2026-06-15T12:00:00Z",
+                        "account": {"username": "alice"},
+                        "favourites_count": float("inf"),
+                        "reblogs_count": float("-inf"),
+                        "replies_count": float("nan"),
+                    }
+                ]
+            }
+        )
+        assert len(ts_items) == 1
+        assert ts_items[0]["engagement"] == {"likes": 0, "reposts": 0, "replies": 0}
+
+        monkeypatch.setattr(youtube_yt, "is_ytdlp_installed", lambda: False)
+        monkeypatch.setattr(youtube_yt, "_fetch_transcript_direct", lambda *a, **kw: "")
+        monkeypatch.setattr(
+            http,
+            "get",
+            lambda *a, **kw: {
+                "videos": [
+                    {
+                        "id": "dQw4w9WgXcQ",
+                        "title": "video inf",
+                        "views": float("inf"),
+                        "likes": float("-inf"),
+                        "comments": float("nan"),
+                        "publishedTime": "2026-06-15T12:00:00Z",
+                    }
+                ]
+            },
+        )
+        yt_res = youtube_yt.search_youtube_sc("ai", "2026-06-01", "2026-07-01", depth="quick", token="dummy-sc")
+        assert len(yt_res["items"]) == 1
+        assert yt_res["items"][0]["engagement"] == {"views": 0, "likes": 0, "comments": 0}
+
+        bird_items = bird_x.parse_bird_response(
+            {
+                "tweets": [
+                    {
+                        "id": "1001",
+                        "text": "hello world",
+                        "createdAt": "2026-06-15T12:00:00Z",
+                        "author": {"username": "bob"},
+                        "likeCount": float("inf"),
+                        "retweetCount": float("-inf"),
+                        "replyCount": float("nan"),
+                        "quoteCount": True,
+                    },
+                    {
+                        "id": "1002",
+                        "text": "partial valid",
+                        "createdAt": "2026-06-15T12:00:00Z",
+                        "author": {"username": "bob"},
+                        "likeCount": float("inf"),
+                        "retweetCount": 7,
+                        "replyCount": float("nan"),
+                        "quoteCount": False,
+                    },
+                ]
+            }
+        )
+        assert len(bird_items) == 2
+        assert bird_items[0]["engagement"] is None
+        assert bird_items[1]["engagement"] == {
+            "likes": None,
+            "reposts": 7,
+            "replies": None,
+            "quotes": None,
+        }

@@ -10,6 +10,7 @@ When the key is missing or ScrapeCreators returns 402, search_and_enrich
 falls back to web discovery + yt-dlp (lib.shortform_oss).
 """
 
+import math
 import re
 import sys
 import threading
@@ -118,9 +119,11 @@ def _parse_date(item: Dict[str, Any]) -> Optional[str]:
 def _opt_int(value: Any) -> Optional[int]:
     if value is None or isinstance(value, bool):
         return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -600,32 +603,36 @@ def enrich_with_comments(
 
     from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout, as_completed
 
-    def _enrich_one(item: dict) -> bool:
-        post_url = item.get("url", "")
+    def _enrich_one(post_url: str, creator: str) -> List[Dict[str, Any]]:
         if not post_url:
-            return False
+            return []
         try:
-            comments = fetch(
+            return fetch(
                 post_url, token, max_comments, deadline=deadline, cancel=cancel,
-                creator=str(item.get("author_name") or ""),
-            )
-            if comments:
-                item["top_comments"] = comments
-                return True
+                creator=creator,
+            ) or []
         except http.DeadlineExceeded:
             raise
         except Exception as exc:
             _log(f"Comment enrichment failed for {post_url}: {exc}")
-        return False
+        return []
 
     enriched_count = 0
     executor = ThreadPoolExecutor(max_workers=min(4, len(top_items)))
     timed_out = False
     try:
-        futures = {http.submit_with_context(executor, _enrich_one, item): item for item in top_items}
+        futures = {
+            http.submit_with_context(
+                executor, _enrich_one, item.get("url", ""), str(item.get("author_name") or ""),
+            ): item
+            for item in top_items
+        }
         wait_timeout = max(0.0, deadline - time.monotonic()) if deadline is not None else None
         for future in as_completed(futures, timeout=wait_timeout):
-            if future.result():
+            comments = future.result()
+            _check_budget(deadline, cancel)
+            if comments:
+                futures[future]["top_comments"] = comments
                 enriched_count += 1
     except FuturesTimeout as exc:
         timed_out = True

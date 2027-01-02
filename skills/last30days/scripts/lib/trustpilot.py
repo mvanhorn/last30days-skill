@@ -392,6 +392,45 @@ def _session_about_to_lapse(status: Dict[str, Any]) -> bool:
     return False
 
 
+_LOCK_POLL_INTERVAL = 0.05
+
+
+def _budget_exhausted(
+    deadline: Optional[float],
+    cancel: Optional[threading.Event],
+) -> bool:
+    return (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    )
+
+
+def _acquire_lock_with_budget(
+    lock: threading.Lock,
+    deadline: Optional[float],
+    cancel: Optional[threading.Event],
+) -> bool:
+    """Acquire ``lock`` while honoring ``deadline`` and ``cancel``."""
+    if _budget_exhausted(deadline, cancel):
+        return False
+    if deadline is None and cancel is None:
+        return lock.acquire()
+    while True:
+        if _budget_exhausted(deadline, cancel):
+            return False
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            wait = min(_LOCK_POLL_INTERVAL, remaining)
+        else:
+            wait = _LOCK_POLL_INTERVAL
+        if lock.acquire(timeout=wait):
+            if _budget_exhausted(deadline, cancel):
+                lock.release()
+                return False
+            return True
+
+
 def ensure_session_ready(
     topic: str,
     config: Optional[Dict[str, Any]] = None,
@@ -416,18 +455,16 @@ def ensure_session_ready(
         return False
     if not has_domain and not is_brand_shaped(topic):
         return False
-    if (cancel is not None and cancel.is_set()) or (
-        deadline is not None and time.monotonic() >= deadline
-    ):
+    if not _acquire_lock_with_budget(_warmup_lock, deadline, cancel):
         return False
     budget_tok = _cli_budget.set((deadline, cancel))
     try:
-        with _warmup_lock:
-            status = _run_cli(
-                [CLI_BIN, "auth", "status", "--agent"], timeout=AUTH_STATUS_TIMEOUT
-            )
+        status = _run_cli(
+            [CLI_BIN, "auth", "status", "--agent"], timeout=AUTH_STATUS_TIMEOUT
+        )
     finally:
         _cli_budget.reset(budget_tok)
+        _warmup_lock.release()
     if _is_session_fresh(status) and not _session_about_to_lapse(status):
         _log("session: fresh")
         return True
@@ -561,6 +598,8 @@ def search_trustpilot(
         _company_identifier(topic) if _DOMAIN_RE.search(topic.lower()) else None
     )
     if not session_ready():
+        if _budget_exhausted(deadline, cancel):
+            return {"results": [], "error": "Trustpilot search cancelled or deadline exceeded"}
         return without_session(known_domain)
     started = time.monotonic()
     if explicit_domain:
@@ -571,6 +610,8 @@ def search_trustpilot(
             resolved_domain = _search_domain(topic, session_ready, **budget_kwargs)
             identifier = resolved_domain or identifier
             if not session_ready():
+                if _budget_exhausted(deadline, cancel):
+                    return {"results": [], "error": "Trustpilot search cancelled or deadline exceeded"}
                 return without_session(resolved_domain)
     if not _is_safe_cli_arg(identifier):
         _log(f"rejecting unsafe identifier: {identifier!r}")

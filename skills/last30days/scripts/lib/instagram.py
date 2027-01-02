@@ -11,6 +11,7 @@ falls back to web discovery + yt-dlp (lib.shortform_oss).
 """
 
 import json
+import math
 import os
 import re
 import sys
@@ -229,9 +230,11 @@ def _extract_hashtags(caption_text: str) -> List[str]:
 def _opt_int(value: Any) -> Optional[int]:
     if value is None or isinstance(value, bool):
         return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
