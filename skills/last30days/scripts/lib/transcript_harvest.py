@@ -178,20 +178,6 @@ def _iter_assistant_texts(source: str, path: Path) -> Iterator[tuple[str, date |
                 yield text, fallback
 
 
-def _existing_hashes_for(save_dir: Path, slug: str, published_date: date) -> set[str]:
-    finished_dir = save_dir / brief_capture.FINISHED_SUBDIR
-    if not finished_dir.is_dir():
-        return set()
-    prefix = f"{slug}-{published_date.isoformat()}"
-    hashes: set[str] = set()
-    for path in finished_dir.glob(f"{prefix}*.md"):
-        try:
-            hashes.add(brief_capture.content_hash(path.read_text(encoding="utf-8")))
-        except (OSError, UnicodeDecodeError):
-            continue
-    return hashes
-
-
 def harvest_transcripts(
     *,
     save_dir: Path | str,
@@ -250,12 +236,10 @@ def harvest_transcripts(
                     continue
                 matched_briefs += 1
                 if dry_run:
-                    existing_hashes = _existing_hashes_for(
-                        target_dir, brief.slug, brief.published_date
-                    )
+                    finished_dir = target_dir / brief_capture.FINISHED_SUBDIR
                     if (
-                        brief.content_hash in existing_hashes
-                        or brief.content_hash in dry_run_seen_hashes
+                        brief.content_hash in dry_run_seen_hashes
+                        or brief_capture.find_saved_copy(brief, finished_dir) is not None
                     ):
                         duplicates += 1
                     else:

@@ -47,6 +47,7 @@ sys.exit(int(os.environ.get('RENDER_EXIT', '0')))
 """,
         encoding="utf-8",
     )
+    (scripts / "lib").symlink_to(ROOT / "skills/last30days/scripts/lib")
     output_dir = tmp_path / "saved briefs"
     output_dir.mkdir()
     scratch = tmp_path / "private drafts"
@@ -87,6 +88,37 @@ def test_repeated_html_exports_preserve_all_previous_bytes(save_command):
     assert output_dir / "shell-safety-brief.html" in saved
     assert set(output_dir.iterdir()) == set(saved)
     assert not list(Path(env["TMPDIR"]).iterdir())
+
+
+@pytest.mark.parametrize(
+    ("topic", "name"),
+    [
+        ("Обзор ноутбуков", "обзор-ноутбуков-brief.html"),
+        ("比亚迪销量", "比亚迪销量-brief.html"),
+        ("Café crème", "café-crème-brief.html"),
+        ("-- $(touch x) 'C++' & \"C#\"", "touch-x-c-c-brief.html"),
+        ("🔥🔥", "last30days-brief.html"),
+    ],
+)
+def test_html_export_is_named_after_its_topic(save_command, topic, name):
+    command, env, output_dir = save_command
+    result = subprocess.run(
+        command, env={**env, "LC_ALL": "C", "TOPIC": topic},
+        encoding="utf-8", capture_output=True, timeout=20,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[0] == f"Saved: {output_dir / name}"
+    assert [path.name for path in output_dir.iterdir()] == [name]
+
+
+def test_html_export_of_a_long_topic_fits_the_filename_limit(save_command):
+    command, env, output_dir = save_command
+    topic = "multi model comparison across providers and pricing tiers " * 8
+    result = subprocess.run(
+        command, env={**env, "TOPIC": topic}, text=True, capture_output=True, timeout=20,
+    )
+    assert result.returncode == 0, result.stderr
+    assert len(list(output_dir.glob("multi-model-comparison-*-brief.html"))) == 1
 
 
 def test_failed_html_render_preserves_existing_artifacts(save_command):

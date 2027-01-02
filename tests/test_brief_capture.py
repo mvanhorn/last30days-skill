@@ -380,3 +380,57 @@ Teams keep comparing agent frameworks.
     assert saved.status == "duplicate"
     assert saved.path == legacy
     assert sorted(p.name for p in finished.glob("*.md")) == [legacy.name]
+
+
+@pytest.mark.parametrize(
+    ("topic", "name"),
+    [
+        ("Обзор ноутбуков", "обзор-ноутбуков-2026-11-21.md"),
+        ("比亚迪销量", "比亚迪销量-2026-11-21.md"),
+        ("Café crème", "café-crème-2026-11-21.md"),
+        ("Claude’s pricing", "claude-s-pricing-2026-11-21.md"),
+        ("🔥🔥", "last30days-2026-11-21.md"),
+        ("é" + "a" * 200, "é" + "a" * 178 + "-ddabfa87a6-2026-11-21.md"),
+    ],
+)
+def test_finished_brief_filename_keeps_a_non_ascii_topic(tmp_path, topic, name):
+    captured = brief_capture.extract_finished_brief(MODERN_BRIEF.replace("Anthropic", topic))
+    assert captured is not None
+
+    saved = brief_capture.save_finished_brief(captured, tmp_path)
+
+    assert saved.path.name == name
+    parsed = library.parse_markdown_file(saved.path, source_format="finished-brief")
+    assert parsed.topic == topic
+
+
+@pytest.mark.parametrize("raw_report_exists", [True, False])
+def test_truncated_non_latin_badge_takes_its_name_from_the_raw_report(tmp_path, raw_report_exists):
+    raw_path = tmp_path / "обзор-ноутбуков-для-учёбы-raw.md"
+    if raw_report_exists:
+        raw_path.write_text("# last30days v4.5.0: Обзор ноутбуков для учёбы\n", encoding="utf-8")
+    brief_text = MODERN_BRIEF.replace("Anthropic", "Обзор ноутбуков для...").replace(
+        "└─ 🗓️ Oct 22 to Nov 21, 2026",
+        f"└─ 📎 Raw results saved to {raw_path}",
+    )
+    captured = brief_capture.extract_finished_brief(brief_text)
+    assert captured is not None
+
+    saved = brief_capture.save_finished_brief(captured, tmp_path)
+
+    assert saved.path.name == "обзор-ноутбуков-для-учёбы-2026-11-21.md"
+
+
+def test_resaving_a_brief_saved_under_its_ascii_only_name_is_a_duplicate(tmp_path):
+    captured = brief_capture.extract_finished_brief(MODERN_BRIEF.replace("Anthropic", "比亚迪销量"))
+    assert captured is not None
+    finished = tmp_path / "finished"
+    finished.mkdir()
+    (finished / "last30days-2026-11-21.md").write_text("another topic\n", encoding="utf-8")
+    earlier = finished / "last30days-2026-11-21-2.md"
+    earlier.write_text(captured.content, encoding="utf-8")
+
+    saved = brief_capture.save_finished_brief(captured, tmp_path)
+
+    assert saved.status == "duplicate"
+    assert saved.path == earlier

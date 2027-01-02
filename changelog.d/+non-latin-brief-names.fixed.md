@@ -1,0 +1,1 @@
+Shareable HTML briefs and finished briefs in the library keep a non-Latin topic (Cyrillic, Chinese, Hindi and others) in their filename instead of being saved as `-brief.html` and `last30days-<date>.md`, and exporting an HTML brief for a very long topic no longer fails. Briefs saved under the earlier names are still recognised, so `library harvest` does not save them twice.

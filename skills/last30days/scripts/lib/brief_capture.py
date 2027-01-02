@@ -7,6 +7,7 @@ import errno
 import hashlib
 import os
 import re
+import sys
 import tempfile
 from dataclasses import dataclass
 from datetime import date
@@ -69,6 +70,11 @@ def content_hash(content: str) -> str:
     return hashlib.sha256(normalize_brief_text(content).encode("utf-8")).hexdigest()
 
 
+def _topic_slug(topic: str) -> str:
+    """Full-length filename slug; ``save_finished_brief`` shortens it."""
+    return library.topic_filename_slug(topic, max_length=sys.maxsize)
+
+
 def _topic_from_raw_footer(body: str) -> tuple[str, str]:
     """Recover full untruncated (topic, slug) from the footer's saved raw path if available."""
     match = _RAW_SAVED_PATH.search(body)
@@ -86,12 +92,12 @@ def _topic_from_raw_footer(body: str) -> tuple[str, str]:
             if title:
                 full_topic = library._clean_inline(title.group(1))
                 if full_topic:
-                    return full_topic, library.slugify(full_topic)
+                    return full_topic, _topic_slug(full_topic)
     except OSError:
         pass
     stem_match = _RAW_STEM_PREFIX.match(raw_path.stem)
     if stem_match:
-        recovered_slug = library.slugify(stem_match.group(1))
+        recovered_slug = _topic_slug(stem_match.group(1))
         if recovered_slug:
             return "", recovered_slug
     return "", ""
@@ -130,16 +136,16 @@ def parse_badge_metadata(
 
     if raw_topic:
         topic = raw_topic
-        slug = raw_slug or library.slugify(topic)
+        slug = raw_slug or _topic_slug(topic)
     elif badge_topic and not _looks_truncated_topic(badge_topic):
         topic = badge_topic
-        slug = library.slugify(topic)
+        slug = _topic_slug(topic)
     elif badge_topic and _looks_truncated_topic(badge_topic):
         topic = badge_topic
-        slug = raw_slug or library.slugify(topic)
+        slug = raw_slug or _topic_slug(topic)
     else:
         topic = _topic_from_body(body) or "last30days"
-        slug = raw_slug or library.slugify(topic)
+        slug = raw_slug or _topic_slug(topic)
 
     if published is None:
         published = _parse_date_segment(body) or fallback_date or date.today()
@@ -227,34 +233,36 @@ def _finished_dir_lock(finished_dir: Path) -> Iterator[None]:
         os.close(fd)
 
 
+def find_saved_copy(brief: CapturedBrief, finished_dir: Path) -> Path | None:
+    """Return the file that already holds this brief.
+
+    Naming rules changed over time, so look at every brief of that date, not
+    only at the name the brief would get today.
+    """
+    for existing in sorted(finished_dir.glob(f"*-{brief.published_date.isoformat()}*.md")):
+        try:
+            existing_text = existing.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if content_hash(existing_text) == brief.content_hash:
+            return existing
+    return None
+
+
 def save_finished_brief(brief: CapturedBrief, save_dir: Path | str) -> SaveResult:
     """Exclusively write a finished brief into <save_dir>/finished/, deduping by hash."""
     base_dir = Path(save_dir).expanduser()
     finished_dir = base_dir / FINISHED_SUBDIR
     _ensure_finished_dir(finished_dir, private=brief.is_private)
 
-    stem_prefix = f"{library.filename_slug(brief.slug)}-{brief.published_date.isoformat()}"
+    stem_prefix = f"{library.topic_filename_slug(brief.slug)}-{brief.published_date.isoformat()}"
     candidates = [finished_dir / f"{stem_prefix}.md"]
     candidates.extend(finished_dir / f"{stem_prefix}-{idx}.md" for idx in range(2, 100))
-    legacy_prefix = f"{brief.slug}-{brief.published_date.isoformat()}"
-    legacy = []
-    if legacy_prefix != stem_prefix:
-        legacy = [finished_dir / f"{legacy_prefix}.md"]
-        legacy.extend(finished_dir / f"{legacy_prefix}-{idx}.md" for idx in range(2, 100))
 
     with _finished_dir_lock(finished_dir):
-        for existing in [*legacy, *candidates]:
-            try:
-                if not existing.exists():
-                    continue
-            except OSError:
-                continue
-            try:
-                existing_text = existing.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                continue
-            if content_hash(existing_text) == brief.content_hash:
-                return SaveResult(status="duplicate", path=existing, brief=brief)
+        existing = find_saved_copy(brief, finished_dir)
+        if existing is not None:
+            return SaveResult(status="duplicate", path=existing, brief=brief)
 
         for candidate in candidates:
             if _write_exclusive(candidate, brief.content, private=brief.is_private):

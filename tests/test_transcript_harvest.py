@@ -246,6 +246,30 @@ def test_harvest_dry_run_since_and_source_filtering(tmp_path):
     assert not save_dir.exists()
 
 
+def test_harvest_dry_run_counts_briefs_saved_under_an_earlier_name(tmp_path):
+    projects = tmp_path / ".claude" / "projects" / "p"
+    projects.mkdir(parents=True)
+    brief = BRIEF_ANTHROPIC.replace("Anthropic", "比亚迪销量")
+    (projects / "s.jsonl").write_text(
+        json.dumps({"type": "assistant", "message": {"content": brief}}, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    save_dir = tmp_path / "memory"
+
+    def harvest(*, dry_run):
+        return transcript_harvest.harvest_transcripts(
+            save_dir=save_dir, source="claude", dry_run=dry_run, home=tmp_path
+        )
+
+    saved = harvest(dry_run=False).saved_paths
+    assert [path.name for path in saved] == ["比亚迪销量-2026-11-21.md"]
+    assert harvest(dry_run=True).duplicates == 1
+
+    saved[0].rename(saved[0].with_name("last30days-2026-11-21.md"))
+    assert harvest(dry_run=True).duplicates == 1
+    assert harvest(dry_run=False).duplicates == 1
+
+
 def test_cli_library_harvest_end_to_end_and_flag_guards(tmp_path):
     _seed_transcripts(tmp_path)
     save_dir = tmp_path / "memory"
