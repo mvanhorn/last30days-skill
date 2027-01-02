@@ -13,10 +13,7 @@ This project uses [towncrier](https://towncrier.readthedocs.io/). Upcoming notes
 
 ### Added
 
-- - Added `--min-likes <N>` to set a minimum likes floor for X posts (forwarded as `min_faves:<N>` on Bird and Grok searches and enforced across all X backends, handle searches, and host-provided X envelopes before ranking). Bird and Grok X searches now also warn when raw X search operators are stripped from a topic string, and the Grok path strips operator-shaped tokens consistently.
-  - Documented `LAST30DAYS_ALLOW_ENGINE_PLAN=1` in the README upgrade notes for headless/cron scripts running ordinary local research under a detected agent host without `--plan`.
-
-  ([#x-min-likes-operator-warning](https://github.com/mvanhorn/last30days-skill/issues/x-min-likes-operator-warning))
+- Added `--min-likes <N>` to set a minimum likes floor for X posts (forwarded as `min_faves:<N>` on Bird and Grok searches and enforced across all X backends, handle searches, and host-provided X envelopes before ranking). Bird and Grok X searches now also warn when raw X search operators are stripped from a topic string, and the Grok path strips operator-shaped tokens consistently. Documented `LAST30DAYS_ALLOW_ENGINE_PLAN=1` in the README upgrade notes for headless/cron scripts running ordinary local research under a detected agent host without `--plan`. ([#2062](https://github.com/mvanhorn/last30days-skill/issues/2062))
 - Add a Traditional Chinese (Taiwan) README with reciprocal language navigation and translation contract coverage.
 - Added native ego lite browser support on macOS for X (`FROM_BROWSER=egolite`) and separately consented Reddit sessions. An explicit ego lite selection does not enable live Chrome cookie reads.
 - Atlas Cloud is available for planning and reranking when both `LAST30DAYS_REASONING_PROVIDER=atlascloud` and `ATLASCLOUD_API_KEY` are set. The default model is `deepseek-ai/deepseek-v4-flash`.
