@@ -196,6 +196,12 @@ Two person flags are for the host, not the user. `--person` marks a bare name as
 
 The engine sends a per-video idempotency key and reserves half the remaining extraction time for `yt-dlp`. Missing, malformed, mismatched, and undated replies fall back to `yt-dlp`. HTTP 401, 402, or 403 stops new DataForTok requests for the run. Requests already in progress can finish. You still need `yt-dlp` and a discovery source. Instagram and ScrapeCreators search are unchanged.
 
+<a id="fetchgrid-instagram-reader"></a>
+
+**`FETCHGRID_API_KEY`** - Optional metered reader for the keyless Instagram fallback. The fallback runs when no ScrapeCreators key is configured, or when ScrapeCreators runs out of credits and returns no usable posts. If you set this key, the engine sends a limited number of eligible discovered Instagram Reel/post shortcodes to `https://api.fetchgrid.cc/v1/instagram/post` before trying `yt-dlp`, recovering engagement metrics, captions, and post dates when Instagram gates local `yt-dlp` extraction behind login. Failed synchronous HTTP `4xx`/`5xx` calls are not charged by FetchGrid; check [FetchGrid pricing](https://api.fetchgrid.cc/pricing) before enabling it. Remove the key to disable the reader.
+
+The engine sends a per-post idempotency key and reserves half the remaining extraction time for `yt-dlp`. Missing, malformed, mismatched, and undated replies fall back to `yt-dlp`. HTTP 401, 402, or 403 stops new FetchGrid requests for the run. TikTok and ScrapeCreators search are unchanged.
+
 **`LAST30DAYS_AMAZON_DOMAIN`** - optional, default `https://www.amazon.com`. The marketplace the `amazon` source searches; set it to `https://www.amazon.co.uk`, `https://www.amazon.de`, and so on. Product URLs are validated against this host, so records from other marketplaces are rejected. The treg backend (`TREG_API_KEY`, which serves amazon.com even when the Bright Data CLI is ready) reads amazon.com only, so another marketplace needs the Bright Data CLI; with only a treg key the source stays off and `doctor` says why.
 
 **`LAST30DAYS_META_ADS_COUNTRY`** - optional, default `US`. The Ad Library country the `meta_ads` source queries, as a two-letter code. The endpoint accepts exactly one country per call, so this selects it rather than widening it. There is deliberately no durable env form of the advertiser-page override: a page id belongs to one topic, and env values are inherited by every competitor sub-run in a comparison, which would render one brand's ads as every peer's. Use `--meta-ads-page` per run instead.
@@ -395,6 +401,9 @@ INCLUDE_SOURCES=tiktok,instagram
 # DataForTok: optional metered reads of discovered public TikTok video URLs,
 # tried before yt-dlp. Spends DataForTok credits.
 # DATAFORTOK_API_KEY=<your-datafortok-key>
+# FetchGrid: optional metered reads of discovered public Instagram Reel/post URLs,
+# tried before yt-dlp. Spends FetchGrid credits on successful reads.
+# FETCHGRID_API_KEY=<your-fetchgrid-key>
 
 # X authentication (one option only)
 AUTH_TOKEN=<your-auth-token>
