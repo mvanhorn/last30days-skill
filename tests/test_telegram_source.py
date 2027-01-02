@@ -46,6 +46,7 @@ def test_telegram_channels_from_file_respect_environment_and_opt_in(tmp_path, mo
     ("https://t.me/s/aipost", "aipost"),
     ("http://t.me/durov", "durov"),
     ("t.me/channel", "channel"),
+    ("https://t.me/cnn", "cnn"),
     ("  @spaced  ", "spaced"),
 ])
 def test_parse_channel_handle_valid(raw, expected):
@@ -59,6 +60,11 @@ def test_parse_channel_handle_valid(raw, expected):
     "-100999888777",
     "https://t.me/joinchat/abcdef",
     "joinchat/xyz",
+    "https://t.me/+AbCdEf123456",
+    "t.me/+AbCdEf123456",
+    "+AbCdEf123456",
+    "https://t.me/c/1234567890/12",
+    "https://t.me/addlist/AbCdEf123456",
 ])
 def test_parse_channel_handle_invalid(raw):
     with pytest.raises(telegram.InvalidChannelHandle):
@@ -66,7 +72,7 @@ def test_parse_channel_handle_invalid(raw):
 
 
 def test_parse_channel_sources_filters_invalid():
-    raw = "aipost, @durov, https://t.me/joinchat/secret, -1001234, valid"
+    raw = "aipost, @durov, https://t.me/joinchat/secret, https://t.me/+secret, -1001234, valid"
     handles = telegram.parse_channel_sources(raw)
     assert handles == ["aipost", "durov", "valid"]
 
