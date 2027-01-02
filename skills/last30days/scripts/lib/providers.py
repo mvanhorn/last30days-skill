@@ -31,7 +31,9 @@ OPENROUTER_DEFAULT = "google/gemini-3.1-flash-lite"
 _OPENROUTER_CUSTOM_ENDPOINT_DEFAULT = "google/gemini-3.1-flash-lite-preview"
 ATLASCLOUD_URL = "https://api.atlascloud.ai/v1/chat/completions"
 ATLASCLOUD_DEFAULT = "deepseek-ai/deepseek-v4-flash"
-PROVIDER_BASE_URL_KEYS = frozenset({"OPENAI_BASE_URL", "XAI_BASE_URL", "OPENROUTER_BASE_URL", "ATLASCLOUD_BASE_URL", "SCRAPECREATORS_BASE_URL"})
+ARKA_URL = "https://api.builditomi.com/v1/chat/completions"
+ARKA_DEFAULT = "arka-1.3-max"
+PROVIDER_BASE_URL_KEYS = frozenset({"OPENAI_BASE_URL", "XAI_BASE_URL", "OPENROUTER_BASE_URL", "ATLASCLOUD_BASE_URL", "ARKA_BASE_URL", "SCRAPECREATORS_BASE_URL"})
 
 
 def _is_loopback(host: str) -> bool:
@@ -101,6 +103,7 @@ _ENDPOINT_PATHS = {
     XAI_RESPONSES_URL: "/responses",
     OPENROUTER_URL: "/chat/completions",
     ATLASCLOUD_URL: "/chat/completions",
+    ARKA_URL: "/chat/completions",
 }
 
 
@@ -472,6 +475,8 @@ class AtlasCloudClient(ReasoningClient):
     """Atlas Cloud OpenAI-compatible chat completions gateway."""
 
     name = "atlascloud"
+    base_url_key = "ATLASCLOUD_BASE_URL"
+    default_url = ATLASCLOUD_URL
 
     def __init__(self, api_key: str):
         super().__init__()
@@ -491,7 +496,7 @@ class AtlasCloudClient(ReasoningClient):
             "messages": [{"role": "user", "content": prompt}],
             "temperature": 0,
         }
-        endpoint = resolve_endpoint("ATLASCLOUD_BASE_URL", ATLASCLOUD_URL)
+        endpoint = resolve_endpoint(self.base_url_key, self.default_url)
         response = self._post(
             endpoint,
             payload,
@@ -513,12 +518,21 @@ class AtlasCloudClient(ReasoningClient):
         return extract_openai_text(response)
 
 
+class ArkaClient(AtlasCloudClient):
+    """Arka API by BuildItOmi. It takes the same chat completions request."""
+
+    name = "arka"
+    base_url_key = "ARKA_BASE_URL"
+    default_url = ARKA_URL
+
+
 _MODEL_DEFAULTS: dict[str, tuple[str, str]] = {
     "gemini": (GEMINI_FLASH_LITE, GEMINI_FLASH_LITE),
     "openai": (OPENAI_DEFAULT, OPENAI_DEFAULT),
     "xai": (XAI_DEFAULT, XAI_DEFAULT),
     "openrouter": (OPENROUTER_DEFAULT, OPENROUTER_DEFAULT),
     "atlascloud": (ATLASCLOUD_DEFAULT, ATLASCLOUD_DEFAULT),
+    "arka": (ARKA_DEFAULT, ARKA_DEFAULT),
 }
 
 
@@ -670,6 +684,19 @@ def resolve_runtime(config: dict[str, Any], depth: str) -> tuple[schema.Provider
             x_search_backend=_resolve_x_backend(config),
         )
         return runtime, AtlasCloudClient(atlascloud_key)
+
+    # Same rule as Atlas Cloud: a key alone does not select the provider.
+    if provider_name == "arka":
+        arka_key = config.get("ARKA_API_KEY")
+        if not arka_key:
+            raise RuntimeError("Arka API selected but ARKA_API_KEY is not configured.")
+        runtime = schema.ProviderRuntime(
+            reasoning_provider="arka",
+            planner_model=planner_model,
+            rerank_model=rerank_model,
+            x_search_backend=_resolve_x_backend(config),
+        )
+        return runtime, ArkaClient(arka_key)
 
     raise RuntimeError(f"Unsupported reasoning provider: {provider_name}")
 
