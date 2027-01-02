@@ -675,11 +675,12 @@ class TestHigh012DefaultMemoryDirNormalization:
         ) == trailing_dir.resolve() / ".last30days-library.db"
 
         # Saving writes to the exact directory with the trailing space, not the stripped sibling.
+        # Windows cannot keep the space, so there both names are the same directory.
         monkeypatch.setattr(library_index, "sync_library", lambda *a, **k: None)
         saved = cli.save_output(_make_report("Space Topic"), "md", raw)
         assert saved.parent == trailing_dir.resolve()
         assert saved.is_file()
-        assert not stripped_dir.exists()
+        assert stripped_dir.exists() is (os.name == "nt")
 
         # library feed scans and writes into the exact trailing-space directory as a scoped library.
         scanned: list[tuple[Path, Path]] = []
@@ -692,8 +693,8 @@ class TestHigh012DefaultMemoryDirNormalization:
         args_feed = cli.build_parser().parse_args(["library", "feed", "--save-dir", raw])
         assert cli._run_library_feed(args_feed, {}) == 0
         assert scanned == [(trailing_dir, trailing_dir / "briefings")]
-        assert (trailing_dir / "index.html").is_file()
-        assert not stripped_dir.exists()
+        assert (trailing_dir.resolve() / "index.html").is_file()
+        assert stripped_dir.exists() is (os.name == "nt")
 
     def test_existing_legacy_default_memory_research_db_is_preserved_on_upgrade(
         self, tmp_path: Path, monkeypatch

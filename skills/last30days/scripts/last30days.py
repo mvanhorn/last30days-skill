@@ -406,7 +406,9 @@ def save_output(
             static_content = render.render_full(report)
     private_corpus = _report_has_private_corpus(report) or bool(private)
     _ensure_output_directory(path, private=private_corpus)
-    for candidate in candidates:
+    # Windows drops trailing spaces when creating a directory, so use the name it created.
+    path = path.resolve()
+    for candidate in (path / planned.name for planned in candidates):
         try:
             fd = os.open(
                 candidate,
