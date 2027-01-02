@@ -4497,6 +4497,8 @@ def _run_library_feed(args: argparse.Namespace, config: dict[str, object]) -> in
         config.get("LAST30DAYS_LIBRARY_OWNER") or "last30days research library"
     )
     output_dir.mkdir(parents=True, exist_ok=True)
+    # Windows drops trailing spaces when creating a directory, so use the name it created.
+    output_dir = output_dir.resolve()
     library_id = library.get_or_create_library_id(output_dir)
     rendered_briefs_dir = output_dir / "briefs"
     private_entries = {
