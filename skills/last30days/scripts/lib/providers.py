@@ -31,7 +31,9 @@ OPENROUTER_DEFAULT = "google/gemini-3.1-flash-lite"
 _OPENROUTER_CUSTOM_ENDPOINT_DEFAULT = "google/gemini-3.1-flash-lite-preview"
 ATLASCLOUD_URL = "https://api.atlascloud.ai/v1/chat/completions"
 ATLASCLOUD_DEFAULT = "deepseek-ai/deepseek-v4-flash"
-PROVIDER_BASE_URL_KEYS = frozenset({"OPENAI_BASE_URL", "XAI_BASE_URL", "OPENROUTER_BASE_URL", "ATLASCLOUD_BASE_URL", "SCRAPECREATORS_BASE_URL"})
+VOIGHT_URL = "https://gateway.voight.xyz/v1/chat/completions"
+VOIGHT_DEFAULT = "qwen/qwen4-35b-a3b"
+PROVIDER_BASE_URL_KEYS = frozenset({"OPENAI_BASE_URL", "XAI_BASE_URL", "OPENROUTER_BASE_URL", "ATLASCLOUD_BASE_URL", "VOIGHT_BASE_URL", "SCRAPECREATORS_BASE_URL"})
 
 
 def _is_loopback(host: str) -> bool:
@@ -101,6 +103,7 @@ _ENDPOINT_PATHS = {
     XAI_RESPONSES_URL: "/responses",
     OPENROUTER_URL: "/chat/completions",
     ATLASCLOUD_URL: "/chat/completions",
+    VOIGHT_URL: "/chat/completions",
 }
 
 
@@ -468,10 +471,11 @@ class OpenRouterClient(ReasoningClient):
         return extract_openai_text(response)
 
 
-class AtlasCloudClient(ReasoningClient):
-    """Atlas Cloud OpenAI-compatible chat completions gateway."""
+class _ChatGatewayClient(ReasoningClient):
+    """OpenAI-compatible chat completions gateway; subclasses set the endpoint."""
 
-    name = "atlascloud"
+    base_url_env: str
+    default_url: str
 
     def __init__(self, api_key: str):
         super().__init__()
@@ -491,7 +495,7 @@ class AtlasCloudClient(ReasoningClient):
             "messages": [{"role": "user", "content": prompt}],
             "temperature": 0,
         }
-        endpoint = resolve_endpoint("ATLASCLOUD_BASE_URL", ATLASCLOUD_URL)
+        endpoint = resolve_endpoint(self.base_url_env, self.default_url)
         response = self._post(
             endpoint,
             payload,
@@ -513,12 +517,29 @@ class AtlasCloudClient(ReasoningClient):
         return extract_openai_text(response)
 
 
+class AtlasCloudClient(_ChatGatewayClient):
+    """Atlas Cloud OpenAI-compatible chat completions gateway."""
+
+    name = "atlascloud"
+    base_url_env = "ATLASCLOUD_BASE_URL"
+    default_url = ATLASCLOUD_URL
+
+
+class VoightClient(_ChatGatewayClient):
+    """Voight OpenAI-compatible chat completions gateway."""
+
+    name = "voight"
+    base_url_env = "VOIGHT_BASE_URL"
+    default_url = VOIGHT_URL
+
+
 _MODEL_DEFAULTS: dict[str, tuple[str, str]] = {
     "gemini": (GEMINI_FLASH_LITE, GEMINI_FLASH_LITE),
     "openai": (OPENAI_DEFAULT, OPENAI_DEFAULT),
     "xai": (XAI_DEFAULT, XAI_DEFAULT),
     "openrouter": (OPENROUTER_DEFAULT, OPENROUTER_DEFAULT),
     "atlascloud": (ATLASCLOUD_DEFAULT, ATLASCLOUD_DEFAULT),
+    "voight": (VOIGHT_DEFAULT, VOIGHT_DEFAULT),
 }
 
 
@@ -670,6 +691,19 @@ def resolve_runtime(config: dict[str, Any], depth: str) -> tuple[schema.Provider
             x_search_backend=_resolve_x_backend(config),
         )
         return runtime, AtlasCloudClient(atlascloud_key)
+
+    # Same rule for Voight: only an explicit selection sends prompts there.
+    if provider_name == "voight":
+        voight_key = config.get("VOIGHT_API_KEY")
+        if not voight_key:
+            raise RuntimeError("Voight selected but VOIGHT_API_KEY is not configured.")
+        runtime = schema.ProviderRuntime(
+            reasoning_provider="voight",
+            planner_model=planner_model,
+            rerank_model=rerank_model,
+            x_search_backend=_resolve_x_backend(config),
+        )
+        return runtime, VoightClient(voight_key)
 
     raise RuntimeError(f"Unsupported reasoning provider: {provider_name}")
 

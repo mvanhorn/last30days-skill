@@ -19,6 +19,7 @@ OVERRIDES = [
     ("XAI_BASE_URL", providers.XAI_RESPONSES_URL),
     ("OPENROUTER_BASE_URL", providers.OPENROUTER_URL),
     ("ATLASCLOUD_BASE_URL", providers.ATLASCLOUD_URL),
+    ("VOIGHT_BASE_URL", providers.VOIGHT_URL),
     ("SCRAPECREATORS_BASE_URL", "https://api.scrapecreators.com"),
 ]
 

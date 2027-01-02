@@ -45,12 +45,20 @@ def test_datafortok_post_cost_is_unknown(journal, monkeypatch, times_out):
 
 
 @pytest.mark.parametrize(
+    "client_class,default_model",
+    [
+        (providers.AtlasCloudClient, providers.ATLASCLOUD_DEFAULT),
+        (providers.VoightClient, providers.VOIGHT_DEFAULT),
+    ],
+    ids=["atlascloud", "voight"],
+)
+@pytest.mark.parametrize(
     "override,times_out",
     [("", False), ("https://gateway.example/v1", True)],
     ids=["default-success", "custom-endpoint-timeout"],
 )
-def test_atlascloud_attempt_cost_is_unknown(journal, monkeypatch, override, times_out):
-    monkeypatch.setenv("ATLASCLOUD_BASE_URL", override)
+def test_gateway_attempt_cost_is_unknown(journal, monkeypatch, client_class, default_model, override, times_out):
+    monkeypatch.setenv(client_class.base_url_env, override)
     monkeypatch.setattr(http, "RETRY_DELAY", 0)
     payload = {
         "choices": [{"message": {"content": "ok"}}],
@@ -62,27 +70,27 @@ def test_atlascloud_attempt_cost_is_unknown(journal, monkeypatch, override, time
 
     attempts = []
 
-    def open_atlas(req, timeout):
+    def open_gateway(req, timeout):
         attempts.append(req.full_url)
         if times_out:
             raise TimeoutError("response timeout")
         return Response(json.dumps(payload).encode())
 
-    monkeypatch.setattr(http, "_open_request", open_atlas)
-    client = providers.AtlasCloudClient("dummy-atlas-key")
+    monkeypatch.setattr(http, "_open_request", open_gateway)
+    client = client_class("dummy-key")
     if times_out:
         with pytest.raises(http.HTTPError):
-            client.generate_text(providers.ATLASCLOUD_DEFAULT, "example prompt")
+            client.generate_text(default_model, "example prompt")
         assert attempts == ["https://gateway.example/v1/chat/completions"] * http.MAX_RETRIES
     else:
-        assert client.generate_text(providers.ATLASCLOUD_DEFAULT, "example prompt") == "ok"
-        assert attempts == [providers.ATLASCLOUD_URL]
+        assert client.generate_text(default_model, "example prompt") == "ok"
+        assert attempts == [client_class.default_url]
 
     journal_totals = usage.read_journal(journal)
     assert journal_totals["cost_unknown"] == 1
     assert journal_totals["token_cost"] == 0
     with sqlite3.connect(journal) as conn:
-        assert conn.execute("SELECT provider FROM attempts").fetchall() == [("atlascloud",)] * len(attempts)
+        assert conn.execute("SELECT provider FROM attempts").fetchall() == [(client_class.name,)] * len(attempts)
 
 
 def test_perplexity_agent_records_usd_and_tokens(journal, monkeypatch):

@@ -751,3 +751,13 @@ def test_preflight_reports_atlascloud_credential_from_config():
     assert present["credentials"]["atlascloud"]["present"] is True
     assert present["credentials"]["atlascloud"]["label"] == "Atlas Cloud API key"
     assert "dummy-atlas-key-000" not in str(present)
+
+
+def test_preflight_reports_voight_credential_from_config():
+    absent = permission_preflight.build({}, _diag())
+    present = permission_preflight.build({"VOIGHT_API_KEY": "dummy-voight-key-000"}, _diag())
+
+    assert absent["credentials"]["voight"]["present"] is False
+    assert present["credentials"]["voight"]["present"] is True
+    assert present["credentials"]["voight"]["label"] == "Voight API key"
+    assert "dummy-voight-key-000" not in str(present)
