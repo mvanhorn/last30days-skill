@@ -93,6 +93,9 @@ pub struct SignalItem {
     /// Whether the original engagement map contained a `"stars"` key (even if null/0).
     #[serde(default)]
     pub has_stars_key: bool,
+    /// Optional explicit repository-snapshot classification computed by the caller (e.g. from URL shape).
+    #[serde(default)]
+    pub is_repo_snapshot: Option<bool>,
     /// Raw numeric score of `metadata["top_comments"][0]["score"]` when present.
     pub top_comment_score: Option<f64>,
 }
@@ -342,6 +345,9 @@ pub fn engagement_raw(item: &SignalItem) -> Option<f64> {
 /// Returns `true` when `item` is a GitHub repository snapshot card.
 #[inline]
 pub fn is_repo_snapshot(item: &SignalItem) -> bool {
+    if let Some(flag) = item.is_repo_snapshot {
+        return flag;
+    }
     item.source == "github"
         && (item.has_stars_key || item.engagement.contains_key("stars"))
         && item.github_kind != GithubItemKind::PullRequest

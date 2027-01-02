@@ -195,8 +195,28 @@ def _log(msg: str):
     log.source_log("Bluesky", msg, tty_only=False)
 
 
-def _wait_for_inflight_auth(inflight: _InflightAuth) -> None:
-    inflight.event.wait()
+def _wait_for_inflight_auth(
+    inflight: _InflightAuth,
+    *,
+    deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
+) -> bool:
+    if deadline is None and cancel is None:
+        inflight.event.wait()
+        return True
+    while not inflight.event.is_set():
+        if cancel is not None and cancel.is_set():
+            return False
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            step = min(0.1, remaining)
+        else:
+            step = 0.1
+        if inflight.event.wait(step):
+            return True
+    return True
 
 
 def _credential_key(handle: str, app_password: str) -> tuple[str, str]:
@@ -222,13 +242,27 @@ def _execute_create_session_request(
     app_password: str,
     cred_key: tuple[str, str],
     generation: int,
+    *,
+    deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
 ) -> tuple[Optional[str], Optional[str], Optional[int]]:
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        return None, "Bluesky session creation cancelled or deadline exceeded", None
+    req_kwargs: Dict[str, Any] = {
+        "json_data": {"identifier": handle, "password": app_password},
+        "timeout": 15,
+    }
+    if deadline is not None:
+        req_kwargs["deadline_monotonic"] = deadline
+    if cancel is not None:
+        req_kwargs["cancel"] = cancel
     try:
         response = http.request(
             "POST",
             BSKY_SESSION_URL,
-            json_data={"identifier": handle, "password": app_password},
-            timeout=15,
+            **req_kwargs,
         )
         token = response.get("accessJwt") if isinstance(response, dict) else None
         if token:
@@ -266,6 +300,8 @@ def _execute_refresh_request(
     *,
     cred_key: Optional[tuple[str, str]] = None,
     generation: Optional[int] = None,
+    deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
 ) -> tuple[Optional[str], Optional[str], Optional[int]]:
     clean_refresh, token_err = auth_safety.normalize_header_token(refresh_jwt)
     if token_err:
@@ -274,14 +310,25 @@ def _execute_refresh_request(
         return None, error_msg, None
     if not clean_refresh:
         return None, "No Bluesky refresh token is available", None
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        return None, "Bluesky session refresh cancelled or deadline exceeded", None
 
+    req_kwargs: Dict[str, Any] = {
+        "headers": {"Authorization": f"Bearer {clean_refresh}"},
+        "timeout": 15,
+        "retries": 0,
+    }
+    if deadline is not None:
+        req_kwargs["deadline_monotonic"] = deadline
+    if cancel is not None:
+        req_kwargs["cancel"] = cancel
     try:
         response = http.request(
             "POST",
             BSKY_REFRESH_URL,
-            headers={"Authorization": f"Bearer {clean_refresh}"},
-            timeout=15,
-            retries=0,
+            **req_kwargs,
         )
         token = response.get("accessJwt") if isinstance(response, dict) else None
         if not token:
@@ -315,6 +362,8 @@ def _create_session(
     app_password: str,
     *,
     force_new: bool = False,
+    deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
 ) -> tuple[Optional[str], Optional[str], Optional[int]]:
     """Create or reuse a cached AT Protocol session for ``(handle, app_password)``.
 
@@ -325,6 +374,10 @@ def _create_session(
     Returns:
         ``(access_token, error_msg, error_status)`` tuple.
     """
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        return None, "Bluesky session creation cancelled or deadline exceeded", None
     cred_key = _credential_key(handle, app_password)
     expired_cached = False
     with _session_lock:
@@ -346,7 +399,11 @@ def _create_session(
             is_leader = True
 
     if not is_leader:
-        _wait_for_inflight_auth(inflight)
+        if deadline is not None or cancel is not None:
+            if not _wait_for_inflight_auth(inflight, deadline=deadline, cancel=cancel):
+                return None, "Bluesky session creation cancelled or deadline exceeded", None
+        else:
+            _wait_for_inflight_auth(inflight)
         return inflight.token, inflight.error_msg, inflight.error_status
 
     token: Optional[str] = None
@@ -355,8 +412,13 @@ def _create_session(
     try:
         if expired_cached:
             _log("Session token expired, re-authenticating")
+        exec_kwargs: Dict[str, Any] = {}
+        if deadline is not None:
+            exec_kwargs["deadline"] = deadline
+        if cancel is not None:
+            exec_kwargs["cancel"] = cancel
         token, error_msg, error_status = _execute_create_session_request(
-            handle, app_password, cred_key, generation,
+            handle, app_password, cred_key, generation, **exec_kwargs,
         )
         return token, error_msg, error_status
     except BaseException as exc:
@@ -380,6 +442,9 @@ def _recover_session(
     app_password: str,
     cred_key: tuple[str, str],
     failed_token: str,
+    *,
+    deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
 ) -> tuple[Optional[str], Optional[str], bool]:
     """Refresh or re-authenticate once after a 401 via the unified auth slot.
 
@@ -387,6 +452,10 @@ def _recover_session(
     share ``_inflight_auth[cred_key]``, a slow refresh can never run
     concurrently with or overwrite a newer login for the same account.
     """
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        return None, "Bluesky session refresh cancelled or deadline exceeded", False
     with _session_lock:
         generation = _cache_generation
         entry = _session_cache.get(cred_key)
@@ -407,7 +476,11 @@ def _recover_session(
             is_leader = True
 
     if not is_leader:
-        _wait_for_inflight_auth(inflight)
+        if deadline is not None or cancel is not None:
+            if not _wait_for_inflight_auth(inflight, deadline=deadline, cancel=cancel):
+                return None, "Bluesky session refresh cancelled or deadline exceeded", False
+        else:
+            _wait_for_inflight_auth(inflight)
         if inflight.token and inflight.token != failed_token:
             return inflight.token, None, inflight.did_reauth
         with _session_lock:
@@ -430,11 +503,16 @@ def _recover_session(
     error_msg: Optional[str] = "Bluesky session refresh failed (unknown error)"
     error_status: Optional[int] = None
     did_reauth = False
+    exec_kwargs: Dict[str, Any] = {}
+    if deadline is not None:
+        exec_kwargs["deadline"] = deadline
+    if cancel is not None:
+        exec_kwargs["cancel"] = cancel
     try:
         _log("Session expired; refreshing access token and retrying once")
         if refresh_jwt:
             refreshed_token, refresh_error, refresh_status = _execute_refresh_request(
-                refresh_jwt, cred_key=cred_key, generation=generation,
+                refresh_jwt, cred_key=cred_key, generation=generation, **exec_kwargs,
             )
             if refreshed_token:
                 token, error_msg, error_status, did_reauth = refreshed_token, None, None, False
@@ -449,7 +527,7 @@ def _recover_session(
             if _cache_generation == generation:
                 _session_cache.pop(cred_key, None)
         new_token, create_error, create_status = _execute_create_session_request(
-            handle, app_password, cred_key, generation,
+            handle, app_password, cred_key, generation, **exec_kwargs,
         )
         if not new_token:
             token = None
@@ -516,6 +594,9 @@ def search_bluesky(
     to_date: str,
     depth: str = "default",
     config: Optional[Dict[str, Any]] = None,
+    *,
+    deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
     """Search Bluesky via AT Protocol API.
 
@@ -535,6 +616,10 @@ def search_bluesky(
 
     if not handle or not app_password:
         return {"posts": [], "error": "Bluesky credentials not configured"}
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        return {"posts": [], "error": "Bluesky search cancelled or deadline exceeded"}
 
     if not _validate_app_password_format(app_password):
         _log(
@@ -563,10 +648,18 @@ def search_bluesky(
     url = f"{search_base_url}?{urlencode(params)}"
 
     def _search_with_token(token: Optional[str]) -> tuple[Optional[Dict[str, Any]], Optional[str]]:
+        if (cancel is not None and cancel.is_set()) or (
+            deadline is not None and time.monotonic() >= deadline
+        ):
+            return None, "Bluesky search cancelled or deadline exceeded"
         req_kwargs: Dict[str, Any] = {
             "timeout": 30,
             "redirect_guard": redirect_guard,
         }
+        if deadline is not None:
+            req_kwargs["deadline_monotonic"] = deadline
+        if cancel is not None:
+            req_kwargs["cancel"] = cancel
         clean_token: Optional[str] = None
         if token is not None:
             clean_token, token_err = auth_safety.normalize_header_token(token)
@@ -598,12 +691,18 @@ def search_bluesky(
             _log(f"Search failed: {type(e).__name__}: {safe_err}")
             return None, f"Bluesky search failed: {type(e).__name__}: {safe_err}"
 
+    auth_kwargs: Dict[str, Any] = {}
+    if deadline is not None:
+        auth_kwargs["deadline"] = deadline
+    if cancel is not None:
+        auth_kwargs["cancel"] = cancel
+
     used_token: Optional[str] = None
     if not trusted_host:
         _log(f"Withholding bsky.social Bearer token from non-Bluesky search host {search_host!r}")
         response, error_msg = _search_with_token(None)
     else:
-        token, create_err, _create_status = _create_session(handle, app_password)
+        token, create_err, _create_status = _create_session(handle, app_password, **auth_kwargs)
         if not token:
             response, error_msg = None, create_err or "Bluesky session creation failed (unknown error)"
         else:
@@ -613,7 +712,7 @@ def search_bluesky(
     if error_msg == "refresh" and used_token is not None:
         cred_key = _credential_key(handle, app_password)
         recovered_token, recover_err, did_reauth = _recover_session(
-            handle, app_password, cred_key, used_token,
+            handle, app_password, cred_key, used_token, **auth_kwargs,
         )
         if recovered_token:
             response, error_msg = _search_with_token(recovered_token)
@@ -636,9 +735,12 @@ def search_bluesky(
     if response is None:
         return {"posts": [], "error": "Bluesky search failed (unknown error)"}
 
-    posts = response.get("posts", [])
+    if not isinstance(response, dict):
+        return {"posts": [], "error": "Bluesky returned unexpected non-object response"}
+    raw_posts = response.get("posts")
+    posts = raw_posts if isinstance(raw_posts, list) else []
     _log(f"Found {len(posts)} posts")
-    return response
+    return {**response, "posts": posts}
 
 
 def _post_count(value: Any) -> int:
@@ -651,6 +753,8 @@ def parse_bluesky_response(response: Dict[str, Any]) -> List[Dict[str, Any]]:
     Returns:
         List of item dicts ready for normalization.
     """
+    if not isinstance(response, dict):
+        return []
     posts = response.get("posts")
     if not isinstance(posts, list):
         return []

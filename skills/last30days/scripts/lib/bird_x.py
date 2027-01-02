@@ -6,6 +6,7 @@ See scripts/lib/vendor/bird-search/package.json for authoritative version.
 """
 
 import json
+import math
 import os
 import shutil
 import sys
@@ -14,7 +15,7 @@ import time
 from pathlib import Path
 
 from . import env, health, http, log, subproc
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from .relevance import token_overlap_relevance as _compute_relevance
@@ -1255,8 +1256,11 @@ def parse_bird_response(response: Dict[str, Any], query: str = "") -> List[Dict[
 
         url = tweet.get("permanent_url") or tweet.get("url", "")
         if not url and tweet.get("id"):
-            author = tweet.get("author", {}) or tweet.get("user", {})
-            screen_name = author.get("username") or author.get("screen_name", "")
+            author = tweet.get("author") or tweet.get("user")
+            screen_name = (
+                (author.get("username") or author.get("screen_name", ""))
+                if isinstance(author, dict) else ""
+            )
             if screen_name:
                 url = f"https://x.com/{screen_name}/status/{tweet['id']}"
 
@@ -1265,18 +1269,24 @@ def parse_bird_response(response: Dict[str, Any], query: str = "") -> List[Dict[
 
         date = None
         created_at = tweet.get("createdAt") or tweet.get("created_at", "")
-        if created_at:
+        if created_at and isinstance(created_at, str):
             try:
                 if len(created_at) > 10 and created_at[10] == "T":
                     dt = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
                 else:
                     dt = datetime.strptime(created_at, "%a %b %d %H:%M:%S %z %Y")
+                if dt.tzinfo is not None:
+                    dt = dt.astimezone(timezone.utc)
                 date = dt.strftime("%Y-%m-%d")
             except (ValueError, TypeError):
                 pass
 
-        author = tweet.get("author", {}) or tweet.get("user", {})
-        author_handle = author.get("username") or author.get("screen_name", "") or tweet.get("author_handle", "")
+        author = tweet.get("author") or tweet.get("user")
+        author_handle = (
+            (author.get("username") or author.get("screen_name", ""))
+            if isinstance(author, dict) else ""
+        ) or tweet.get("author_handle", "")
+        author_handle = str(author_handle or "")
 
         engagement = {
             "likes": _first_of(tweet.get("likeCount"), tweet.get("like_count"), tweet.get("favorite_count")),
@@ -1285,11 +1295,15 @@ def parse_bird_response(response: Dict[str, Any], query: str = "") -> List[Dict[
             "quotes": _first_of(tweet.get("quoteCount"), tweet.get("quote_count")),
         }
         for key in engagement:
-            if engagement[key] is not None:
-                try:
-                    engagement[key] = int(engagement[key])
-                except (ValueError, TypeError):
+            val = engagement[key]
+            if val is not None:
+                if isinstance(val, bool) or (isinstance(val, float) and not math.isfinite(val)):
                     engagement[key] = None
+                else:
+                    try:
+                        engagement[key] = int(val)
+                    except (ValueError, TypeError, OverflowError):
+                        engagement[key] = None
 
         text = str(tweet.get("text", tweet.get("full_text", ""))).strip()[:500]
         item = {

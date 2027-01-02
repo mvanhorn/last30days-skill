@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import html
 import re
+import threading
+import time
 from datetime import datetime, timezone
 from typing import Any
 
@@ -83,6 +85,8 @@ def fetch_trendshift(
     *,
     depth: str = "default",
     require_snapshot_date: bool = False,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """Fetch the current listing and retain a fetch or snapshot error.
 
@@ -90,6 +94,12 @@ def fetch_trendshift(
     snapshot request. Only an explicit historical ``--as-of`` run requires
     the current listing date to match it.
     """
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        message = "Trendshift fetch cancelled or deadline exceeded"
+        _log(message)
+        return [], message
     snapshot_date = _current_snapshot_date()
     if require_snapshot_date and to_date != snapshot_date:
         message = (
@@ -98,7 +108,12 @@ def fetch_trendshift(
         )
         _log(message)
         return [], message
-    page = http.get_text(BASE_URL + "/", timeout=20, retries=2, accept="text/html")
+    get_kwargs: dict[str, Any] = {"timeout": 20, "retries": 2, "accept": "text/html"}
+    if deadline is not None:
+        get_kwargs["deadline_monotonic"] = deadline
+    if cancel is not None:
+        get_kwargs["cancel"] = cancel
+    page = http.get_text(BASE_URL + "/", **get_kwargs)
     if not page:
         message = "Trendshift listing fetch failed"
         _log(message)

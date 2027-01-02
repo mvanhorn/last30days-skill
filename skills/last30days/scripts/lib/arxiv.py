@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import json
 import shutil
+import threading
+import time as _time
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -115,7 +117,13 @@ def _build_search_args(
     ]
 
 
-def _run_cli(cmd: List[str], timeout: int) -> Dict[str, Any]:
+def _run_cli(
+    cmd: List[str],
+    timeout: int,
+    *,
+    deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
+) -> Dict[str, Any]:
     """Invoke arxiv-pp-cli and parse the JSON envelope.
 
     arXiv returns ``{"meta": ..., "results": {"entries": [...]}}``. This
@@ -124,8 +132,13 @@ def _run_cli(cmd: List[str], timeout: int) -> Dict[str, Any]:
     """
     if not _is_available():
         return {"results": [], "error": f"{CLI_BIN} not on PATH"}
+    subproc_kwargs: Dict[str, Any] = {"timeout": timeout}
+    if deadline is not None:
+        subproc_kwargs["deadline_monotonic"] = deadline
+    if cancel is not None:
+        subproc_kwargs["cancel"] = cancel
     try:
-        result = subproc.run_with_timeout(cmd, timeout=timeout)
+        result = subproc.run_with_timeout(cmd, **subproc_kwargs)
     except subproc.SubprocTimeout as exc:
         _log(f"Timeout: {exc}")
         return {"results": [], "error": str(exc)}
@@ -200,6 +213,9 @@ def search_arxiv(
     from_date: str,
     to_date: str,
     depth: str = "default",
+    *,
+    deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
     """Search arXiv by relevance within its recency window ending at to_date.
 
@@ -210,16 +226,30 @@ def search_arxiv(
         return {"results": []}
     if not _clean_phrase(topic):
         return {"results": []}
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and _time.monotonic() >= deadline
+    ):
+        return {"results": [], "error": "arXiv search cancelled or deadline exceeded"}
     limit = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["default"])
     date_clause = _submitted_date_clause(to_date)
     cmd = _build_search_args(topic, limit, date_clause)
     _log(f"query '{topic}' (relevance, max={limit})")
-    response = _run_cli(cmd, timeout=SEARCH_TIMEOUT)
+    cli_kwargs: Dict[str, Any] = {}
+    if deadline is not None:
+        cli_kwargs["deadline"] = deadline
+    if cancel is not None:
+        cli_kwargs["cancel"] = cancel
+    response = _run_cli(cmd, timeout=SEARCH_TIMEOUT, **cli_kwargs)
     _log(f"found {len(response.get('results') or [])} entries")
-    if not response.get("error") and not response.get("results"):
+    if (
+        not response.get("error")
+        and not response.get("results")
+        and not (cancel is not None and cancel.is_set())
+        and not (deadline is not None and _time.monotonic() >= deadline)
+    ):
         retry_cmd = _build_search_args(topic, limit, date_clause, quoted=False)
         _log(f"quoted phrase matched nothing; retrying unquoted for '{topic}'")
-        response = _run_cli(retry_cmd, timeout=SEARCH_TIMEOUT)
+        response = _run_cli(retry_cmd, timeout=SEARCH_TIMEOUT, **cli_kwargs)
         _log(f"unquoted retry found {len(response.get('results') or [])} entries")
     return response
 

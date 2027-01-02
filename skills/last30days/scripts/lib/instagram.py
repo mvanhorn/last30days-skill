@@ -11,6 +11,7 @@ falls back to web discovery + yt-dlp (lib.shortform_oss).
 """
 
 import json
+import math
 import os
 import re
 import sys
@@ -226,6 +227,17 @@ def _extract_hashtags(caption_text: str) -> List[str]:
     return re.findall(r'#(\w+)', caption_text)
 
 
+def _opt_int(value: Any) -> Optional[int]:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[str, Any]]:
     """Parse raw Instagram items into normalized dicts."""
     items = []
@@ -239,22 +251,22 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
         # Caption text -- can be a string or dict depending on endpoint
         caption_obj = raw.get("caption", "")
         if isinstance(caption_obj, dict):
-            text = caption_obj.get("text", "")
+            text = str(caption_obj.get("text") or "")
         elif isinstance(caption_obj, str):
             text = caption_obj
         else:
-            text = raw.get("desc", raw.get("text", ""))
+            text = str(raw.get("desc") or raw.get("text") or "")
 
-        play_count = next(
+        play_count = _opt_int(next(
             (
                 raw[k]
                 for k in ("video_play_count", "video_view_count", "play_count")
                 if raw.get(k) is not None
             ),
             None,
-        )
-        like_count = raw.get("like_count")
-        comment_count = raw.get("comment_count")
+        ))
+        like_count = _opt_int(raw.get("like_count"))
+        comment_count = _opt_int(raw.get("comment_count"))
 
         # Author info -- 'owner' in reels/search, 'user' in user/reels
         owner_raw = raw.get("owner") or raw.get("user")
@@ -329,7 +341,11 @@ def _user_reels(
         _log(f"User reels error for @{handle}: {e}")
         return []
 
+    if not isinstance(data, dict):
+        return []
     raw_items = data.get("items") or data.get("reels") or data.get("data") or []
+    if not isinstance(raw_items, list):
+        return []
     _log(f"  -> {len(raw_items)} reels from @{handle}")
 
     # User-reels responses wrap each reel in a ``media`` envelope, while
@@ -751,7 +767,11 @@ def search_instagram(
             return _search_error(e)
         reels_failures[:] = [f for f in reels_failures if f not in superseded_failures]
 
+    if not isinstance(data, dict):
+        return {"items": [], "error": "Instagram returned unexpected non-object response"}
     raw_items = data.get("reels") or data.get("items") or data.get("data") or []
+    if not isinstance(raw_items, list):
+        raw_items = []
 
     used_google_fallback = not raw_items
     fallback_errors: list[tuple[str, str]] = []

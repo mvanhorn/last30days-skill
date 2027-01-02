@@ -25,13 +25,14 @@ from __future__ import annotations
 import datetime
 import html
 import re
+import threading
 import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeout
 from typing import Any
 
-from . import http, log, signals
+from . import dates, http, log, signals
 from .relevance import token_overlap_relevance
 
 SEARCH_URL = "https://www.sov2ex.com/api/search"
@@ -65,15 +66,27 @@ def _epoch(day: str | None, *, end_of_day: bool = False) -> int | None:
     return int(moment.timestamp())
 
 
-def _get(url: str, deadline: float | None = None) -> Any:
-    return http.request(
-        "GET", url, timeout=15, retries=2,
-        deadline_monotonic=min(
+def _get(
+    url: str,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
+) -> Any:
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        raise http.DeadlineExceeded()
+    req_kwargs: dict[str, Any] = {
+        "timeout": 15,
+        "retries": 2,
+        "deadline_monotonic": min(
             time.monotonic() + REQUEST_DEADLINE_SECONDS,
             deadline if deadline is not None else float("inf"),
         ),
-        owned_get=True,
-    )
+        "owned_get": True,
+    }
+    if cancel is not None:
+        req_kwargs["cancel"] = cancel
+    return http.request("GET", url, **req_kwargs)
 
 
 def _topic_text(topic: dict[str, Any]) -> str:
@@ -87,6 +100,8 @@ def search_v2ex(
     *,
     depth: str = "default",
     search_query: str | None = None,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> dict[str, Any]:
     """Search V2EX topics created in the window.
 
@@ -98,6 +113,10 @@ def search_v2ex(
     query = " ".join((search_query or topic or "").replace('"', " ").split())
     if not query:
         return {"topics": []}
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        return {"topics": [], "error": "search: deadline exceeded or cancelled"}
     params: dict[str, Any] = {
         "q": query,
         "size": SEARCH_SIZE.get(depth, SEARCH_SIZE["default"]),
@@ -111,7 +130,12 @@ def search_v2ex(
     if lte is not None:
         params["lte"] = lte
     try:
-        data = _get(f"{SEARCH_URL}?{urllib.parse.urlencode(params)}")
+        get_kwargs: dict[str, Any] = {}
+        if deadline is not None:
+            get_kwargs["deadline"] = deadline
+        if cancel is not None:
+            get_kwargs["cancel"] = cancel
+        data = _get(f"{SEARCH_URL}?{urllib.parse.urlencode(params)}", **get_kwargs)
         if not isinstance(data, dict) or not isinstance(data.get("hits"), list):
             # SOV2EX answers a rejected query with {"message": ...}, not hits.
             detail = data.get("message") if isinstance(data, dict) else type(data).__name__
@@ -168,7 +192,7 @@ def parse_v2ex_response(response: dict[str, Any], query: str = "") -> list[dict[
             "title": _clean(topic.get("title")),
             "url": TOPIC_URL.format(id=topic.get("id")),
             "author": str(topic.get("member") or ""),
-            "date": str(topic.get("created") or "")[:10] or None,
+            "date": dates.provider_publication_day(topic.get("created")),
             "text": content[:TEXT_LIMIT] + "..." if len(content) > TEXT_LIMIT else content,
             "engagement": {"replies": replies},
             "relevance": round(relevance, 2),

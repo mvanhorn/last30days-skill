@@ -27,10 +27,13 @@ import datetime
 import json
 import re
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
 from typing import Any
+
+from . import dates, http
 
 _UA = "Mozilla/5.0 (last30days stocktwits source)"
 _STREAM_URL = "https://api.stocktwits.com/api/2/streams/symbol/{symbol}.json"
@@ -85,10 +88,30 @@ def _log(msg: str) -> None:
         print(f"[StockTwits] {msg}", file=sys.stderr)
 
 
-def _get_json(url: str, timeout: int = 20) -> dict[str, Any]:
-    req = urllib.request.Request(url, headers={"User-Agent": _UA})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.load(resp)
+def _get_json(
+    url: str,
+    timeout: int = 20,
+    *,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
+) -> dict[str, Any]:
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        raise http.DeadlineExceeded()
+    req_kwargs: dict[str, Any] = {
+        "headers": {"User-Agent": _UA},
+        "timeout": timeout,
+        "retries": 2,
+    }
+    if deadline is not None:
+        req_kwargs["deadline_monotonic"] = deadline
+    if cancel is not None:
+        req_kwargs["cancel"] = cancel
+    data = http.request("GET", url, **req_kwargs)
+    if not isinstance(data, dict):
+        raise http.HTTPError("StockTwits returned non-object JSON")
+    return data
 
 
 def is_financial_topic(topic: str) -> bool:
@@ -96,7 +119,14 @@ def is_financial_topic(topic: str) -> bool:
     return bool(_CASHTAG.search(topic) or _FINANCE_HINTS.search(topic))
 
 
-def detect_symbols(topic: str, *, resolve: bool = True, max_symbols: int = 2) -> list[str]:
+def detect_symbols(
+    topic: str,
+    *,
+    resolve: bool = True,
+    max_symbols: int = 2,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
+) -> list[str]:
     """Resolve a topic to StockTwits symbols. Returns [] for non-financial topics.
 
     Order of resolution:
@@ -159,7 +189,10 @@ def detect_symbols(topic: str, *, resolve: bool = True, max_symbols: int = 2) ->
         return []
     try:
         url = _SEARCH_URL + "?" + urllib.parse.urlencode({"q": name})
-        data = _get_json(url)
+        if deadline is not None or cancel is not None:
+            data = _get_json(url, deadline=deadline, cancel=cancel)
+        else:
+            data = _get_json(url)
         for result in data.get("results", []):
             sym = (result.get("symbol") or "").upper()
             if sym and sym not in found:
@@ -229,18 +262,25 @@ def search_stocktwits(
     to_date: str | None = None,
     *,
     depth: str = "default",
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> dict[str, Any]:
     """Fetch the symbol stream for the topic. Paginates by cursor up to `depth`.
 
     Accepts either a raw topic (resolved via detect_symbols) or an explicit
     symbol. Returns {"messages": [...], "symbols": [...], "watchlist": int}.
     """
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        return {"messages": [], "symbols": [], "error": "StockTwits search cancelled or deadline exceeded"}
     cleaned = topic_or_symbol.strip()
-    symbols = (
-        [cleaned.lstrip("$").upper()]
-        if _is_explicit_symbol(cleaned)
-        else detect_symbols(topic_or_symbol)
-    )
+    if _is_explicit_symbol(cleaned):
+        symbols = [cleaned.lstrip("$").upper()]
+    elif deadline is not None or cancel is not None:
+        symbols = detect_symbols(topic_or_symbol, deadline=deadline, cancel=cancel)
+    else:
+        symbols = detect_symbols(topic_or_symbol)
     if not symbols:
         return {"messages": [], "symbols": [], "error": "no symbol resolved"}
 
@@ -255,10 +295,17 @@ def search_stocktwits(
         if not _VALID_SYMBOL_RE.fullmatch(symbol) or ".." in symbol:
             raise ValueError(f"Invalid StockTwits symbol: {symbol!r}")
         while len(messages) < target:
+            if (cancel is not None and cancel.is_set()) or (
+                deadline is not None and time.monotonic() >= deadline
+            ):
+                raise http.DeadlineExceeded()
             url = _STREAM_URL.format(symbol=urllib.parse.quote(symbol, safe=""))
             if cursor_max:
                 url += "?" + urllib.parse.urlencode({"max": cursor_max})
-            data = _get_json(url)
+            if deadline is not None or cancel is not None:
+                data = _get_json(url, deadline=deadline, cancel=cancel)
+            else:
+                data = _get_json(url)
             if not isinstance(data, dict) or not isinstance(data.get("messages"), list):
                 raise ValueError("StockTwits symbol stream was not returned")
             if watchlist is None:
@@ -269,7 +316,16 @@ def search_stocktwits(
             cursor_max = _next_cursor(data, seen_cursors)
             if cursor_max is None:
                 break
-            time.sleep(0.8)
+            wait_s = 0.8
+            if deadline is not None:
+                wait_s = min(wait_s, max(0.0, deadline - time.monotonic()))
+                if wait_s <= 0:
+                    raise http.DeadlineExceeded()
+            if cancel is not None:
+                if cancel.wait(wait_s):
+                    raise http.DeadlineExceeded()
+            else:
+                time.sleep(wait_s)
     except Exception as e:  # noqa: BLE001
         _log(f"stream fetch failed for {symbol}: {e}")
         messages = _filter_by_date(messages, from_date, to_date)
@@ -303,7 +359,7 @@ def _filter_by_date(messages: list[dict], from_date: str | None, to_date: str | 
         return messages
     out = []
     for m in messages:
-        d = (m.get("created_at") or "")[:10]
+        d = dates.iso_day(m.get("created_at"))
         if from_date and d and d < from_date:
             continue
         if to_date and d and d > to_date:
@@ -336,7 +392,7 @@ def parse_stocktwits_response(response: dict[str, Any], query: str = "") -> list
             "title": body[:120] or f"${symbols[0] if symbols else ''} post",
             "url": f"https://stocktwits.com/{username}/message/{m.get('id')}",
             "author": username,
-            "date": (m.get("created_at") or "")[:10] or None,
+            "date": dates.iso_day(m.get("created_at")) or None,
             "engagement": {"likes": likes, "reshares": reshares, "followers": followers},
             "relevance": round(relevance, 2),
             "why_relevant": f"StockTwits ${symbols[0] if symbols else ''} post"

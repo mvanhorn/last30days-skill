@@ -7,6 +7,8 @@ Uses xpzouying/xiaohongshu-mcp REST endpoints:
 
 from datetime import date, datetime, timezone
 import ipaddress
+import threading
+import time
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlsplit, urlunsplit
 
@@ -210,9 +212,20 @@ def search_feeds(
     to_date: str,
     base_url: str,
     depth: str = "default",
+    *,
+    deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
 ) -> List[Dict[str, Any]]:
     """Search Xiaohongshu feeds and normalize to web-item shape."""
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        raise http.DeadlineExceeded()
     base, req_kwargs = _request_options(base_url)
+    if deadline is not None:
+        req_kwargs["deadline_monotonic"] = deadline
+    if cancel is not None:
+        req_kwargs["cancel"] = cancel
 
     login = http.get(f"{base}/api/v1/login/status", timeout=8, retries=1, **req_kwargs)
     login_data = login.get("data") if isinstance(login, dict) else None
@@ -222,6 +235,11 @@ def search_feeds(
     )
     if not is_logged_in:
         raise http.HTTPError("Xiaohongshu API reachable but not logged in")
+
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        raise http.DeadlineExceeded()
 
     today = dates.get_date_range(0)[1]
     historical = to_date < today

@@ -389,6 +389,7 @@ fn make_signal_item(source: &str, title: &str, body: &str) -> SignalItem {
         github_kind: GithubItemKind::Standard,
         engagement: BTreeMap::new(),
         has_stars_key: false,
+        is_repo_snapshot: None,
         top_comment_score: None,
     }
 }
@@ -1073,4 +1074,43 @@ fn markdown_learned_heading_accepts_python_whitespace() {
             );
         }
     }
+}
+
+#[test]
+fn github_repo_snapshot_explicit_override_matches_python() {
+    use last30days_core::signals::is_repo_snapshot;
+
+    let mut repo_no_stars = make_signal_item("github", "acme/widget", "Great repo");
+    repo_no_stars
+        .engagement
+        .insert("reactions".to_owned(), 50.0);
+    repo_no_stars.engagement.insert("comments".to_owned(), 10.0);
+    repo_no_stars.is_repo_snapshot = Some(true);
+    assert!(is_repo_snapshot(&repo_no_stars));
+    assert_eq!(engagement_score(&repo_no_stars), None);
+
+    let mut issue_with_stars = make_signal_item("github", "Fix bug", "Issue body");
+    issue_with_stars
+        .engagement
+        .insert("reactions".to_owned(), 50.0);
+    issue_with_stars
+        .engagement
+        .insert("comments".to_owned(), 10.0);
+    issue_with_stars
+        .engagement
+        .insert("stars".to_owned(), 999.0);
+    issue_with_stars.has_stars_key = true;
+    issue_with_stars.is_repo_snapshot = Some(false);
+    assert!(!is_repo_snapshot(&issue_with_stars));
+    assert_eq!(engagement_score(&issue_with_stars), Some(36));
+
+    // Legacy fallback when is_repo_snapshot is omitted (None) still behaves as before.
+    let mut legacy_repo = make_signal_item("github", "acme/legacy", "Repo");
+    legacy_repo.has_stars_key = true;
+    assert!(is_repo_snapshot(&legacy_repo));
+
+    let mut legacy_pr = make_signal_item("github", "PR", "Body");
+    legacy_pr.has_stars_key = true;
+    legacy_pr.github_kind = GithubItemKind::PullRequest;
+    assert!(!is_repo_snapshot(&legacy_pr));
 }

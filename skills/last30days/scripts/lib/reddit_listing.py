@@ -113,7 +113,10 @@ def _to_date(value: Optional[str]) -> Optional[str]:
     if not value:
         return None
     try:
-        return datetime.fromisoformat(value.strip()).date().isoformat()
+        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(timezone.utc)
+        return dt.date().isoformat()
     except (ValueError, TypeError):
         return None
 

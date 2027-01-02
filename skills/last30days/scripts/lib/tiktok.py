@@ -10,6 +10,7 @@ When the key is missing or ScrapeCreators returns 402, search_and_enrich
 falls back to web discovery + yt-dlp (lib.shortform_oss).
 """
 
+import math
 import re
 import sys
 import threading
@@ -115,29 +116,43 @@ def _parse_date(item: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+def _opt_int(value: Any) -> Optional[int]:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[str, Any]]:
     """Parse raw TikTok items into normalized dicts."""
     items = []
     for raw in raw_items:
+        if not isinstance(raw, dict):
+            continue
         video_id = str(raw.get("aweme_id", ""))
-        text = raw.get("desc", "")
+        text = str(raw.get("desc") or "")
 
         stats = raw.get("statistics") if isinstance(raw.get("statistics"), dict) else {}
-        play_count = stats.get("play_count")
-        digg_count = stats.get("digg_count")
-        comment_count = stats.get("comment_count")
-        share_count = stats.get("share_count")
+        play_count = _opt_int(stats.get("play_count"))
+        digg_count = _opt_int(stats.get("digg_count"))
+        comment_count = _opt_int(stats.get("comment_count"))
+        share_count = _opt_int(stats.get("share_count"))
 
         author_raw = raw.get("author")
         if isinstance(author_raw, dict):
-            author_name = author_raw.get("unique_id", "")
+            author_name = str(author_raw.get("unique_id") or "")
         elif isinstance(author_raw, str):
             author_name = author_raw
         else:
             author_name = ""
 
-        share_url = raw.get("share_url", "")
-        text_extra = raw.get("text_extra") or []
+        share_url = str(raw.get("share_url") or "")
+        raw_extra = raw.get("text_extra")
+        text_extra = raw_extra if isinstance(raw_extra, list) else []
         hashtag_names = [t.get("hashtag_name", "") for t in text_extra
                          if isinstance(t, dict) and t.get("hashtag_name")]
 
@@ -207,7 +222,11 @@ def _hashtag_search(
         _log(f"Hashtag search error for #{hashtag}: {e}")
         return []
 
+    if not isinstance(data, dict):
+        return []
     raw_items = data.get("aweme_list") or data.get("data") or []
+    if not isinstance(raw_items, list):
+        return []
     _log(f"  -> {len(raw_items)} results for #{hashtag}")
     return raw_items
 
@@ -249,7 +268,11 @@ def _profile_videos(
         _log(f"Profile videos error for @{handle}: {e}")
         return []
 
+    if not isinstance(data, dict):
+        return []
     raw_items = data.get("aweme_list") or data.get("data") or []
+    if not isinstance(raw_items, list):
+        return []
     _log(f"  -> {len(raw_items)} videos from @{handle}")
     return raw_items[:count]
 
@@ -301,12 +324,17 @@ def search_tiktok(
         _log(f"ScrapeCreators error: {e}")
         return {"items": [], "error": f"{type(e).__name__}: {e}"}
 
+    if not isinstance(data, dict):
+        return {"items": [], "error": "TikTok returned unexpected non-object response"}
     raw_entries = data.get("search_item_list") or data.get("data") or []
+    if not isinstance(raw_entries, list):
+        raw_entries = []
     raw_items = []
     for entry in raw_entries:
         if isinstance(entry, dict):
             info = entry.get("aweme_info", entry)
-            raw_items.append(info)
+            if isinstance(info, dict):
+                raw_items.append(info)
 
     raw_items = raw_items[:config["results_per_page"]]
 
@@ -378,6 +406,8 @@ def fetch_captions(
                     deadline_monotonic=deadline,
                     cancel=cancel,
                 )
+            if not isinstance(data, dict):
+                continue
             transcript = transcript_text(data.get("transcript")) or transcript_text(
                 data.get("transcript_with_timestamp")
             )
@@ -521,7 +551,10 @@ def parse_tiktok_response(response: Dict[str, Any]) -> List[Dict[str, Any]]:
     Returns:
         List of item dicts ready for normalization.
     """
-    return response.get("items", [])
+    if not isinstance(response, dict):
+        return []
+    items = response.get("items")
+    return items if isinstance(items, list) else []
 
 
 def _tiktok_total_engagement(item: Dict[str, Any]) -> int:
@@ -568,32 +601,47 @@ def enrich_with_comments(
     top_items = ranked[:max_posts]
     _log(f"Enriching comments for {len(top_items)} TikTok posts")
 
-    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout, as_completed
 
-    def _enrich_one(item: dict) -> bool:
-        post_url = item.get("url", "")
+    def _enrich_one(post_url: str, creator: str) -> List[Dict[str, Any]]:
         if not post_url:
-            return False
+            return []
         try:
-            comments = fetch(
+            return fetch(
                 post_url, token, max_comments, deadline=deadline, cancel=cancel,
-                creator=str(item.get("author_name") or ""),
-            )
-            if comments:
-                item["top_comments"] = comments
-                return True
+                creator=creator,
+            ) or []
         except http.DeadlineExceeded:
             raise
         except Exception as exc:
             _log(f"Comment enrichment failed for {post_url}: {exc}")
-        return False
+        return []
 
     enriched_count = 0
-    with ThreadPoolExecutor(max_workers=min(4, len(top_items))) as executor:
-        futures = {http.submit_with_context(executor, _enrich_one, item): item for item in top_items}
-        for future in as_completed(futures):
-            if future.result():
+    executor = ThreadPoolExecutor(max_workers=min(4, len(top_items)))
+    timed_out = False
+    try:
+        futures = {
+            http.submit_with_context(
+                executor, _enrich_one, item.get("url", ""), str(item.get("author_name") or ""),
+            ): item
+            for item in top_items
+        }
+        wait_timeout = max(0.0, deadline - time.monotonic()) if deadline is not None else None
+        for future in as_completed(futures, timeout=wait_timeout):
+            comments = future.result()
+            _check_budget(deadline, cancel)
+            if comments:
+                futures[future]["top_comments"] = comments
                 enriched_count += 1
+    except FuturesTimeout as exc:
+        timed_out = True
+        raise http.DeadlineExceeded() from exc
+    except http.DeadlineExceeded:
+        timed_out = True
+        raise
+    finally:
+        executor.shutdown(wait=not timed_out, cancel_futures=timed_out)
 
     _log(f"Enriched {enriched_count}/{len(top_items)} posts with comments")
     return items

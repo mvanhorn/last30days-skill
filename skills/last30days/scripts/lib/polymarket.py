@@ -9,13 +9,14 @@ import json
 import math
 import re
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote, urlencode
 
-from . import http, log
+from . import dates, http, log
 
 GAMMA_SEARCH_URL = "https://gamma-api.polymarket.com/public-search"
 GAMMA_EVENTS_URL = "https://gamma-api.polymarket.com/events"
@@ -537,9 +538,16 @@ def filter_items_against_keywords(items: List[Any], keywords: List[str]) -> List
     return filtered
 
 
-def _search_term(term: str, limit: int, deadline: Optional[float] = None) -> Dict[str, Any]:
+def _search_term(
+    term: str,
+    limit: int,
+    deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
+) -> Dict[str, Any]:
     """One volume-sorted public-search for one term, retries included, ending
     by ``deadline`` (a ``time.monotonic()`` value) when one is given."""
+    if cancel is not None and cancel.is_set():
+        return {"events": [], "error": "Polymarket search cancelled"}
     params = {
         "q": term,
         "sort": "volume",
@@ -548,28 +556,47 @@ def _search_term(term: str, limit: int, deadline: Optional[float] = None) -> Dic
         "limit_per_type": str(limit),
     }
     url = f"{GAMMA_SEARCH_URL}?{urlencode(params)}"
+    req_kwargs: Dict[str, Any] = {
+        "timeout": 15,
+        "retries": _SEARCH_ATTEMPTS,
+        "max_429_retries": _SEARCH_ATTEMPTS,
+        "deadline_monotonic": deadline,
+    }
+    if cancel is not None:
+        req_kwargs["cancel"] = cancel
     try:
-        return http.request(
-            "GET", url, timeout=15,
-            retries=_SEARCH_ATTEMPTS, max_429_retries=_SEARCH_ATTEMPTS,
-            deadline_monotonic=deadline,
-        )
+        return http.request("GET", url, **req_kwargs)
     except Exception as e:
         _log(f"Search failed for '{term}': {e}")
         return {"events": [], "error": str(e)}
 
 
 def _run_searches(
-    terms: List[str], limit: int, events: Dict[str, Dict[str, Any]], errors: List[str],
+    terms: List[str],
+    limit: int,
+    events: Dict[str, Dict[str, Any]],
+    errors: List[str],
     deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
 ) -> None:
     """Search each term, adding open events to ``events`` by id. An event
     found by an earlier term keeps that term's copy."""
     if not terms:
         return
+    if cancel is not None and cancel.is_set():
+        errors.append("Polymarket search cancelled")
+        return
     with ThreadPoolExecutor(max_workers=min(_SEARCH_WORKERS, len(terms))) as executor:
         futures = [
-            http.submit_with_context(executor, _search_term, term, limit, deadline) for term in terms
+            http.submit_with_context(
+                executor,
+                _search_term,
+                term,
+                limit,
+                deadline,
+                *([cancel] if cancel is not None else []),
+            )
+            for term in terms
         ]
         for future in futures:
             try:
@@ -577,9 +604,15 @@ def _run_searches(
             except Exception as e:
                 errors.append(str(e))
                 continue
+            if not isinstance(response, dict):
+                errors.append("Polymarket search returned unexpected non-object JSON")
+                continue
             if response.get("error"):
                 errors.append(str(response["error"]))
-            for event in response.get("events") or []:
+            raw_events = response.get("events")
+            for event in (raw_events if isinstance(raw_events, list) else []):
+                if not isinstance(event, dict):
+                    continue
                 event_id = str(event.get("id") or "")
                 # events_status=active can still return a closed event.
                 if event_id and not event.get("closed") and event_id not in events:
@@ -593,6 +626,7 @@ def search_polymarket(
     depth: str = "default",
     hints: Any = None,
     deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
     """Search Polymarket for the subject's events, biggest money first.
 
@@ -624,7 +658,7 @@ def search_polymarket(
 
     events: Dict[str, Dict[str, Any]] = {}
     errors: List[str] = []
-    _run_searches(terms, limit, events, errors, deadline)
+    _run_searches(terms, limit, events, errors, deadline, cancel)
 
     race_labels = []
     for event in events.values():
@@ -635,12 +669,15 @@ def search_polymarket(
         entry.name for entry in hints.related[:HINT_CAP]
         if not _names_any([_Term(entry.name)], race_labels)
     ]
-    if related_terms and deadline is not None and time.monotonic() >= deadline:
+    if related_terms and (
+        (cancel is not None and cancel.is_set())
+        or (deadline is not None and time.monotonic() >= deadline)
+    ):
         errors.append(f"skipped related-name searches {related_terms}: deadline passed")
         related_terms = []
     if related_terms:
         _log(f"Searching related names: {related_terms}")
-        _run_searches(related_terms, limit, events, errors, deadline)
+        _run_searches(related_terms, limit, events, errors, deadline, cancel)
 
     merged_events = list(events.values())
     _log(f"Found {len(merged_events)} unique events across {len(terms) + len(related_terms)} searches")
@@ -974,8 +1011,8 @@ def _deadline_date(question: str, market: Dict[str, Any]) -> Optional[str]:
             return datetime.date(int(year), _MONTH_NUMBERS[month[:3].lower()], int(day)).isoformat()
         except ValueError:
             return None
-    end = str(market.get("endDate") or "")[:10]
-    return end if re.fullmatch(r"\d{4}-\d{2}-\d{2}", end) else None
+    end = dates.provider_publication_day(market.get("endDate"))
+    return end if end and re.fullmatch(r"\d{4}-\d{2}-\d{2}", end) else None
 
 
 def _deadline_label(question: str) -> Optional[List[Any]]:
@@ -1327,7 +1364,9 @@ def _live_markets(event: Dict[str, Any], include_closed: bool = False) -> List[D
 
 
 def _days_to_close(market: Dict[str, Any], event: Dict[str, Any], today: str) -> Optional[int]:
-    end = str(market.get("endDate") or event.get("endDate") or "")[:10]
+    end = dates.provider_publication_day(market.get("endDate") or event.get("endDate"))
+    if not end:
+        return None
     try:
         return (datetime.date.fromisoformat(end) - datetime.date.fromisoformat(today)).days
     except ValueError:
@@ -1682,19 +1721,9 @@ def parse_polymarket_response(
         url = f"https://polymarket.com/event/{slug}" if slug else f"https://polymarket.com/event/{event_id}"
 
         updated_at = event.get("updatedAt", "")
-        date_str = None
-        if updated_at:
-            try:
-                date_str = updated_at[:10]
-            except (IndexError, TypeError):
-                pass
+        date_str = dates.provider_publication_day(updated_at)
 
-        end_date = lead_market.get("endDate")
-        if end_date:
-            try:
-                end_date = end_date[:10]
-            except (IndexError, TypeError):
-                end_date = None
+        end_date = dates.provider_publication_day(lead_market.get("endDate"))
 
         vol_raw = event_volume1mo or event_volume1wk or volume24hr
         vol_score = min(1.0, math.log1p(vol_raw) / 16)
@@ -2190,8 +2219,9 @@ def refetch_datum(item: Any, datum_key: str) -> dict[str, Any]:
         pairs = _parse_outcome_prices(m)
         if is_live_open or (not has_active and m.get("closed", False) and pairs):
             raw_end = m.get("endDate")
-            if isinstance(raw_end, str) and len(raw_end) >= 10:
-                market_end_dates[clean_mid] = raw_end[:10]
+            end_day = dates.provider_publication_day(raw_end)
+            if end_day:
+                market_end_dates[clean_mid] = end_day
         if not is_live_open and not _is_settled_closed_market(m, pairs):
             continue
         per_market_vals: dict[str, Any] = {}

@@ -43,6 +43,7 @@ import argparse
 import os
 import json
 import re
+import threading
 import time
 from typing import Any, Dict, Iterator, List
 from urllib.parse import quote
@@ -145,24 +146,37 @@ def _remaining(deadline: Optional[float]) -> float:
     return deadline - time.monotonic()
 
 
-def _get(path: str, params: Dict[str, Any], token: str, raw_token: Any,
-         deadline: Optional[float]) -> Dict[str, Any]:
+def _get(
+    path: str,
+    params: Dict[str, Any],
+    token: str,
+    raw_token: Any,
+    deadline: Optional[float],
+    cancel: Optional[threading.Event] = None,
+) -> Dict[str, Any]:
     """One Graph GET. Returns the JSON body, or {"error": scrubbed message}."""
+    if cancel is not None and cancel.is_set():
+        return {"error": "research cancelled"}
     remaining = _remaining(deadline)
     if remaining < 2:
         return {"error": "research deadline reached"}
+    req_kwargs: Dict[str, Any] = {
+        "headers": {"Authorization": f"Bearer {token}"},
+        "params": params,
+        "timeout": min(_TIMEOUT, remaining),
+        "retries": 1,
+        "sensitive_url": True,
+        "deadline_monotonic": deadline,
+    }
+    if cancel is not None:
+        req_kwargs["cancel"] = cancel
     try:
         # Bearer header, not the access_token query parameter: the token
         # stays out of URLs (proxy logs, redirects, percent-encoded forms the
         # scrubber would not recognise).
         data = http.get(
             f"{API_BASE}/{path}",
-            headers={"Authorization": f"Bearer {token}"},
-            params=params,
-            timeout=min(_TIMEOUT, remaining),
-            retries=1,
-            sensitive_url=True,
-            deadline_monotonic=deadline,
+            **req_kwargs,
         )
     except Exception as exc:  # http.HTTPError and transport failures alike
         detail = str(exc)
@@ -241,6 +255,7 @@ def keyword_search(
     limit: int,
     config: Dict[str, Any],
     deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
     """Return keyword posts and identify each failed search mode."""
     raw = (config or {}).get(USER_TOKEN_ENV)
@@ -253,6 +268,9 @@ def keyword_search(
     errors: List[str] = []
     since, until = window_bounds(from_date, to_date)
     for search_type in ("RECENT", "TOP"):
+        if cancel is not None and cancel.is_set():
+            errors.append(f"{search_type}: research cancelled")
+            break
         params = {
             "q": query,
             "search_type": search_type,
@@ -263,7 +281,7 @@ def keyword_search(
             params["since"] = since
         if until is not None:
             params["until"] = until
-        data = _get("keyword_search", params, token, raw, deadline)
+        data = _get("keyword_search", params, token, raw, deadline, cancel)
         if data.get("error"):
             errors.append(f"{search_type}: {data['error']}")
             continue
@@ -282,6 +300,7 @@ def matching_trend(
     topic: str,
     config: Dict[str, Any],
     deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
     """The trending topic matching ``topic`` and its posts, when there is one.
 
@@ -294,7 +313,7 @@ def matching_trend(
     if not token:
         return {"trend": None, "posts": []}
     country = trends_country(config)
-    data = _get("trending_topics", {"country_code": country}, token, raw, deadline)
+    data = _get("trending_topics", {"country_code": country}, token, raw, deadline, cancel)
     if data.get("error"):
         return {"trend": None, "posts": [], "error": str(data["error"])}
     best, best_score = None, 0.0
@@ -318,7 +337,7 @@ def matching_trend(
         f"{trend['trend_id']}/posts",
         {"trending_post_type": "top",
          "fields": "id,shortcode,text,media_type,permalink,timestamp,username"},
-        token, raw, deadline,
+        token, raw, deadline, cancel,
     )
     posts = []
     if posts_data.get("error"):
@@ -595,6 +614,9 @@ def _run_helper(cmd: List[str], cfg: Dict[str, Any], config: Dict[str, Any]) -> 
     """Run the browser helper; return its JSON or {"error": ...}."""
     helper_budget = float(cfg["timeout"])
     deadline = config.get("_research_deadline")
+    cancel = config.get("_enrich_cancel")
+    if cancel is not None and cancel.is_set():
+        return {"error": "browser cancelled"}
     # The helper's own clock starts only after `uv run` and Playwright are up
     # (a cold uv cache takes a while), so it also gets an absolute wall-clock
     # end: it stops searching and prints what it has before the research
@@ -611,14 +633,16 @@ def _run_helper(cmd: List[str], cfg: Dict[str, Any], config: Dict[str, Any]) -> 
         "--scrolls", str(cfg["scrolls"]),
         "--",
     ] + list(cfg["queries"])
+    subproc_kwargs: Dict[str, Any] = {
+        "timeout": helper_budget + _LAUNCH_GRACE,
+        "env": _child_env(),
+        "deadline_monotonic": deadline,
+        "capture_limit_bytes": _CAPTURE_LIMIT_BYTES,
+    }
+    if cancel is not None:
+        subproc_kwargs["cancel"] = cancel
     try:
-        result = subproc.run_with_timeout(
-            full_cmd,
-            timeout=helper_budget + _LAUNCH_GRACE,
-            env=_child_env(),
-            deadline_monotonic=deadline,
-            capture_limit_bytes=_CAPTURE_LIMIT_BYTES,
-        )
+        result = subproc.run_with_timeout(full_cmd, **subproc_kwargs)
     except subproc.SubprocTimeout as exc:
         return {"error": f"browser timed out: {exc}"}
     except OSError as exc:
@@ -656,6 +680,9 @@ def _search_scrapecreators(
     to_date: str,
     depth: str = "default",
     token: str = None,
+    *,
+    deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
     """Search Threads via ScrapeCreators API.
 
@@ -676,25 +703,39 @@ def _search_scrapecreators(
         return {"items": [], "error": token_err}
     if not clean_token:
         return {"items": [], "error": "No SCRAPECREATORS_API_KEY configured"}
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        return {"items": [], "error": "Threads search cancelled or deadline exceeded"}
 
     config = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["default"])
     core_topic = _scrapecreators_subject(topic)
 
     _log(f"Searching for '{core_topic}' (depth={depth}, limit={config['results']})")
 
+    req_kwargs: Dict[str, Any] = {
+        "params": {"query": core_topic},
+        "headers": http.scrapecreators_headers(clean_token),
+        "timeout": 30,
+        "retries": 2,
+    }
+    if deadline is not None:
+        req_kwargs["deadline_monotonic"] = deadline
+    if cancel is not None:
+        req_kwargs["cancel"] = cancel
+
     try:
         data = http.get(
             f"{_sc_base()}/search",
-            params={"query": core_topic},
-            headers=http.scrapecreators_headers(clean_token),
-            timeout=30,
-            retries=2,
+            **req_kwargs,
         )
     except Exception as e:
         safe_err = auth_safety.scrub_secrets(str(e), (raw_token, clean_token))
         _log(f"ScrapeCreators error: {type(e).__name__}: {safe_err}")
         return {"items": [], "error": f"{type(e).__name__}: {safe_err}"}
 
+    if not isinstance(data, dict):
+        return {"items": [], "error": "Threads returned unexpected non-object response"}
     raw_items = (
         data.get("items")
         or data.get("data")
@@ -703,6 +744,8 @@ def _search_scrapecreators(
         or data.get("search_results")
         or []
     )
+    if not isinstance(raw_items, list):
+        raw_items = []
 
     raw_items = raw_items[:config["results"]]
 
@@ -730,6 +773,9 @@ def search_threads(
     depth: str = "default",
     token: Optional[str] = None,
     config: Optional[Dict[str, Any]] = None,
+    *,
+    deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
     """Use ScrapeCreators if configured, otherwise browser and official API.
 
@@ -738,9 +784,22 @@ def search_threads(
         survive a failure, and 'trend' on a trending topic match.
     """
     config = config or {}
+    effective_deadline = deadline if deadline is not None else config.get("_research_deadline")
+    effective_cancel = cancel if cancel is not None else config.get("_enrich_cancel")
     if token is not None or config.get("SCRAPECREATORS_API_KEY"):
-        return _search_scrapecreators(topic, from_date, to_date, depth,
-                                     token if token is not None else config["SCRAPECREATORS_API_KEY"])
+        sc_kwargs: Dict[str, Any] = {}
+        if effective_deadline is not None:
+            sc_kwargs["deadline"] = effective_deadline
+        if effective_cancel is not None:
+            sc_kwargs["cancel"] = effective_cancel
+        return _search_scrapecreators(
+            topic,
+            from_date,
+            to_date,
+            depth,
+            token if token is not None else config["SCRAPECREATORS_API_KEY"],
+            **sc_kwargs,
+        )
     cmd = browser_command(config)
     use_api = user_token_present(config)
     if cmd is None and not use_api:
@@ -751,7 +810,13 @@ def search_threads(
     if not core_topic:
         return {"items": [], "error": "empty Threads query"}
     cfg["queries"] = _query_ladder(core_topic)
-    deadline = config.get("_research_deadline")
+    helper_config = config
+    if effective_deadline is not config.get("_research_deadline") or effective_cancel is not config.get("_enrich_cancel"):
+        helper_config = {
+            **config,
+            "_research_deadline": effective_deadline,
+            "_enrich_cancel": effective_cancel,
+        }
 
     errors: List[str] = []
     api_posts: List[Dict[str, Any]] = []
@@ -762,14 +827,14 @@ def search_threads(
         # Bounded on its own: never longer than the API lane budget, never
         # past the research deadline.
         lane_deadline = time.monotonic() + _API_BUDGET
-        if deadline is not None:
-            lane_deadline = min(lane_deadline, deadline)
+        if effective_deadline is not None:
+            lane_deadline = min(lane_deadline, effective_deadline)
         out: Dict[str, Any] = {}
         if use_api:
             out["search"] = keyword_search(
-                core_topic, from_date, to_date, cfg["results"], config, lane_deadline)
+                core_topic, from_date, to_date, cfg["results"], config, lane_deadline, effective_cancel)
         if use_trends:
-            out["trending"] = matching_trend(core_topic, config, lane_deadline)
+            out["trending"] = matching_trend(core_topic, config, lane_deadline, effective_cancel)
         return out
 
     browser_posts: List[Dict[str, Any]] = []
@@ -778,7 +843,7 @@ def search_threads(
         api_future = pool.submit(api_lane) if (use_api or use_trends) else None
         if cmd is not None:
             _log(f"Browser search for '{core_topic}' (depth={depth}, modes={cfg['modes']})")
-            data = _run_helper(cmd, cfg, config)
+            data = _run_helper(cmd, cfg, helper_config)
             posts = data.get("posts") or []
             browser_posts = posts if isinstance(posts, list) else []
             if data.get("error"):

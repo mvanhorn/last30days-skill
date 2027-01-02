@@ -18,7 +18,7 @@ import html as _html
 import re
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urlencode
 
@@ -188,7 +188,10 @@ def _iso_to_date(value: str) -> Optional[str]:
     if not value:
         return None
     try:
-        return datetime.fromisoformat(value.strip()).date().isoformat()
+        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(timezone.utc)
+        return dt.date().isoformat()
     except (ValueError, TypeError):
         return None
 

@@ -37,6 +37,8 @@ import json
 import os
 import re
 import shutil
+import threading
+import time
 from typing import Any, Dict, List
 
 from . import health, log, subproc
@@ -167,13 +169,24 @@ def _record_iso_date(rec: Dict[str, Any]) -> str | None:
     return None
 
 
-def _run_cli(cmd: List[str], timeout: int) -> Dict[str, Any]:
+def _run_cli(
+    cmd: List[str],
+    timeout: int,
+    *,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
+) -> Dict[str, Any]:
     """Invoke techmeme-pp-cli and return ``{"results": [...records...]}``.
     Never raises."""
     if not _is_available():
         return {"results": [], "error": f"{CLI_BIN} not on PATH"}
+    subproc_kwargs: Dict[str, Any] = {"timeout": timeout, "env": _child_env()}
+    if deadline is not None:
+        subproc_kwargs["deadline_monotonic"] = deadline
+    if cancel is not None:
+        subproc_kwargs["cancel"] = cancel
     try:
-        result = subproc.run_with_timeout(cmd, timeout=timeout, env=_child_env())
+        result = subproc.run_with_timeout(cmd, **subproc_kwargs)
     except subproc.SubprocTimeout as exc:
         msg = _scrub_url_userinfo(str(exc))
         _log(f"Timeout: {msg}")
@@ -222,6 +235,9 @@ def search_techmeme(
     from_date: str,
     to_date: str,
     depth: str = "default",
+    *,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> Dict[str, Any]:
     """Search Techmeme's live archive via techmeme-pp-cli.
 
@@ -237,21 +253,35 @@ def search_techmeme(
         return {"results": []}
     if not _is_available():
         return {"results": [], "error": f"{CLI_BIN} not on PATH"}
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        return {"results": [], "error": "Techmeme search cancelled or deadline exceeded"}
     limit = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["default"])
     pages = _pages_for(limit)
     cmd = _build_search_args(topic, from_date, to_date, pages=pages)
     _log(f"search '{topic}' (cap={limit}, pages={pages})")
+    cli_kwargs: Dict[str, Any] = {}
+    if deadline is not None:
+        cli_kwargs["deadline"] = deadline
+    if cancel is not None:
+        cli_kwargs["cancel"] = cancel
     response = _run_cli(
-        cmd, timeout=SEARCH_TIMEOUT + SEARCH_PAGE_TIMEOUT * (pages - 1),
+        cmd, timeout=SEARCH_TIMEOUT + SEARCH_PAGE_TIMEOUT * (pages - 1), **cli_kwargs,
     )
-    if pages > 1 and _rejects_pages_flag(response):
+    if (
+        pages > 1
+        and _rejects_pages_flag(response)
+        and not (cancel is not None and cancel.is_set())
+        and not (deadline is not None and time.monotonic() >= deadline)
+    ):
         _log(
             "helper has no `search --pages`; reading one page of 10 (upgrade "
             f"via `npx -y {health.PRINTING_PRESS_NPM} install techmeme "
             "--cli-only`)"
         )
         cmd = _build_search_args(topic, from_date, to_date)
-        response = _run_cli(cmd, timeout=SEARCH_TIMEOUT)
+        response = _run_cli(cmd, timeout=SEARCH_TIMEOUT, **cli_kwargs)
     records = response.get("results") or []
     if isinstance(records, list):
         dated_in_window = []

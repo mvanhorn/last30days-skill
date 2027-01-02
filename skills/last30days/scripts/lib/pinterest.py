@@ -9,6 +9,9 @@ API docs: https://scrapecreators.com/docs
 
 from datetime import timezone
 from email.utils import parsedate_to_datetime
+import math
+import threading
+import time
 from typing import Any, Dict, List, Optional
 
 from . import auth_safety, dates, http, log
@@ -57,6 +60,17 @@ def _created_day(value: Any) -> Optional[str]:
         return None
 
 
+def _to_int(val: Any) -> int:
+    if val is None or isinstance(val, bool):
+        return 0
+    if isinstance(val, float) and not math.isfinite(val):
+        return 0
+    try:
+        return int(val)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[str, Any]]:
     """Parse raw Pinterest items into normalized dicts.
 
@@ -71,8 +85,8 @@ def _parse_items(raw_items: List[Dict[str, Any]], core_topic: str) -> List[Dict[
         pin_id = str(raw.get("id", raw.get("pin_id", "")))
         description = str(raw.get("description") or raw.get("title") or "")
 
-        save_count = raw.get("save_count") or raw.get("saves") or raw.get("repin_count") or 0
-        comment_count = raw.get("comment_count") or raw.get("comments") or 0
+        save_count = _to_int(raw.get("save_count") or raw.get("saves") or raw.get("repin_count") or 0)
+        comment_count = _to_int(raw.get("comment_count") or raw.get("comments") or 0)
 
         pinner = raw.get("pinner") or raw.get("creator") or raw.get("user") or {}
         if isinstance(pinner, dict):
@@ -114,7 +128,10 @@ def parse_pinterest_response(response: Dict[str, Any]) -> List[Dict[str, Any]]:
     Returns:
         List of item dicts ready for normalization.
     """
-    return response.get("items", [])
+    if not isinstance(response, dict):
+        return []
+    items = response.get("items")
+    return items if isinstance(items, list) else []
 
 
 def search_pinterest(
@@ -123,6 +140,9 @@ def search_pinterest(
     to_date: str,
     depth: str = "default",
     token: str = None,
+    *,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> Dict[str, Any]:
     """Search Pinterest via ScrapeCreators API.
 
@@ -143,26 +163,39 @@ def search_pinterest(
         return {"items": [], "error": token_err}
     if not clean_token:
         return {"items": [], "error": "No SCRAPECREATORS_API_KEY configured"}
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        return {"items": [], "error": "Pinterest search cancelled or deadline exceeded"}
 
     config = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["default"])
     core_topic = _extract_core_subject(topic)
 
     _log(f"Searching Pinterest for '{core_topic}' (depth={depth}, count={config['results_per_page']})")
 
+    req_kwargs: Dict[str, Any] = {
+        "params": {"query": core_topic},
+        "headers": http.scrapecreators_headers(clean_token),
+        "timeout": 30,
+        "retries": 2,
+    }
+    if deadline is not None:
+        req_kwargs["deadline_monotonic"] = deadline
+    if cancel is not None:
+        req_kwargs["cancel"] = cancel
+
     try:
-        data = http.get(
-            f"{_sc_base()}/search",
-            params={"query": core_topic},
-            headers=http.scrapecreators_headers(clean_token),
-            timeout=30,
-            retries=2,
-        )
+        data = http.get(f"{_sc_base()}/search", **req_kwargs)
     except Exception as e:
         safe_err = auth_safety.scrub_secrets(str(e), (raw_token, clean_token))
         _log(f"ScrapeCreators error: {type(e).__name__}: {safe_err}")
         return {"items": [], "error": f"{type(e).__name__}: {safe_err}"}
 
+    if not isinstance(data, dict):
+        return {"items": [], "error": "Pinterest returned unexpected non-object response"}
     raw_items = data.get("pins") or data.get("results") or data.get("data") or data.get("items") or []
+    if not isinstance(raw_items, list):
+        raw_items = []
 
     items = [
         item for item in _parse_items(raw_items, core_topic)
