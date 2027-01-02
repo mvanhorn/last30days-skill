@@ -3017,7 +3017,8 @@ def _probe_sources(config: Dict[str, Any], timeout: int) -> Dict[str, Dict[str, 
         max_workers=min(8, len(to_submit) or 1)
     ) as pool:
         futures = {
-            name: pool.submit(_probe_source, name, config, timeout) for name in to_submit
+            name: http.submit_with_context(pool, _probe_source, name, config, timeout)
+            for name in to_submit
         }
         for name, fut in futures.items():
             try:

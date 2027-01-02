@@ -8,6 +8,7 @@ See scripts/lib/vendor/bird-search/package.json for authoritative version.
 import json
 import math
 import os
+import re
 import shutil
 import sys
 import threading
@@ -22,6 +23,7 @@ from .relevance import token_overlap_relevance as _compute_relevance
 
 MAX_JSON_DECODE_RETRIES = 2
 JSON_DECODE_RETRY_DELAY = 5.0
+_HANDLE_RE = re.compile(r"[A-Za-z0-9_]{1,15}")
 
 
 def _leading_mentions(text: str) -> list:
@@ -755,7 +757,7 @@ def _run_bird_search_once(
         if result.returncode != 0:
             if not output:
                 error = _scrub_credentials(result.stderr.strip()) or "Bird search failed"
-                return {"error": error, "items": []}
+                return {"error": error, "items": [], "_returncode": result.returncode}
             # Windows/Node 24: the vendored Bird CLI uses native fetch (undici),
             # and calling process.exit() while keep-alive sockets are still
             # closing trips a libuv assertion -> non-zero exit code AFTER it has
@@ -894,20 +896,25 @@ def search_x(
     # posts, and handle expansion then promotes whoever happened to post in
     # those minutes. Handle and mention searches keep Latest for coverage.
     search_kwargs["top"] = True
-    base_timeout = 30 if depth == "quick" else 45 if depth == "default" else 60
-    timeout = _clamped_bird_timeout(base_timeout, deadline)
-    if timeout is None:
-        return {"error": "bird: chain budget exhausted", "items": []}
-
     dropped = dropped_topic_operators(topic)
     operator_warning = _dropped_operators_warning(dropped)
     if operator_warning:
         _log(f"Warning: {operator_warning}")
 
     def _with_warning(payload: Dict[str, Any]) -> Dict[str, Any]:
-        if not operator_warning or payload.get("warning"):
+        if not operator_warning:
             return payload
+        existing = payload.get("warning")
+        if existing:
+            if operator_warning in existing:
+                return payload
+            return {**payload, "warning": f"{existing}; {operator_warning}"}
         return {**payload, "warning": operator_warning}
+
+    base_timeout = 30 if depth == "quick" else 45 if depth == "default" else 60
+    timeout = _clamped_bird_timeout(base_timeout, deadline)
+    if timeout is None:
+        return _with_warning({"error": "bird: chain budget exhausted", "items": []})
 
     terms = _topic_query_terms(topic)
     core_terms, exact_phrases = _extract_subject_preserving_phrases(terms)
@@ -937,7 +944,7 @@ def search_x(
             _log(f"0 results for '{core_topic}', retrying with OR groups: {query}")
             timeout = _clamped_bird_timeout(base_timeout, deadline)
             if timeout is None:
-                return _budget_stop(response, last_clean_response)
+                return _with_warning(_budget_stop(response, last_clean_response))
             response = _run_bird_search(query, count, timeout, deadline=deadline, **search_kwargs)
             if not response.get("error"):
                 last_clean_response = response
@@ -950,7 +957,7 @@ def search_x(
         _log(f"0 results for '{core_topic}', retrying with '{query}'")
         timeout = _clamped_bird_timeout(base_timeout, deadline)
         if timeout is None:
-            return _budget_stop(response, last_clean_response)
+            return _with_warning(_budget_stop(response, last_clean_response))
         response = _run_bird_search(query, count, timeout, deadline=deadline, **search_kwargs)
         if not response.get("error"):
             last_clean_response = response
@@ -973,7 +980,7 @@ def search_x(
             _log(f"0 results for '{core_topic}', retrying anchored on '{query}'")
             timeout = _clamped_bird_timeout(base_timeout, deadline)
             if timeout is None:
-                return _budget_stop(response, last_clean_response)
+                return _with_warning(_budget_stop(response, last_clean_response))
             response = _run_bird_search(query, count, timeout, deadline=deadline, **search_kwargs)
             if not response.get("error"):
                 last_clean_response = response
@@ -1029,80 +1036,47 @@ def search_handles(
             failure_out.append(msg)
 
     def _search_one_handle(handle: str) -> List[Dict[str, Any]]:
+        clean_handle = str(handle or "").strip().lstrip("@")
+        if not _HANDLE_RE.fullmatch(clean_handle):
+            _log(f"Skipping invalid X handle: {clean_handle[:40]!r}")
+            _note(f"skipped invalid X handle: {clean_handle[:40]!r}")
+            return []
         timeout = _clamped_bird_timeout(15, deadline)
         if timeout is None or (cancel is not None and cancel.is_set()):
             _note("bird handle research cancelled or timed out")
             return []
-        handle = handle.lstrip("@")
+        handle = clean_handle
         query = f"from:{handle} {date_filters}"
 
-        timeout_ms = _bird_timeout_ms(timeout, deadline)
-        cmd = [
-            "node", str(_BIRD_SEARCH_MJS),
-            "--count", str(count_per),
-            "--timeout-ms", str(timeout_ms),
-            "--json",
-            "--",
-            query,
-        ]
-
-        try:
-            result = subproc.run_with_timeout(
-                cmd,
-                timeout=timeout,
-                env=_subprocess_env(),
-                cancel=cancel,
-                deadline_monotonic=deadline,
-                capture_limit_bytes=_BIRD_CAPTURE_LIMIT_BYTES,
-            )
-        except subproc.SubprocTimeout:
-            if cancel is not None and cancel.is_set():
-                _log(f"Handle search cancelled for @{handle}")
-                _note(f"@{handle}: bird-search cancelled")
-            else:
-                _log(f"Handle search timed out for @{handle}")
-                _note(f"@{handle}: bird-search timed out after {timeout}s")
-            return []
-        except OSError as e:
-            err = _scrub_credentials(str(e))
-            _log(f"Handle search error for @{handle}: {err}")
-            _note(f"@{handle}: could not spawn bird-search ({err})")
-            return []
-
-        output = result.stdout.strip()
-        if result.returncode != 0:
-            if not output:
-                _log(f"Handle search failed for @{handle}: {_scrub_credentials(result.stderr.strip())}")
-                _note(
-                    f"@{handle}: bird-search exited {result.returncode} "
-                    f"({_scrub_credentials(result.stderr.strip())[:160] or 'no stderr'})"
-                )
-                return []
-            # Windows/Node 24 benign libuv assertion or partial-page JSON error:
-            # stdout carries the JSON payload.
-
-        if not output:
-            return []
-
-        try:
-            response = json.loads(output)
-        except json.JSONDecodeError:
-            _log(f"Invalid JSON from handle search for @{handle}")
-            _note(f"@{handle}: bird-search returned invalid JSON")
-            return []
-        if isinstance(response, dict) and response.get("error"):
+        response = _run_bird_search(
+            query, count_per, timeout, deadline=deadline, cancel=cancel, top=False,
+        )
+        has_error = isinstance(response, dict) and bool(response.get("error"))
+        if has_error:
             err = _scrub_credentials(str(response["error"]))
-            _log(f"Handle search error for @{handle}: {err}")
-            _note(f"@{handle}: {err[:160]}")
+            rc = response.get("_returncode")
+            if rc is not None:
+                _log(f"Handle search failed for @{handle}: {err}")
+                _note(
+                    f"@{handle}: bird-search exited {rc} "
+                    f"({err[:160] or 'no stderr'})"
+                )
+            else:
+                _log(f"Handle search error for @{handle}: {err}")
+                _note(f"@{handle}: {err[:160]}")
         items = parse_bird_response(response, query=core_topic)
-        _log(f"Searching: {query} -> {len(items)} results")
+        if items or not has_error:
+            _log(f"Searching: {query} -> {len(items)} results")
         return items
 
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
     all_items: List[Dict[str, Any]] = []
     with ThreadPoolExecutor(max_workers=min(5, len(handles))) as executor:
-        futures = {executor.submit(_search_one_handle, h): h for h in handles}
+        futures = {
+            http.submit_with_context(executor, _search_one_handle, h): h
+            for h in handles
+        }
         for future in as_completed(futures):
             all_items.extend(future.result())
 
@@ -1147,66 +1121,34 @@ def search_mentions(
             failure_out.append(msg)
 
     def _search_one(handle: str) -> List[Dict[str, Any]]:
+        clean_handle = str(handle or "").strip().lstrip("@")
+        if not _HANDLE_RE.fullmatch(clean_handle):
+            _log(f"Skipping invalid X handle: {clean_handle[:40]!r}")
+            _note(f"skipped invalid X handle: {clean_handle[:40]!r}")
+            return []
         timeout = _clamped_bird_timeout(15, deadline)
         if timeout is None or (cancel is not None and cancel.is_set()):
             _note("bird mention research cancelled or timed out")
             return []
-        handle = handle.lstrip("@")
+        handle = clean_handle
         query = f"@{handle} {date_filters}"
-        timeout_ms = _bird_timeout_ms(timeout, deadline)
-        cmd = [
-            "node", str(_BIRD_SEARCH_MJS),
-            "--count", str(count_per),
-            "--timeout-ms", str(timeout_ms),
-            "--json",
-            "--",
-            query,
-        ]
-        try:
-            result = subproc.run_with_timeout(
-                cmd,
-                timeout=timeout,
-                env=_subprocess_env(),
-                cancel=cancel,
-                deadline_monotonic=deadline,
-                capture_limit_bytes=_BIRD_CAPTURE_LIMIT_BYTES,
-            )
-        except subproc.SubprocTimeout:
-            if cancel is not None and cancel.is_set():
-                _log(f"Mention search cancelled for @{handle}")
-                _note(f"@{handle}: bird-search cancelled")
-            else:
-                _log(f"Mention search timed out for @{handle}")
-                _note(f"@{handle}: bird-search timed out after {timeout}s")
-            return []
-        except OSError as e:
-            err = _scrub_credentials(str(e))
-            _log(f"Mention search error for @{handle}: {err}")
-            _note(f"@{handle}: could not spawn bird-search ({err})")
-            return []
-        output = result.stdout.strip()
-        if result.returncode != 0:
-            if not output:
-                _log(f"Mention search failed for @{handle}: {_scrub_credentials(result.stderr.strip())}")
-                _note(
-                    f"@{handle}: bird-search exited {result.returncode} "
-                    f"({_scrub_credentials(result.stderr.strip())[:160] or 'no stderr'})"
-                )
-                return []
-            # Windows/Node 24 benign libuv assertion or partial-page JSON error:
-            # stdout carries the JSON payload.
-        if not output:
-            return []
-        try:
-            response = json.loads(output)
-        except json.JSONDecodeError:
-            _log(f"Invalid JSON from mention search for @{handle}")
-            _note(f"@{handle}: bird-search returned invalid JSON")
-            return []
-        if isinstance(response, dict) and response.get("error"):
+
+        response = _run_bird_search(
+            query, count_per, timeout, deadline=deadline, cancel=cancel, top=False,
+        )
+        has_error = isinstance(response, dict) and bool(response.get("error"))
+        if has_error:
             err = _scrub_credentials(str(response["error"]))
-            _log(f"Mention search error for @{handle}: {err}")
-            _note(f"@{handle}: {err[:160]}")
+            rc = response.get("_returncode")
+            if rc is not None:
+                _log(f"Mention search failed for @{handle}: {err}")
+                _note(
+                    f"@{handle}: bird-search exited {rc} "
+                    f"({err[:160] or 'no stderr'})"
+                )
+            else:
+                _log(f"Mention search error for @{handle}: {err}")
+                _note(f"@{handle}: {err[:160]}")
         items = parse_bird_response(response, query=None)
         hl = handle.lower()
         # The Bird API may return either x.com or twitter.com permalinks, so
@@ -1215,14 +1157,18 @@ def search_mentions(
             u = (url or "").lower()
             return f"x.com/{hl}/status" in u or f"twitter.com/{hl}/status" in u
         about = [it for it in items if not _is_own(it.get("url"))]
-        _log(f"Searching: {query} -> {len(about)} mentions")
+        if about or not has_error:
+            _log(f"Searching: {query} -> {len(about)} mentions")
         return about
 
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
     all_items: List[Dict[str, Any]] = []
     with ThreadPoolExecutor(max_workers=min(5, len(handles))) as executor:
-        futures = {executor.submit(_search_one, h): h for h in handles}
+        futures = {
+            http.submit_with_context(executor, _search_one, h): h
+            for h in handles
+        }
         for future in as_completed(futures):
             all_items.extend(future.result())
     return all_items

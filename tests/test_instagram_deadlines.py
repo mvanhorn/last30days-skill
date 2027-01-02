@@ -129,29 +129,45 @@ def test_cancellation_retains_items_and_stops_later_requests(monkeypatch, stage)
 
 def test_transcript_timeout_preserves_free_captions_and_skips_next_transcript(monkeypatch):
     release = threading.Event()
-    finished = threading.Event()
+    started_lock = threading.Lock()
     requests = []
+    in_flight = 0
+    all_finished = threading.Event()
+    all_finished.set()
+    names = ("FIRST", "SECOND", "THIRD", "FOURTH", "FIFTH")
     items = [
         {"video_id": name, "url": f"https://www.instagram.com/reel/{name}/", "text": f"Caption {name}"}
-        for name in ("FIRST", "SECOND")
+        for name in names
     ]
 
     def transport(request, timeout):
-        requests.append(request.full_url)
+        nonlocal in_flight
+        with started_lock:
+            requests.append(request.full_url)
+            in_flight += 1
+            all_finished.clear()
         try:
             release.wait(2)
             return response({"transcripts": [{"text": "Too late"}]})
         finally:
-            finished.set()
+            with started_lock:
+                in_flight -= 1
+                if in_flight == 0:
+                    all_finished.set()
 
     monkeypatch.setattr(http, "_open_request", transport)
     try:
-        captions = instagram.fetch_captions(items, "dummy-key", deadline=time.monotonic() + 0.15)
-        assert captions == {"FIRST": "Caption FIRST", "SECOND": "Caption SECOND"}
-        assert len(requests) == 1
+        captions = instagram.fetch_captions(
+            items, "dummy-key", depth="default", deadline=time.monotonic() + 0.15,
+        )
+        assert captions == {name: f"Caption {name}" for name in names}
+        assert 1 <= len(requests) <= 4
+        assert not any("/FIFTH/" in url for url in requests)
+        snapshot = json.dumps(items)
     finally:
         release.set()
-        assert finished.wait(2)
+        assert all_finished.wait(2)
+    assert json.dumps(items) == snapshot
 
 
 def test_comment_timeout_keeps_completed_comments_without_late_mutation(monkeypatch):

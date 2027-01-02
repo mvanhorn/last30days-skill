@@ -389,12 +389,13 @@ def fetch_captions(
     _log(f"Enriching captions for {len(top_items)} videos")
 
     captions, pending = prepare_shortform_captions(top_items, CAPTION_MAX_WORDS)
-    for item in pending:
+    work_items = [item for item in pending if item.get("url")]
+    stop = threading.Event()
+
+    def _fetch_one_caption(vid: str, url: str) -> str:
+        if stop.is_set():
+            raise http.DeadlineExceeded()
         _check_budget(deadline, cancel)
-        vid = item["video_id"]
-        url = item.get("url", "")
-        if not url:
-            continue
         try:
             with http.capture_failures() as _tf:
                 data = http.get(
@@ -407,19 +408,66 @@ def fetch_captions(
                     cancel=cancel,
                 )
             if not isinstance(data, dict):
-                continue
+                return ""
             transcript = transcript_text(data.get("transcript")) or transcript_text(
                 data.get("transcript_with_timestamp")
             )
             if transcript:
-                transcript = limit_words(transcript, CAPTION_MAX_WORDS)
-                captions[vid] = transcript
-                item["caption_snippet"] = transcript
-                item["caption_is_transcript"] = True
+                return limit_words(transcript, CAPTION_MAX_WORDS)
         except http.DeadlineExceeded:
+            stop.set()
             raise
         except Exception as e:
             _log(f"Transcript fetch failed for {vid}: {e}")
+        return ""
+
+    if work_items:
+        _check_budget(deadline, cancel)
+        from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+
+        timed_out = False
+        executor = ThreadPoolExecutor(max_workers=min(4, len(work_items)))
+        try:
+            futures = {
+                http.submit_with_context(
+                    executor, _fetch_one_caption, item["video_id"], item.get("url", ""),
+                ): item
+                for item in work_items
+            }
+            pending_futures = set(futures)
+            while pending_futures:
+                _check_budget(deadline, cancel)
+                remaining = (
+                    0.05
+                    if deadline is None
+                    else max(0.0, min(0.05, deadline - time.monotonic()))
+                )
+                done, pending_futures = wait(
+                    pending_futures, timeout=remaining, return_when=FIRST_COMPLETED,
+                )
+                deadline_hit = False
+                for future in done:
+                    item = futures[future]
+                    try:
+                        transcript = future.result()
+                    except http.DeadlineExceeded:
+                        deadline_hit = True
+                        stop.set()
+                        continue
+                    if transcript:
+                        captions[item["video_id"]] = transcript
+                        item["caption_snippet"] = transcript
+                        item["caption_is_transcript"] = True
+                if deadline_hit:
+                    timed_out = True
+                    raise http.DeadlineExceeded()
+                _check_budget(deadline, cancel)
+        except http.DeadlineExceeded:
+            timed_out = True
+            stop.set()
+            raise
+        finally:
+            executor.shutdown(wait=not timed_out, cancel_futures=timed_out)
 
     got = sum(1 for v in captions.values() if v)
     _log(f"Got captions for {got}/{len(top_items)} videos")

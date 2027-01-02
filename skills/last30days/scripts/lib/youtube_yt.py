@@ -24,7 +24,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import datetime as _dt
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from concurrent.futures import TimeoutError as FuturesTimeout
 from dataclasses import dataclass
 from pathlib import Path
@@ -2198,7 +2198,7 @@ def enrich_with_comments(
     top_items = ranked[:max_videos]
     _log(f"Enriching comments for {len(top_items)} YouTube videos")
 
-    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 
     def _enrich_one(item: dict) -> bool:
         video_id = item.get("video_id", "")
@@ -2556,19 +2556,62 @@ def search_youtube_sc(
         attempt_count = min(len(transcript_candidates), transcript_limit * 3)
         _log(f"Fetching SC transcripts for up to {attempt_count} videos (target: {transcript_limit})")
         got = len(excluded_ids)
-        for item in transcript_candidates[:attempt_count]:
-            if got >= transcript_limit or _lane_out_of_time():
-                break
-            vid = item["video_id"]
-            if not vid:
-                continue
-            transcript = _sc_fetch_transcript(vid, token)
-            if transcript:
-                got += 1
-            item["transcript_snippet"] = transcript or ""
-            item["transcript_highlights"] = extract_transcript_highlights(
-                transcript or "", core_topic,
-            )
+        needed = max(0, transcript_limit - got)
+        work_candidates = [
+            item for item in transcript_candidates[:attempt_count]
+            if item.get("video_id")
+        ]
+        if needed > 0 and work_candidates and not _lane_out_of_time():
+            max_workers = min(4, needed, len(work_candidates))
+            timed_out = False
+            executor = ThreadPoolExecutor(max_workers=max_workers)
+            try:
+                in_flight: Dict[Any, Dict[str, Any]] = {}
+                next_idx = 0
+
+                def _refill() -> None:
+                    nonlocal next_idx
+                    while (
+                        next_idx < len(work_candidates)
+                        and not _lane_out_of_time()
+                        and len(in_flight) < max_workers
+                        and got + len(in_flight) < transcript_limit
+                    ):
+                        cand = work_candidates[next_idx]
+                        next_idx += 1
+                        fut = http.submit_with_context(
+                            executor, _sc_fetch_transcript, cand["video_id"], token,
+                        )
+                        in_flight[fut] = cand
+
+                _refill()
+                while in_flight:
+                    if _lane_out_of_time():
+                        timed_out = True
+                        break
+                    left = _lane_seconds_left()
+                    wait_s = 0.05 if left is None else max(0.0, min(0.05, left))
+                    done, _ = wait(
+                        list(in_flight), timeout=wait_s, return_when=FIRST_COMPLETED,
+                    )
+                    for future in done:
+                        item = in_flight.pop(future)
+                        if _lane_out_of_time():
+                            timed_out = True
+                            continue
+                        transcript = future.result()
+                        if transcript:
+                            got += 1
+                        item["transcript_snippet"] = transcript or ""
+                        item["transcript_highlights"] = extract_transcript_highlights(
+                            transcript or "", core_topic,
+                        )
+                    if timed_out or _lane_out_of_time():
+                        timed_out = True
+                        break
+                    _refill()
+            finally:
+                executor.shutdown(wait=not timed_out, cancel_futures=timed_out)
     else:
         for item in items:
             item["transcript_snippet"] = ""

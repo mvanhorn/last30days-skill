@@ -442,7 +442,9 @@ class TestCreatorExpansion:
         links = [tt_url(f"h{n}", "2025-02-01", low=n) for n in range(12)]
         net = FakeNet(links)
         _run_search(net, depth=depth)
-        assert net.listed_handles() == [f"h{n}" for n in range(creators)]
+        listed = net.listed_handles()
+        assert len(listed) == creators
+        assert set(listed) == {f"h{n}" for n in range(creators)}
 
     def test_topic_account_keeps_every_in_window_video(self):
         # "Matt Pocock" is @mattpocockuk: its titles never name it, so the
@@ -498,10 +500,18 @@ class TestCreatorExpansion:
 
     def test_cancel_stops_expansion_between_creators(self):
         cancel = threading.Event()
-        links = [tt_url(f"h{n}", "2025-02-01", low=n) for n in range(5)]
-        net = FakeNet(links, on_list=lambda _h: cancel.set())
-        _run_search(net, cancel=cancel)
-        assert net.listed_handles() == ["h0"]
+        in_flight = threading.Barrier(4)
+        links = [tt_url(f"h{n}", "2025-02-01", low=n) for n in range(6)]
+
+        def on_list(_h):
+            in_flight.wait(timeout=2.0)
+            cancel.set()
+
+        net = FakeNet(links, on_list=on_list)
+        _run_search(net, depth="deep", cancel=cancel)
+        listed = net.listed_handles()
+        assert len(listed) == 4
+        assert "h4" not in listed and "h5" not in listed
         assert net.hydrated_urls() == []
 
 

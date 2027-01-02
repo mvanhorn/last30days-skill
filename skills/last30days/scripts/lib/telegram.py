@@ -9,6 +9,7 @@ env var or --telegram-sources CLI flag).
 API docs: https://docs.scrapecreators.com/v1/telegram/channel/posts
 """
 
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import math
 import os
 import re
@@ -225,6 +226,7 @@ def _fetch_channel_posts(
 
     items: list[dict[str, Any]] = []
     cursor: str | None = None
+    seen_cursors: set[str] = set()
     pages_fetched = 0
 
     while pages_fetched < max_pages:
@@ -315,9 +317,15 @@ def _fetch_channel_posts(
             _log(f"All posts on page older than {from_date}, stopping pagination")
             break
 
-        cursor = data.get("cursor")
-        if not data.get("has_more") or not cursor:
+        next_cursor = data.get("cursor")
+        if not data.get("has_more") or not next_cursor:
             break
+        cursor_key = str(next_cursor)
+        if cursor_key in seen_cursors:
+            _log(f"Stopping @{handle}: repeated pagination cursor {cursor_key!r}")
+            break
+        seen_cursors.add(cursor_key)
+        cursor = cursor_key
 
     return items
 
@@ -376,15 +384,19 @@ def search_telegram(
         fetch_kwargs["deadline"] = deadline
     if cancel is not None:
         fetch_kwargs["cancel"] = cancel
-    for handle in channels:
-        if (cancel is not None and cancel.is_set()) or (
-            deadline is not None and time.monotonic() >= deadline
-        ):
-            detail = "Telegram search cancelled or deadline exceeded"
-            errors.append((_error_severity(detail), detail))
-            break
+
+    def _budget_expired() -> bool:
+        return bool(
+            (cancel is not None and cancel.is_set())
+            or (deadline is not None and time.monotonic() >= deadline)
+        )
+
+    if _budget_expired():
+        detail = "Telegram search cancelled or deadline exceeded"
+        errors.append((_error_severity(detail), detail))
+    elif len(channels) == 1:
         channel_items = _fetch_channel_posts(
-            handle,
+            channels[0],
             clean_token,
             from_date=from_date,
             topic=topic,
@@ -393,6 +405,71 @@ def search_telegram(
             **fetch_kwargs,
         )
         all_items.extend(channel_items)
+    else:
+        stop = threading.Event()
+
+        def _fetch_one(handle: str) -> tuple[list[dict[str, Any]], list[tuple[int, str]]]:
+            channel_errors: list[tuple[int, str]] = []
+            if stop.is_set() or _budget_expired():
+                stop.set()
+                detail = "Telegram search cancelled or deadline exceeded"
+                channel_errors.append((_error_severity(detail), detail))
+                return [], channel_errors
+            channel_items = _fetch_channel_posts(
+                handle,
+                clean_token,
+                from_date=from_date,
+                topic=topic,
+                max_pages=max_pages,
+                errors_out=channel_errors,
+                **fetch_kwargs,
+            )
+            return channel_items, channel_errors
+
+        per_channel: dict[int, tuple[list[dict[str, Any]], list[tuple[int, str]]]] = {}
+        timed_out = False
+        executor = ThreadPoolExecutor(max_workers=min(4, len(channels)))
+        try:
+            futures = {
+                http.submit_with_context(executor, _fetch_one, handle): idx
+                for idx, handle in enumerate(channels)
+            }
+            pending = set(futures)
+            while pending:
+                if _budget_expired():
+                    stop.set()
+                    timed_out = True
+                    break
+                remaining = (
+                    0.05
+                    if deadline is None
+                    else max(0.0, min(0.05, deadline - time.monotonic()))
+                )
+                done, pending = wait(pending, timeout=remaining, return_when=FIRST_COMPLETED)
+                for future in done:
+                    idx = futures[future]
+                    try:
+                        per_channel[idx] = future.result()
+                    except Exception as exc:
+                        safe_err = auth_safety.scrub_secrets(str(exc), (raw_token, clean_token))
+                        detail = f"@{channels[idx]}: {type(exc).__name__}: {safe_err}"
+                        per_channel[idx] = ([], [(_error_severity(detail), detail)])
+                if _budget_expired() and pending:
+                    stop.set()
+                    timed_out = True
+                    break
+        finally:
+            stop.set()
+            executor.shutdown(wait=not timed_out, cancel_futures=timed_out)
+
+        for idx in range(len(channels)):
+            if idx in per_channel:
+                ch_items, ch_errors = per_channel[idx]
+                all_items.extend(ch_items)
+                errors.extend(ch_errors)
+        if timed_out:
+            detail = "Telegram search cancelled or deadline exceeded"
+            errors.append((_error_severity(detail), detail))
 
     in_range = [
         item for item in all_items

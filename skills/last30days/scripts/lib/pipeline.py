@@ -3619,6 +3619,13 @@ def run(
                     )
                 if isinstance(artifact, dict):
                     artifact.pop("_x_backup_not_rate_limited", None)
+                if isinstance(artifact, dict) and artifact.get("_warnings"):
+                    artifact = dict(artifact)
+                    raw_warnings = artifact.pop("_warnings")
+                    if isinstance(raw_warnings, list):
+                        for stream_warning in raw_warnings:
+                            if stream_warning and stream_warning not in bundle.stream_warnings:
+                                bundle.stream_warnings.append(str(stream_warning))
                 bar_notes: list[str] = []
                 normalized = _normalize_score_dedupe(
                     source, raw_items, from_date, to_date,
@@ -4025,9 +4032,15 @@ def run(
         bundle.artifacts["person_profile"] = person_ctx.to_dict()
     warnings = _warnings(items_by_source, ranked_candidates, bundle.errors_by_source, degraded_by_source)
     warnings.extend(bundle.artifacts.get("x_partial_coverage", []))
+    for stream_warning in bundle.stream_warnings:
+        if stream_warning and stream_warning not in warnings:
+            warnings.append(stream_warning)
     for stream_artifact in bundle.artifacts.get("grounding", []):
         if isinstance(stream_artifact, dict):
             warnings.extend(stream_artifact.get("x_receipts", []))
+            for stream_warning in stream_artifact.get("_warnings", ()):
+                if stream_warning and stream_warning not in warnings:
+                    warnings.append(str(stream_warning))
     treg_notice = treg.free_notice(config)
     if treg_notice:
         warnings.append(treg_notice)
@@ -7232,7 +7245,7 @@ def _retry_thin_sources(
     def _retry_one_source(
         source: str,
     ) -> tuple[
-        str, list[schema.SourceItem], dict[str, Any] | None, tuple, bool, dict[str, Any] | None,
+        str, list[schema.SourceItem], dict[str, Any] | None, tuple, bool, dict[str, Any] | None, list[str],
     ]:
         raw_items, artifact = _retrieve_stream(
             topic=topic,
@@ -7259,6 +7272,12 @@ def _retry_thin_sources(
         detail_note = artifact.get("_source_outcome_detail") if isinstance(artifact, dict) else None
         detail_state = artifact.get("_source_outcome_detail_state") if isinstance(artifact, dict) else None
         out_of_time = isinstance(artifact, dict) and bool(artifact.get("_source_out_of_time"))
+        raw_retry_warnings = artifact.get("_warnings") if isinstance(artifact, dict) else None
+        retry_warnings = (
+            [str(w) for w in raw_retry_warnings if w]
+            if isinstance(raw_retry_warnings, list)
+            else []
+        )
         bar_notes: list[str] = []
         normalized = _normalize_score_dedupe(
             source,
@@ -7279,6 +7298,7 @@ def _retry_thin_sources(
             return (
                 source, normalized, outcome_note, (detail_note, detail_state), out_of_time,
                 (artifact, list(raw_items)) if _is_jobs_board(source, artifact) else None,
+                retry_warnings,
             )
         if source == "digg":
             normalized, _ = _apply_digg_bar(
@@ -7294,7 +7314,7 @@ def _retry_thin_sources(
             outcome_note = outcome_note or artifact["_source_outcome_deferred"]
         if not normalized and isinstance(artifact, dict):
             outcome_note = outcome_note or artifact.get("_source_outcome_if_empty")
-        return source, normalized, outcome_note, (detail_note, detail_state), out_of_time, None
+        return source, normalized, outcome_note, (detail_note, detail_state), out_of_time, None, retry_warnings
 
     retryable = [s for s in thin_sources if s not in rate_limited_sources]
 
@@ -7315,7 +7335,7 @@ def _retry_thin_sources(
             try:
                 (
                     source, normalized, outcome_note, (detail_note, detail_state), out_of_time,
-                    jobs_board,
+                    jobs_board, retry_warnings,
                 ) = future.result(timeout=0)
             except Exception as exc:
                 print(f"[Pipeline] Retry failed for {source}: {type(exc).__name__}: {exc}", file=sys.stderr)
@@ -7340,6 +7360,9 @@ def _retry_thin_sources(
                     )
                 if detail_note:
                     bundle.record_detail(source, detail_note, state=detail_state)
+                for stream_warning in retry_warnings:
+                    if stream_warning and stream_warning not in bundle.stream_warnings:
+                        bundle.stream_warnings.append(stream_warning)
                 existing_urls = {item.url for item in bundle.items_by_source.get(source, []) if item.url}
                 new_items = [item for item in normalized if item.url not in existing_urls]
 

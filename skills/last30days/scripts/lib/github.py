@@ -673,7 +673,8 @@ def enrich_with_comments(
     executor = ThreadPoolExecutor(max_workers=5)
     try:
         futures = {
-            executor.submit(
+            http.submit_with_context(
+                executor,
                 _fetch_discussion,
                 items[idx],
                 timeout=req_timeout,
@@ -1375,11 +1376,15 @@ def search_github_person(
     with ThreadPoolExecutor(max_workers=8) as executor:
         ext_futures = {}
         for repo, group in external_repos:
-            ext_futures[executor.submit(_enrich_external_repo, repo, resolved_token, as_of)] = (repo, group)
+            ext_futures[
+                http.submit_with_context(executor, _enrich_external_repo, repo, resolved_token, as_of)
+            ] = (repo, group)
 
         own_futures = {}
         for own_repo in own_repos_info:
-            own_futures[executor.submit(_enrich_own_repo, own_repo["full_name"], resolved_token, as_of)] = own_repo
+            own_futures[
+                http.submit_with_context(executor, _enrich_own_repo, own_repo["full_name"], resolved_token, as_of)
+            ] = own_repo
 
         for future in as_completed(ext_futures):
             repo, group = ext_futures[future]
@@ -1573,7 +1578,7 @@ def _person_recent_pushes(
     repo_info: Dict[str, Dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=8) as executor:
         info_futures = {
-            executor.submit(_fetch_repo_info, r["full_name"], token): r["full_name"]
+            http.submit_with_context(executor, _fetch_repo_info, r["full_name"], token): r["full_name"]
             for r in recent
         }
         for future in as_completed(info_futures):
@@ -1598,7 +1603,7 @@ def _person_recent_pushes(
     _log(f"Public events: enriching {len(selected)} top-ranked repositories")
     with ThreadPoolExecutor(max_workers=8) as executor:
         enrichment_futures = {
-            executor.submit(_enrich_own_repo, r["full_name"], token, as_of): r["full_name"]
+            http.submit_with_context(executor, _enrich_own_repo, r["full_name"], token, as_of): r["full_name"]
             for r in selected
         }
         for future in as_completed(enrichment_futures):
@@ -1737,7 +1742,7 @@ def search_github_project(
     as_of = dates.historical_cutoff(to_date)
     with ThreadPoolExecutor(max_workers=min(8, len(repos))) as executor:
         futures = {
-            executor.submit(_enrich_project_repo, repo, resolved_token, as_of): repo
+            http.submit_with_context(executor, _enrich_project_repo, repo, resolved_token, as_of): repo
             for repo in repos
         }
 
@@ -1904,7 +1909,10 @@ def enrich_candidates_with_stars(
 
     snapshots: dict[str, dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=min(8, len(to_fetch))) as executor:
-        futures = {executor.submit(_fetch_repo_info, repo, resolved_token): repo for repo in to_fetch}
+        futures = {
+            http.submit_with_context(executor, _fetch_repo_info, repo, resolved_token): repo
+            for repo in to_fetch
+        }
         for future in as_completed(futures):
             repo = futures[future]
             try:

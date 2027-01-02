@@ -17,7 +17,7 @@ import re
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from . import company_resolve, dates, env, grounding, log, relevance
+from . import company_resolve, dates, env, grounding, http, log, relevance
 from .company_names import name_key
 from .resolve import _has_backend
 
@@ -646,7 +646,7 @@ def discover_competitors(
     results_by_query: dict[str, list[dict]] = {}
     with ThreadPoolExecutor(max_workers=min(len(queries), MAX_DISCOVERY_WORKERS)) as executor:
         futures = {
-            executor.submit(grounding.web_search, query, date_range, config): label
+            http.submit_with_context(executor, grounding.web_search, query, date_range, config): label
             for label, query in queries.items()
         }
         for future in as_completed(futures):

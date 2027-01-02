@@ -840,7 +840,7 @@ def search_threads(
     browser_posts: List[Dict[str, Any]] = []
     # The API lane runs beside the browser instead of delaying it.
     with ThreadPoolExecutor(max_workers=1) as pool:
-        api_future = pool.submit(api_lane) if (use_api or use_trends) else None
+        api_future = http.submit_with_context(pool, api_lane) if (use_api or use_trends) else None
         if cmd is not None:
             _log(f"Browser search for '{core_topic}' (depth={depth}, modes={cfg['modes']})")
             data = _run_helper(cmd, cfg, helper_config)
