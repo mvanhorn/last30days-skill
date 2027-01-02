@@ -226,17 +226,17 @@ def search_arxiv(
 
 def _parse_timestamp(timestamp: Optional[str]) -> Optional[datetime]:
     """Parse an arXiv entry timestamp (ISO 8601, e.g.
-    '2026-06-25T17:59:48Z') into an aware datetime. Returns None on failure."""
+    '2026-06-25T17:59:48Z') into UTC. Returns None on failure."""
     if not timestamp or not isinstance(timestamp, str):
         return None
     text = timestamp.strip().replace("Z", "+00:00")
     try:
         dt = datetime.fromisoformat(text)
-    except ValueError:
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
         return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt
 
 
 def _alternate_url(entry: Dict[str, Any]) -> str:
