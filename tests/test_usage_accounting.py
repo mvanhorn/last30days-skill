@@ -44,6 +44,23 @@ def test_datafortok_post_cost_is_unknown(journal, monkeypatch, times_out):
         assert conn.execute("SELECT provider FROM attempts").fetchall() == [("datafortok",)]
 
 
+@pytest.mark.parametrize("times_out", [False, True])
+def test_fetchgrid_post_cost_is_unknown(journal, monkeypatch, times_out):
+    url = "https://api.fetchgrid.cc/v1/instagram/post"
+    if times_out:
+        def timed_out(req, timeout):
+            raise TimeoutError("response timeout")
+
+        monkeypatch.setattr(http, "_open_request", timed_out)
+        with pytest.raises(http.HTTPError):
+            http.post(url, {}, retries=1)
+    else:
+        request(monkeypatch, url, {"ok": True, "data": {}})
+    assert usage.read_journal(journal)["cost_unknown"] == 1
+    with sqlite3.connect(journal) as conn:
+        assert conn.execute("SELECT provider FROM attempts").fetchall() == [("fetchgrid",)]
+
+
 @pytest.mark.parametrize(
     "override,times_out",
     [("", False), ("https://gateway.example/v1", True)],

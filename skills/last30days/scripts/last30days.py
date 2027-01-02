@@ -5253,6 +5253,8 @@ def _main(
     config = env.get_config(policy=config_policy)
     if config.get("DATAFORTOK_API_KEY"):
         config["_datafortok_stop"] = threading.Event()
+    if config.get("FETCHGRID_API_KEY"):
+        config["_fetchgrid_stop"] = threading.Event()
     web_backend_origin = "--web-backend" if args.web_backend is not None else env.WEB_BACKEND_PIN_VAR
     try:
         args.web_backend = env.web_backend(config, args.web_backend)
@@ -5740,6 +5742,8 @@ def _main(
         )
         if config.get("DATAFORTOK_API_KEY"):
             config["_datafortok_stop"] = threading.Event()
+        if config.get("FETCHGRID_API_KEY"):
+            config["_fetchgrid_stop"] = threading.Event()
         if web_backend_origin == "--web-backend":
             config['_web_backend_override'] = args.web_backend
             config['_web_backend_origin'] = web_backend_origin

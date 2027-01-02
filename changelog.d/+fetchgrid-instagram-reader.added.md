@@ -1,0 +1,1 @@
+Set `FETCHGRID_API_KEY` to send discovered Instagram Reel/post URLs in the keyless fallback to FetchGrid (`POST /v1/instagram/post`) for metered reads before `yt-dlp`. Preflight discloses the optional reader, and unusable replies fall back to `yt-dlp`.

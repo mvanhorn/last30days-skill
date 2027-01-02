@@ -824,6 +824,256 @@ def _enrich_datafortok(
     )
 
 
+
+# --- Optional FetchGrid hydration (FETCHGRID_API_KEY) -----------------------
+# Optional FetchGrid hydration for Instagram Reel/post URLs in the keyless lane.
+#
+# When ``FETCHGRID_API_KEY`` is set, ``shortform_oss.enrich_urls`` reads each
+# discovered Instagram post/Reel shortcode through FetchGrid's synchronous post
+# endpoint (``POST /v1/instagram/post``) before trying yt-dlp, recovering plays,
+# likes, comments, caption and post date when Instagram gates local yt-dlp
+# extraction behind login. Any URL FetchGrid does not answer for falls back to
+# yt-dlp. Discovery (finding the URLs) and TikTok are unchanged.
+#
+# FetchGrid API docs: https://api.fetchgrid.cc/docs
+
+_FG_API_BASE = "https://api.fetchgrid.cc"
+_FG_POST_PATH = "/v1/instagram/post"
+_FG_TIMEOUT_SECONDS = 25
+_FG_WORKERS = 4
+_FG_MAX_READS_PER_RUN = 10
+_FG_STOP_STATUSES = frozenset({401, 402, 403})
+_FG_BUDGET_LOCK = threading.Lock()
+
+
+def _fg_log(msg: str) -> None:
+    log.source_log("Instagram", f"FetchGrid: {msg}", tty_only=False)
+
+
+def fg_api_key(config: Optional[Dict[str, Any]]) -> str:
+    """The configured FetchGrid key, or '' when the hydration is off."""
+    return str((config or {}).get("FETCHGRID_API_KEY") or "").strip()
+
+
+def _fg_headers(key: str, shortcode: str) -> Dict[str, str]:
+    headers = {
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+    }
+    if shortcode:
+        headers["Idempotency-Key"] = f"last30days-instagram-post-{shortcode}"
+    return headers
+
+
+def fg_to_ytdlp_shape(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Map one FetchGrid ``/v1/instagram/post`` payload onto yt-dlp keys."""
+    if not isinstance(payload, dict):
+        return None
+    if payload.get("ok") is False:
+        return None
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+    post = data.get("post") if isinstance(data.get("post"), dict) else data
+    if not isinstance(post, dict):
+        return None
+    code = post.get("code") or post.get("shortcode") or ""
+    if not isinstance(code, str) or not code.strip():
+        return None
+    code = code.strip()
+
+    owner = post.get("owner") if isinstance(post.get("owner"), dict) else {}
+    username = post.get("username") or post.get("ownerUsername") or owner.get("username") or ""
+    if not isinstance(username, str):
+        return None
+
+    cap = post.get("caption")
+    if isinstance(cap, dict):
+        desc = cap.get("text")
+        if desc is None:
+            desc = ""
+        elif not isinstance(desc, str):
+            return None
+    elif isinstance(cap, str):
+        desc = cap
+    elif cap is None:
+        desc = ""
+    else:
+        return None
+
+    views = post.get("play_count") if post.get("play_count") is not None else post.get("view_count")
+    if views is None:
+        views = post.get("playCount")
+    likes = post.get("like_count") if post.get("like_count") is not None else post.get("likeCount")
+    comments = post.get("comment_count") if post.get("comment_count") is not None else post.get("commentCount")
+    duration = post.get("duration") if post.get("duration") is not None else post.get("video_duration")
+
+    for value in (views, likes, comments, duration):
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, (float, int)) or value < 0 or not math.isfinite(value):
+            return None
+
+    raw_ts = post.get("created_at") if post.get("created_at") is not None else post.get("taken_at")
+    if raw_ts is None:
+        raw_ts = post.get("takenAt")
+    ts: Optional[float] = None
+    if isinstance(raw_ts, (int, float)) and not isinstance(raw_ts, bool) and math.isfinite(raw_ts) and raw_ts > 0:
+        ts = float(raw_ts)
+    elif isinstance(raw_ts, str) and raw_ts.strip():
+        parsed_dt = dates.parse_date(raw_ts.strip())
+        if parsed_dt is not None:
+            ts = parsed_dt.timestamp()
+
+    raw_url = post.get("url")
+    if raw_url is not None and not isinstance(raw_url, str):
+        return None
+
+    return {
+        "id": code,
+        "uploader": username,
+        "description": desc,
+        "timestamp": ts,
+        "view_count": views,
+        "like_count": likes,
+        "comment_count": comments,
+        "duration": duration,
+        "webpage_url": raw_url or f"https://www.instagram.com/reel/{code}/",
+    }
+
+
+def _fg_fetch_one(
+    url: str,
+    shortcode: str,
+    key: str,
+    stop: threading.Event,
+    deadline: float | None,
+    cancel: threading.Event | None,
+) -> Optional[Dict[str, Any]]:
+    """One Instagram post read. Returns a yt-dlp-shaped dict, or None (miss)."""
+    if not shortcode or stop.is_set() or (cancel is not None and cancel.is_set()):
+        return None
+    if deadline is not None and time.monotonic() >= deadline:
+        return None
+    try:
+        reply = http.post(
+            f"{_FG_API_BASE}{_FG_POST_PATH}",
+            {"shortcode": shortcode},
+            headers=_fg_headers(key, shortcode),
+            timeout=_bounded_timeout(_FG_TIMEOUT_SECONDS, deadline),
+            retries=1,
+            deadline_monotonic=deadline,
+            cancel=cancel,
+        )
+    except http.DeadlineExceeded:
+        return None
+    except http.HTTPError as e:
+        if e.status_code in _FG_STOP_STATUSES:
+            stop.set()
+            _fg_log(f"HTTP {e.status_code}; no more FetchGrid calls this run")
+        else:
+            _fg_log(f"request failed: HTTP {e.status_code}")
+        return None
+    except Exception as e:
+        _fg_log(f"request failed: {type(e).__name__}")
+        return None
+    raw = fg_to_ytdlp_shape(reply)
+    if not raw or raw["id"] != shortcode or not raw["timestamp"]:
+        return None
+    return raw
+
+
+def fg_hydrate(
+    pairs: List[Tuple[str, str]],
+    key: str,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
+    *,
+    stop: threading.Event | None = None,
+    core_topic: str | None = None,
+) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """Read ``(url, shortcode)`` pairs through FetchGrid."""
+    if not key or not pairs:
+        return [], [url for url, _code in pairs]
+    if stop is None:
+        stop = threading.Event()
+    if stop.is_set():
+        return [], [url for url, _code in pairs]
+    workers = min(_FG_WORKERS, len(pairs))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [
+            http.submit_with_context(pool, _fg_fetch_one, url, code, key, stop, deadline, cancel)
+            for url, code in pairs
+        ]
+        items: List[Dict[str, Any]] = []
+        missed: List[str] = []
+        for (url, code), future in zip(pairs, futures):
+            try:
+                item = future.result()
+                if item and core_topic is not None:
+                    item = _item_from_ytdlp("instagram", item, core_topic)
+                    if item and item["date"] and _post_id("instagram", item["url"]) == code:
+                        item["_oss_backend"] = "fetchgrid"
+                        items.append(item)
+                        continue
+                elif item:
+                    items.append(item)
+                    continue
+            except Exception as exc:
+                _fg_log(f"unusable post reply: {type(exc).__name__}")
+            missed.append(url)
+    _fg_log(f"read {len(items)}/{len(pairs)} posts")
+    return items, missed
+
+
+def _enrich_fetchgrid(
+    kind: str,
+    urls: List[str],
+    core_topic: str,
+    config: Dict[str, Any] | None,
+    deadline: float | None,
+    cancel: threading.Event | None,
+) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """Instagram URLs through FetchGrid when FETCHGRID_API_KEY is set.
+
+    Reserves up to ``_FG_MAX_READS_PER_RUN`` candidate reads per run from a
+    thread-safe counter on ``config`` and leaves any unreserved or missed URLs
+    for yt-dlp in their original order.
+    """
+    key = fg_api_key(config)
+    if kind != "instagram" or not key or not urls or config is None:
+        return [], urls
+    with _FG_BUDGET_LOCK:
+        stop = config.setdefault("_fetchgrid_stop", threading.Event())
+        if stop.is_set():
+            return [], urls
+        used = int(config.get("_fetchgrid_reads_used", 0))
+        remaining = max(0, _FG_MAX_READS_PER_RUN - used)
+        if remaining <= 0:
+            return [], urls
+        selected_pairs: List[Tuple[str, str]] = []
+        selected_urls: set[str] = set()
+        for u in urls:
+            if len(selected_pairs) >= remaining:
+                break
+            code = _post_id(kind, u)
+            if code and u not in selected_urls:
+                selected_pairs.append((u, code))
+                selected_urls.add(u)
+        if not selected_pairs:
+            return [], urls
+        config["_fetchgrid_reads_used"] = used + len(selected_pairs)
+
+    if deadline is not None:
+        now = time.monotonic()
+        deadline = now + (deadline - now) / 2
+    items, missed = fg_hydrate(
+        selected_pairs, key, deadline=deadline, cancel=cancel,
+        core_topic=core_topic, stop=stop,
+    )
+    missed_set = set(missed)
+    leftover = [u for u in urls if u not in selected_urls or u in missed_set]
+    return items, leftover
+
+
 def enrich_urls(
     kind: str,
     urls: List[str],
@@ -842,11 +1092,13 @@ def enrich_urls(
     if not urls or _stopped(deadline, cancel):
         return []
     dft_items, urls = _enrich_datafortok(kind, urls, core_topic, config, deadline, cancel)
+    fg_items, urls = _enrich_fetchgrid(kind, urls, core_topic, config, deadline, cancel)
+    seeded_items = dft_items + fg_items
     if not urls or _stopped(deadline, cancel):
-        return dft_items
+        return seeded_items
     if not youtube_yt.is_ytdlp_installed():
         _log(kind, "yt-dlp not installed; skip OSS enrich")
-        return dft_items
+        return seeded_items
     batches = [urls[i:i + _ENRICH_BATCH] for i in range(0, len(urls), _ENRICH_BATCH)]
     if len(batches) == 1:
         outputs = [_enrich_batch(kind, batches[0], deadline, cancel)]
@@ -858,8 +1110,8 @@ def enrich_urls(
                 for b in batches
             ]
             outputs = [f.result() for f in futures]
-    items: List[Dict[str, Any]] = list(dft_items)
-    seen: set[str] = {item["video_id"] for item in dft_items}
+    items: List[Dict[str, Any]] = list(seeded_items)
+    seen: set[str] = {item["video_id"] for item in seeded_items}
     for output in outputs:
         for line in output.splitlines():
             line = line.strip()
@@ -877,7 +1129,7 @@ def enrich_urls(
                 continue
             seen.add(vid)
             items.append(item)
-    _log(kind, f"yt-dlp enriched {len(items) - len(dft_items)}/{len(urls)} posts")
+    _log(kind, f"yt-dlp enriched {len(items) - len(seeded_items)}/{len(urls)} posts")
     return items
 
 

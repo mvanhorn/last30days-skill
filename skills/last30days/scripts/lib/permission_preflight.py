@@ -40,6 +40,7 @@ PROVIDER_CREDENTIALS = {
     "perplexity": "Perplexity API key",
     "scrapecreators": "ScrapeCreators API key",
     "datafortok": "DataForTok API key",
+    "fetchgrid": "FetchGrid API key",
     "github": "GitHub token or gh auth",
     "x_bearer": "X API bearer token",
     "x_cookies": "X browser cookies (AUTH_TOKEN/CT0)",
@@ -262,6 +263,10 @@ def build(
             "present": _has_secret(config.get("DATAFORTOK_API_KEY")),
             "label": PROVIDER_CREDENTIALS["datafortok"],
         },
+        "fetchgrid": {
+            "present": _has_secret(config.get("FETCHGRID_API_KEY")),
+            "label": PROVIDER_CREDENTIALS["fetchgrid"],
+        },
         "google": {
             "present": bool(
                 providers.get("google")
@@ -411,6 +416,14 @@ def build(
         and "tiktok" not in env.exclude_sources(config)
     ):
         tiktok_reader = "TikTok fallback sends public video URLs to api.datafortok.com (metered) before yt-dlp."
+    instagram_reader = None
+    if (
+        credentials["fetchgrid"]["present"]
+        and "instagram" in available_sources
+        and (not requested_sources or "instagram" in requested_sources)
+        and "instagram" not in env.exclude_sources(config)
+    ):
+        instagram_reader = "Instagram fallback sends public reel/post URLs to api.fetchgrid.cc (metered) before yt-dlp."
 
     return {
         "status": "action_needed" if action_items else "ready",
@@ -439,6 +452,7 @@ def build(
         "network": {
             "available_sources": available_sources,
             "tiktok_reader": tiktok_reader,
+            "instagram_reader": instagram_reader,
             "hosted_mode": hosted_mode,
             "native_search": bool(diagnose.get("native_search")),
             "endpoint_overrides": active_endpoint_overrides,
@@ -555,6 +569,8 @@ def render_text(preflight: dict[str, Any]) -> str:
     lines.append("- Available sources: " + _format_names(list(network.get("available_sources") or [])))
     if network.get("tiktok_reader"):
         lines.append("- " + network["tiktok_reader"])
+    if network.get("instagram_reader"):
+        lines.append("- " + network["instagram_reader"])
     if endpoint_overrides:
         lines.append("- Endpoint overrides active: " + _format_names(endpoint_overrides))
     if ignored_endpoint_overrides:
