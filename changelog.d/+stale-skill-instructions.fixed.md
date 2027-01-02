@@ -1,0 +1,1 @@
+Skill instructions no longer point at an output block, a reference file and example repositories that do not exist, and no longer contradict each other on the HTML export order, follow-up research and the closing line of comparison reports.

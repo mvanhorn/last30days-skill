@@ -202,10 +202,6 @@ Headlines should be specific and newsy ("BULLY dropped and it's dominating", "Eu
 
 **Jobs Page Secret Signals.** When the engine output has a `## Jobs Digest` section, `hiring-signals.md` decides whether this section is written after the last story paragraph and before `KEY PATTERNS from the research:`. A `## Patent Digest` section means `patent-signals.md` decides whether a Patent Secret Signals section follows it. Most runs omit both.
 
-**THEN - Quality Nudge (if present in the output):**
-
-If the research output contains a `**🔍 Research Coverage:**` block, render it verbatim right before the stats block. If it is absent (100% coverage), render no nudge.
-
 **Optional X omission:** If X was unavailable because no X authentication was configured, finish the useful findings first. The engine emits one short, non-blocking note: `Optional source omitted: X/Twitter was not enabled; research continued with the available sources.` Render that note once if present. Do not repeat it. Do not open a modal, ask another question, recommend a login, or provide cookie/API setup instructions unless the user explicitly asks to enable X. On a Grok Bot host the engine's own X hint (connect X inside Grok Bot, a bearer token, or a credit top-up) is the only guidance; relay it once, unchanged, and the note does not fire at all when the X connector lane served the run.
 
 **THEN - Engine footer pass-through (right before invitation):**
@@ -241,6 +237,8 @@ I'm now an expert on {TOPIC} for {TARGET_TOOL}. What do you want to make? For ex
 
 Just describe your vision and I'll write a prompt you can paste straight into {TARGET_TOOL}.
 ```
+
+If TARGET_TOOL is `unknown`, drop "for {TARGET_TOOL}" and ask which tool the prompt is for in place of the last line.
 
 **If QUERY_TYPE = RECOMMENDATIONS:**
 ```

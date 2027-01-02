@@ -413,5 +413,6 @@ def build(
         "• The fenced footer (```text ... ```) is copied whole, fence included, "
         "after the body and before the invitation."
     )
-    lines.append("• The report ends on the `I'm now an expert on ...` block.")
+    closing = "I've compared ..." if comparison else "I'm now an expert on ..."
+    lines.append(f"• The report ends on the `{closing}` block.")
     return "\n".join(["", HEADING, "", *lines]) + "\n"

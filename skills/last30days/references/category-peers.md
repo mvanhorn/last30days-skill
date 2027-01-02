@@ -21,18 +21,18 @@ Canonical category peers (single source of truth; `scripts/lib/categories.py` mi
 
 **Extrapolation.** If the topic is a product in a category NOT listed in the table (new AI tool, niche SaaS), use the same spirit: pick the 2-3 most active cross-product communities where technique discussion happens. A new image-gen tool still gets `r/StableDiffusion, r/midjourney, r/aiArt`. A new code editor still gets `r/ChatGPTCoding, r/LocalLLaMA`.
 
-**Worked example — the failing query.** Topic: `Prompting GPT Image 2`.
+**Worked example.** Topic: `Prompting GPT Image 2`.
 
-Before (the 2026-04-22 failure mode):
+Without category peers:
 ```
 Resolved:
 - Reddit: r/OpenAI, r/ChatGPT, r/singularity, r/ChatGPTpromptengineering, r/artificial
 ```
 
-After (with category-peer expansion):
+With category peers:
 ```
 Resolved:
 - Reddit: r/OpenAI, r/ChatGPT, r/singularity, r/ChatGPTpromptengineering, r/StableDiffusion, r/midjourney, r/dalle2, r/aiArt (+ ai_image_generation peers)
 ```
 
-The parenthetical `(+ ai_image_generation peers)` is the observable contract of the new Resolved block format. See the Step 0.55 category-peer self-check in the research runbook.
+The parenthetical `(+ ai_image_generation peers)` shows in the Resolved block that peers were added. See the Step 0.55 category-peer self-check in the research runbook.

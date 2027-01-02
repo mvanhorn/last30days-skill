@@ -6,7 +6,7 @@ Read when `--agent` appears in skill arguments or the user explicitly requests m
 
 If `--agent` appears in ARGUMENTS (e.g., `/last30days plaud granola --agent`):
 
-1. **Skip** the intro display block ("I'll research X across Reddit...")
+1. **Skip** the intro display block (`/last30days - searching ...`)
 2. **Skip** any `AskUserQuestion` calls - use `TARGET_TOOL = "unknown"` if not specified
 3. **Run** the research script and WebSearch as normal, exporting `LAST30DAYS_NO_STAR_PROMPT=1` in the engine shell so automated runs never increment or trigger the one-time GitHub star offer
 4. **Skip** the "WAIT FOR USER RESPONSE" pause and ignore any `STAR_OFFER` marker

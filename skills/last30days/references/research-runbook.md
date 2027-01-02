@@ -447,11 +447,11 @@ Store as `RESOLVED_YT_QUERIES`.
 |---|---|---|---|---|---|---|
 | **Kanye West** | 2 (subreddit + BULLY news) | `Kanye,WestSubEver,hiphopheads,Music` | `kanyewest,ye,bully` | (inferred: `kanyewest`) | (inferred: `kanyewest`) | `kanye west bully review,kanye west bully reaction` |
 | **Sam Altman vs Dario** | 2 (subreddit + AI CEO news) | `artificial,MachineLearning,OpenAI,ClaudeAI` | `samaltman,openai,anthropic` | (skip - CEOs don't TikTok) | (skip - CEOs don't Reel) | `sam altman interview 2026,dario amodei interview 2026` |
-| **Tella** (SaaS) | 2 (subreddit + Tella news) | `SaaS,Entrepreneur,screenrecording,productivity` | `tella,tellaapp,screenrecording` | (search: `tella screen recorder TikTok`) | (inferred: `tella.tv`) | `tella screen recorder review,tella tutorial` |
+| **Tella** (SaaS) | 2 (subreddit + Tella news) | `SaaS,Entrepreneur,screenrecording,productivity` | `tella,tellaapp,screenrecording` | (only if 2c found one) | (inferred: `tella.tv`) | `tella screen recorder review,tella tutorial` |
 
 **For comparison queries ("X vs Y" or "X vs Y vs Z") - MANDATORY per-entity resolution:**
 
-For each entity in the comparison, resolve all four lookup types. For a 3-way comparison that is up to 12 lookups (3 entities x 4 types). Batch them into 3-4 WebSearch calls by combining entities per query - do NOT fire one search per entity per type (that produces 12 searches and burns 90 seconds).
+For each entity in the comparison, resolve lookup types 1-4 below, plus type 5 when it applies. For a 3-way comparison that is up to 12 lookups (3 entities x 4 types). Batch them into 3-4 WebSearch calls by combining entities per query - do NOT fire one search per entity per type (that produces 12 searches and burns 90 seconds).
 
 Per-entity lookup types to resolve:
 
@@ -474,11 +474,11 @@ Three searches for 12 lookups. After resolving, display all 12 per-entity in the
 ```
 Resolved (comparison):
 - OpenClaw: X @openclawai | GitHub openclaw/openclaw | Founder @steipete | Reddit r/openclaw, r/AI_Agents
-- Hermes: X @hermesagent | GitHub nousresearch/hermes | Founder @NousResearch | Reddit r/hermesagent, r/LocalLLaMA
-- Paperclip: X @paperclipai | GitHub dotta/paperclip | Founder @dotta | Reddit r/OpenClawInstall
+- Hermes: X @hermesagent | GitHub NousResearch/hermes-agent | Founder @NousResearch | Reddit r/hermesagent, r/LocalLLaMA
+- Paperclip: X @paperclipai | GitHub paperclipai/paperclip | Founder @dotta | Reddit r/OpenClawInstall
 ```
 
-The visible Resolved block (per-entity, all 4 types each) is the observable check that Step 0.55 happened for this comparison. One that lists only 3 project handles, with no founders or GitHub repos, is a Step 0.55 regression. This must stay canonical.
+The visible Resolved block (per-entity, all 4 types each) is the observable check that Step 0.55 happened for this comparison. One that lists only 3 project handles, with no founders or GitHub repos, is a Step 0.55 regression.
 
 **For non-comparison queries:** Resolve communities/handles for the single topic. Merging list logic does not apply.
 
@@ -498,7 +498,7 @@ Resolved:
 - Positioning: "{one-line stated value prop}" (first-party)
 ```
 
-Only show lines for platforms where something was resolved. The Reddit line's trailing `(+ {category_id} peers)` annotation appears only when Step 0.55 Section 2a added category-peer subs. The `Positioning:` line appears for company / product / service topics (Step 0.55 item 6), never for people, events, abstract concepts, or ownerless topics. The `Trustpilot:` line appears only when Step 0.5d resolved a domain. This display replaces the old "Parsed intent" block.
+Only show lines for platforms where something was resolved. The Reddit line's trailing `(+ {category_id} peers)` annotation appears only when Step 0.55 Section 2a added category-peer subs. The `Positioning:` line appears for company / product / service topics (Step 0.55 item 6), never for people, events, abstract concepts, or ownerless topics. The `Trustpilot:` line appears only when Step 0.5d resolved a domain.
 
 ---
 
