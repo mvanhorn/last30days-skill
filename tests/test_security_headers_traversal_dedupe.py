@@ -89,6 +89,7 @@ class TestP01RedditSessionCookieAndCurlHardening:
     def test_read_reddit_session_cookie_validates_edge_cdp_source(
         self, monkeypatch, cdp_login,
     ):
+        monkeypatch.setattr(env.os, "name", "posix")
         monkeypatch.setattr(cookie_extract, "extract_cookies", lambda *a, **kw: {})
         monkeypatch.setattr(chrome_cdp, "read_reddit_cookie", lambda cfg: cdp_login)
         header, status = env.read_reddit_session_cookie({}, browser="edge")
