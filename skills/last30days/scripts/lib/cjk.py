@@ -12,7 +12,8 @@ break token-overlap scoring and Jaccard de-duplication for Chinese sources
 - Non-CJK (ASCII / Latin) runs keep the original ``\\w+`` word behaviour.
 - Chinese runs are routed through jieba when it is installed (best quality).
   They fall back to character bigrams when jieba is absent, and runs with kana
-  or hangul, which jieba cannot segment, always use bigrams. Bigrams are a
+  or hangul, which jieba cannot segment, always use bigrams (plus jieba's
+  longer words for their Chinese parts). Bigrams are a
   dictionary-free segmentation that still gives robust overlap signal — e.g.
   query "大模型" -> {大模, 模型} overlaps text "国产大模型评测" -> {..大模, 模型..}.
 
@@ -83,13 +84,20 @@ def split_words(text: str) -> tuple[list[str], str]:
 
 
 def _cjk_tokens(run: str) -> List[str]:
-    # jieba splits kana and hangul into single characters, which relevance
-    # scoring then drops, so those runs always use bigrams.
-    if _jieba is not None and not _KANA_HANGUL_RE.search(run):
+    mixed = _KANA_HANGUL_RE.search(run)
+    if _jieba is not None and not mixed:
         return [w for w in _jieba.cut(run) if w.strip() and _CJK_RE.search(w)]
     if len(run) <= 1:
         return [run] if run else []
-    return [run[i:i + 2] for i in range(len(run) - 1)]
+    bigrams = [run[i:i + 2] for i in range(len(run) - 1)]
+    if _jieba is None:
+        return bigrams
+    # jieba splits kana and hangul into single characters, which relevance
+    # scoring then drops, so those runs use bigrams. The longer words of their
+    # Chinese parts are added, to match the same word in a run without kana.
+    return bigrams + [
+        w for part in _KANA_HANGUL_RE.split(run) if part for w in _jieba.cut(part) if len(w) > 2
+    ]
 
 
 def segment(text: str) -> List[str]:

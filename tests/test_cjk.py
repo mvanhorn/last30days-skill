@@ -111,6 +111,12 @@ class JiebaNonChineseTests(unittest.TestCase):
     def test_chinese_runs_still_use_jieba(self):
         self.assertEqual(cjk.segment("国产大模型 评测"), ["国产大模型", "评测"])
 
+    def test_chinese_word_matches_when_kana_or_hangul_follows(self):
+        self.assertEqual(cjk.segment("大模型の"), ["大模", "模型", "型の", "大模型"])
+        for text in ("国产大模型の评测", "国产大模型을 평가"):
+            self.assertGreater(relevance.token_overlap_relevance("国产大模型", text), 0.5)
+            self.assertGreater(relevance.token_overlap_relevance(text, "国产大模型"), 0.0)
+
     def test_korean_relevance_separates_match_from_unrelated_text(self):
         query = "삼성전자 파업"
         match = relevance.token_overlap_relevance(query, "삼성전자 노조 파업 돌입")
