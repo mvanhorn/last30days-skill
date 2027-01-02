@@ -148,7 +148,7 @@ def test_skill_md_avoids_failure_suppression_wording_and_states_setup_credential
     skill = SKILL_MD.read_text(encoding="utf-8")
     assert "internal failures in the deliverable" not in skill
     assert "Never add debug/data-quality warnings" not in skill
-    assert "never load raw key, token, or cookie values into model context" in skill
+    assert "never read existing raw key, token, or cookie values into model context" in skill
 
 
 def test_chatgpt_work_compatibility_is_documented():
