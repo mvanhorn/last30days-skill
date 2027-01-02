@@ -525,6 +525,125 @@ def test_read_reddit_session_cookie_prefers_token_v2(monkeypatch):
     assert value == "token_v2=new-token"
 
 
+def test_read_reddit_session_cookie_lists_the_other_login_as_alternate(monkeypatch):
+    monkeypatch.setattr(
+        "lib.cookie_extract.extract_cookies",
+        lambda *_a, **_k: {"token_v2": "new-token", "reddit_session": "old-token"},
+    )
+    alternates = []
+    value, status = env.read_reddit_session_cookie(
+        {"REDDIT_FROM_BROWSER": "firefox"}, alternates=alternates
+    )
+    assert (value, status) == ("token_v2=new-token", "ok")
+    assert alternates == ["reddit_session=old-token"]
+
+
+def _refusing(fake, sent, refused, status=403):
+    def get(url, cookie_header, **kwargs):
+        sent.append(cookie_header)
+        if cookie_header.startswith(refused):
+            return status, BLOCKED, False
+        return fake(url, cookie_header, **kwargs)
+
+    return get
+
+
+@pytest.mark.parametrize("status", [403, 302])
+def test_session_retries_with_the_other_cookie_before_expiring(fake, monkeypatch, status):
+    sent = []
+    monkeypatch.setattr(http, "reddit_session_get", _refusing(fake, sent, "token_v2=", status))
+    session = reddit_session.Session(
+        "token_v2=new-token", browser="firefox", alternates=["reddit_session=old-token"]
+    )
+    found = reddit_session.discover(session, TOPIC)
+    assert found.state != reddit_session.EXPIRED
+    assert session.alive
+    assert sent[:2] == ["token_v2=new-token", "reddit_session=old-token"]
+    assert set(sent[2:]) == {"reddit_session=old-token"}
+
+
+def test_session_expires_when_both_cookies_are_refused(fake, monkeypatch):
+    sent = []
+    monkeypatch.setattr(http, "reddit_session_get", _refusing(fake, sent, ("token_v2=", "reddit_session=")))
+    session = reddit_session.Session(
+        "token_v2=new-token", browser="firefox", alternates=["reddit_session=old-token"]
+    )
+    found = reddit_session.discover(session, TOPIC)
+    assert found.state == reddit_session.EXPIRED
+    assert {"token_v2=new-token", "reddit_session=old-token"} <= set(sent)
+
+
+def test_session_does_not_retry_other_redirects(fake, monkeypatch):
+    sent = []
+    monkeypatch.setattr(http, "reddit_session_get", _refusing(fake, sent, "token_v2=", 301))
+    session = reddit_session.Session(
+        "token_v2=new-token", browser="firefox", alternates=["reddit_session=old-token"]
+    )
+    reddit_session.discover(session, TOPIC)
+    assert set(sent) == {"token_v2=new-token"}
+
+
+def test_session_retries_after_a_login_redirect_to_a_logged_out_page(monkeypatch):
+    sent = []
+
+    def fake_request(method, url, headers=None, **kwargs):
+        cookie = (headers or {}).get("Cookie", "")
+        sent.append(cookie)
+        if cookie.startswith("token_v2="):
+            # Reddit redirected the refused cookie and the transport followed it to a logged-out page.
+            return LOGGED_OUT
+        for kind, body in {"posts": POSTS, "comments": COMMENTS, "communities": COMMUNITIES}.items():
+            if f"type={kind}" in url:
+                return body
+        raise http.HTTPError("HTTP 404: Not Found", status_code=404, body="")
+
+    monkeypatch.setattr(http, "request", fake_request)
+    session = reddit_session.Session(
+        "token_v2=new-token", browser="firefox", alternates=["reddit_session=old-token"]
+    )
+    found = reddit_session.discover(session, TOPIC)
+    assert found.state != reddit_session.EXPIRED
+    assert session.alive
+    assert sent[:2] == ["token_v2=new-token", "reddit_session=old-token"]
+
+
+def test_session_gives_no_answer_when_the_other_cookie_does_not_fit_the_budget(fake, monkeypatch):
+    sent = []
+    monkeypatch.setattr(http, "reddit_session_get", _refusing(fake, sent, "token_v2="))
+    session = reddit_session.Session(
+        "token_v2=new-token", browser="firefox", alternates=["reddit_session=old-token"], cap=1
+    )
+    with reddit_session.lane(session, "a"):
+        status, body = session.fetch("https://www.reddit.com/svc/shreddit/search/?q=a&type=posts")
+    assert (status, body) == (None, None)
+    assert sent == ["token_v2=new-token"]
+    assert session.alive
+
+
+def test_concurrent_requests_keep_the_working_cookie_first(fake, monkeypatch):
+    sent = []
+    refusing = _refusing(fake, sent, "token_v2=")
+    session = reddit_session.Session(
+        "token_v2=new-token", browser="firefox", alternates=["reddit_session=old-token"]
+    )
+    nested = []
+
+    def transport(url, cookie_header, **kwargs):
+        result = refusing(url, cookie_header, **kwargs)
+        if cookie_header.startswith("reddit_session=") and not nested:
+            nested.append(url)
+            # A second request that started from the same cookie order finishes first.
+            session.fetch("https://www.reddit.com/svc/shreddit/search/?q=b&type=posts")
+        return result
+
+    monkeypatch.setattr(http, "reddit_session_get", transport)
+    with reddit_session.lane(session, "a"):
+        session.fetch("https://www.reddit.com/svc/shreddit/search/?q=a&type=posts")
+        del sent[:]
+        session.fetch("https://www.reddit.com/svc/shreddit/search/?q=c&type=posts")
+    assert sent == ["reddit_session=old-token"]
+
+
 def test_read_reddit_session_cookie_keeps_legacy_cookie(monkeypatch):
     from lib import cookie_extract
 

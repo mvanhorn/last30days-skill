@@ -1326,12 +1326,15 @@ def reddit_consent_state(config: dict[str, Any]) -> str:
 
 def read_reddit_session_cookie(
     config: dict[str, Any], browser: str | None = None,
+    *, alternates: list[str] | None = None,
 ) -> tuple[str | None, str]:
     """The Reddit login cookie from one browser: ``(cookie_header, status)``.
 
     Current Reddit logins set ``token_v2``; older logins may still carry
     ``reddit_session``. Prefer ``token_v2`` and return a ready-to-send
-    ``name=value`` cookie header so callers do not assume the old name.
+    ``name=value`` cookie header so callers do not assume the old name. When
+    ``alternates`` is a list, the browser's other login cookies are appended to
+    it as ``name=value`` headers so the session can retry with them.
 
     Reads only the recorded ``REDDIT_FROM_BROWSER`` (or ``browser``), never
     ``FROM_BROWSER``. ``status`` is ``ok``, ``not-logged-in``,
@@ -1345,6 +1348,7 @@ def read_reddit_session_cookie(
     if os.name == "nt" and name not in FIREFOX_FORMAT_BROWSERS:
         return None, "unsupported-encryption"
     login = None
+    logins: list[tuple[str, str]] = []
     fallback_status = "not-logged-in"
     try:
         from . import cookie_extract
@@ -1352,7 +1356,8 @@ def read_reddit_session_cookie(
         cookies = cookie_extract.extract_cookies(
             name, REDDIT_COOKIE_DOMAIN, list(REDDIT_COOKIE_NAMES)
         ) or {}
-        login = next(((key, cookies[key]) for key in REDDIT_COOKIE_NAMES if cookies.get(key)), None)
+        logins = [(key, cookies[key]) for key in REDDIT_COOKIE_NAMES if cookies.get(key)]
+        login = logins[0] if logins else None
     except PermissionError:
         return None, "permission-denied"
     except Exception:
@@ -1369,6 +1374,10 @@ def read_reddit_session_cookie(
     cookie_name, value = login
     header = f"{cookie_name}={value}"
     _http.add_fixture_redactions([header, value])
+    for other_name, other_value in logins:
+        if (other_name, other_value) != login and alternates is not None:
+            alternates.append(f"{other_name}={other_value}")
+            _http.add_fixture_redactions([alternates[-1], other_value])
     return header, "ok"
 
 
