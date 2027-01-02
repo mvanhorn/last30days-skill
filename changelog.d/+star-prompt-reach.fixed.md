@@ -1,1 +1,0 @@
-Fix the one-time GitHub star prompt to recognize additional interactive agent hosts (Cursor, Antigravity, T3 Code, OpenClaw, Gemini CLI, Hermes, OpenCode, and terminal stdout TTY runs with piped `--plan -`), surface the one-time offer in the compact stdout checklist in addition to stderr, and lower the trigger from 5 to 3 qualifying runs across 2+ days.
