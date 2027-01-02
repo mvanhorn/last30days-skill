@@ -138,7 +138,9 @@ export class TwitterClientBase {
     async fetchWithTimeout(url, init) {
         const { signal, cleanup } = createComposedSignal(init?.signal, this.timeoutMs);
         try {
-            const fetchInit = signal ? { ...init, signal } : init;
+            const fetchInit = signal
+                ? { ...init, redirect: 'manual', signal }
+                : { ...init, redirect: 'manual' };
             return await raceWithAbort(fetch(url, fetchInit), signal);
         }
         finally {
@@ -157,7 +159,9 @@ export class TwitterClientBase {
         }
         const { signal, cleanup } = createComposedSignal(init?.signal, effectiveTimeoutMs);
         try {
-            const fetchInit = signal ? { ...init, signal } : init;
+            const fetchInit = signal
+                ? { ...init, redirect: 'manual', signal }
+                : { ...init, redirect: 'manual' };
             const response = await raceWithAbort(fetch(url, fetchInit), signal);
             if (skipBodyStatuses?.has(response.status)) {
                 await response.body?.cancel().catch(() => {});

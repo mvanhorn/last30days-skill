@@ -131,6 +131,14 @@ def _url_dedupe_key(
         thread = reddit_refs.thread_key(url)
         if thread:
             return (item.source, thread)
+    if item.source == "x":
+        status_id = fusion.x_status_id(url)
+        if status_id:
+            return (item.source, f"https://x.com/i/status/{status_id}")
+    if item.source in ("youtube", "podcasts"):
+        yt_key = fusion._canonical_youtube_url(url)
+        if yt_key:
+            return (item.source, yt_key)
     return (item.source, fusion._normalize_url(url))
 
 
@@ -156,7 +164,8 @@ def dedupe_items(items: list[schema.SourceItem], threshold: float = 0.7) -> list
     """Remove exact-URL and near-duplicate items while keeping earlier, better-scored items.
 
     Every source first collapses normalized ``(source, url)`` duplicates (using
-    ``hn_url`` for Hacker News and canonical ``thread_key`` for Reddit), merging
+    ``hn_url`` for Hacker News, canonical ``thread_key`` for Reddit, status ID
+    for X, and canonical video URL for YouTube/podcasts), merging
     enrichment, engagement, and metadata from later copies into the first
     occurrence before text similarity runs so a bare copy never discards a
     saved copy's transcripts, comments, or ``matched_market``.

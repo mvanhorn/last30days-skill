@@ -1,0 +1,1 @@
+Hardened Reddit session cookies and curl config escaping, blocked cross-origin CSRF header leaks in the vendored X client, added path-segment validation for Perplexity/Polymarket/StockTwits requests, wrapped non-UTF-8 HTTP decode errors cleanly, serialized X credential snapshots during concurrent failover, and canonicalized X/YouTube URLs in within-source deduplication.

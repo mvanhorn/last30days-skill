@@ -1336,8 +1336,8 @@ def read_reddit_session_cookie(
     Reads only the recorded ``REDDIT_FROM_BROWSER`` (or ``browser``), never
     ``FROM_BROWSER``. ``status`` is ``ok``, ``not-logged-in``,
     ``permission-denied``, ``unsupported-encryption`` (a Windows app-bound
-    store) or ``error``. Never logs the value. Callers check
-    :func:`reddit_session_gate` first.
+    store), ``invalid-cookie`` or ``error``. Never logs the value. Callers
+    check :func:`reddit_session_gate` first.
     """
     name = str(browser or config.get(REDDIT_FROM_BROWSER_VAR) or "").strip().lower()
     if name not in COOKIE_BROWSER_NAMES:
@@ -1367,6 +1367,13 @@ def read_reddit_session_cookie(
     from . import http as _http
 
     cookie_name, value = login
+    if (
+        cookie_name not in REDDIT_COOKIE_NAMES
+        or not isinstance(value, str)
+        or not value
+        or any(ord(ch) < 0x21 or ord(ch) > 0x7E or ch in '";,\\' for ch in value)
+    ):
+        return None, "invalid-cookie"
     header = f"{cookie_name}={value}"
     _http.add_fixture_redactions([header, value])
     return header, "ok"
