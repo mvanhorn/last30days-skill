@@ -2737,7 +2737,9 @@ def parse_ashby_response(payload: dict[str, Any], slug: str = "") -> list[dict[s
     for job in jobs:
         if not isinstance(job, dict):
             continue
-        department = str(job.get("departmentName") or job.get("teamName") or "").strip()
+        department = str(
+            job.get("department") or job.get("departmentName") or job.get("team") or job.get("teamName") or ""
+        ).strip()
         location = str(job.get("locationName") or job.get("location") or "").strip()
         raw = str(job.get("descriptionHtml") or job.get("descriptionPlain") or "")
         published = _date_part(job.get("publishedDate") or job.get("publishedAt"))

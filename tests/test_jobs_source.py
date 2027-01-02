@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from lib import jobs
+from lib import hiring_signals, jobs, normalize
 
 
 class JobsSourceTests(unittest.TestCase):
@@ -140,6 +140,24 @@ class JobsSourceTests(unittest.TestCase):
         self.assertEqual("Research", item["department"])
         self.assertEqual("2026-06-10", item["date"])
         self.assertEqual("ashby", item["provider"])
+
+    def test_ashby_departments_reach_the_hiring_themes(self):
+        # Field names as the public job board API sends them.
+        def job(title, **fields):
+            return {
+                "id": title, "title": title, "location": "New York", "publishedAt": "2026-06-10T09:00:00.000+00:00",
+                "jobUrl": f"https://jobs.ashbyhq.com/acme/{title}", "descriptionPlain": "Join us.", **fields,
+            }
+
+        rows = jobs.parse_ashby_response({"jobs": [
+            job("Associate", department="Sales", team="Enterprise"),
+            job("Specialist", department="Sales", team="Enterprise"),
+            job("Coordinator", team="Sales"),
+        ]}, slug="acme")
+        self.assertEqual(["Sales", "Sales", "Sales"], [row["department"] for row in rows])
+        items = normalize.normalize_source_items("jobs", rows, "2026-06-01", "2026-06-30")
+        signals = hiring_signals.analyze(items, explicit=True, topic="Acme")["signals"]
+        self.assertEqual([("go-to-market", 3)], [(s["theme"], s["evidence_count"]) for s in signals])
 
     def test_parse_lever_response_handles_list_and_epoch(self):
         payload = [
