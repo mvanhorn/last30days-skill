@@ -49,6 +49,7 @@ DEPTH_CONFIG = {
 }
 
 _credentials: Dict[str, str] = {}
+_credentials_lock = threading.Lock()
 _SECRET_ENV_NAMES = ("AUTH_TOKEN", "CT0", "TWITTER_AUTH_TOKEN", "TWITTER_CT0")
 _seen_secrets: set[str] = set()
 _secrets_lock = threading.Lock()
@@ -91,18 +92,23 @@ _BIRD_CAPTURE_LIMIT_BYTES = 8 * 1024 * 1024
 
 def _set_credentials_only(auth_token: Optional[str], ct0: Optional[str]) -> None:
     """Update injected AUTH_TOKEN/CT0 without altering browser-failover state."""
-    _record_secret(_credentials.get('AUTH_TOKEN'))
-    _record_secret(_credentials.get('CT0'))
+    with _credentials_lock:
+        old_auth = _credentials.get('AUTH_TOKEN')
+        old_ct0 = _credentials.get('CT0')
+        if auth_token:
+            _credentials['AUTH_TOKEN'] = auth_token
+        else:
+            _credentials.pop('AUTH_TOKEN', None)
+        if ct0:
+            _credentials['CT0'] = ct0
+        else:
+            _credentials.pop('CT0', None)
+    _record_secret(old_auth)
+    _record_secret(old_ct0)
     if auth_token:
         _record_secret(auth_token)
-        _credentials['AUTH_TOKEN'] = auth_token
-    else:
-        _credentials.pop('AUTH_TOKEN', None)
     if ct0:
         _record_secret(ct0)
-        _credentials['CT0'] = ct0
-    else:
-        _credentials.pop('CT0', None)
 
 
 def set_credentials(auth_token: Optional[str], ct0: Optional[str]):
@@ -150,7 +156,8 @@ def _session_suspect(error: str) -> bool:
 
 def _has_injected_credentials() -> bool:
     """Return True when both X session cookies were injected from config."""
-    return bool(_credentials.get('AUTH_TOKEN') and _credentials.get('CT0'))
+    with _credentials_lock:
+        return bool(_credentials.get('AUTH_TOKEN') and _credentials.get('CT0'))
 
 
 def _has_process_credentials() -> bool:
@@ -175,7 +182,9 @@ def _subprocess_env() -> Dict[str, str]:
         key: value for key, value in os.environ.items()
         if key.startswith("BIRD_")
     })
-    env.update(_credentials)
+    with _credentials_lock:
+        creds = dict(_credentials)
+    env.update(creds)
     for secret_name in _SECRET_ENV_NAMES:
         _record_secret(env.get(secret_name))
     # Hard-disable browser-cookie fallback so normal pipeline runs never hit
@@ -202,8 +211,10 @@ def _scrub_credentials(text: str) -> str:
         return "" if text is None else text
     scrubbed = str(text)
     candidates: set[str] = set()
+    with _credentials_lock:
+        creds = dict(_credentials)
     for name in _SECRET_ENV_NAMES:
-        cred_val = _credentials.get(name)
+        cred_val = creds.get(name)
         if cred_val:
             _record_secret(cred_val)
             candidates.update(_secret_variants(cred_val))
@@ -600,7 +611,8 @@ def _run_bird_search(
         return best_partial
 
     while True:
-        started_with = _credentials.get('AUTH_TOKEN')
+        with _credentials_lock:
+            started_with = _credentials.get('AUTH_TOKEN')
         response = _run_bird_search_once(
             query, count, timeout, deadline=deadline, cancel=cancel, top=top,
         )
@@ -624,7 +636,9 @@ def _run_bird_search(
             chosen = _keep_best_partial(response, error, usable_count)
             return _annotate_session_error(chosen, error, failed_browser)
         try:
-            if _credentials.get('AUTH_TOKEN') != started_with:
+            with _credentials_lock:
+                current_auth = _credentials.get('AUTH_TOKEN')
+            if current_auth != started_with:
                 switched = True
             else:
                 switched = False

@@ -2078,7 +2078,7 @@ class DatumNotFound(KeyError):
 
 def refetch_datum(item: Any, datum_key: str) -> dict[str, Any]:
     """Re-fetch one event datum through the replay-aware HTTP wrapper."""
-    event_id = str(getattr(item, "metadata", {}).get("event_id") or "").strip()
+    event_id = str((getattr(item, "metadata", None) or {}).get("event_id") or "").strip()
     slug_match = re.search(r"/event/([^/?#]+)", str(getattr(item, "url", "")))
     cached_item_id = str(getattr(item, "item_id", "") or "").strip()
     # On the slug fallback, a slug can be re-used by a re-created event. When
@@ -2091,8 +2091,10 @@ def refetch_datum(item: Any, datum_key: str) -> dict[str, Any]:
         else ""
     )
     if event_id:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", event_id):
+            raise ValueError(f"Invalid Polymarket event_id: {event_id!r}")
         payload = http.request(
-            "GET", f"{GAMMA_EVENTS_URL}/{quote(event_id)}", timeout=10, retries=2,
+            "GET", f"{GAMMA_EVENTS_URL}/{quote(event_id, safe='')}", timeout=10, retries=2,
         )
     elif slug_match:
         if not expected_id:

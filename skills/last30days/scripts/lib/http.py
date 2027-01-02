@@ -2127,6 +2127,14 @@ def request(
                 outcome_state=health.SCHEMA_DRIFT,
             )
             raise_recorded(last_error)
+        except UnicodeDecodeError as e:
+            safe_err = _scrub_error_text(str(e)) or ""
+            log_request(f"UTF-8 decode error: {safe_err}")
+            last_error = HTTPError(
+                f"Invalid UTF-8 response: {safe_err}",
+                outcome_state=health.SCHEMA_DRIFT,
+            )
+            raise_recorded(last_error)
         except (OSError, TimeoutError, ConnectionResetError, http.client.HTTPException) as e:
             # Handle socket-level errors (connection reset, timeout, etc.),
             # and a body cut off mid-read (``IncompleteRead``), which
@@ -2260,7 +2268,7 @@ def get_text(
             "GET", url, headers=merged, timeout=timeout, retries=retries, raw=True,
             **bounds,
         )
-    except HTTPError as e:
+    except (HTTPError, UnicodeDecodeError) as e:
         log(f"get_text failed ({e}): {_scrub_log_url(url)}")
         return None
     if landed is None:
@@ -2668,6 +2676,20 @@ def _reddit_session_get_curl(
     decides which hosts this lane may contact. Curl's own config is disabled
     so a user's .curlrc cannot trace the cookie or redirect the output.
     """
+    def _escape_curl_header_name(name: str) -> str:
+        if (
+            not isinstance(name, str)
+            or not name
+            or any(ord(ch) <= 0x20 or ord(ch) >= 0x7F or ch == ":" for ch in name)
+        ):
+            raise ValueError("invalid HTTP header name")
+        return name.replace("\\", "\\\\").replace('"', '\\"')
+
+    def _escape_curl_quoted(text: str) -> str:
+        if not isinstance(text, str) or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in text):
+            raise ValueError("control character in HTTP header")
+        return text.replace("\\", "\\\\").replace('"', '\\"')
+
     curl = shutil.which("curl")
     if not curl:
         return None, None
@@ -2686,9 +2708,13 @@ def _reddit_session_get_curl(
         "--connect-timeout", "10", "--max-time", f"{curl_max_time:.1f}",
         "--config", "-", "--write-out", "\n%{http_code}", url,
     ]
-    config = "\n".join(
-        f'header = "{name}: {value}"' for name, value in headers.items()
-    ).encode()
+    try:
+        config = "\n".join(
+            f'header = "{_escape_curl_header_name(name)}: {_escape_curl_quoted(value)}"'
+            for name, value in headers.items()
+        ).encode("utf-8")
+    except ValueError:
+        return None, None
     proc = None
     stop_killer = threading.Event()
 
@@ -2732,7 +2758,14 @@ def _reddit_session_get_curl(
         raw = b"".join(chunks)
     except Exception:
         if proc is not None and proc.poll() is None:
-            proc.kill()
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
         return None, None
     finally:
         stop_killer.set()
@@ -2769,12 +2802,21 @@ def reddit_session_get(
     """
     if not reddit_only_redirect(url):
         return None, None, False
+    if not isinstance(cookie_header, str) or any(
+        ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cookie_header
+    ):
+        return None, None, False
     with _REDDIT_SESSION_MEMO_LOCK:
         cached = _REDDIT_SESSION_MEMO.get(url)
         if cached is not None:
             _REDDIT_SESSION_MEMO.move_to_end(url)
             return cached[0], cached[1], True
-    (limiter or REDDIT_SESSION_LIMITER).acquire()
+    try:
+        (limiter or REDDIT_SESSION_LIMITER).acquire(
+            deadline_monotonic=deadline_monotonic,
+        )
+    except DeadlineExceeded:
+        return None, None, False
     headers = {
         "User-Agent": BROWSER_USER_AGENT,
         "Accept": accept,
@@ -2795,7 +2837,12 @@ def reddit_session_get(
             if error.status_code == 403 and os.environ.get(REDDIT_CURL_FALLBACK_VAR) == "1":
                 if on_extra_request is not None and not on_extra_request():
                     return None, None, False
-                (limiter or REDDIT_SESSION_LIMITER).acquire()
+                try:
+                    (limiter or REDDIT_SESSION_LIMITER).acquire(
+                        deadline_monotonic=deadline_monotonic,
+                    )
+                except DeadlineExceeded:
+                    return None, None, False
                 fallback_status, fallback_body = _reddit_session_get_curl(
                     url, headers, timeout, deadline_monotonic,
                 )

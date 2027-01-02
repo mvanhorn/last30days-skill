@@ -8,12 +8,15 @@ exists, OpenRouter preserves the legacy synchronous Sonar fallback.
 
 from __future__ import annotations
 
+import re
 import time
 from datetime import datetime
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from . import health, http, log, providers
+
+_AGENT_RESPONSE_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,128}")
 
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
@@ -708,9 +711,13 @@ def _poll_agent_background(
         deadline_monotonic=deadline,
         cancel=cancel,
     )
+    if not isinstance(created, dict):
+        raise http.HTTPError("Agent background response was not a JSON object")
     response_id = created.get("id")
     if not isinstance(response_id, str) or not response_id:
         raise http.HTTPError("Agent background response missing id")
+    if not _AGENT_RESPONSE_ID_RE.fullmatch(response_id) or response_id in {".", ".."}:
+        raise http.HTTPError("Agent background response returned invalid id")
 
     terminal = {"completed", "failed", "cancelled", "incomplete"}
     status = str(created.get("status") or "").lower()
@@ -733,7 +740,7 @@ def _poll_agent_background(
             )
         try:
             data = http.get(
-                f"{PERPLEXITY_AGENT_URL}/{response_id}",
+                f"{PERPLEXITY_AGENT_URL}/{quote(response_id, safe='')}",
                 headers=headers,
                 timeout=30,
                 retries=2,
@@ -763,6 +770,8 @@ def _poll_agent_background(
                 metadata["backgroundPollStatusCode"] = exc.status_code
             raise AgentBackgroundPollError(metadata) from exc
 
+        if not isinstance(data, dict):
+            raise http.HTTPError("Agent background poll returned non-object JSON")
         poll_count += 1
         next_status = str(data.get("status") or "").lower()
         if next_status and next_status != status:

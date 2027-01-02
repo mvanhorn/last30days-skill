@@ -46,6 +46,7 @@ _FINANCE_HINTS = re.compile(
 )
 _CASHTAG = re.compile(r"\$([A-Za-z]{1,5}(?:\.[A-Za-z])?)\b")
 _EXPLICIT_TICKER = re.compile(r"[A-Z]{1,5}(?:\.[A-Z])?")
+_VALID_SYMBOL_RE = re.compile(r"[A-Z0-9][A-Z0-9._-]{0,19}")
 
 _CRYPTO_ALIASES = {
     "bitcoin": "BTC.X", "btc": "BTC.X",
@@ -251,8 +252,10 @@ def search_stocktwits(
     watchlist = None
     cursor_max = None
     try:
+        if not _VALID_SYMBOL_RE.fullmatch(symbol) or ".." in symbol:
+            raise ValueError(f"Invalid StockTwits symbol: {symbol!r}")
         while len(messages) < target:
-            url = _STREAM_URL.format(symbol=urllib.parse.quote(symbol))
+            url = _STREAM_URL.format(symbol=urllib.parse.quote(symbol, safe=""))
             if cursor_max:
                 url += "?" + urllib.parse.urlencode({"max": cursor_max})
             data = _get_json(url)
@@ -375,10 +378,12 @@ def refetch_datum(item: Any, datum_key: str) -> dict[str, Any]:
 
     if datum_key != "pct_bullish":
         raise KeyError(f"Unsupported StockTwits datum: {datum_key}")
-    symbol = str(item.metadata.get("symbol") or item.container or "").strip().upper()
+    symbol = str((item.metadata or {}).get("symbol") or item.container or "").strip().upper()
     if not symbol:
         raise ValueError("StockTwits item has no symbol")
-    url = _STREAM_URL.format(symbol=urllib.parse.quote(symbol))
+    if not _VALID_SYMBOL_RE.fullmatch(symbol) or ".." in symbol:
+        raise ValueError(f"Invalid StockTwits symbol: {symbol!r}")
+    url = _STREAM_URL.format(symbol=urllib.parse.quote(symbol, safe=""))
     window = item.metadata.get("freshness_window") or {}
     depth = str(window.get("depth") or "default")
     target = _DEPTH.get(depth, _DEPTH["default"])
