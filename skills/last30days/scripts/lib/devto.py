@@ -26,6 +26,7 @@ from __future__ import annotations
 import datetime
 import html
 import re
+import threading
 import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -99,17 +100,30 @@ def _window_days(from_date: str | None, to_date: str | None) -> int:
 
 
 def _get_list(
-    url: str, headers: dict[str, str] | None = None, deadline: float | None = None,
+    url: str,
+    headers: dict[str, str] | None = None,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> list[dict[str, Any]]:
+    if cancel is not None and cancel.is_set():
+        raise http.DeadlineExceeded()
     end = time.monotonic() + REQUEST_DEADLINE_SECONDS
     if deadline is not None:
         end = min(end, deadline)
+        if time.monotonic() >= end:
+            raise http.DeadlineExceeded()
 
     def fetch() -> list[dict[str, Any]]:
-        data = http.request(
-            "GET", url, headers=headers, timeout=15, retries=2,
-            deadline_monotonic=end, owned_get=True,
-        )
+        req_kwargs: dict[str, Any] = {
+            "headers": headers,
+            "timeout": 15,
+            "retries": 2,
+            "deadline_monotonic": end,
+            "owned_get": True,
+        }
+        if cancel is not None:
+            req_kwargs["cancel"] = cancel
+        data = http.request("GET", url, **req_kwargs)
         if not isinstance(data, list):
             raise ValueError(f"unexpected dev.to response shape: {type(data).__name__}")
         return [row for row in data if isinstance(row, dict)]
@@ -117,11 +131,12 @@ def _get_list(
     return fetch_memo.fetch_once(
         ("devto", url, tuple(sorted((headers or {}).items()))), fetch,
         timeout=max(0.0, end - time.monotonic()),
+        cancel=cancel,
     )
 
 
 def _published(article: dict[str, Any]) -> str:
-    return str(article.get("published_at") or "")[:10]
+    return dates.iso_day(article.get("published_at")) or ""
 
 
 def _fetch_rows(
@@ -133,6 +148,8 @@ def _fetch_rows(
     deadline: float,
     partial_errors: list[str],
     headers: dict[str, str] | None = None,
+    caller_deadline: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> list[dict[str, Any]]:
     """Fetch one page for a current window, or page through a past one.
 
@@ -140,16 +157,29 @@ def _fetch_rows(
     across all endpoints so a deep run's tags cannot each spend the budget.
     """
     if not _is_historical(to_date):
-        return _get_list(f"{base_url}?{urllib.parse.urlencode(params)}", headers=headers)
+        extra: dict[str, Any] = {}
+        if caller_deadline is not None:
+            extra["deadline"] = caller_deadline
+        if cancel is not None:
+            extra["cancel"] = cancel
+        return _get_list(f"{base_url}?{urllib.parse.urlencode(params)}", headers=headers, **extra)
     rows: list[dict[str, Any]] = []
     for page in range(1, HISTORICAL_MAX_PAGES + 1):
-        if page > 1 and time.monotonic() >= deadline:
+        if cancel is not None and cancel.is_set():
+            _log(f"{label}: stopped after {page - 1} pages on cancel")
+            return rows
+        if (page > 1 or caller_deadline is not None) and time.monotonic() >= deadline:
             _log(f"{label}: stopped after {page - 1} pages at the time budget; older in-window articles may be missing")
             return rows
         page_params = {**params, "per_page": HISTORICAL_PER_PAGE, "page": page}
         url = f"{base_url}?{urllib.parse.urlencode(page_params)}"
+        extra = {}
+        if page > 1 or caller_deadline is not None:
+            extra["deadline"] = deadline
+        if cancel is not None:
+            extra["cancel"] = cancel
         try:
-            batch = _get_list(url, headers=headers, deadline=deadline if page > 1 else None)
+            batch = _get_list(url, headers=headers, **extra)
         except Exception as exc:
             if page == 1:
                 raise
@@ -198,6 +228,8 @@ def search_devto(
     depth: str = "default",
     tags: list[str] | None = None,
     search_query: str | None = None,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> dict[str, Any]:
     """Fetch tag-feed and keyword-search articles for the topic.
 
@@ -207,17 +239,25 @@ def search_devto(
     days = _window_days(from_date, to_date)
     historical = _is_historical(to_date)
     paging_deadline = time.monotonic() + HISTORICAL_BUDGET_SECONDS
+    if deadline is not None:
+        paging_deadline = min(paging_deadline, deadline)
     resolved_tags = resolve_tags(tags, depth)
     articles: dict[int, dict[str, Any]] = {}
     errors: list[str] = []
     partial_errors: list[str] = []
 
     for tag in resolved_tags:
+        if (cancel is not None and cancel.is_set()) or (
+            deadline is not None and time.monotonic() >= deadline
+        ):
+            errors.append(f"tag {tag}: deadline exceeded or cancelled")
+            break
         params = {"tag": tag, "top": days, "per_page": TAG_PER_PAGE}
         try:
             rows = _fetch_rows(
                 ARTICLES_URL, params, to_date, label=f"tag '{tag}'",
                 deadline=paging_deadline, partial_errors=partial_errors,
+                caller_deadline=deadline, cancel=cancel,
             )
         except Exception as exc:
             errors.append(f"tag {tag}: {exc}")
@@ -239,16 +279,23 @@ def search_devto(
     query = " ".join(query.split())
     if query:
         per_page = SEARCH_PER_PAGE.get(depth, SEARCH_PER_PAGE["default"])
-        params = {"q": query, "top": days, "per_page": per_page}
-        try:
-            rows = _fetch_rows(
-                SEARCH_URL, params, to_date, label=f"search '{query}'",
-                deadline=paging_deadline, partial_errors=partial_errors, headers=_SEARCH_HEADERS,
-            )
-        except Exception as exc:
-            errors.append(f"search: {exc}")
-            _log(f"search failed for '{query}': {exc}")
+        if (cancel is not None and cancel.is_set()) or (
+            deadline is not None and time.monotonic() >= deadline
+        ):
+            errors.append("search: deadline exceeded or cancelled")
             rows = []
+        else:
+            params = {"q": query, "top": days, "per_page": per_page}
+            try:
+                rows = _fetch_rows(
+                    SEARCH_URL, params, to_date, label=f"search '{query}'",
+                    deadline=paging_deadline, partial_errors=partial_errors, headers=_SEARCH_HEADERS,
+                    caller_deadline=deadline, cancel=cancel,
+                )
+            except Exception as exc:
+                errors.append(f"search: {exc}")
+                _log(f"search failed for '{query}': {exc}")
+                rows = []
         kept = dropped = 0
         relevant = []
         for row in rows:
@@ -292,7 +339,7 @@ def parse_devto_response(response: dict[str, Any], query: str = "") -> list[dict
             "title": str(article.get("title") or "").strip(),
             "url": str(article.get("url") or ""),
             "author": str(user.get("username") or user.get("name") or ""),
-            "date": str(article.get("published_at") or "")[:10] or None,
+            "date": _published(article) or None,
             "text": str(article.get("description") or "").strip(),
             "engagement": {"reactions": reactions, "comments": comments},
             "relevance": round(relevance, 2),

@@ -30,6 +30,8 @@ from __future__ import annotations
 import datetime
 import hashlib
 import re
+import threading
+import time
 import urllib.parse
 from typing import Any
 
@@ -299,7 +301,17 @@ def _utc_minute(epoch: Any) -> str | None:
     return moment.strftime("%Y-%m-%d %H:%M UTC") if moment else None
 
 
-def _get_json(url: str, api_key: str | None) -> dict[str, Any]:
+def _get_json(
+    url: str,
+    api_key: str | None,
+    *,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
+) -> dict[str, Any]:
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        raise http.DeadlineExceeded()
     token = (api_key or "").strip()
     if any(char.isspace() or not char.isprintable() for char in token):
         raise ValueError("FXMacroData API key contains whitespace or control characters")
@@ -311,8 +323,15 @@ def _get_json(url: str, api_key: str | None) -> dict[str, Any]:
         headers = {"User-Agent": _UA, "Accept": "application/json"}
         if token:
             headers["X-API-Key"] = token
+        req_kwargs: dict[str, Any] = {"headers": headers, "timeout": 20, "retries": 2}
+        if deadline is not None:
+            req_kwargs["deadline_monotonic"] = deadline
+        if cancel is not None:
+            req_kwargs["cancel"] = cancel
         try:
-            data = http.get(url, headers=headers, timeout=20, retries=2)
+            data = http.get(url, **req_kwargs)
+        except http.DeadlineExceeded:
+            raise
         except Exception:
             raise ValueError("FXMacroData request failed") from None
         # Both endpoints wrap their rows in a ``data`` list. Anything else
@@ -326,7 +345,10 @@ def _get_json(url: str, api_key: str | None) -> dict[str, Any]:
             raise ValueError("unexpected FXMacroData response shape")
         return data
 
-    return fetch_memo.fetch_once(cache_key, fetch, timeout=60)
+    memo_timeout = 60.0
+    if deadline is not None:
+        memo_timeout = min(memo_timeout, max(0.0, deadline - time.monotonic()))
+    return fetch_memo.fetch_once(cache_key, fetch, timeout=memo_timeout, cancel=cancel)
 
 
 def search_fxmacrodata(
@@ -337,6 +359,8 @@ def search_fxmacrodata(
     depth: str = "default",
     api_key: str | None = None,
     now: datetime.datetime | None = None,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> dict[str, Any]:
     """Fetch releases and the release calendar for each currency the topic names.
 
@@ -363,7 +387,19 @@ def search_fxmacrodata(
         if want_upcoming else to_date
     )
     attempted = failed = 0
+    get_kwargs: dict[str, Any] = {}
+    if deadline is not None:
+        get_kwargs["deadline"] = deadline
+    if cancel is not None:
+        get_kwargs["cancel"] = cancel
     for ccy in currencies:
+        if (cancel is not None and cancel.is_set()) or (
+            deadline is not None and time.monotonic() >= deadline
+        ):
+            attempted += 1
+            failed += 1
+            result["errors"].append(f"{ccy}: deadline exceeded or cancelled")
+            break
         if ccy not in KEYLESS_CURRENCIES and not api_key:
             result["skipped"].append(ccy)
             _log(f"{ccy} needs FXMACRODATA_API_KEY; skipped (USD works without a key)")
@@ -372,7 +408,7 @@ def search_fxmacrodata(
         code = ccy.lower()
         request_key = None if ccy in KEYLESS_CURRENCIES else api_key
         try:
-            latest = _get_json(f"{API_BASE}/announcements/{code}/latest", request_key)
+            latest = _get_json(f"{API_BASE}/announcements/{code}/latest", request_key, **get_kwargs)
         except Exception as exc:
             failed += 1
             result["errors"].append(f"{ccy} latest: {exc}")
@@ -381,7 +417,7 @@ def search_fxmacrodata(
         calendar_rows: list[dict[str, Any]] = []
         params = urllib.parse.urlencode({"start_date": from_date, "end_date": calendar_end})
         try:
-            calendar = _get_json(f"{API_BASE}/calendar/{code}?{params}", request_key)
+            calendar = _get_json(f"{API_BASE}/calendar/{code}?{params}", request_key, **get_kwargs)
             calendar_rows = [r for r in calendar.get("data") or [] if isinstance(r, dict)]
         except Exception as exc:
             # Releases stand without the calendar; only tiers and the

@@ -26,6 +26,7 @@ import datetime
 import email.utils
 import html
 import re
+import threading
 import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -72,14 +73,29 @@ def _epoch(day: str | None, *, end_of_day: bool = False) -> int | None:
     return int(moment.timestamp())
 
 
-def _post(url: str, body: dict[str, Any], deadline: float | None = None) -> dict[str, Any]:
-    data = http.request(
-        "POST", url, headers=_HEADERS, json_data=body, timeout=15, retries=2,
-        deadline_monotonic=min(
+def _post(
+    url: str,
+    body: dict[str, Any],
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
+) -> dict[str, Any]:
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        raise http.DeadlineExceeded()
+    req_kwargs: dict[str, Any] = {
+        "headers": _HEADERS,
+        "json_data": body,
+        "timeout": 15,
+        "retries": 2,
+        "deadline_monotonic": min(
             time.monotonic() + REQUEST_DEADLINE_SECONDS,
             deadline if deadline is not None else float("inf"),
         ),
-    )
+    }
+    if cancel is not None:
+        req_kwargs["cancel"] = cancel
+    data = http.request("POST", url, **req_kwargs)
     if not isinstance(data, dict) or data.get("err_no") != 0:
         detail = (data.get("err_msg") or data.get("err_no")) if isinstance(data, dict) else type(data).__name__
         raise ValueError(f"unexpected Juejin response: {detail}")
@@ -137,6 +153,8 @@ def search_juejin(
     *,
     depth: str = "default",
     search_query: str | None = None,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> dict[str, Any]:
     """Page through recent Juejin articles and keep the in-window, on-topic ones.
 
@@ -151,21 +169,35 @@ def search_juejin(
         return {"articles": []}
     start = _epoch(from_date)
     end = _epoch(to_date, end_of_day=True)
-    deadline = time.monotonic() + SEARCH_BUDGET_SECONDS
+    search_deadline = time.monotonic() + SEARCH_BUDGET_SECONDS
+    if deadline is not None:
+        search_deadline = min(search_deadline, deadline)
     pages = SEARCH_PAGES.get(depth, SEARCH_PAGES["default"])
     rows: list[dict[str, Any]] = []
     partial_error = None
     cursor = "0"
     for page in range(1, pages + 1):
-        if page > 1 and time.monotonic() >= deadline:
+        if cancel is not None and cancel.is_set():
+            if page == 1:
+                return {"articles": [], "error": "search: cancelled"}
+            partial_error = f"search: cancelled after {page - 1} pages"
+            break
+        if (page > 1 or deadline is not None) and time.monotonic() >= search_deadline:
+            if page == 1:
+                return {"articles": [], "error": "search: deadline exceeded"}
             _log(f"search '{query}': stopped after {page - 1} pages at the time budget")
             break
         body = {
             "key_word": query, "id_type": 2, "cursor": cursor, "limit": 20,
             "search_type": 0, "sort_type": 1, "version": 1,
         }
+        post_kwargs: dict[str, Any] = {}
+        if page > 1 or deadline is not None:
+            post_kwargs["deadline"] = search_deadline
+        if cancel is not None:
+            post_kwargs["cancel"] = cancel
         try:
-            data = _post(SEARCH_URL, body, deadline=deadline if page > 1 else None)
+            data = _post(SEARCH_URL, body, **post_kwargs)
             if not isinstance(data.get("data"), list):
                 raise ValueError(f"unexpected Juejin search data: {type(data.get('data')).__name__}")
         except Exception as exc:

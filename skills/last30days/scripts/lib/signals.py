@@ -432,6 +432,7 @@ def _item_to_rust_signal(item: schema.SourceItem) -> dict[str, object]:
         "github_kind": "pull_request" if meta.get("is_pr") else "standard",
         "engagement": clean_eng,
         "has_stars_key": "stars" in eng,
+        "is_repo_snapshot": is_repo_snapshot(item),
         "top_comment_score": top_comment_score,
     }
 

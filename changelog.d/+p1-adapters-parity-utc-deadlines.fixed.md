@@ -1,0 +1,1 @@
+Hardened source adapters against malformed JSON, null collections, and mixed-type engagement sorts; aligned Rust and Python GitHub repository snapshot scoring; standardized UTC publication-day conversion across pipeline, rerank, and source parsers; and propagated research deadlines and cancellation across pipeline adapters, YouTube rescue waits, and TikTok comment pools.

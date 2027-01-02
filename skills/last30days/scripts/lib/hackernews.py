@@ -4,12 +4,14 @@ Uses hn.algolia.com/api/v1 for story discovery and comment enrichment.
 No API key needed - just HTTP calls via stdlib urllib.
 """
 
+import contextvars
 import datetime
 import html
 import math
 import sys
+import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout, as_completed
 from http.client import HTTPException
 from typing import Any, Dict, List, Optional
 
@@ -89,6 +91,9 @@ def search_hackernews(
     from_date: str,
     to_date: str,
     depth: str = "default",
+    *,
+    deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
     """Search Hacker News via Algolia API.
 
@@ -101,6 +106,10 @@ def search_hackernews(
     Returns:
         Dict with Algolia response (contains 'hits' list).
     """
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        return {"hits": [], "error": "Hacker News search cancelled or deadline exceeded"}
     count = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["default"])
     fetch_count = count * HN_OVERFETCH_MULTIPLIER
     from_ts = _date_to_unix(from_date)
@@ -133,8 +142,14 @@ def search_hackernews(
     from urllib.parse import urlencode
     url = f"{ALGOLIA_SEARCH_URL}?{urlencode(params)}"
 
+    req_kwargs: Dict[str, Any] = {"timeout": 30}
+    if deadline is not None:
+        req_kwargs["deadline_monotonic"] = deadline
+    if cancel is not None:
+        req_kwargs["cancel"] = cancel
+
     try:
-        response = http.request("GET", url, timeout=30)
+        response = http.request("GET", url, **req_kwargs)
         raw_hits = _story_hits(response)
     except http.HTTPError as e:
         _log(f"Search failed: {e}")
@@ -362,23 +377,47 @@ FIREBASE_KIDS_TIMEOUT = 5
 FIREBASE_KIDS_RETRIES = 2
 FIREBASE_KIDS_BUDGET = 8.0
 
+_hn_budget: contextvars.ContextVar[tuple[Optional[float], Optional[threading.Event]]] = (
+    contextvars.ContextVar("hn_kids_budget", default=(None, None))
+)
 
-def _fetch_hn_kids(object_id: str) -> Optional[List[Any]]:
+
+def _fetch_hn_kids(
+    object_id: str,
+    *,
+    deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
+) -> Optional[List[Any]]:
     """Return HN's display order for a story's top-level comments, or None on failure.
 
     Algolia's `/items/<id>` children list is effectively id-order with `points`
     always null, so sorting by points is a no-op (#1285). The Firebase item
     endpoint returns `kids` in the same order the HN thread UI shows.
     """
+    ctx_deadline, ctx_cancel = _hn_budget.get()
+    eff_deadline = deadline if deadline is not None else ctx_deadline
+    eff_cancel = cancel if cancel is not None else ctx_cancel
+    if (eff_cancel is not None and eff_cancel.is_set()) or (
+        eff_deadline is not None and time.monotonic() >= eff_deadline
+    ):
+        return None
     url = f"{FIREBASE_ITEM_URL}/{object_id}.json"
+    kid_deadline = time.monotonic() + FIREBASE_KIDS_BUDGET
+    if eff_deadline is not None:
+        kid_deadline = min(kid_deadline, eff_deadline)
+    req_kwargs: Dict[str, Any] = {
+        "timeout": FIREBASE_KIDS_TIMEOUT,
+        "retries": FIREBASE_KIDS_RETRIES,
+        "deadline_monotonic": kid_deadline,
+    }
+    if eff_cancel is not None:
+        req_kwargs["cancel"] = eff_cancel
     try:
         with http.capture_failures():
             data = http.request(
                 "GET",
                 url,
-                timeout=FIREBASE_KIDS_TIMEOUT,
-                retries=FIREBASE_KIDS_RETRIES,
-                deadline_monotonic=time.monotonic() + FIREBASE_KIDS_BUDGET,
+                **req_kwargs,
             )
     # http.request wraps HTTP and socket errors, but a truncated or non-UTF-8
     # body escapes as IncompleteRead or UnicodeDecodeError.
@@ -417,8 +456,22 @@ def _order_comments_by_kids(
     return ordered
 
 
+def _safe_int(value: Any) -> int:
+    if value is None or isinstance(value, bool):
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _fetch_item_comments(
-    object_id: str, max_comments: int = 5, *, as_of: Optional[str] = None,
+    object_id: str,
+    max_comments: int = 5,
+    *,
+    as_of: Optional[str] = None,
+    deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
     """Fetch top-level comments for a story from Algolia items endpoint.
 
@@ -429,30 +482,52 @@ def _fetch_item_comments(
     Returns:
         Dict with 'comments' list and 'comment_insights' list.
     """
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        return {"comments": [], "comment_insights": []}
     url = f"{ALGOLIA_ITEM_URL}/{object_id}"
+    req_kwargs: Dict[str, Any] = {"timeout": 15}
+    if deadline is not None:
+        req_kwargs["deadline_monotonic"] = deadline
+    if cancel is not None:
+        req_kwargs["cancel"] = cancel
 
     try:
-        data = http.request("GET", url, timeout=15)
+        data = http.request("GET", url, **req_kwargs)
     except Exception as e:
         _log(f"Failed to fetch comments for {object_id}: {e}")
         return {"comments": [], "comment_insights": []}
 
-    children = data.get("children", [])
+    if not isinstance(data, dict):
+        return {"comments": [], "comment_insights": []}
+    raw_children = data.get("children")
+    children = raw_children if isinstance(raw_children, list) else []
 
     real_comments = []
     for child in children:
-        if not isinstance(child, dict) or not child.get("text") or not child.get("author"):
+        if (
+            not isinstance(child, dict)
+            or not isinstance(child.get("text"), str)
+            or not child.get("text")
+            or not isinstance(child.get("author"), str)
+            or not child.get("author")
+        ):
             continue
         created = dates.parse_date(child.get("created_at")) or dates.parse_date(child.get("created_at_i"))
         day = created.date().isoformat() if created else None
         if as_of and (not day or day > as_of):
             continue
         real_comments.append({**child, "date": day})
-    kids = _fetch_hn_kids(object_id)
+    budget_tok = _hn_budget.set((deadline, cancel))
+    try:
+        kids = _fetch_hn_kids(object_id)
+    finally:
+        _hn_budget.reset(budget_tok)
     if kids is not None:
         real_comments = _order_comments_by_kids(real_comments, kids)
     else:
-        real_comments.sort(key=lambda c: c.get("points") or 0, reverse=True)
+        real_comments.sort(key=lambda c: _safe_int(c.get("points")), reverse=True)
 
     comments = []
     insights = []
@@ -480,6 +555,8 @@ def enrich_top_stories(
     depth: str = "default",
     *,
     to_date: Optional[str] = None,
+    deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
 ) -> List[Dict[str, Any]]:
     """Fetch comments for top N stories by points.
 
@@ -492,39 +569,61 @@ def enrich_top_stories(
     """
     if not items:
         return items
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        return items
 
     limit = ENRICH_LIMITS.get(depth, ENRICH_LIMITS["default"])
     as_of = dates.historical_cutoff(to_date)
 
     by_points = sorted(
         range(len(items)),
-        key=lambda i: items[i].get("engagement", {}).get("points") or 0,
+        key=lambda i: _safe_int(
+            (items[i].get("engagement") if isinstance(items[i].get("engagement"), dict) else {}).get("points")
+        ),
         reverse=True,
     )
     to_enrich = by_points[:limit]
 
     _log(f"Enriching top {len(to_enrich)} stories with comments")
 
-    with ThreadPoolExecutor(max_workers=5) as executor:
+    fetch_kwargs: Dict[str, Any] = {"as_of": as_of}
+    if deadline is not None:
+        fetch_kwargs["deadline"] = deadline
+    if cancel is not None:
+        fetch_kwargs["cancel"] = cancel
+
+    executor = ThreadPoolExecutor(max_workers=5)
+    stopped = False
+    try:
         futures = {
             http.submit_with_context(
                 executor,
                 _fetch_item_comments,
                 items[idx]["id"],
-                as_of=as_of,
+                **fetch_kwargs,
             ): idx
             for idx in to_enrich
         }
-
-        for future in as_completed(futures):
+        wait_timeout = max(0.0, deadline - time.monotonic()) if deadline is not None else None
+        for future in as_completed(futures, timeout=wait_timeout):
+            if cancel is not None and cancel.is_set():
+                stopped = True
+                break
             idx = futures[future]
             try:
                 result = future.result(timeout=15)
                 items[idx]["top_comments"] = result["comments"]
                 items[idx]["comment_insights"] = result["comment_insights"]
-            except (KeyError, TypeError, OSError) as exc:
+            except (AttributeError, KeyError, TypeError, ValueError, OSError) as exc:
                 _log(f"Comment enrichment failed for story {items[idx].get('id', '?')}: {type(exc).__name__}: {exc}")
                 items[idx]["top_comments"] = []
                 items[idx]["comment_insights"] = []
+    except FuturesTimeout:
+        stopped = True
+        _log("Comment enrichment hit deadline; keeping completed stories")
+    finally:
+        executor.shutdown(wait=not stopped, cancel_futures=stopped)
 
     return items

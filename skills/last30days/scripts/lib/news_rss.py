@@ -22,6 +22,8 @@ import json
 import os
 import re
 import shutil
+import threading
+import time
 from typing import Any, Dict, List
 from urllib.parse import parse_qs, urlparse
 
@@ -245,12 +247,23 @@ def _coerce_items(data: Any) -> List[Dict[str, Any]] | None:
     return None
 
 
-def _run_cli(cmd: List[str], timeout: int) -> Dict[str, Any]:
+def _run_cli(
+    cmd: List[str],
+    timeout: int,
+    *,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
+) -> Dict[str, Any]:
     """Invoke news-rss-pp-cli and return ``{"results": [...]}``. Never raises."""
     if not _is_available():
         return {"results": [], "error": f"{CLI_BIN} not on PATH"}
+    subproc_kwargs: Dict[str, Any] = {"timeout": timeout, "env": _child_env()}
+    if deadline is not None:
+        subproc_kwargs["deadline_monotonic"] = deadline
+    if cancel is not None:
+        subproc_kwargs["cancel"] = cancel
     try:
-        result = subproc.run_with_timeout(cmd, timeout=timeout, env=_child_env())
+        result = subproc.run_with_timeout(cmd, **subproc_kwargs)
     except subproc.SubprocTimeout as exc:
         msg = _scrub_url_userinfo(str(exc))
         _log(f"Timeout: {msg}")
@@ -302,6 +315,9 @@ def search_news_rss(
     to_date: str,
     depth: str = "default",
     config: Dict[str, Any] | None = None,
+    *,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> Dict[str, Any]:
     """Search mainstream news and synced OPML RSS feeds via news-rss-pp-cli.
 
@@ -312,6 +328,10 @@ def search_news_rss(
         return {"results": []}
     if not _is_available():
         return {"results": [], "error": f"{CLI_BIN} not on PATH"}
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        return {"results": [], "error": "News RSS search cancelled or deadline exceeded"}
 
     cfg = config or {}
     limit = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["default"])
@@ -335,7 +355,12 @@ def search_news_rss(
         db_path=db_path,
     )
     _log(f"news '{topic.strip()}' (days={days}, cap={limit})")
-    response = _run_cli(cmd, timeout=SEARCH_TIMEOUT)
+    cli_kwargs: Dict[str, Any] = {}
+    if deadline is not None:
+        cli_kwargs["deadline"] = deadline
+    if cancel is not None:
+        cli_kwargs["cancel"] = cancel
+    response = _run_cli(cmd, timeout=SEARCH_TIMEOUT, **cli_kwargs)
 
     records = response.get("results") or []
     if isinstance(records, list):

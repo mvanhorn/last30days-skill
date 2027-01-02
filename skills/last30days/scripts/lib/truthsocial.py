@@ -8,9 +8,11 @@ import html
 import math
 import re
 import sys
+import threading
+import time
 from typing import Any, Dict, List, Optional
 
-from . import auth_safety, http, log
+from . import auth_safety, dates, http, log
 
 TRUTHSOCIAL_SEARCH_URL = "https://truthsocial.com/api/v2/search"
 
@@ -43,14 +45,20 @@ def _extract_core_subject(topic: str) -> str:
 
 
 def _parse_date(status: Dict[str, Any]) -> Optional[str]:
-    """Parse date from Mastodon status to YYYY-MM-DD.
+    """Parse date from Mastodon status to YYYY-MM-DD (UTC).
 
     Mastodon uses ISO 8601 format in created_at field.
     """
-    val = status.get("created_at")
-    if val and isinstance(val, str) and len(val) >= 10:
-        return val[:10]
-    return None
+    return dates.provider_publication_day(status.get("created_at"))
+
+
+def _safe_nonneg_int(val: Any) -> int:
+    if val is None or isinstance(val, bool):
+        return 0
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 0
 
 
 def search_truthsocial(
@@ -59,6 +67,9 @@ def search_truthsocial(
     to_date: str,
     depth: str = "default",
     config: Optional[Dict[str, Any]] = None,
+    *,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> Dict[str, Any]:
     """Search Truth Social via Mastodon-compatible API.
 
@@ -80,6 +91,10 @@ def search_truthsocial(
         return {"statuses": [], "error": token_err}
     if not token:
         return {"statuses": [], "error": "Truth Social token not configured"}
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        return {"statuses": [], "error": "Truth Social search cancelled or deadline exceeded"}
 
     count = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["default"])
     core_topic = _extract_core_subject(topic)
@@ -94,20 +109,25 @@ def search_truthsocial(
     }
     url = f"{TRUTHSOCIAL_SEARCH_URL}?{urlencode(params)}"
 
+    req_kwargs: Dict[str, Any] = {
+        "headers": {
+            "Authorization": f"Bearer {token}",
+            # Cloudflare 403s the skill's default User-Agent regardless of token validity (#909).
+            # Reuse http.BROWSER_USER_AGENT, as the keyless Reddit path does.
+            "User-Agent": http.BROWSER_USER_AGENT,
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "en-US,en;q=0.9",
+            "Referer": "https://truthsocial.com/",
+        },
+        "timeout": 30,
+    }
+    if deadline is not None:
+        req_kwargs["deadline_monotonic"] = deadline
+    if cancel is not None:
+        req_kwargs["cancel"] = cancel
+
     try:
-        response = http.request(
-            "GET", url,
-            headers={
-                "Authorization": f"Bearer {token}",
-                # Cloudflare 403s the skill's default User-Agent regardless of token validity (#909).
-                # Reuse http.BROWSER_USER_AGENT, as the keyless Reddit path does.
-                "User-Agent": http.BROWSER_USER_AGENT,
-                "Accept": "application/json, text/plain, */*",
-                "Accept-Language": "en-US,en;q=0.9",
-                "Referer": "https://truthsocial.com/",
-            },
-            timeout=30,
-        )
+        response = http.request("GET", url, **req_kwargs)
     except http.HTTPError as e:
         if e.status_code == 401:
             _log("Token expired")
@@ -127,9 +147,12 @@ def search_truthsocial(
         _log(f"Search failed: {type(e).__name__}: {safe_err}")
         return {"statuses": [], "error": f"{type(e).__name__}: {safe_err}"}
 
-    statuses = response.get("statuses", [])
+    if not isinstance(response, dict):
+        return {"statuses": [], "error": "Truth Social returned unexpected non-object response"}
+    raw_statuses = response.get("statuses")
+    statuses = raw_statuses if isinstance(raw_statuses, list) else []
     _log(f"Found {len(statuses)} posts")
-    return response
+    return {**response, "statuses": statuses}
 
 
 def parse_truthsocial_response(response: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -138,22 +161,27 @@ def parse_truthsocial_response(response: Dict[str, Any]) -> List[Dict[str, Any]]
     Returns:
         List of item dicts ready for normalization.
     """
-    statuses = response.get("statuses", [])
+    raw_statuses = response.get("statuses") if isinstance(response, dict) else []
+    statuses = raw_statuses if isinstance(raw_statuses, list) else []
     items = []
 
     for i, status in enumerate(statuses):
-        content_html = status.get("content") or ""
-        text = _strip_html(content_html)
+        if not isinstance(status, dict):
+            continue
+        content_html = status.get("content")
+        text = _strip_html(content_html) if isinstance(content_html, str) else ""
 
-        account = status.get("account") or {}
-        handle = account.get("acct") or account.get("username") or ""
-        display_name = account.get("display_name") or handle
+        account = status.get("account")
+        if not isinstance(account, dict):
+            account = {}
+        handle = str(account.get("acct") or account.get("username") or "")
+        display_name = str(account.get("display_name") or handle)
 
-        url = status.get("url") or ""
+        url = str(status.get("url") or "")
 
-        likes = status.get("favourites_count") or 0
-        reposts = status.get("reblogs_count") or 0
-        replies = status.get("replies_count") or 0
+        likes = _safe_nonneg_int(status.get("favourites_count"))
+        reposts = _safe_nonneg_int(status.get("reblogs_count"))
+        replies = _safe_nonneg_int(status.get("replies_count"))
 
         date_str = _parse_date(status)
 

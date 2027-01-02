@@ -15,11 +15,12 @@ import datetime
 import hashlib
 import json
 import re
+import threading
 import time
 from typing import Any, Dict, List
 from urllib.parse import unquote, urlsplit
 
-from . import auth_safety, http, log, proxy, treg
+from . import auth_safety, dates, http, log, proxy, treg
 
 SC_BASE = "https://api.scrapecreators.com/v1/linkedin"
 
@@ -96,10 +97,20 @@ def _log(msg: str) -> None:
 
 
 def _coerce_date(raw: Any) -> datetime.date | None:
-    """Parse a YYYY-MM-DD date, tolerating a full ISO timestamp."""
+    """Parse a YYYY-MM-DD date, tolerating a full ISO timestamp (UTC)."""
+    if isinstance(raw, datetime.datetime):
+        dt = raw.astimezone(datetime.timezone.utc) if raw.tzinfo is not None else raw
+        return dt.date()
+    if isinstance(raw, datetime.date):
+        return raw
+    if not isinstance(raw, str):
+        return None
+    day = dates.iso_day(raw)
+    if not day:
+        return None
     try:
-        return datetime.date.fromisoformat(str(raw)[:10])
-    except (TypeError, ValueError):
+        return datetime.date.fromisoformat(day)
+    except ValueError:
         return None
 
 
@@ -186,6 +197,9 @@ def search_linkedin(
     to_date: str,
     depth: str = "default",
     token: str = "",
+    *,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> Dict[str, Any]:
     """Search LinkedIn posts via ScrapeCreators API.
 
@@ -217,7 +231,8 @@ def search_linkedin(
         return {"posts": []}
 
     quota = max(1, -(-max_results // len(buckets)))
-    deadline = time.monotonic() + SEARCH_BUDGET_SECONDS
+    local_deadline = time.monotonic() + SEARCH_BUDGET_SECONDS
+    effective_deadline = min(local_deadline, deadline) if deadline is not None else local_deadline
 
     _log(
         f"Searching for '{query}' (date_posted={','.join(buckets)}, "
@@ -232,6 +247,9 @@ def search_linkedin(
     for date_posted in buckets:
         if fatal or len(posts) >= max_results:
             break
+        if cancel is not None and cancel.is_set():
+            errors.append(f"{date_posted}: search cancelled")
+            break
 
         bucket_count = 0
         pages = 0
@@ -241,7 +259,12 @@ def search_linkedin(
         stop = "pages exhausted"
 
         for _ in range(MAX_PAGES):
-            remaining = deadline - time.monotonic()
+            if cancel is not None and cancel.is_set():
+                stop = "cancelled"
+                errors.append(f"{date_posted}: search cancelled")
+                fatal = True
+                break
+            remaining = effective_deadline - time.monotonic()
             if remaining <= 0:
                 stop = "wall-clock budget exceeded"
                 errors.append(f"{date_posted}: search budget of {SEARCH_BUDGET_SECONDS}s exceeded")
@@ -253,15 +276,22 @@ def search_linkedin(
             params: Dict[str, Any] = {"query": query, "date_posted": date_posted}
             if cursor:
                 params["cursor"] = cursor
+            req_kwargs: Dict[str, Any] = {
+                "params": params,
+                "headers": http.scrapecreators_headers(clean_token),
+                "timeout": page_timeout,
+                "retries": page_retries,
+            }
+            if deadline is not None:
+                req_kwargs["deadline_monotonic"] = effective_deadline
+            if cancel is not None:
+                req_kwargs["cancel"] = cancel
             local_failures: List[http.HTTPError] = []
             try:
                 with http.capture_failures() as local_failures:
                     response = http.get(
                         f"{_sc_base()}/search/posts",
-                        params=params,
-                        headers=http.scrapecreators_headers(clean_token),
-                        timeout=page_timeout,
-                        retries=page_retries,
+                        **req_kwargs,
                     )
             except http.HTTPError as exc:
                 if _is_no_posts_found_404(exc):
@@ -356,9 +386,12 @@ def _extract_posts(response: Any) -> List[Dict[str, Any]]:
 
 
 def _parse_date(raw: Any) -> str | None:
-    """Extract a YYYY-MM-DD string from various date formats."""
-    if not raw:
+    """Extract a UTC YYYY-MM-DD string from various date formats."""
+    if not raw or isinstance(raw, bool):
         return None
+    parsed = dates.parse_date(raw)
+    if parsed is not None:
+        return parsed.date().isoformat()
     s = str(raw).strip()
     m = re.search(r"(\d{4}-\d{2}-\d{2})", s)
     if m:
@@ -595,7 +628,13 @@ def _best_author_match(items: List[Dict[str, Any]], topic: str) -> str:
     return ""
 
 
-def search_profile(profile_url: str, token: str) -> Dict[str, Any]:
+def search_profile(
+    profile_url: str,
+    token: str,
+    *,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
+) -> Dict[str, Any]:
     """Fetch a LinkedIn profile (incl. `articles[]`) via ScrapeCreators."""
     raw_token = token
     clean_token, token_err = auth_safety.normalize_header_token(raw_token)
@@ -606,15 +645,26 @@ def search_profile(profile_url: str, token: str) -> Dict[str, Any]:
         if profile_url and clean_token:
             _log("Profile fetch refused: invalid LinkedIn profile URL")
         return {}
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        return {}
     clean_url = profile_url.strip()
+    req_kwargs: Dict[str, Any] = {
+        "params": {"url": clean_url},
+        "headers": http.scrapecreators_headers(clean_token),
+        "timeout": 30,
+        "retries": 2,
+    }
+    if deadline is not None:
+        req_kwargs["deadline_monotonic"] = deadline
+    if cancel is not None:
+        req_kwargs["cancel"] = cancel
     try:
         with http.capture_failures():
             response = http.get(
                 f"{_sc_base()}/profile",
-                params={"url": clean_url},
-                headers=http.scrapecreators_headers(clean_token),
-                timeout=30,
-                retries=2,
+                **req_kwargs,
             )
     except http.HTTPError as exc:
         safe_err = auth_safety.scrub_secrets(str(exc), (raw_token, clean_token))
@@ -671,6 +721,8 @@ def enrich_articles(
     to_date: str | None = None,
     *,
     person_url: str | None = None,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> List[Dict[str, Any]]:
     """Surface a person's LinkedIn articles as high-signal items.
 
@@ -683,6 +735,10 @@ def enrich_articles(
     topic) and makes at most ONE profile API call. No-ops gracefully when
     there's no match, no token, no profile, or no articles.
     """
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        return []
     clean_token, token_err = auth_safety.normalize_header_token(token)
     if token_err or not clean_token:
         return []
@@ -690,7 +746,12 @@ def enrich_articles(
     if not profile_url:
         return []
     _log(f"Person topic — enriching articles from {profile_url}")
-    profile = search_profile(profile_url, clean_token)
+    profile_kwargs: Dict[str, Any] = {}
+    if deadline is not None:
+        profile_kwargs["deadline"] = deadline
+    if cancel is not None:
+        profile_kwargs["cancel"] = cancel
+    profile = search_profile(profile_url, clean_token, **profile_kwargs)
     if not profile:
         return []
     articles = parse_profile_articles(profile, from_date=from_date, to_date=to_date)
@@ -784,12 +845,17 @@ def search_linkedin_treg(
     config: Dict[str, Any],
     *,
     deadline_monotonic: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> Dict[str, Any]:
     """Search LinkedIn posts on treg. Same envelope as ``search_linkedin``.
 
     Never raises: a treg failure comes back as ``error`` text the pipeline
     classifies, so a 402 ends the lane as payment-required.
     """
+    if (cancel is not None and cancel.is_set()) or (
+        deadline_monotonic is not None and time.monotonic() >= deadline_monotonic
+    ):
+        return {"posts": [], "error": "LinkedIn search cancelled or deadline exceeded"}
     query = topic.strip()
     if not query:
         _log("Empty query, skipping")
@@ -824,6 +890,7 @@ def enrich_author_posts_treg(
     to_date: str | None = None,
     *,
     deadline_monotonic: float | None = None,
+    cancel: threading.Event | None = None,
     person_url: str | None = None,
 ) -> List[Dict[str, Any]]:
     """The treg stand-in for ``enrich_articles``, with the same ``person_url``.
@@ -833,6 +900,10 @@ def enrich_author_posts_treg(
     Their own in-window posts come back as items (reshares skipped, items
     already present skipped), a ``/pulse/`` URL flagged as an article.
     """
+    if (cancel is not None and cancel.is_set()) or (
+        deadline_monotonic is not None and time.monotonic() >= deadline_monotonic
+    ):
+        return []
     profile_url = _subject_profile_url(items, topic, person_url)
     if not profile_url:
         return []

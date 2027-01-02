@@ -10,7 +10,7 @@ from collections.abc import Iterable
 from datetime import datetime
 from fractions import Fraction
 
-from . import digg, entity_extract, http, providers, reddit_refs, relevance, schema, signals
+from . import dates, digg, entity_extract, http, providers, reddit_refs, relevance, schema, signals
 
 
 ENTITY_MISS_PENALTY = 25.0
@@ -115,8 +115,12 @@ def _weighted_discovery_signal(
     if signal <= 0:
         return 0.0
     try:
-        published = datetime.fromisoformat((item.published_at or "").replace("Z", "+00:00")).date()
-        as_of = datetime.fromisoformat(as_of_date.replace("Z", "+00:00")).date()
+        pub_day = dates.iso_day(item.published_at)
+        if not pub_day:
+            raise ValueError("missing date")
+        published = datetime.fromisoformat(pub_day).date()
+        as_of_day = dates.iso_day(as_of_date) or as_of_date
+        as_of = datetime.fromisoformat(as_of_day).date()
         age_days = max(0, (as_of - published).days)
     except (TypeError, ValueError):
         age_days = 30

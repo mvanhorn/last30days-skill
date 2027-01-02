@@ -1672,8 +1672,14 @@ class _RescueBudget:
     def reserve(self) -> bool:
         with self._cond:
             while self._filled < self._limit and self._filled + self._pending >= self._limit:
-                self._cond.wait()
-            if self._filled >= self._limit:
+                if _lane_out_of_time():
+                    return False
+                left = _lane_seconds_left()
+                wait_s = 0.25 if left is None else min(0.25, max(0.0, left))
+                if wait_s <= 0:
+                    return False
+                self._cond.wait(timeout=wait_s)
+            if self._filled >= self._limit or _lane_out_of_time():
                 return False
             self._pending += 1
             return True
@@ -1786,6 +1792,8 @@ def fetch_transcript(
     ):
         sc_transcript = None
         try:
+            if _lane_out_of_time():
+                return None
             sc_transcript = _sc_fetch_transcript(video_id, token)
         finally:
             if rescue_budget is not None:
@@ -2451,8 +2459,34 @@ def search_youtube_sc(
         _log("SC YouTube search returned 0 results")
         return {"items": []}
 
+    def _coerce_int(val: Any) -> int:
+        if val is None or isinstance(val, bool):
+            return 0
+        if isinstance(val, int):
+            return val
+        if isinstance(val, float):
+            return int(val) if math.isfinite(val) else 0
+        if isinstance(val, str):
+            cleaned = val.strip().replace(",", "")
+            if not cleaned:
+                return 0
+            try:
+                return int(cleaned)
+            except ValueError:
+                try:
+                    fval = float(cleaned)
+                    return int(fval) if math.isfinite(fval) else 0
+                except ValueError:
+                    return 0
+        try:
+            return int(val)
+        except (TypeError, ValueError):
+            return 0
+
     items = []
     for i, raw in enumerate(raw_items[:count]):
+        if not isinstance(raw, dict):
+            continue
         video_id = (
             raw.get("id") or raw.get("video_id") or raw.get("videoId") or ""
         )
@@ -2461,23 +2495,27 @@ def search_youtube_sc(
         if video_id and not _is_valid_video_id(video_id):
             _log(f"Skipping SC YouTube item with invalid video_id: {video_id!r}")
             continue
-        title = raw.get("title", "")
+        title = str(raw.get("title") or "")
         channel = raw.get("channel") or raw.get("channel_name") or raw.get("uploader", "")
         if isinstance(channel, dict):
             channel = channel.get("title") or channel.get("handle") or ""
-        description = str(raw.get("description", ""))[:500]
-        view_count = raw.get("view_count") or raw.get("viewCountInt") or raw.get("views", 0)
-        like_count = raw.get("like_count") or raw.get("likes", 0)
-        comment_count = raw.get("comment_count") or raw.get("comments", 0)
+        channel = str(channel or "")
+        description = str(raw.get("description") or "")[:500]
+        view_count = _coerce_int(raw.get("view_count") or raw.get("viewCountInt") or raw.get("views", 0))
+        like_count = _coerce_int(raw.get("like_count") or raw.get("likes", 0))
+        comment_count = _coerce_int(raw.get("comment_count") or raw.get("comments", 0))
 
-        date_str = (
+        raw_date = (
             raw.get("upload_date") or raw.get("date") or raw.get("published_at")
             or raw.get("publishedTime") or ""
         )
-        if date_str and len(date_str) == 8 and date_str.isdigit():
-            date_str = f"{date_str[:4]}-{date_str[4:6]}-{date_str[6:8]}"
-        elif date_str and "T" in date_str:
-            date_str = date_str[:10]
+        parsed_dt = dates.parse_date(raw_date)
+        if parsed_dt is not None:
+            date_str = parsed_dt.astimezone(_dt.timezone.utc).date().isoformat()
+        elif isinstance(raw_date, str) and len(raw_date) == 8 and raw_date.isdigit():
+            date_str = f"{raw_date[:4]}-{raw_date[4:6]}-{raw_date[6:8]}"
+        else:
+            date_str = ""
 
         url = raw.get("url", "")
         if not url and video_id:
@@ -2519,7 +2557,7 @@ def search_youtube_sc(
         _log(f"Fetching SC transcripts for up to {attempt_count} videos (target: {transcript_limit})")
         got = len(excluded_ids)
         for item in transcript_candidates[:attempt_count]:
-            if got >= transcript_limit:
+            if got >= transcript_limit or _lane_out_of_time():
                 break
             vid = item["video_id"]
             if not vid:
@@ -2566,7 +2604,13 @@ def _sc_youtube_search(keyword: str, token: str) -> List[Dict[str, Any]]:
             retries=2,
             **_sc_request_bounds(),
         )
-        return data.get("videos", data.get("data", data.get("items", [])))
+        if not isinstance(data, dict):
+            return []
+        for key in ("videos", "data", "items"):
+            if key in data:
+                raw_videos = data[key]
+                return raw_videos if isinstance(raw_videos, list) else []
+        return []
     except Exception as exc:
         _log(f"SC YouTube search error: {exc}")
         return []
@@ -2627,6 +2671,8 @@ def _sc_fetch_transcript(video_id: str, token: str) -> Optional[str]:
                 continue
             return None
 
+        if not isinstance(data, dict):
+            continue
         _warn_low_sc_credits(data)
 
         transcript = captions.transcript_text(data.get("transcript"), dedupe_lines=True)

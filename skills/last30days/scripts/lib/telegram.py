@@ -12,6 +12,8 @@ API docs: https://docs.scrapecreators.com/v1/telegram/channel/posts
 import math
 import os
 import re
+import threading
+import time
 from typing import Any
 
 from . import auth_safety, dates, health, http, log
@@ -208,6 +210,8 @@ def _fetch_channel_posts(
     topic: str,
     max_pages: int,
     errors_out: list[tuple[int, str]] | None = None,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> list[dict[str, Any]]:
     """Fetch posts from a single channel, paginating until date cutoff."""
     raw_token = token
@@ -224,19 +228,35 @@ def _fetch_channel_posts(
     pages_fetched = 0
 
     while pages_fetched < max_pages:
+        if (cancel is not None and cancel.is_set()) or (
+            deadline is not None and time.monotonic() >= deadline
+        ):
+            detail = "Telegram fetch cancelled or deadline exceeded"
+            _log(f"Stopping @{handle}: {detail}")
+            if errors_out is not None:
+                errors_out.append((_error_severity(detail), f"@{handle}: {detail}"))
+            break
         _log(f"Fetching @{handle} (page {pages_fetched + 1}/{max_pages})")
 
         params: dict[str, Any] = {"handle": handle}
         if cursor:
             params["cursor"] = cursor
 
+        req_kwargs: dict[str, Any] = {
+            "params": params,
+            "headers": http.scrapecreators_headers(clean_token),
+            "timeout": 30,
+            "retries": 2,
+        }
+        if deadline is not None:
+            req_kwargs["deadline_monotonic"] = deadline
+        if cancel is not None:
+            req_kwargs["cancel"] = cancel
+
         try:
             data = http.get(
                 f"{_sc_base()}/channel/posts",
-                params=params,
-                headers=http.scrapecreators_headers(clean_token),
-                timeout=30,
-                retries=2,
+                **req_kwargs,
             )
         except http.HTTPError as exc:
             safe_err = auth_safety.scrub_secrets(str(exc), (raw_token, clean_token))
@@ -309,6 +329,9 @@ def search_telegram(
     depth: str = "default",
     token: str | None = None,
     config: dict[str, Any] | None = None,
+    *,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> dict[str, Any]:
     """Fetch recent posts from configured Telegram channels.
 
@@ -348,7 +371,18 @@ def search_telegram(
 
     all_items: list[dict[str, Any]] = []
     errors: list[tuple[int, str]] = []
+    fetch_kwargs: dict[str, Any] = {}
+    if deadline is not None:
+        fetch_kwargs["deadline"] = deadline
+    if cancel is not None:
+        fetch_kwargs["cancel"] = cancel
     for handle in channels:
+        if (cancel is not None and cancel.is_set()) or (
+            deadline is not None and time.monotonic() >= deadline
+        ):
+            detail = "Telegram search cancelled or deadline exceeded"
+            errors.append((_error_severity(detail), detail))
+            break
         channel_items = _fetch_channel_posts(
             handle,
             clean_token,
@@ -356,6 +390,7 @@ def search_telegram(
             topic=topic,
             max_pages=max_pages,
             errors_out=errors,
+            **fetch_kwargs,
         )
         all_items.extend(channel_items)
 

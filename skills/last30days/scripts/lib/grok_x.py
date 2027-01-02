@@ -478,13 +478,23 @@ def _as_int(value: str) -> Optional[int]:
 
 def _parse_date(value: str) -> Optional[str]:
     value = (value or "").strip()
-    for fmt in ("%a, %d %b %Y %H:%M:%S %Z", "%a %b %d %H:%M:%S %z %Y"):
+    for fmt in (
+        "%a, %d %b %Y %H:%M:%S %Z",
+        "%a %b %d %H:%M:%S %z %Y",
+        "%a, %d %b %Y %H:%M:%S %z",
+    ):
         try:
-            return datetime.strptime(value, fmt).strftime("%Y-%m-%d")
+            dt = datetime.strptime(value, fmt)
+            if dt.tzinfo is not None:
+                dt = dt.astimezone(timezone.utc)
+            return dt.strftime("%Y-%m-%d")
         except (TypeError, ValueError):
             continue
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00")).strftime("%Y-%m-%d")
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(timezone.utc)
+        return dt.strftime("%Y-%m-%d")
     except (TypeError, ValueError):
         return None
 

@@ -1135,6 +1135,8 @@ def _fetch_discovery_source(
             to_date,
             depth=depth,
             require_snapshot_date=bool(config.get("_trendshift_explicit_as_of")),
+            deadline=_research_deadline(config, DISCOVERY_FUTURE_TIMEOUT_SECONDS),
+            cancel=config.get("_enrich_cancel"),
         )
         if keyword_gate:
             items = [
@@ -1192,13 +1194,14 @@ def _discovery_engagement(
 
 
 def _discovery_momentum(items: list[schema.SourceItem], to_date: str) -> str:
-    as_of = datetime.fromisoformat(to_date).date()
+    as_of_day = dates.iso_day(to_date) or to_date
+    as_of = datetime.fromisoformat(as_of_day).date()
     ages: list[int] = []
     for item in items:
-        try:
-            published = datetime.fromisoformat((item.published_at or "").replace("Z", "+00:00")).date()
-        except (TypeError, ValueError):
+        pub_day = dates.iso_day(item.published_at)
+        if not pub_day:
             continue
+        published = datetime.fromisoformat(pub_day).date()
         ages.append(max(0, (as_of - published).days))
     return "new-this-week" if ages and max(ages) < 7 else "building"
 
@@ -5635,7 +5638,8 @@ def _first_party_in_window(
     posts, posts by the resolved X handle, and GitHub person-mode activity."""
 
     def in_window(item: schema.SourceItem) -> bool:
-        return bool(item.published_at) and from_date <= item.published_at[:10] <= to_date
+        day = dates.iso_day(item.published_at)
+        return bool(day) and from_date <= day <= to_date
 
     handle = (x_handle or "").lstrip("@").lower()
     count = sum(in_window(item) for item in items_by_source.get(PERSON_POSTS_SOURCE, []))
@@ -5667,7 +5671,7 @@ def _settle_feed_posts(
     settled: list[dict] = []
     for post in person_ctx.feed_posts:
         url = str(post.get("url") or "")
-        day = str(post.get("date") or "")[:10]
+        day = dates.iso_day(post.get("date"))
         if not url or not day or url in taken:
             continue
         taken.add(url)
@@ -8909,6 +8913,7 @@ def _retrieve_stream_impl(
             )
     if source == "linkedin":
         token = config.get("SCRAPECREATORS_API_KEY", "")
+        li_cancel = config.get("_enrich_cancel")
         if linkedin.run_search_backend(config) == linkedin.TREG:
             li_deadline = time.monotonic() + linkedin.SEARCH_BUDGET_SECONDS
             research_deadline = config.get("_research_deadline")
@@ -8916,22 +8921,26 @@ def _retrieve_stream_impl(
                 li_deadline = min(li_deadline, float(research_deadline))
             result = linkedin.search_linkedin_treg(
                 subquery.search_query, from_date, to_date, config,
-                deadline_monotonic=li_deadline,
+                deadline_monotonic=li_deadline, cancel=li_cancel,
             )
             items = linkedin.parse_linkedin_response(
                 result, from_date=from_date, to_date=to_date
             )
             items += linkedin.enrich_author_posts_treg(
                 items, raw_topic or topic, config, from_date=from_date, to_date=to_date,
-                deadline_monotonic=li_deadline, person_url=_pinned_person_profile(config),
+                deadline_monotonic=li_deadline, cancel=li_cancel,
+                person_url=_pinned_person_profile(config),
             )
             return items, _result_outcome_artifact(source, result)
+        li_deadline = _research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS)
         result = linkedin.search_linkedin(
             subquery.search_query,
             from_date,
             to_date,
             depth=depth,
             token=token,
+            deadline=li_deadline,
+            cancel=li_cancel,
         )
         items = linkedin.parse_linkedin_response(
             result, from_date=from_date, to_date=to_date
@@ -8939,12 +8948,22 @@ def _retrieve_stream_impl(
         items += linkedin.enrich_articles(
             items, raw_topic or topic, token, from_date=from_date, to_date=to_date,
             person_url=_pinned_person_profile(config),
+            deadline=li_deadline,
+            cancel=li_cancel,
         )
         return items, _result_outcome_artifact(source, result)
     if source == "hackernews":
-        result = hackernews.search_hackernews(subquery.search_query, from_date, to_date, depth=depth)
+        hn_deadline = _research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS)
+        hn_cancel = config.get("_enrich_cancel")
+        result = hackernews.search_hackernews(
+            subquery.search_query, from_date, to_date, depth=depth,
+            deadline=hn_deadline, cancel=hn_cancel,
+        )
         items = hackernews.parse_hackernews_response(result, query=subquery.search_query)
-        items = hackernews.enrich_top_stories(items, depth=depth, to_date=to_date)
+        items = hackernews.enrich_top_stories(
+            items, depth=depth, to_date=to_date,
+            deadline=hn_deadline, cancel=hn_cancel,
+        )
         return items, _result_outcome_artifact(source, result)
     if source == "devto":
         relevance_topic = raw_topic or topic or subquery.search_query
@@ -8952,6 +8971,8 @@ def _retrieve_stream_impl(
             relevance_topic, from_date, to_date, depth=depth,
             tags=(config or {}).get("_devto_tags"),
             search_query=subquery.search_query,
+            deadline=_research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS),
+            cancel=config.get("_enrich_cancel"),
         )
         items = devto.parse_devto_response(result, query=relevance_topic)
         if detail := result.get("partial_error"):
@@ -8964,6 +8985,8 @@ def _retrieve_stream_impl(
         result = v2ex.search_v2ex(
             relevance_topic, from_date, to_date, depth=depth,
             search_query=subquery.search_query,
+            deadline=_research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS),
+            cancel=config.get("_enrich_cancel"),
         )
         items = v2ex.parse_v2ex_response(result, query=relevance_topic)
         return items, _result_outcome_artifact(source, result)
@@ -8972,6 +8995,8 @@ def _retrieve_stream_impl(
         result = juejin.search_juejin(
             relevance_topic, from_date, to_date, depth=depth,
             search_query=subquery.search_query,
+            deadline=_research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS),
+            cancel=config.get("_enrich_cancel"),
         )
         items = juejin.parse_juejin_response(result, query=relevance_topic)
         if detail := result.get("partial_error"):
@@ -8997,6 +9022,8 @@ def _retrieve_stream_impl(
         result = fxmacrodata.search_fxmacrodata(
             relevance_topic, from_date, to_date, depth=depth,
             api_key=(config or {}).get("FXMACRODATA_API_KEY"),
+            deadline=_research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS),
+            cancel=config.get("_enrich_cancel"),
         )
         items = fxmacrodata.parse_fxmacrodata_response(result, query=relevance_topic)
         problems = list(result["errors"])
@@ -9013,7 +9040,10 @@ def _retrieve_stream_impl(
         return items, {}
     if source == "stocktwits":
         result = stocktwits.search_stocktwits(
-            raw_topic or topic or subquery.search_query, from_date, to_date, depth=depth)
+            raw_topic or topic or subquery.search_query, from_date, to_date, depth=depth,
+            deadline=_research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS),
+            cancel=config.get("_enrich_cancel"),
+        )
         return (
             stocktwits.parse_stocktwits_response(result, query=subquery.search_query),
             _result_outcome_artifact(source, result),
@@ -9050,14 +9080,22 @@ def _retrieve_stream_impl(
             return items, {"_source_outcome_detail": score_pass}
         return items, _result_outcome_artifact(source, result)
     if source == "arxiv":
-        result = arxiv.search_arxiv(subquery.search_query, from_date, to_date, depth=depth)
+        result = arxiv.search_arxiv(
+            subquery.search_query, from_date, to_date, depth=depth,
+            deadline=config.get("_research_deadline"),
+            cancel=config.get("_enrich_cancel"),
+        )
         relevance_topic = raw_topic or topic or subquery.search_query
         return (
             arxiv.parse_arxiv_response(result, query=relevance_topic, to_date=to_date),
             _result_outcome_artifact(source, result),
         )
     if source == "techmeme":
-        result = techmeme.search_techmeme(subquery.search_query, from_date, to_date, depth=depth)
+        result = techmeme.search_techmeme(
+            subquery.search_query, from_date, to_date, depth=depth,
+            deadline=config.get("_research_deadline"),
+            cancel=config.get("_enrich_cancel"),
+        )
         relevance_topic = raw_topic or topic or subquery.search_query
         return (
             techmeme.parse_techmeme_response(result, query=relevance_topic),
@@ -9066,6 +9104,8 @@ def _retrieve_stream_impl(
     if source == "news_rss":
         result = news_rss.search_news_rss(
             subquery.search_query, from_date, to_date, depth=depth, config=config,
+            deadline=config.get("_research_deadline"),
+            cancel=config.get("_enrich_cancel"),
         )
         relevance_topic = raw_topic or topic or subquery.search_query
         items = news_rss.parse_news_rss_response(result, query=relevance_topic)
@@ -9085,6 +9125,8 @@ def _retrieve_stream_impl(
             relevance_topic, from_date, to_date, depth=depth, config=config,
             explicit_domain=trustpilot_domain,
             domain_is_hint=trustpilot_domain_is_hint,
+            deadline=_research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS),
+            cancel=config.get("_enrich_cancel"),
         )
         if result.get("needs_session"):
             return [], {"_source_skipped": str(result.get("skipped") or "")}
@@ -9146,6 +9188,8 @@ def _retrieve_stream_impl(
                 or meta_ads.DEFAULT_COUNTRY
             ),
             page_override=str((config or {}).get("_meta_ads_page") or "").strip(),
+            deadline=_research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS),
+            cancel=config.get("_enrich_cancel"),
         )
         if result.get("partial"):
             artifact = {
@@ -9165,13 +9209,19 @@ def _retrieve_stream_impl(
         artifact["meta_ads_tally"] = result.get("tally") or {}
         return result.get("ads") or [], artifact
     if source == "bluesky":
-        result = bluesky.search_bluesky(subquery.search_query, from_date, to_date, depth=depth, config=config)
+        result = bluesky.search_bluesky(
+            subquery.search_query, from_date, to_date, depth=depth, config=config,
+            deadline=_research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS),
+            cancel=config.get("_enrich_cancel"),
+        )
         return bluesky.parse_bluesky_response(result), _result_outcome_artifact(source, result)
     if source == "threads":
         result = threads.search_threads(
             subquery.search_query, from_date, to_date,
             depth=depth,
             config=config,
+            deadline=_research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS),
+            cancel=config.get("_enrich_cancel"),
         )
         artifact = _result_outcome_artifact(source, {"error": result.get("error") or result.get("partial_error")})
         if result.get("trend"):
@@ -9183,10 +9233,16 @@ def _retrieve_stream_impl(
             depth=depth,
             token=config.get("SCRAPECREATORS_API_KEY"),
             config=config,
+            deadline=_research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS),
+            cancel=config.get("_enrich_cancel"),
         )
         return telegram.parse_telegram_response(result), _result_outcome_artifact(source, result)
     if source == "truthsocial":
-        result = truthsocial.search_truthsocial(subquery.search_query, from_date, to_date, depth=depth, config=config)
+        result = truthsocial.search_truthsocial(
+            subquery.search_query, from_date, to_date, depth=depth, config=config,
+            deadline=_research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS),
+            cancel=config.get("_enrich_cancel"),
+        )
         return truthsocial.parse_truthsocial_response(result), _result_outcome_artifact(source, result)
     if source == "polymarket":
         relevance_topic = raw_topic or topic or subquery.search_query
@@ -9196,6 +9252,7 @@ def _retrieve_stream_impl(
             lambda: polymarket.search_polymarket(
                 relevance_topic, from_date, to_date, depth=depth, hints=hints,
                 deadline=_research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS),
+                cancel=config.get("_enrich_cancel"),
             ),
             timeout=_memo_wait_seconds(config),
             cacheable=_clean_search_result,
@@ -9271,6 +9328,8 @@ def _retrieve_stream_impl(
             to_date,
             depth=depth,
             require_snapshot_date=bool(config.get("_trendshift_explicit_as_of")),
+            deadline=_research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS),
+            cancel=config.get("_enrich_cancel"),
         )
         return items, _result_outcome_artifact(source, {"error": error} if error else {})
     if source == "pinterest":
@@ -9278,6 +9337,8 @@ def _retrieve_stream_impl(
             subquery.search_query, from_date, to_date,
             depth=depth,
             token=env.get_pinterest_token(config),
+            deadline=_research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS),
+            cancel=config.get("_enrich_cancel"),
         )
         return pinterest.parse_pinterest_response(result), _result_outcome_artifact(source, result)
     if source == "xiaohongshu":
@@ -9287,6 +9348,8 @@ def _retrieve_stream_impl(
             to_date,
             env.get_xiaohongshu_api_base(config),
             depth=depth,
+            deadline=_research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS),
+            cancel=config.get("_enrich_cancel"),
         ), {}
     if source == "perplexity":
         return perplexity.search(subquery.search_query, date_range, config, deep=config.get("_deep_research", False))

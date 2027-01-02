@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import datetime
 import re
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -463,15 +464,12 @@ def _cards(snapshot: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def launch_date(row: Dict[str, Any]) -> Optional[str]:
-    """YYYY-MM-DD the creative started running, or None."""
-    raw = str(row.get("start_date_string") or "")[:10]
-    try:
-        datetime.date.fromisoformat(raw)
-        return raw
-    except ValueError:
-        pass
+    """YYYY-MM-DD (UTC) the creative started running, or None."""
+    day = dates.provider_publication_day(row.get("start_date_string"))
+    if day:
+        return day
     epoch = row.get("start_date")
-    if isinstance(epoch, (int, float)) and epoch > 0:
+    if isinstance(epoch, (int, float)) and not isinstance(epoch, bool) and epoch > 0:
         return dates.timestamp_to_date(epoch)
     return None
 
@@ -557,7 +555,7 @@ def build_item(row: Dict[str, Any], page: Dict[str, Any]) -> Dict[str, Any]:
         "advertiser": page.get("name") or "",
         "page_id": page.get("id") or "",
         "is_active": bool(row.get("is_active")),
-        "ended_on": str(row.get("end_date_string") or "")[:10] or None,
+        "ended_on": dates.provider_publication_day(row.get("end_date_string")),
         "display_format": str(snapshot.get("display_format") or "").strip(),
         "cta": str(snapshot.get("cta_text") or "").strip(),
         "landing_url": _landing_url(snapshot),
@@ -572,15 +570,22 @@ def build_item(row: Dict[str, Any], page: Dict[str, Any]) -> Dict[str, Any]:
 class _Budget:
     """Monotonic wall-clock budget shared by every call in one lane run."""
 
-    def __init__(self, seconds: float = LANE_BUDGET_SECONDS) -> None:
-        self.deadline = time.monotonic() + seconds
+    def __init__(
+        self,
+        seconds: float = LANE_BUDGET_SECONDS,
+        deadline: float | None = None,
+        cancel: threading.Event | None = None,
+    ) -> None:
+        local = time.monotonic() + seconds
+        self.deadline = min(local, deadline) if deadline is not None else local
+        self.cancel = cancel
 
     @property
     def remaining(self) -> float:
         return self.deadline - time.monotonic()
 
     def exhausted(self) -> bool:
-        return self.remaining <= 0
+        return (self.cancel is not None and self.cancel.is_set()) or self.remaining <= 0
 
     def timeout(self, ceiling: float = REQUEST_TIMEOUT) -> float:
         return max(MIN_REQUEST_TIMEOUT, min(ceiling, self.remaining))
@@ -624,16 +629,18 @@ def _call(
     """
     if budget.exhausted():
         raise _StopFetching("lane budget timed out (exhausted)", outcome_state=health.TIMEOUT)
+    req_kwargs: Dict[str, Any] = {
+        "params": params,
+        "headers": http.scrapecreators_headers(token),
+        "timeout": budget.timeout(ceiling),
+        "retries": 1,
+        "max_429_retries": 0,
+        "deadline_monotonic": budget.deadline,
+    }
+    if budget.cancel is not None:
+        req_kwargs["cancel"] = budget.cancel
     try:
-        response = http.get(
-            url,
-            params=params,
-            headers=http.scrapecreators_headers(token),
-            timeout=budget.timeout(ceiling),
-            retries=1,
-            max_429_retries=0,
-            deadline_monotonic=budget.deadline,
-        )
+        response = http.get(url, **req_kwargs)
     except http.HTTPError as exc:
         status = exc.status_code
         message = f"HTTP {status}: {exc}" if status else str(exc)
@@ -866,6 +873,9 @@ def search_meta_ads(
     token: str = "",
     country: str = DEFAULT_COUNTRY,
     page_override: str = "",
+    *,
+    deadline: float | None = None,
+    cancel: threading.Event | None = None,
 ) -> Dict[str, Any]:
     """Resolve an advertiser and return its in-window creatives.
 
@@ -884,7 +894,7 @@ def search_meta_ads(
 
     cfg = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["default"])
     country = (country or DEFAULT_COUNTRY).strip() or DEFAULT_COUNTRY
-    budget = _Budget()
+    budget = _Budget(deadline=deadline, cancel=cancel)
 
     try:
         if page_override:

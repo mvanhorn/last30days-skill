@@ -48,6 +48,7 @@ fetch command and never ``auth login``.
 
 from __future__ import annotations
 
+import contextvars
 import json
 import os
 import re
@@ -241,6 +242,9 @@ _domain_cache: Dict[str, Optional[str]] = {}
 _domain_cache_lock = threading.Lock()
 
 _warmup_lock = threading.Lock()
+_cli_budget: contextvars.ContextVar[tuple[Optional[float], Optional[threading.Event]]] = (
+    contextvars.ContextVar("trustpilot_cli_budget", default=(None, None))
+)
 
 
 def _reset_state_for_tests() -> None:
@@ -301,7 +305,11 @@ def _select_search_hit(topic: str, hits: List[Any]) -> Optional[str]:
 
 
 def _search_domain(
-    topic: str, session_ready: Optional[Callable[[], bool]] = None,
+    topic: str,
+    session_ready: Optional[Callable[[], bool]] = None,
+    *,
+    deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
 ) -> Optional[str]:
     """Resolve a company name to its Trustpilot domain via the CLI's search.
 
@@ -324,12 +332,20 @@ def _search_domain(
     with _domain_cache_lock:
         if key in _domain_cache:
             return _domain_cache[key]
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        return None
     if session_ready is not None and not session_ready():
         return None
-    data = _run_cli(
-        [CLI_BIN, "search", "--limit", "5", "--agent", "--", cleaned],
-        timeout=SEARCH_TIMEOUT,
-    )
+    budget_tok = _cli_budget.set((deadline, cancel))
+    try:
+        data = _run_cli(
+            [CLI_BIN, "search", "--limit", "5", "--agent", "--", cleaned],
+            timeout=SEARCH_TIMEOUT,
+        )
+    finally:
+        _cli_budget.reset(budget_tok)
     if not isinstance(data, dict) or "error" in data:
         return None
     hits = data.get("hits")
@@ -380,6 +396,9 @@ def ensure_session_ready(
     topic: str,
     config: Optional[Dict[str, Any]] = None,
     has_domain: bool = False,
+    *,
+    deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
 ) -> bool:
     """Whether the CLI's saved WAF session can be replayed right now.
 
@@ -397,10 +416,18 @@ def ensure_session_ready(
         return False
     if not has_domain and not is_brand_shaped(topic):
         return False
-    with _warmup_lock:
-        status = _run_cli(
-            [CLI_BIN, "auth", "status", "--agent"], timeout=AUTH_STATUS_TIMEOUT
-        )
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        return False
+    budget_tok = _cli_budget.set((deadline, cancel))
+    try:
+        with _warmup_lock:
+            status = _run_cli(
+                [CLI_BIN, "auth", "status", "--agent"], timeout=AUTH_STATUS_TIMEOUT
+            )
+    finally:
+        _cli_budget.reset(budget_tok)
     if _is_session_fresh(status) and not _session_about_to_lapse(status):
         _log("session: fresh")
         return True
@@ -408,12 +435,26 @@ def ensure_session_ready(
     return False
 
 
-def _run_cli(cmd: List[str], timeout: int) -> Dict[str, Any]:
+def _run_cli(
+    cmd: List[str],
+    timeout: int,
+    *,
+    deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
+) -> Dict[str, Any]:
     """Invoke trustpilot-pp-cli and parse the JSON object. Never raises."""
     if not _is_available():
         return {"error": f"{CLI_BIN} not on PATH"}
+    ctx_deadline, ctx_cancel = _cli_budget.get()
+    eff_deadline = deadline if deadline is not None else ctx_deadline
+    eff_cancel = cancel if cancel is not None else ctx_cancel
+    subproc_kwargs: Dict[str, Any] = {"timeout": timeout, "env": _child_env()}
+    if eff_deadline is not None:
+        subproc_kwargs["deadline_monotonic"] = eff_deadline
+    if eff_cancel is not None:
+        subproc_kwargs["cancel"] = eff_cancel
     try:
-        result = subproc.run_with_timeout(cmd, timeout=timeout, env=_child_env())
+        result = subproc.run_with_timeout(cmd, **subproc_kwargs)
     except subproc.SubprocTimeout as exc:
         msg = _scrub_url_userinfo(str(exc))
         _log(f"Timeout: {msg}")
@@ -457,6 +498,9 @@ def search_trustpilot(
     config: Optional[Dict[str, Any]] = None,
     explicit_domain: Optional[str] = None,
     domain_is_hint: bool = False,
+    *,
+    deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
     """Look up a company's Trustpilot sentiment, gated on a brand-shaped topic.
 
@@ -489,12 +533,25 @@ def search_trustpilot(
     if not _harvest_allowed(config):
         _log("skipped: browser opt-out set")
         return {"results": []}
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        return {"results": [], "error": "Trustpilot search cancelled or deadline exceeded"}
+
+    budget_kwargs: Dict[str, Any] = {}
+    if deadline is not None:
+        budget_kwargs["deadline"] = deadline
+    if cancel is not None:
+        budget_kwargs["cancel"] = cancel
+
     def session_ready() -> bool:
-        return ensure_session_ready(topic, config=config, has_domain=bool(explicit_domain))
+        return ensure_session_ready(
+            topic, config=config, has_domain=bool(explicit_domain), **budget_kwargs,
+        )
 
     def without_session(identifier: Optional[str]) -> Dict[str, Any]:
         """The cached record for a known domain, else the quiet skip."""
-        cached = _cached_info(identifier) if identifier else None
+        cached = _cached_info(identifier, **budget_kwargs) if identifier else None
         if cached:
             return {"results": [cached]}
         _log(f"skipped: {SESSION_NEEDED}")
@@ -511,21 +568,33 @@ def search_trustpilot(
     else:
         identifier = _company_identifier(topic)
         if not _DOMAIN_RE.search(topic.lower()):
-            resolved_domain = _search_domain(topic, session_ready)
+            resolved_domain = _search_domain(topic, session_ready, **budget_kwargs)
             identifier = resolved_domain or identifier
             if not session_ready():
                 return without_session(resolved_domain)
     if not _is_safe_cli_arg(identifier):
         _log(f"rejecting unsafe identifier: {identifier!r}")
         return {"results": []}
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        return {"results": [], "error": "Trustpilot search cancelled or deadline exceeded"}
     _log(f"info '{identifier}'")
-    data = _run_cli(_build_info_args(identifier), timeout=SEARCH_TIMEOUT)
-    if ("error" in data or not data) and explicit_domain and domain_is_hint:
-        if time.monotonic() - started < SEARCH_TIMEOUT:
-            resolved = _search_domain(topic, session_ready)
-            if resolved and _is_valid_domain(resolved) and resolved != identifier and session_ready():
-                _log(f"hint '{identifier}' missed; retrying via search as '{resolved}'")
-                data = _run_cli(_build_info_args(resolved), timeout=SEARCH_TIMEOUT)
+    budget_tok = _cli_budget.set((deadline, cancel))
+    try:
+        data = _run_cli(_build_info_args(identifier), timeout=SEARCH_TIMEOUT)
+        if ("error" in data or not data) and explicit_domain and domain_is_hint:
+            if (
+                time.monotonic() - started < SEARCH_TIMEOUT
+                and not (cancel is not None and cancel.is_set())
+                and not (deadline is not None and time.monotonic() >= deadline)
+            ):
+                resolved = _search_domain(topic, session_ready, **budget_kwargs)
+                if resolved and _is_valid_domain(resolved) and resolved != identifier and session_ready():
+                    _log(f"hint '{identifier}' missed; retrying via search as '{resolved}'")
+                    data = _run_cli(_build_info_args(resolved), timeout=SEARCH_TIMEOUT)
+    finally:
+        _cli_budget.reset(budget_tok)
     if "error" in data or not data:
         return {"results": []}
     return {"results": [data]}
@@ -552,7 +621,12 @@ def _cache_age(info: Dict[str, Any]) -> Optional[tuple[str, Optional[str]]]:
     return f"cached {days} day{'s' if days != 1 else ''} ago", fetched_date
 
 
-def _cached_info(identifier: str) -> Optional[Dict[str, Any]]:
+def _cached_info(
+    identifier: str,
+    *,
+    deadline: Optional[float] = None,
+    cancel: Optional[threading.Event] = None,
+) -> Optional[Dict[str, Any]]:
     """The CLI's cached company record for a domain, labelled with its age.
 
     ``info --local --agent -- <domain>`` reads the local store and needs no
@@ -562,9 +636,18 @@ def _cached_info(identifier: str) -> Optional[Dict[str, Any]]:
     if not _is_valid_domain(cleaned):
         _log(f"rejecting invalid cached-info domain: {identifier!r}")
         return None
-    data = _run_cli(
-        [CLI_BIN, "info", "--local", "--agent", "--", cleaned], timeout=LOCAL_READ_TIMEOUT
-    )
+    if (cancel is not None and cancel.is_set()) or (
+        deadline is not None and time.monotonic() >= deadline
+    ):
+        return None
+    budget_tok = _cli_budget.set((deadline, cancel))
+    try:
+        data = _run_cli(
+            [CLI_BIN, "info", "--local", "--agent", "--", cleaned],
+            timeout=LOCAL_READ_TIMEOUT,
+        )
+    finally:
+        _cli_budget.reset(budget_tok)
     if not isinstance(data, dict) or not data or "error" in data:
         return None
     age = _cache_age(data)

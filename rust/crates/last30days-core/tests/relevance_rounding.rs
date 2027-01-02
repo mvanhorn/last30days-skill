@@ -20,6 +20,7 @@ fn web_item(title: &str, date: &str) -> SignalItem {
         github_kind: GithubItemKind::Standard,
         engagement: BTreeMap::new(),
         has_stars_key: false,
+        is_repo_snapshot: None,
         top_comment_score: None,
     }
 }
