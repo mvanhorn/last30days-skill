@@ -129,19 +129,23 @@ _ZH_PREDICTION = re.compile(r"预测|赔率")
 # 규제하는 법안 (a bill), 조선 후기 (late Joseon), 기능성 (functional), 전망대
 # (observatory), 확률형 (loot-box), 살만 (Salman), 기후기술 (climate tech),
 # 후기 인상주의 (Post-Impressionism), 프리뷰 (preview), 역기능 (harmful effect),
-# 기능올림픽 (WorldSkills), 스펙트럼 (spectrum). A bare 설치 counts only at the
-# end of the topic, because "설치 반대" (opposition to building one) is news.
+# 기능올림픽 (WorldSkills), 스펙트럼 (spectrum), 리스펙 (respect). Inside a
+# compound, 후기 has to end the word or take a particle: "노트북후기" (laptop
+# reviews) counts and 기후기술 does not. A bare 설치 counts only at the end of
+# the topic, because "설치 반대" (opposition to building one) is news.
 _KO_COMPARISON = re.compile(r"비교(?!적)|차이(?=점|가|는|를|\s|\?|$)")
 _KO_HOW_TO = re.compile(
     r"방법(?!론)|(?:사용|설치|설정)법|[가-힣]는\s*법(?![가-힣])|튜토리얼|가이드(?!라인)|"
     r"설치[\s?？!！.…]*$|어떻게\s*(?:설치|설정|사용|만들|하[나는])"
 )
 _KO_OPINION = re.compile(
-    r"(?<!조선)(?<!조선 )(?<!고려)(?<!고려 )(?<!임신)(?<!임신 )"
-    r"(?:(?<![가-힣])|(?<=사용|이용|구매|구입|방문|체험|여행|수강|관람|설치|개봉))후기(?!\s*인상)|(?<!프)리뷰|"
+    r"(?<!조선|고려|신라|임신)(?<!조선 |고려 |신라 |임신 )(?<!중)"
+    r"(?:(?<![가-힣])후기|후기(?=[가는를와의에글들]|모음|[^가-힣]|$))(?!\s*인상)|(?<!프)리뷰|"
     r"살\s?만(?:한[가지]|할까|하[나냐]|해)|어떻게\s*생각"
 )
-_KO_PRODUCT = re.compile(r"가격|요금|(?<![가-힣])스펙(?!트럼)|(?<![역순])기능(?!성|올림픽|대회|사|직|장)")
+_KO_PRODUCT = re.compile(
+    r"가격|요금|(?<!(?<![가-힣])리)스펙(?![트터타티션])|(?<![역순])기능(?!성|올림픽|대회|사|직|장)"
+)
 _KO_PREDICTION = re.compile(r"예측|전망(?!대|\s*좋)|확률(?!형)|배당률")
 
 
