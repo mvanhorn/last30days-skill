@@ -460,6 +460,9 @@ def _build_prompt(
             or any(item.source == "amazon" for item in candidate.source_items)
         ):
             lines.append("  keyword_matched_product: true")
+        market = _matched_market(candidate)
+        if market and market.get("question"):
+            lines.append(f"  matched_market: {' '.join(str(market['question']).split())[:220]}")
         if _is_person_anchored(candidate) and not _is_first_party(candidate, handles):
             lines.append("  person_anchor: true (matches the person's employer or identity anchor)")
         return lines
@@ -483,6 +486,12 @@ def _build_prompt(
             "product keyword at retrieval and is also EXEMPT: its buyer reviews rarely "
             "name the brand.\n"
         )
+        if any(_matched_market(candidate) for candidate in candidates):
+            grounding_hint += (
+                "EXCEPTION: a prediction market carrying `matched_market` was already matched to "
+                "the topic by that question and is EXEMPT from this cap: its title names the race "
+                "(\"NBA: 2027 Champion\"), not the contender. Score it on the question.\n"
+            )
         if any(_is_person_anchored(candidate) for candidate in candidates):
             grounding_hint += (
                 "EXCEPTION: this is research on a person. A candidate marked "
@@ -1237,6 +1246,7 @@ def _fallback_tuple(
             haystack.strip()
             and not _entity_grounded(haystack, primary_entity)
             and not _pinned_project_matches_task(candidate, primary_entity)
+            and not _matched_market(candidate)
         ):
             score -= ENTITY_MISS_PENALTY
             reason = "fallback-local-score (entity-miss demotion)"
@@ -1276,6 +1286,23 @@ def _is_grounding_exempt(candidate: schema.Candidate) -> bool:
         isinstance(item.metadata, dict) and item.metadata.get("grounding_exempt")
         for item in candidate.source_items
     )
+
+
+def _matched_market(candidate: schema.Candidate) -> dict | None:
+    """The market Polymarket's parser matched to the topic, or None.
+
+    An event title often names only the race ("NBA: 2027 Champion"), so the
+    title and snippet cannot ground it. The parser already judged the event's
+    markets against the topic, aliases and related people included, and
+    signals.prune_low_relevance trusts that verdict the same way.
+    """
+    for item in candidate.source_items:
+        if item.source != "polymarket" or not isinstance(item.metadata, dict):
+            continue
+        matched = item.metadata.get("matched_market")
+        if isinstance(matched, dict) and matched:
+            return matched
+    return None
 
 
 PERSON_ANCHORED_KEY = "person_identity_anchored"
