@@ -28,6 +28,7 @@ _ACTIVE_DEADLINE: ContextVar[float | None] = ContextVar("last30days_usage_deadli
 
 _PAID_HOSTS = {
     "openrouter.ai": "openrouter",
+    "api.trustedrouter.com": "trustedrouter",
     "api.perplexity.ai": "perplexity",
     "api.openai.com": "openai",
     "api.x.ai": "xai",

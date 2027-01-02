@@ -2468,10 +2468,12 @@ def diagnose(
         "openrouter": bool(config.get("OPENROUTER_API_KEY")),
         "perplexity": bool(config.get("PERPLEXITY_API_KEY")),
     }
-    # Atlas Cloud stays out of providers_status: the diagnose "providers" key set is frozen.
+    # Atlas Cloud and TrustedRouter stay out of providers_status: the diagnose "providers" key set is frozen.
     reasoning_provider_cfg = (config.get("LAST30DAYS_REASONING_PROVIDER") or "auto").strip().lower()
     if reasoning_provider_cfg == "atlascloud":
         reasoning_provider_available = bool(config.get("ATLASCLOUD_API_KEY"))
+    elif reasoning_provider_cfg == "trustedrouter":
+        reasoning_provider_available = bool(config.get("TRUSTEDROUTER_API_KEY"))
     else:
         reasoning_provider_available = any(
             providers_status[name] for name in ("google", "openai", "xai", "openrouter")

@@ -85,6 +85,15 @@ def test_atlascloud_attempt_cost_is_unknown(journal, monkeypatch, override, time
         assert conn.execute("SELECT provider FROM attempts").fetchall() == [("atlascloud",)] * len(attempts)
 
 
+def test_trustedrouter_post_is_journaled_with_unknown_cost(journal, monkeypatch):
+    request(monkeypatch, "https://api.trustedrouter.com/v1/chat/completions", {
+        "usage": {"prompt_tokens": 8, "completion_tokens": 2},
+    })
+    assert usage.read_journal(journal)["cost_unknown"] == 1
+    with sqlite3.connect(journal) as conn:
+        assert conn.execute("SELECT provider FROM attempts").fetchall() == [("trustedrouter",)]
+
+
 def test_perplexity_agent_records_usd_and_tokens(journal, monkeypatch):
     request(monkeypatch, "https://api.perplexity.ai/v1/agent", {
         "status": "completed",

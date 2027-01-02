@@ -751,3 +751,17 @@ def test_preflight_reports_atlascloud_credential_from_config():
     assert present["credentials"]["atlascloud"]["present"] is True
     assert present["credentials"]["atlascloud"]["label"] == "Atlas Cloud API key"
     assert "dummy-atlas-key-000" not in str(present)
+
+
+@pytest.mark.parametrize("config", [{}, {"OPENROUTER_API_KEY": "dummy-openrouter-key"}])
+def test_preflight_asks_for_the_trustedrouter_key_when_selected(config):
+    selected = _diag(reasoning_provider="trustedrouter")
+    ask = "TrustedRouter is selected. Set TRUSTEDROUTER_API_KEY or choose another reasoning provider."
+
+    missing = permission_preflight.build(config, selected)
+    ready = permission_preflight.build({**config, "TRUSTEDROUTER_API_KEY": "dummy-trusted-key"}, selected)
+
+    assert ask in missing["action_items"]
+    assert ask not in ready["action_items"]
+    assert ask not in permission_preflight.build(config, _diag(reasoning_provider="auto"))["action_items"]
+    assert "dummy-trusted-key" not in str(ready)
