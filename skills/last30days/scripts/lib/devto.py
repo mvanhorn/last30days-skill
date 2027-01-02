@@ -120,8 +120,8 @@ def _get_list(
     )
 
 
-def _published(article: dict[str, Any]) -> str:
-    return str(article.get("published_at") or "")[:10]
+def _published(article: dict[str, Any]) -> str | None:
+    return dates.iso_day(article.get("published_at"))
 
 
 def _fetch_rows(
@@ -292,7 +292,7 @@ def parse_devto_response(response: dict[str, Any], query: str = "") -> list[dict
             "title": str(article.get("title") or "").strip(),
             "url": str(article.get("url") or ""),
             "author": str(user.get("username") or user.get("name") or ""),
-            "date": str(article.get("published_at") or "")[:10] or None,
+            "date": _published(article),
             "text": str(article.get("description") or "").strip(),
             "engagement": {"reactions": reactions, "comments": comments},
             "relevance": round(relevance, 2),
