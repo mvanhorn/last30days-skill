@@ -10,6 +10,8 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import threading
+import time
 import urllib.request
 from pathlib import Path
 from unittest import mock
@@ -523,6 +525,191 @@ def test_read_reddit_session_cookie_prefers_token_v2(monkeypatch):
     )
     assert status == "ok"
     assert value == "token_v2=new-token"
+
+
+def test_read_reddit_session_cookie_candidates_returns_both(monkeypatch):
+    from lib import cookie_extract
+
+    monkeypatch.setattr(
+        cookie_extract,
+        "extract_cookies",
+        lambda *_args, **_kwargs: {"token_v2": "new-token", "reddit_session": "old-token"},
+    )
+    headers, status = env.read_reddit_session_cookie_candidates(
+        {"REDDIT_FROM_BROWSER": "firefox"}
+    )
+    assert status == "ok"
+    assert headers == ["token_v2=new-token", "reddit_session=old-token"]
+
+
+def test_session_falls_back_to_other_cookie_on_403(monkeypatch):
+    calls = []
+
+    def transport(url, cookie_header, **kwargs):
+        calls.append(cookie_header)
+        if cookie_header.startswith("token_v2="):
+            return 403, BLOCKED, False
+        return 200, POSTS, False
+
+    monkeypatch.setattr(http, "reddit_session_get", transport)
+    session = reddit_session.Session(
+        "token_v2=dummy-new", alternates=["reddit_session=dummy-old"], browser="firefox",
+    )
+    url = reddit_session.thread_url("1abcde")
+    status, body = session.fetch(url, accept="application/json")
+    assert status == 200 and body == POSTS
+    assert calls == ["token_v2=dummy-new", "reddit_session=dummy-old"]
+    assert session.fp == reddit_session.cookie_fp("reddit_session=dummy-old")
+
+
+def test_session_for_prefers_unskipped_alternate_cookie(monkeypatch):
+    from lib import reddit_health
+
+    blocked_fp = reddit_session.cookie_fp("token_v2=dummy-new")
+    reddit_health.record(
+        "session", reddit_health.BLOCKED, "session-expired: HTTP 403", cookie_fp=blocked_fp,
+    )
+    reddit_health.reset_run_state()
+    monkeypatch.setattr(env, "reddit_session_gate", lambda config: (True, "ok"))
+    monkeypatch.setattr(
+        env, "read_reddit_session_cookie_candidates",
+        lambda config: (["token_v2=dummy-new", "reddit_session=dummy-old"], "ok"),
+    )
+    session = reddit_session.session_for({env.REDDIT_FROM_BROWSER_VAR: "firefox"})
+    assert session is not None
+    assert session.state == reddit_session.OK
+    assert session.fp == reddit_session.cookie_fp("reddit_session=dummy-old")
+
+
+def test_session_403_on_private_thread_keeps_alternate_cookie(monkeypatch):
+    calls = []
+    private_url = reddit_session.thread_url("1private")
+    search_url = reddit_search.search_url(TOPIC, "month")
+
+    def transport(url, cookie_header, **kwargs):
+        calls.append((url, cookie_header))
+        if url == private_url:
+            return 403, json.dumps({"reason": "private"}), False
+        if cookie_header.startswith("token_v2="):
+            return 403, BLOCKED, False
+        return 200, POSTS, False
+
+    monkeypatch.setattr(http, "reddit_session_get", transport)
+    session = reddit_session.Session(
+        "token_v2=dummy-new", alternates=["reddit_session=dummy-old"], browser="firefox",
+    )
+    assert session.fetch(private_url, accept="application/json")[0] == 403
+    assert session._alternates == ["reddit_session=dummy-old"]
+    status, body = session.fetch(search_url)
+    assert status == 200 and body == POSTS
+    assert session.fp == reddit_session.cookie_fp("reddit_session=dummy-old")
+
+
+def test_parallel_searches_wait_for_cookie_switch_then_succeed(monkeypatch):
+    barrier = threading.Barrier(2)
+    calls = []
+    calls_lock = threading.Lock()
+
+    def transport(url, cookie_header, **kwargs):
+        with calls_lock:
+            calls.append(cookie_header)
+        if cookie_header.startswith("token_v2="):
+            barrier.wait(timeout=5)
+            return 403, BLOCKED, False
+        return 200, POSTS, False
+
+    monkeypatch.setattr(http, "reddit_session_get", transport)
+    session = reddit_session.Session(
+        "token_v2=dummy-new", alternates=["reddit_session=dummy-old"], browser="firefox",
+    )
+    urls = [
+        reddit_search.search_url(TOPIC, "month"),
+        reddit_search.search_url(TOPIC, "month", kind="comments"),
+    ]
+    results = {}
+    errors = []
+
+    def run(index, url):
+        try:
+            results[index] = reddit_session._search_page(session, url, None)
+        except Exception as exc:  # pragma: no cover - reported below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run, args=(i, url)) for i, url in enumerate(urls)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+    assert not errors
+    assert results == {0: (reddit_session.OK, POSTS), 1: (reddit_session.OK, POSTS)}
+    assert session.state == reddit_session.OK
+    assert session.fp == reddit_session.cookie_fp("reddit_session=dummy-old")
+    assert calls.count("token_v2=dummy-new") == 2
+    assert calls.count("reddit_session=dummy-old") == 2
+
+
+def test_cookie_switch_lock_wait_respects_deadline(monkeypatch):
+    def transport(url, cookie_header, **kwargs):
+        return 403, BLOCKED, False
+
+    monkeypatch.setattr(http, "reddit_session_get", transport)
+    session = reddit_session.Session(
+        "token_v2=dummy-new", alternates=["reddit_session=dummy-old"], browser="firefox",
+    )
+    url = reddit_search.search_url(TOPIC, "month")
+    assert session._cookie_lock.acquire(blocking=False)
+    try:
+        started = time.monotonic()
+        status, body = session.fetch(url, deadline=started + 1.1)
+        elapsed = time.monotonic() - started
+    finally:
+        session._cookie_lock.release()
+    assert (status, body) == (None, None)
+    assert elapsed < 1.4
+
+
+def test_cookie_switch_lock_wait_respects_cancel(monkeypatch):
+    def transport(url, cookie_header, **kwargs):
+        return 403, BLOCKED, False
+
+    monkeypatch.setattr(http, "reddit_session_get", transport)
+    session = reddit_session.Session(
+        "token_v2=dummy-new", alternates=["reddit_session=dummy-old"], browser="firefox",
+    )
+    url = reddit_search.search_url(TOPIC, "month")
+    cancel = threading.Event()
+    timer = threading.Timer(0.05, cancel.set)
+    timer.start()
+    assert session._cookie_lock.acquire(blocking=False)
+    try:
+        started = time.monotonic()
+        status, body = session.fetch(url, cancel=cancel)
+        elapsed = time.monotonic() - started
+    finally:
+        session._cookie_lock.release()
+        timer.cancel()
+    assert (status, body) == (None, None)
+    assert elapsed < 0.5
+
+
+def test_late_success_and_cookie_promotion_preserve_throttled():
+    reddit_health.reset_run_state()
+    try:
+        session = reddit_session.Session(
+            "token_v2=dummy-new", alternates=["reddit_session=dummy-old"], browser="firefox",
+        )
+        reddit_session._record(session, reddit_session.THROTTLED, "HTTP 429")
+        assert reddit_health.run_state("session") == reddit_health.THROTTLED
+        reddit_session._record(session, reddit_session.OK)
+        assert session.state == reddit_session.THROTTLED
+        assert not session.alive
+        assert reddit_health.run_state("session") == reddit_health.THROTTLED
+        session._promote_cookie("reddit_session=dummy-old")
+        assert session.state == reddit_session.THROTTLED
+        assert not session.alive
+    finally:
+        reddit_health.reset_run_state()
 
 
 def test_read_reddit_session_cookie_keeps_legacy_cookie(monkeypatch):

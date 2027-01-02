@@ -1324,14 +1324,15 @@ def reddit_consent_state(config: dict[str, Any]) -> str:
     return "granted" if _truthy(raw) else "refused"
 
 
-def read_reddit_session_cookie(
+def read_reddit_session_cookie_candidates(
     config: dict[str, Any], browser: str | None = None,
-) -> tuple[str | None, str]:
-    """The Reddit login cookie from one browser: ``(cookie_header, status)``.
+) -> tuple[list[str], str]:
+    """All Reddit login cookies from one browser in preference order.
 
     Current Reddit logins set ``token_v2``; older logins may still carry
-    ``reddit_session``. Prefer ``token_v2`` and return a ready-to-send
-    ``name=value`` cookie header so callers do not assume the old name.
+    ``reddit_session``. Both can exist while only one is accepted by Reddit,
+    so return every ready-to-send ``name=value`` header in preference order
+    instead of discarding the other cookie.
 
     Reads only the recorded ``REDDIT_FROM_BROWSER`` (or ``browser``), never
     ``FROM_BROWSER``. ``status`` is ``ok``, ``not-logged-in``,
@@ -1341,10 +1342,10 @@ def read_reddit_session_cookie(
     """
     name = str(browser or config.get(REDDIT_FROM_BROWSER_VAR) or "").strip().lower()
     if name not in COOKIE_BROWSER_NAMES:
-        return None, "error"
+        return [], "error"
     if os.name == "nt" and name not in FIREFOX_FORMAT_BROWSERS:
-        return None, "unsupported-encryption"
-    login = None
+        return [], "unsupported-encryption"
+    pairs: list[tuple[str, Any]] = []
     fallback_status = "not-logged-in"
     try:
         from . import cookie_extract
@@ -1352,31 +1353,65 @@ def read_reddit_session_cookie(
         cookies = cookie_extract.extract_cookies(
             name, REDDIT_COOKIE_DOMAIN, list(REDDIT_COOKIE_NAMES)
         ) or {}
-        login = next(((key, cookies[key]) for key in REDDIT_COOKIE_NAMES if cookies.get(key)), None)
+        pairs = [(key, cookies[key]) for key in REDDIT_COOKIE_NAMES if cookies.get(key)]
     except PermissionError:
-        return None, "permission-denied"
+        return [], "permission-denied"
     except Exception:
         fallback_status = "error"
-    if login is None and name == "edge":
+    if not pairs and name == "edge":
         from . import chrome_cdp
 
-        login = chrome_cdp.read_reddit_cookie(config)
-    if login is None:
-        return None, fallback_status
+        logins = chrome_cdp.read_reddit_cookie_candidates(config)
+        if logins:
+            pairs = list(logins)
+    if not pairs:
+        return [], fallback_status
+
+    headers: list[str] = []
+    for cookie_name, value in pairs:
+        if (
+            cookie_name not in REDDIT_COOKIE_NAMES
+            or not isinstance(value, str)
+            or not value
+            or any(ord(ch) < 0x21 or ord(ch) > 0x7E or ch in '";,\\' for ch in value)
+        ):
+            continue
+        headers.append(f"{cookie_name}={value}")
+    if not headers:
+        return [], "invalid-cookie"
 
     from . import http as _http
 
-    cookie_name, value = login
-    if (
-        cookie_name not in REDDIT_COOKIE_NAMES
-        or not isinstance(value, str)
-        or not value
-        or any(ord(ch) < 0x21 or ord(ch) > 0x7E or ch in '";,\\' for ch in value)
-    ):
-        return None, "invalid-cookie"
-    header = f"{cookie_name}={value}"
-    _http.add_fixture_redactions([header, value])
-    return header, "ok"
+    for header in headers:
+        value = header.split("=", 1)[1]
+        _http.add_fixture_redactions([header, value])
+    return headers, "ok"
+
+
+def read_reddit_session_cookie(
+    config: dict[str, Any], browser: str | None = None,
+) -> tuple[str | None, str]:
+    """The preferred Reddit login cookie from one browser: ``(cookie_header, status)``.
+
+    Current Reddit logins set ``token_v2``; older logins may still carry
+    ``reddit_session``. Prefer ``token_v2`` and return a ready-to-send
+    ``name=value`` cookie header so callers do not assume the old name.
+    Callers that can fall back on refusal use
+    :func:`read_reddit_session_cookie_candidates` instead.
+
+    Reads only the recorded ``REDDIT_FROM_BROWSER`` (or ``browser``), never
+    ``FROM_BROWSER``. ``status`` is ``ok``, ``not-logged-in``,
+    ``permission-denied``, ``unsupported-encryption`` (a Windows app-bound
+    store), ``invalid-cookie`` or ``error``. Never logs the value. Callers
+    check :func:`reddit_session_gate` first.
+    """
+    headers, status = read_reddit_session_cookie_candidates(config, browser)
+    if not headers:
+        return None, status
+    return headers[0], status
+
+
+_read_reddit_session_cookie_default = read_reddit_session_cookie
 
 
 

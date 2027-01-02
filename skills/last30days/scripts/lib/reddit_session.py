@@ -193,8 +193,12 @@ class Session:
         named: Iterable[str] = (),
         limiter: Optional[http.RateLimiter] = None,
         cap: int = REQUEST_CAP,
+        alternates: Iterable[str] = (),
     ):
         self._cookie = str(cookie)
+        self._alternates = [
+            str(item) for item in alternates if item and str(item) != self._cookie
+        ]
         self.fp = cookie_fp(cookie)
         self.browser = browser
         self.entity_count = max(1, int(entity_count or 1))
@@ -206,6 +210,7 @@ class Session:
         self.verified = False
         self.public_subs: set[str] = set()
         self._lock = threading.Lock()
+        self._cookie_lock = threading.Lock()
         self._total = 0
         self._per_entity: dict[str, int] = {}
         self._fetch_inflight: dict[tuple[str, str], _InflightFetch] = {}
@@ -217,6 +222,27 @@ class Session:
         return f"<reddit Session fp={self.fp} state={self.state}>"
 
     __str__ = __repr__
+
+    @staticmethod
+    def _cookie_header(cookie: str) -> str:
+        if cookie.startswith(("token_v2=", "reddit_session=")):
+            return cookie
+        return f"reddit_session={cookie}"
+
+    def _promote_cookie(self, cookie: str) -> None:
+        """Make ``cookie`` active and keep the previous cookie as a fallback."""
+        with self._lock:
+            if cookie == self._cookie:
+                return
+            old = self._cookie
+            self._cookie = cookie
+            self.fp = cookie_fp(cookie)
+            self._alternates = [old] + [
+                item for item in self._alternates if item not in (cookie, old)
+            ]
+            if self.state != THROTTLED:
+                self.state = OK
+            self.verified = False
 
     @property
     def requests(self) -> int:
@@ -245,6 +271,87 @@ class Session:
     @property
     def alive(self) -> bool:
         return self.state == OK
+
+    def _acquire_cookie_lock(
+        self, deadline: Optional[float], cancel: Optional[threading.Event]
+    ) -> bool:
+        """Acquire the cookie-switch lock without outwaiting deadline/cancel."""
+        if cancel is None and deadline is None:
+            return self._cookie_lock.acquire()
+        while True:
+            if cancel is not None and cancel.is_set():
+                return False
+            if deadline is None:
+                timeout = 0.05
+            else:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                timeout = min(0.05, remaining)
+            if self._cookie_lock.acquire(timeout=timeout):
+                if cancel is not None and cancel.is_set():
+                    self._cookie_lock.release()
+                    return False
+                if deadline is not None and deadline - time.monotonic() <= 0:
+                    self._cookie_lock.release()
+                    return False
+                return True
+
+    def _retry_with_other_cookies(
+        self,
+        url: str,
+        accept: str,
+        deadline: Optional[float],
+        entity: str,
+        attempted_cookie: str,
+        original_body: Optional[str],
+        *,
+        cancel: Optional[threading.Event] = None,
+    ) -> tuple[Optional[int], Optional[str]]:
+        """Try any other login cookie after a 403, serializing the switch.
+
+        Alternates stay available until one answers 200, so a thread-specific
+        403 does not discard a working login. Callers that all hit 403 with
+        the old preferred cookie wait here and then retry the newly selected
+        cookie instead of marking the shared session expired.
+        """
+        if not self._acquire_cookie_lock(deadline, cancel):
+            return None, None
+        try:
+            attempted = {attempted_cookie}
+            status: Optional[int] = 403
+            body: Optional[str] = original_body
+            while True:
+                if cancel is not None and cancel.is_set():
+                    return None, None
+                if deadline is not None and deadline - time.monotonic() < 1:
+                    return None, None
+                with self._lock:
+                    active = self._cookie
+                    alternates = list(self._alternates)
+                candidate = next(
+                    (item for item in [active, *alternates] if item not in attempted),
+                    None,
+                )
+                if candidate is None:
+                    return status, body
+                attempted.add(candidate)
+                if not self._take(entity):
+                    return status, body
+                alt_status, alt_body, alt_from_memo = http.reddit_session_get(
+                    url, self._cookie_header(candidate), accept=accept,
+                    deadline_monotonic=deadline, limiter=self.limiter,
+                    on_extra_request=lambda: self._take(entity),
+                )
+                if alt_from_memo:
+                    self._refund(entity)
+                if alt_status is not None:
+                    status, body = alt_status, alt_body
+                if alt_status == 200:
+                    self._promote_cookie(candidate)
+                    return status, body
+        finally:
+            self._cookie_lock.release()
 
     def fetch(
         self,
@@ -283,16 +390,20 @@ class Session:
                 entity = _entity.get()
                 if not self._take(entity):
                     return None, None
-                cookie_header = self._cookie
-                if not cookie_header.startswith(("token_v2=", "reddit_session=")):
-                    cookie_header = f"reddit_session={cookie_header}"
+                with self._lock:
+                    attempted_cookie = self._cookie
                 status, body, from_memo = http.reddit_session_get(
-                    url, cookie_header, accept=accept,
+                    url, self._cookie_header(attempted_cookie), accept=accept,
                     deadline_monotonic=deadline, limiter=self.limiter,
                     on_extra_request=lambda: self._take(entity),
                 )
                 if from_memo:
                     self._refund(entity)
+                if status == 403:
+                    status, body = self._retry_with_other_cookies(
+                        url, accept, deadline, entity, attempted_cookie, body,
+                        cancel=cancel,
+                    )
                 inflight.status = status
                 inflight.body = body
                 inflight.shareable = status in (200, 403, 429)
@@ -354,7 +465,18 @@ def session_for(
         if _run["resolved"]:
             return _run["session"]
         _run["resolved"] = True
-        cookie, read_status = (reader or env.read_reddit_session_cookie)(dict(config))
+        if (
+            reader is None
+            and env.read_reddit_session_cookie
+            is env._read_reddit_session_cookie_default
+        ):
+            read_cookies, read_status = env.read_reddit_session_cookie_candidates(
+                dict(config)
+            )
+            cookie = read_cookies[0] if read_cookies else None
+        else:
+            cookie, read_status = (reader or env.read_reddit_session_cookie)(dict(config))
+            read_cookies = [cookie] if cookie else []
         if not cookie:
             _run["status"] = read_status
             browser = str(config.get(env.REDDIT_FROM_BROWSER_VAR) or "")
@@ -375,11 +497,24 @@ def session_for(
             entity_count=int(config.get("_comparison_entity_count") or 1),
             sc_floor=env.reddit_sc_min_items(dict(config)),
             named=session_named,
+            alternates=read_cookies[1:],
         )
-        skip = reddit_health.skip_reason(PATH, cookie_fp=session.fp)
+        run_skip = reddit_health.run_state(PATH)
+        if run_skip in (reddit_health.BLOCKED, reddit_health.THROTTLED):
+            skip = run_skip
+        else:
+            skip = reddit_health.cached_skip_reason(PATH, cookie_fp=session.fp)
+            if skip and session._alternates:
+                for alternate in list(session._alternates):
+                    if reddit_health.cached_skip_reason(PATH, cookie_fp=cookie_fp(alternate)):
+                        continue
+                    session._promote_cookie(alternate)
+                    skip = None
+                    break
         if skip:
             reason = (reddit_health.entries().get(PATH) or {}).get("reason") or ""
             session.state = EXPIRED if reason.startswith(EXPIRED) else reddit_health.SKIPPED_CACHED
+            reddit_health.record(PATH, reddit_health.SKIPPED_CACHED)
             _log(f"session skipped this run ({session.state}); a new reddit.com login or doctor clears it")
         _run["session"] = session
         return session
@@ -594,9 +729,12 @@ def _record(session: Session, state: str, reason: str = "") -> None:
     elif state == THROTTLED:
         session.state = THROTTLED
         reddit_health.record(PATH, reddit_health.THROTTLED, reason)
-    elif state == OK and not session.verified:
-        session.verified = True
-        reddit_health.record(PATH, reddit_health.OK, "session search", cookie_fp=session.fp)
+    elif state == OK:
+        if session.state != THROTTLED:
+            session.state = OK
+        if not session.verified:
+            session.verified = True
+            reddit_health.record(PATH, reddit_health.OK, "session search", cookie_fp=session.fp)
 
 
 def _search_page(
