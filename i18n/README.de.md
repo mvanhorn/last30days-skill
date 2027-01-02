@@ -343,6 +343,8 @@ Die Einträge werden für den aktuellen Benutzer unter dem Dienstnamen `last30da
 
 Du hast bereits Schlüssel unter anderen Keychain-Dienstnamen? Dann setz das nicht geheime Mapping `LAST30DAYS_KEYCHAIN_ALIASES`, das in [CONFIGURATION.md](../CONFIGURATION.md#reusing-existing-macos-keychain-items) beschrieben ist, statt Geheimnisse zu kopieren.
 
+Für [Atlas Cloud](https://console.atlascloud.ai/api-keys) (`atlascloud`) und [Xindu](https://xindu.xyz) (`xindu`) benötigen Sie jeweils einen eigenen Schlüssel und müssen den Anbieter in `LAST30DAYS_REASONING_PROVIDER` ausdrücklich auswählen.
+
 Die vollständige Schlüsselmatrix pro Quelle, die Priorität der Reasoning-Anbieter und die Priorität der Websuche-Backends stehen in [CONFIGURATION.md](../CONFIGURATION.md).
 
 ## Konfiguration

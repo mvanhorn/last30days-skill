@@ -342,6 +342,8 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 Anahtarlarınız farklı Anahtar Zinciri hizmet adları altında mı? Gizli değerleri kopyalamak yerine [CONFIGURATION.md](../CONFIGURATION.md#reusing-existing-macos-keychain-items) içinde anlatılan, gizli olmayan `LAST30DAYS_KEYCHAIN_ALIASES` eşlemesini ayarlayın.
 
+Akıl yürütme için [Atlas Cloud](https://console.atlascloud.ai/api-keys) (`atlascloud`) veya [Xindu](https://xindu.xyz) (`xindu`) kullanmak istiyorsanız ilgili hizmetin anahtarını girin ve sağlayıcıyı `LAST30DAYS_REASONING_PROVIDER` ile açıkça seçin.
+
 Kaynak başına anahtar tablosu, akıl yürütme sağlayıcı önceliği ve web araması arka uç önceliği için [CONFIGURATION.md](../CONFIGURATION.md) dosyasına bakın.
 
 ## Yapılandırma

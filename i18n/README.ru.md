@@ -342,6 +342,8 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 Ключи уже лежат в связке под другими именами сервисов? Вместо копирования секретов задайте несекретное сопоставление `LAST30DAYS_KEYCHAIN_ALIASES`, описанное в [CONFIGURATION.md](../CONFIGURATION.md#reusing-existing-macos-keychain-items).
 
+Чтобы использовать [Atlas Cloud](https://console.atlascloud.ai/api-keys) (`atlascloud`) или [Xindu](https://xindu.xyz) (`xindu`) для рассуждений, укажите ключ сервиса и явно выберите его в `LAST30DAYS_REASONING_PROVIDER`.
+
 Полная таблица ключей по источникам, приоритет провайдеров рассуждений и приоритет бэкендов веб-поиска описаны в [CONFIGURATION.md](../CONFIGURATION.md).
 
 ## Настройка

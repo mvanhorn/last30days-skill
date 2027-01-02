@@ -338,6 +338,8 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 金鑰已經用其他鑰匙圈服務名稱存放了嗎？請依照 [CONFIGURATION.md](../CONFIGURATION.md#reusing-existing-macos-keychain-items) 的說明設定 `LAST30DAYS_KEYCHAIN_ALIASES` 對應表（其中不含機密資料），就不必複製機密。
 
+使用 [Atlas Cloud](https://console.atlascloud.ai/api-keys) (`atlascloud`) 或 [Xindu](https://xindu.xyz) (`xindu`) 進行推理時，請設定對應的金鑰，並透過 `LAST30DAYS_REASONING_PROVIDER` 明確選擇供應商。
+
 完整的各來源金鑰對照表、推理供應商優先順序和網頁搜尋後端優先順序，請參閱 [CONFIGURATION.md](../CONFIGURATION.md)。
 
 ## 設定

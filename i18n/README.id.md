@@ -338,6 +338,8 @@ Item disimpan dengan nama service `last30days-<KEY>` untuk user saat ini. Di pla
 
 Sudah punya key dengan nama service Keychain yang berbeda? Atur pemetaan `LAST30DAYS_KEYCHAIN_ALIASES` yang tidak rahasia, seperti dijelaskan di [CONFIGURATION.md](../CONFIGURATION.md#reusing-existing-macos-keychain-items), alih-alih menyalin secret.
 
+Untuk menggunakan [Atlas Cloud](https://console.atlascloud.ai/api-keys) (`atlascloud`) atau [Xindu](https://xindu.xyz) (`xindu`) sebagai penyedia penalaran, masukkan kunci penyedia tersebut dan pilih secara eksplisit melalui `LAST30DAYS_REASONING_PROVIDER`.
+
 Lihat [CONFIGURATION.md](../CONFIGURATION.md) untuk matriks key lengkap per sumber, prioritas provider reasoning, dan prioritas backend pencarian web.
 
 ## Konfigurasi

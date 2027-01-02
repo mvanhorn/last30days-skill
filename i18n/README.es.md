@@ -343,6 +343,8 @@ Las entradas se guardan con el nombre de servicio `last30days-<KEY>` para el usu
 
 ¿Ya tienes claves guardadas con otros nombres de servicio en el llavero? Define el mapeo no secreto `LAST30DAYS_KEYCHAIN_ALIASES` que se describe en [CONFIGURATION.md](../CONFIGURATION.md#reusing-existing-macos-keychain-items), en lugar de copiar secretos.
 
+Para usar [Atlas Cloud](https://console.atlascloud.ai/api-keys) (`atlascloud`) o [Xindu](https://xindu.xyz) (`xindu`) como proveedor de razonamiento, necesitas su clave y debes seleccionarlo en `LAST30DAYS_REASONING_PROVIDER`.
+
 Consulta [CONFIGURATION.md](../CONFIGURATION.md) para ver la matriz completa de claves por fuente, el orden de prioridad de los proveedores de razonamiento y el de los backends de búsqueda web.
 
 ## Configuración

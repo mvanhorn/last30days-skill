@@ -343,6 +343,8 @@ Les entrées sont enregistrées sous le nom de service `last30days-<KEY>` pour l
 
 Vous avez déjà des clés sous d'autres noms de service dans le trousseau ? Définissez la correspondance non secrète `LAST30DAYS_KEYCHAIN_ALIASES` décrite dans [CONFIGURATION.md](../CONFIGURATION.md#reusing-existing-macos-keychain-items), plutôt que de recopier vos secrets.
 
+Pour utiliser [Atlas Cloud](https://console.atlascloud.ai/api-keys) (`atlascloud`) ou [Xindu](https://xindu.xyz) (`xindu`) pour le raisonnement, fournissez la clé du service et sélectionnez-le explicitement dans `LAST30DAYS_REASONING_PROVIDER`.
+
 Voir [CONFIGURATION.md](../CONFIGURATION.md) pour la matrice complète des clés par source, l'ordre de priorité des fournisseurs de raisonnement et celui des backends de recherche web.
 
 ## Configuration

@@ -338,6 +338,8 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 از قبل کلیدهایی با نام سرویس‌های مختلف در Keychain دارید؟ به جای کپی کردن اسرار، نگاشت غیرمحرمانه `LAST30DAYS_KEYCHAIN_ALIASES` را مطابق با توضیحات [CONFIGURATION.md](../CONFIGURATION.md#reusing-existing-macos-keychain-items) تنظیم کنید.
 
+برای استفاده از [Atlas Cloud](https://console.atlascloud.ai/api-keys) (`atlascloud`) یا [Xindu](https://xindu.xyz) (`xindu`) در استدلال، باید کلید همان سرویس را وارد کنید و آن را در `LAST30DAYS_REASONING_PROVIDER` انتخاب کنید.
+
 برای مشاهده جدول کامل کلیدهای هر منبع، اولویت سرویس‌دهندگان استدلال و اولویت بک‌اند جستجوی وب، به [CONFIGURATION.md](../CONFIGURATION.md) مراجعه کنید.
 
 ## پیکربندی

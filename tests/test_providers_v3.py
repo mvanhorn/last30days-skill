@@ -55,6 +55,163 @@ class ProvidersV3Tests(unittest.TestCase):
                 self.assertEqual(providers.OPENROUTER_URL, post.call_args.args[0])
                 self.assertEqual(expected, post.call_args.args[1]["model"])
 
+    def test_http_200_error_takes_precedence_over_partial_provider_text(self):
+        for client, stale in (
+            (providers.OpenAIClient("dummy"), {"output_text": '{"queries":["stale"]}'}),
+            (
+                providers.OpenRouterClient("dummy"),
+                {"choices": [{"message": {"content": "stale"}}]},
+            ),
+            (providers.AtlasCloudClient("dummy"), {}),
+        ):
+            with self.subTest(provider=client.name):
+                response = io.BytesIO(
+                    json.dumps(
+                        {"error": {"message": "private detail"}, **stale}
+                    ).encode()
+                )
+                response.status = 200
+                with (
+                    mock.patch.object(
+                        providers.http, "_open_request", return_value=response
+                    ) as send,
+                    self.assertRaises(providers.http.HTTPError) as failure,
+                ):
+                    client.generate_text("model", "topic")
+                self.assertNotIn("private detail", str(failure.exception))
+                self.assertEqual(1, send.call_count)
+
+    def test_provider_error_invalidates_token_totals_but_null_error_is_success(self):
+        client = providers.OpenAIClient("dummy")
+        good = {
+            "error": None,
+            "output_text": "ok",
+            "usage": {"input_tokens": 5, "output_tokens": 3, "total_tokens": 8},
+        }
+        with mock.patch.object(
+            providers.http, "post", side_effect=[good, {"error": "denied"}, good]
+        ):
+            self.assertEqual("ok", client.generate_text("model", "topic"))
+            self.assertEqual(8, client.total_usage["totalTokens"])
+            with self.assertRaises(providers.http.HTTPError):
+                client.generate_text("model", "topic")
+            self.assertEqual("ok", client.generate_text("model", "topic"))
+        self.assertIsNone(client.total_usage)
+
+    def test_xindu_needs_an_explicit_selection_and_its_own_key(self):
+        from lib import pipeline
+
+        key = {"XINDU_API_KEY": "dummy-xindu"}
+        selected = {"LAST30DAYS_REASONING_PROVIDER": "xindu"}
+        with mock.patch.object(providers.http, "post") as post:
+            self.assertIsNone(providers.resolve_runtime(key, "default")[1])
+            self.assertTrue(pipeline.diagnose(key, safe=True)["local_mode"])
+            for missing in (None, "   ", proxy.SENTINEL):
+                config = {
+                    **selected,
+                    "XINDU_API_KEY": missing,
+                    "OPENAI_API_KEY": "other",
+                }
+                with self.assertRaisesRegex(RuntimeError, "XINDU_API_KEY"):
+                    providers.resolve_runtime(config, "default")
+                diagnosis = pipeline.diagnose(config, safe=True)
+                self.assertTrue(diagnosis["local_mode"])
+                preflight = diagnosis["permission_preflight"]
+                self.assertFalse(preflight["credentials"]["xindu"]["present"])
+                self.assertIn("XINDU_API_KEY", " ".join(preflight["action_items"]))
+
+            active = pipeline.diagnose({**selected, **key}, safe=True)
+            self.assertFalse(active["local_mode"])
+            self.assertNotIn("xindu", active["providers"])
+            self.assertTrue(
+                active["permission_preflight"]["credentials"]["xindu"]["present"]
+            )
+            self.assertNotIn("dummy-xindu", json.dumps(active))
+            post.assert_not_called()
+
+    def test_xindu_responses_planner_and_chat_rerank_share_one_usage_total(self):
+        config = {
+            "LAST30DAYS_REASONING_PROVIDER": "xindu",
+            "XINDU_API_KEY": "dummy-xindu",
+            "LAST30DAYS_RERANK_MODEL": "claude-opus-5-6",
+        }
+        runtime, client = providers.resolve_runtime(config, "deep")
+        self.assertEqual(providers.mock_runtime(config, "deep"), runtime)
+        self.assertEqual("gpt-6.3-astra", runtime.planner_model)
+        self.assertEqual("claude-opus-5-6", runtime.rerank_model)
+        replies = [
+            {
+                "output": [
+                    {
+                        "content": [
+                            {"type": "output_text", "text": '{"queries":["one"]}'}
+                        ]
+                    }
+                ],
+                "usage": {"input_tokens": 10, "output_tokens": 2},
+            },
+            {
+                "choices": [{"message": {"content": '{"scores":[1]}'}}],
+                "usage": {"prompt_tokens": 7, "completion_tokens": 3},
+            },
+        ]
+        with (
+            mock.patch.dict(os.environ, {"XINDU_BASE_URL": ""}),
+            mock.patch.object(providers.http, "post", side_effect=replies) as post,
+        ):
+            self.assertEqual(
+                {"queries": ["one"]},
+                client.generate_json(runtime.planner_model, "plan"),
+            )
+            self.assertEqual(
+                {"scores": [1]}, client.generate_json(runtime.rerank_model, "rank")
+            )
+        plan, rank = post.call_args_list
+        self.assertEqual("https://xindu.xyz/v1/responses", plan.args[0])
+        self.assertEqual(
+            {"model": "gpt-6.3-astra", "input": "plan", "store": False}, plan.args[1]
+        )
+        self.assertEqual("https://xindu.xyz/v1/chat/completions", rank.args[0])
+        self.assertEqual("claude-opus-5-6", rank.args[1]["model"])
+        self.assertEqual(
+            [{"role": "user", "content": "rank"}], rank.args[1]["messages"]
+        )
+        for call in (plan, rank):
+            self.assertEqual(
+                "Bearer dummy-xindu", call.kwargs["headers"]["Authorization"]
+            )
+            self.assertEqual("xindu", call.kwargs["usage_provider"])
+        self.assertEqual(
+            {"calls": 2, "promptTokens": 17, "completionTokens": 5, "totalTokens": 22},
+            client.total_usage,
+        )
+
+    def test_xindu_model_pin_retains_gateway_prefix_and_query(self):
+        config = {
+            "LAST30DAYS_REASONING_PROVIDER": "xindu",
+            "XINDU_API_KEY": "dummy-xindu",
+            "LAST30DAYS_PLANNER_MODEL": "gemini-4-argon",
+        }
+        runtime, client = providers.resolve_runtime(config, "default")
+        with (
+            mock.patch.dict(
+                os.environ,
+                {"XINDU_BASE_URL": "http://127.0.0.1:8888/team/v1/?version=1"},
+            ),
+            mock.patch.object(
+                providers.http,
+                "post",
+                return_value={"choices": [{"message": {"content": "ok"}}]},
+            ) as post,
+        ):
+            self.assertEqual("ok", client.generate_text(runtime.planner_model, "topic"))
+        self.assertEqual(
+            "http://127.0.0.1:8888/team/v1/chat/completions?version=1",
+            post.call_args.args[0],
+        )
+        self.assertEqual("gemini-4-argon", post.call_args.args[1]["model"])
+        self.assertTrue(post.call_args.kwargs["bypass_proxy"])
+
     def test_atlascloud_default_reaches_chat_completions(self):
         config = {"ATLASCLOUD_API_KEY": "test-key", "LAST30DAYS_REASONING_PROVIDER": "atlascloud"}
         with mock.patch.dict(os.environ, {"ATLASCLOUD_BASE_URL": ""}):

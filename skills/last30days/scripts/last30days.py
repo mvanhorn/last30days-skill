@@ -3372,7 +3372,9 @@ def _propagate_config_to_environ(config: dict[str, object]) -> None:
     XAI_BASE_URL overrides are silently ignored. This is a no-op for
     keys that are already set in process env.
     """
-    for key in ("OPENAI_BASE_URL", "XAI_BASE_URL", "OPENROUTER_BASE_URL", "ATLASCLOUD_BASE_URL", "SCRAPECREATORS_BASE_URL"):
+    from lib.providers import PROVIDER_BASE_URL_KEYS
+
+    for key in PROVIDER_BASE_URL_KEYS:
         val = config.get(key)
         if val and not os.environ.get(key):
             os.environ[key] = val
@@ -5384,6 +5386,7 @@ def _main(
             requested_sources=requested_sources,
             deep_research=bool(getattr(args, "deep_research", False)),
             local_only_run=hosted_bypassed,
+            mock_run=args.mock,
         )
         _add_preflight_research_writes(preflight, args, config)
         handoff_only = args.nominate_only or args.judgments is not None

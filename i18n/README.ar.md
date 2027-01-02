@@ -351,6 +351,8 @@ skills/last30days/scripts/setup-keychain.sh --delete XAI_API_KEY
 
 إذا كانت مفاتيحك محفوظة بأسماء خدمات أخرى في Keychain، فيمكن تعريف خريطة `LAST30DAYS_KEYCHAIN_ALIASES` كما هو موضح في [دليل الإعدادات](../CONFIGURATION.md#reusing-existing-macos-keychain-items) دون نسخ القيم السرية
 
+يتطلب استخدام [Atlas Cloud](https://console.atlascloud.ai/api-keys) (`atlascloud`) أو [Xindu](https://xindu.xyz) (`xindu`) للاستدلال مفتاحًا خاصًا بالمزوّد واختياره صراحةً عبر `LAST30DAYS_REASONING_PROVIDER`.
+
 راجع [CONFIGURATION.md](../CONFIGURATION.md) للمتطلبات الخاصة بكل مصدر وأولوية مزودي الاستدلال والبحث في الويب
 
 ## الإعدادات

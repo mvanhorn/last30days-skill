@@ -85,6 +85,31 @@ def test_atlascloud_attempt_cost_is_unknown(journal, monkeypatch, override, time
         assert conn.execute("SELECT provider FROM attempts").fetchall() == [("atlascloud",)] * len(attempts)
 
 
+@pytest.mark.parametrize("model", ["gpt-6.3-astra", "claude-opus-5-6"])
+def test_xindu_usage_does_not_inherit_the_transport_providers_prices(
+    journal, monkeypatch, model
+):
+    class Response(io.BytesIO):
+        status = 200
+
+    monkeypatch.setenv("XINDU_BASE_URL", "https://gateway.example/v1")
+    reply = (
+        {"output_text": "ok"}
+        if model == "gpt-6.3-astra"
+        else {"choices": [{"message": {"content": "ok"}}]}
+    )
+    reply["usage"] = {"cost": 0.75}
+    monkeypatch.setattr(
+        http, "_open_request", lambda req, timeout: Response(json.dumps(reply).encode())
+    )
+    assert providers.XinduClient("dummy").generate_text(model, "topic") == "ok"
+    totals = usage.read_journal(journal)
+    assert totals["cost_unknown"] == 1
+    assert totals["token_cost"] == 0
+    with sqlite3.connect(journal) as conn:
+        assert conn.execute("SELECT provider FROM attempts").fetchall() == [("xindu",)]
+
+
 def test_perplexity_agent_records_usd_and_tokens(journal, monkeypatch):
     request(monkeypatch, "https://api.perplexity.ai/v1/agent", {
         "status": "completed",
