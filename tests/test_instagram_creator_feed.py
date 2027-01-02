@@ -212,6 +212,41 @@ def test_feed_comments_apply_the_window_before_the_top_five(monkeypatch):
     assert items[0]["top_comments"][0]["date"] == WINDOW[0]
 
 
+def test_keyword_comments_apply_the_utc_cutoff_before_the_top_five(monkeypatch):
+    reel = {
+        "id": "Reel123", "url": "https://www.instagram.com/reel/Reel123/",
+        "taken_at": "2026-08-12", "text": "Coffee", "video_play_count": 10,
+    }
+    later = {"text": "Later reaction", "created_at": "2026-08-31T23:00:00-04:00", "comment_like_count": 90}
+    comments = [later] * 5 + [
+        {"text": "On cutoff", "created_at": "2026-09-01T01:00:00+02:00", "comment_like_count": 10},
+        {"text": "Undated", "comment_like_count": 5},
+    ]
+
+    def get(url, *, params=None, **kwargs):
+        if url.endswith("/reels/search"):
+            return {"reels": [reel]}
+        if url.endswith("/media/transcript"):
+            return {"transcripts": []}
+        assert url.endswith("/post/comments")
+        return {"comments": comments}
+
+    monkeypatch.setattr(http, "get", get)
+    items, _ = pipeline._retrieve_stream(
+        topic="coffee",
+        subquery=schema.SubQuery(label="coffee", search_query="coffee", ranking_query="coffee",
+            sources=["instagram"], weight=1.0),
+        source="instagram", config={
+            "SCRAPECREATORS_API_KEY": "fixture",
+            "INCLUDE_SOURCES": "instagram,instagram_comments",
+        }, depth="quick", date_range=WINDOW,
+        runtime=schema.ProviderRuntime("local", "fixture", "fixture"), mock=False,
+    )
+
+    assert [comment["text"] for comment in items[0]["top_comments"]] == ["On cutoff"]
+    assert items[0]["top_comments"][0]["date"] == WINDOW[1]
+
+
 @pytest.mark.parametrize("bad_page", [None, {"success": False, "items": []}, {"items": {"error": "unknown"}}])
 def test_invalid_feed_response_is_reported(monkeypatch, bad_page):
     monkeypatch.setattr(http, "get", lambda *args, **kwargs: bad_page)

@@ -8872,7 +8872,7 @@ def _retrieve_stream_impl(
                     _comment_candidates(items, from_date, to_date, ig_creators, topic=ig_query),
                     token=config.get("SCRAPECREATORS_API_KEY", ""),
                     deadline=ig_deadline, cancel=ig_cancel,
-                    date_range=(from_date, to_date) if ig_creator_feed else None,
+                    date_range=date_range if ig_creator_feed or dates.historical_cutoff(to_date) else None,
                 )
             if (ig_cancel is not None and ig_cancel.is_set()) or time.monotonic() >= ig_deadline:
                 return items, _outcome_artifact(

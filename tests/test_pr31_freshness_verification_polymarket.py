@@ -2099,13 +2099,15 @@ def test_multi_market_deadline_ladder_verifies_matched_child_end_date(monkeypatc
     btc_event = copy.deepcopy(raw_events["36173"])
 
     monkeypatch.setattr(polymarket.http, "request", lambda *_a, **_k: copy.deepcopy(btc_event))
-    parsed = polymarket.parse_polymarket_response({"events": [btc_event]}, topic="Bitcoin")
+    parsed = polymarket.parse_polymarket_response(
+        {"events": [btc_event]}, topic="Bitcoin", to_date="2026-12-09",
+    )
     assert len(parsed) == 1
     assert parsed[0]["end_date"] == "2027-07-01"
     item = normalize.normalize_source_items("polymarket", parsed, "2026-10-01", "2026-12-09")[0]
 
     verdicts = freshness.verify_report(_report(item))
-    end_verdicts = [v for v in verdicts if "2027-07-01" in str(v)]
+    end_verdicts = [v for v in verdicts if v.original_value == "2027-07-01"]
     assert len(end_verdicts) == 1
     assert end_verdicts[0].verdict == "current"
 
@@ -2115,7 +2117,7 @@ def test_multi_market_deadline_ladder_verifies_matched_child_end_date(monkeypatc
         if str(m.get("id")) == lead_mid:
             m["liquidity"] = "0"
     verdicts_dropped = freshness.verify_report(_report(item))
-    end_dropped = [v for v in verdicts_dropped if "2027-07-01" in str(v)]
+    end_dropped = [v for v in verdicts_dropped if v.original_value == "2027-07-01"]
     assert len(end_dropped) == 1
     assert end_dropped[0].verdict == "unsupported"
 
@@ -2189,11 +2191,11 @@ def test_unmatched_multi_market_yes_no_lead_end_date_fails_closed_on_zero_liquid
     with pytest.raises(polymarket.DatumNotFound):
         polymarket.refetch_datum(item, "end_date")
     verdicts = freshness.verify_report(_report(item))
-    end_verdicts = [v for v in verdicts if saved_end in str(v)]
+    end_verdicts = [v for v in verdicts if v.original_value == saved_end]
     assert len(end_verdicts) == 1
     assert end_verdicts[0].verdict == "unsupported"
     # Open sibling outcome claims with outcome_market_ids still verify normally via cached snapshot
-    sibling_verdicts = [v for v in verdicts if saved_end not in str(v) and v.verdict == "current"]
+    sibling_verdicts = [v for v in verdicts if v.original_value != saved_end and v.verdict == "current"]
     assert sibling_verdicts
 
 
