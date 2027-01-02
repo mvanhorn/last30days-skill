@@ -180,6 +180,33 @@ def test_annotate_stream_differential_parity(monkeypatch):
 
 
 @requires_rust
+def test_annotate_stream_parity_for_names_written_with_symbols(monkeypatch):
+    # With jieba, a batch with Chinese text is scored in Python and never reaches Rust.
+    monkeypatch.setattr(signals.cjk, "_jieba", None)
+    rust_call = mock.Mock(wraps=rust_accel.annotate_stream)
+    monkeypatch.setattr(rust_accel, "annotate_stream", rust_call)
+    titles = [
+        "Why we stayed on C++", "C++26 reflection", "学习C++编程", "C+++ weird", "guide/c#intro",
+        "C# 14 is out", "AT&T raises prices", "R&D budgets", "A&B&C&D", "libstdc++ docs", "Garden Q&A",
+    ]
+    for topic in ("C++", "C#", "AT&T", "R&D", "C++ Q&A"):
+        query = f"What recent evidence from the last 30 days is most relevant to {topic}?"
+        scores = []
+        for engine in ("python", "rust"):
+            items = [
+                schema.SourceItem(
+                    item_id=str(i), source="reddit", title=title, body="", url=f"https://example.com/{i}",
+                )
+                for i, title in enumerate(titles)
+            ]
+            monkeypatch.setenv("LAST30DAYS_ENGINE", engine)
+            signals.annotate_stream(items, query, "balanced_recent", reference_date="2026-11-26")
+            scores.append([item.local_relevance for item in items])
+        assert scores[1] == pytest.approx(scores[0], abs=1e-9), topic
+    assert rust_call.call_count == 5
+
+
+@requires_rust
 def test_cluster_differential_parity(monkeypatch):
     def _make_cands():
         return [

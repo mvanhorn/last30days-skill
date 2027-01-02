@@ -292,6 +292,36 @@ fn relevance_tokenize_and_synonyms() {
 }
 
 #[test]
+fn relevance_keeps_names_written_with_symbols() {
+    for (text, name) in [
+        ("Why we stayed on C++.", "c++"),
+        ("C++26 reflection", "c++"),
+        ("学习C++编程", "c++"),
+        ("Is C# 14 out?", "c#"),
+        ("(F#) for data", "f#"),
+        ("AT&T's outage", "at&t"),
+        ("R&D budget", "r&d"),
+        ("S&P 500", "s&p"),
+    ] {
+        assert!(tokenize(text).contains(name), "{name} kept in {text}");
+    }
+    for text in [
+        "C+++ weird",
+        "libstdc++ docs",
+        "guide/c#intro",
+        "docs#top",
+        "Johnson&Johnson",
+    ] {
+        assert!(
+            tokenize(text)
+                .iter()
+                .all(|token| token.chars().all(char::is_alphanumeric)),
+            "no symbol name in {text}"
+        );
+    }
+}
+
+#[test]
 fn relevance_scoring_and_hashtags() {
     let q_claude = PreparedQuery::new("claude code");
     assert!(

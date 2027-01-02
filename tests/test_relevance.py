@@ -64,6 +64,45 @@ class TestTokenize(unittest.TestCase):
         self.assertIn("hiphop", tokens)
 
 
+class TestSymbolNames(unittest.TestCase):
+    """Names written with symbols (C++, C#, AT&T) count as words."""
+
+    def test_keeps_names_written_with_symbols(self):
+        for text, name in (
+            ("Why we stayed on C++.", "c++"),
+            ("C++26 reflection", "c++"),
+            ("学习C++编程", "c++"),
+            ("Is C# 14 out?", "c#"),
+            ("(F#) for data", "f#"),
+            ("AT&T's outage", "at&t"),
+            ("R&D budget", "r&d"),
+            ("S&P 500", "s&p"),
+        ):
+            with self.subTest(text=text):
+                self.assertIn(name, tokenize(text))
+
+    def test_ignores_symbols_that_do_not_end_a_name(self):
+        for text in ("C+++ weird", "libstdc++ docs", "guide/c#intro", "docs#top", "Johnson&Johnson"):
+            with self.subTest(text=text):
+                self.assertFalse([t for t in tokenize(text) if not t.isalnum()])
+
+    def test_on_topic_post_beats_a_post_matching_only_the_question(self):
+        off_topic = "The most recent days have been relevant evidence in my garden"
+        for topic, on_topic in (
+            ("C++", "Why we stayed on C++"),
+            ("C#", "C# 14 extension members in practice"),
+            ("AT&T", "AT&T raises prices again"),
+            ("R&D", "Chip makers cut R&D budgets"),
+        ):
+            query = f"What recent evidence from the last 30 days is most relevant to {topic}?"
+            with self.subTest(topic=topic):
+                self.assertGreater(token_overlap_relevance(query, on_topic), 0.15)
+                self.assertLess(token_overlap_relevance(query, off_topic), 0.1)
+
+    def test_q_and_a_alone_is_generic(self):
+        self.assertLess(token_overlap_relevance("Claude Code Q&A", "Gardening Q&A"), 0.1)
+
+
 class TestTokenOverlapRelevance(unittest.TestCase):
     """Tests for token_overlap_relevance()."""
 
