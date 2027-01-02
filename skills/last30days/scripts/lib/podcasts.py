@@ -465,16 +465,17 @@ def parse_vtt_cues(vtt_text: str) -> List[Tuple[int, str]]:
         start_sec = int(start_time + 0.5)
         idx += 1
         cue_parts: List[str] = []
-        while idx < n and lines[idx].strip() != "":
+        while idx < n and lines[idx] != "":
             raw_line = lines[idx].strip()
             if _VTT_TIME_RE.search(raw_line):
                 break
-            if raw_line.startswith(("NOTE", "STYLE", "REGION")):
-                idx += 1
-                continue
+            # YouTube captions can have a space-only line within speech. Also
+            # tolerate one as a separator before the next cue's identifier.
+            if not raw_line and idx + 2 < n and _VTT_TIME_RE.search(lines[idx + 2]):
+                break
             cleaned = _html.unescape(_VTT_TAG_RE.sub("", raw_line))
             cleaned = re.sub(r"\s+", " ", cleaned).strip()
-            if cleaned and not re.fullmatch(r"\d+", cleaned):
+            if cleaned:
                 cue_parts.append(cleaned)
             idx += 1
         if not cue_parts:
