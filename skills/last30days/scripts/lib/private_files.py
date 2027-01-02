@@ -279,6 +279,8 @@ def prepare_private_sqlite_files(path: Path, *, create: bool = False) -> Path:
     """Set owner-only modes before SQLite can create files from the database mode."""
     if os.name != "posix":
         if hasattr(path, "lstat"):
+            # Windows drops trailing spaces when creating a directory, so use the name it created.
+            path = path.parent.resolve() / path.name
             _reject_symlink_or_nonregular(path)
             for suffix in ("-wal", "-shm", "-journal"):
                 _reject_symlink_or_nonregular(Path(f"{path}{suffix}"))
